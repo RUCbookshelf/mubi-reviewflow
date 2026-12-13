@@ -47,7 +47,7 @@ python build/scripts/export_openapi.py --check  # CI/maintenance: fail if the co
 | Method and path | Contract |
 | --- | --- |
 | `GET /api/health` | Public liveness probe. Returns `{"status": "ok"}` and nothing else — no user or system information. |
-| `GET /api/runtime` | Version and deployment mode. Returns `version` (from `VERSION`, here 2.1.4), `mode` (`server` or `desktop`), `storage` (`server`/`local`), `restart_supported` (desktop only), a per-process `instance_id`, and the server switches the page reads once when it enters the app: `decision_save_in_background` and `decision_batch_submit` (whether the page may submit the decisions ticked in the list in batches of 50; the two batch routes work either way). |
+| `GET /api/runtime` | Version and deployment mode. Returns `version` (from `VERSION`, here 2.1.4), `mode` (`server` or `desktop`), `storage` (`server`/`local`), `restart_supported` (desktop only), a per-process `instance_id`, and the server switches the page reads once when it enters the app: `decision_save_in_background`, `decision_batch_submit` (whether the page may submit the decisions ticked in the list in batches of 50; the two batch routes work either way) and `article_tags` (whether the page may show the article tags: the block on the reading card, the tags on the rows of the list and the tag groups of the filter panel; off, unreadable or missing, the page shows nothing of them). |
 | `GET /api/app-update/check` | Public. Desktop builds query the public stable GitHub Release and return `{supported, current_version, has_update, ...}` (cached for 15 minutes). Server deployments cannot self-update and answer `{supported: false, has_update: false}`. |
 
 ## Authentication

@@ -1,0 +1,727 @@
+'use strict';
+/*
+ * Real-browser gate of the article tags on the pages over real endpoints:
+ *  - the tag block sits under the abstract and above the decision row of the title/abstract card,
+ *    with the groups and boxes of the task (a one-choice group with radio boxes, a tag out of use
+ *    without a box);
+ *  - a tick is saved at once and shows on the row of the list and under the title, without
+ *    reloading the page; a one-choice group swaps its tick; "undo the last change" takes it back;
+ *  - a tick the server refuses (its tag was put out of use meanwhile) goes back and the block says why;
+ *  - Tab reaches the boxes, Space ticks, and 1 on a box still decides;
+ *  - the filter panel has a section per tag group with counts and "no tag"; narrowing by a tag sends
+ *    the condition and narrows the list; clearing returns everything;
+ *  - under a tag filter a report whose tag is taken off leaves the list (and comes back on undo);
+ *  - many groups keep the block short: it scrolls inside and the decision row stays in the viewport;
+ *  - 800 and 390 pixels wide: nothing overflows and a row keeps its tags on one line;
+ *  - the full-text page has the same block above its decision row and saves with its own stage;
+ *  - the Arabic interface shows the block from right to left without overflowing;
+ *  - a server that does not report the switch (or an older one): nothing of the tags is in the page;
+ *  - leaving the page and coming back throws nothing.
+ *
+ * The account, the task, the reports and the tag groups are prepared through the API; everything
+ * under test goes through the page. How high the abstract box is with and without the block is
+ * written out as notes for the report (the .py keeps them with the screenshots).
+ *
+ * Run (build/tests/test_218_article_tags_browser.py starts and stops an isolated server-mode
+ * instance and skips honestly when Playwright is not configured):
+ *   REVIEWFLOW_TAGS_URL=http://127.0.0.1:<port> REVIEWFLOW_TAGS_DATA=<scratch data folder> \
+ *   node build/tests/test_218_article_tags_browser.cjs
+ */
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.REVIEWFLOW_PLAYWRIGHT || 'playwright');
+
+const SERVER = (process.env.REVIEWFLOW_TAGS_URL || '').replace(/\/$/, '');
+const DATA = process.env.REVIEWFLOW_TAGS_DATA || '';
+const ARTIFACTS = process.env.REVIEWFLOW_TAGS_ARTIFACTS
+  || path.join(process.env.RF_R9_TMP_ROOT || os.tmpdir(), 'article-tags', 'artifacts');
+const KEEP = process.env.REVIEWFLOW_TAGS_SHOTS || '';
+const PASSWORD = crypto.randomBytes(18).toString('base64url');
+
+if (!SERVER || !DATA) {
+  console.error('REVIEWFLOW_TAGS_URL and REVIEWFLOW_TAGS_DATA (isolated server-mode instance) are missing');
+  process.exit(2);
+}
+fs.mkdirSync(ARTIFACTS, { recursive: true });
+
+const ABSTRACT = 'Background: short sleeps and changing diets are often discussed together, yet the '
+  + 'evidence linking them comes from studies with very different designs. ' + 'Methods: we describe how '
+  + 'reports on sleep and diet were collected, how the study designs were told apart and what each kind '
+  + 'of report can and cannot say about the link between what people eat and how long they sleep. '
+  + 'Results: the reports agree that the two are related in everyday life, disagree about the size of '
+  + 'the link and rarely follow people for long. ' + 'Conclusions: readers should look at the design of '
+  + 'a report before they weigh its claim about sleep and diet, and should expect to find more questions '
+  + 'than answers in the reports that are available at the moment for this small worked example.';
+const TITLES = Array.from({ length: 24 }, (_, index) => `Tags report ${String(index + 1).padStart(2, '0')} about sleep and diet`);
+const RIS = TITLES.map((title, index) => [
+  'TY  - JOUR', `ID  - TAGS${index + 1}`, `TI  - ${title}`, 'AU  - Open, Author',
+  `DO  - 10.9999/article-tags.${index + 1}`, 'PY  - 2024', `AB  - ${ABSTRACT} ${index + 1}`, 'ER  - ', ''].join('\n')).join('\n');
+const SCREEN = 'section[data-p="screen"]';
+const FULLTEXT = 'section[data-p="fulltext"]';
+const LIST = '#rf-reading-list-screen';
+const PANEL = '#rf-reading-conditions-screen';
+const BLOCK = '#scrBody .rf-tags';
+const MARKS = '/article-tags/marks/';
+
+const results = [];
+
+let page_ = null;
+async function check(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log('PASS', name);
+  } catch (error) {
+    results.push({ name, ok: false, message: String((error && error.stack) || error) });
+    console.log('FAIL', name);
+    console.log(String((error && error.stack) || error).split('\n').slice(0, 14).join('\n'));
+    /* What the page looked like when it failed, and what it said. */
+    const page = page_;
+    if (page && !page.isClosed()) {
+      try {
+        await shot(page, 'FAIL-' + String(results.length).padStart(2, '0'));
+        console.log('DIAG errors', JSON.stringify(page.pageErrors), 'console', JSON.stringify((page.consoleErrors || []).slice(-4)),
+          'filter failures', JSON.stringify((page.filterFailures || []).slice(-3)), 'tag requests',
+          JSON.stringify((page.tagRequests || []).slice(-6)));
+      } catch (_) { /* the page went away: nothing to add */ }
+    }
+  }
+}
+function note(name, value) {
+  results.push({ name, ok: null, value });
+  console.log('NOTE', name, JSON.stringify(value));
+}
+
+async function http(route, { method = 'GET', token, body } = {}) {
+  const headers = {};
+  if (token) headers.Authorization = 'Bearer ' + token;
+  let payload;
+  if (body instanceof FormData) payload = body;
+  else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
+  const response = await fetch(SERVER + route, { method, headers, body: payload });
+  const text = await response.text();
+  let data;
+  try { data = JSON.parse(text); } catch { data = text; }
+  return { status: response.status, data, text };
+}
+async function must(route, options) {
+  const result = await http(route, options);
+  if (result.status < 200 || result.status >= 300) {
+    throw new Error(`${options?.method || 'GET'} ${route} -> ${result.status}: ${result.text.slice(0, 400)}`);
+  }
+  return result.data;
+}
+const hex = size => crypto.randomBytes(size).toString('hex');
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/* A screening task with the reports; its source is active, so the reports wait in the queue. */
+async function newScreeningTask(token) {
+  const task = await must('/api/tasks', { method: 'POST', token, body: { name: 'article-tags-' + hex(3) } });
+  const base = `/api/tasks/${task.task_id}`;
+  const form = new FormData();
+  form.append('file', new Blob([RIS], { type: 'text/plain' }), 'tags.ris');
+  await must(base + '/import', { method: 'POST', token, body: form });
+  const deadline = Date.now() + 20000;
+  let keys = [];
+  while (Date.now() < deadline) {
+    const listing = await must(base + '/articles', { token });
+    keys = (listing.articles || []).map(item => item.zotero_key).sort();
+    if (keys.length >= TITLES.length) break;
+    await sleep(200);
+  }
+  assert.equal(keys.length, TITLES.length, 'the task must hold the synthetic reports');
+  const settings = await must(base + '/workflow-settings', { token });
+  const source = settings.sources.find(item => item.name === 'tags.ris');
+  await must(base + `/sources/${source.id}`, { method: 'PUT', token, body: {
+    name: source.name, active: true, source_type: 'database', expected_version: settings.version } });
+  return { taskId: task.task_id, base };
+}
+async function newGroup(token, base, body) {
+  return (await must(base + '/article-tags/groups', { method: 'POST', token, body })).group;
+}
+
+/* ---------- browser helpers ---------- */
+async function waitFor(page, predicate, label, { timeout = 25000, interval = 120, arg } = {}) {
+  const deadline = Date.now() + timeout;
+  let last;
+  while (Date.now() < deadline) {
+    try {
+      last = await page.evaluate(predicate, arg);
+      if (last) return last;
+    } catch (error) { last = 'evaluate: ' + error.message; }
+    await page.waitForTimeout(interval);
+  }
+  throw new Error(`timed out (${label}): ${JSON.stringify(last)}`);
+}
+async function shot(page, name) {
+  const file = path.join(ARTIFACTS, name + '.png');
+  await page.screenshot({ path: file });
+  if (KEEP) {
+    fs.mkdirSync(KEEP, { recursive: true });
+    fs.copyFileSync(file, path.join(KEEP, name + '.png'));
+  }
+  console.log('shot', name);
+}
+/* Where the parts of the title/abstract card are and how wide the page is (runs in the page). */
+function measure() {
+  const box = selector => {
+    const node = document.querySelector(selector);
+    if (!node) return null;
+    const rect = node.getBoundingClientRect();
+    return { top: Math.round(rect.top), bottom: Math.round(rect.bottom), left: Math.round(rect.left),
+      right: Math.round(rect.right), height: Math.round(rect.height) };
+  };
+  const groups = document.querySelector('#scrBody .rf-tags-groups');
+  return { abstract: box('#scrBody .absbox'), tags: box('#scrBody .rf-tags'), decisions: box('#scrBody .scr-decisions'),
+    card: box('#scrCard'), groups: groups ? { client: groups.clientHeight, scroll: groups.scrollHeight } : null,
+    viewport: innerHeight, width: innerWidth, scrollWidth: document.documentElement.scrollWidth };
+}
+/* How high the abstract box is with the block left out (for the report): the block is hidden for
+   one measurement and shown again at once. */
+const abstractWithout = page => page.evaluate(() => {
+  const block = document.querySelector('#scrBody .rf-tags');
+  block.hidden = true;
+  const height = Math.round(document.querySelector('#scrBody .absbox').getBoundingClientRect().height);
+  block.hidden = false;
+  return height;
+});
+async function open(browser, token, { language = null, width = 1280, height = 900 } = {}) {
+  const context = await browser.newContext({ viewport: { width, height } });
+  const page = await context.newPage();
+  page.pageErrors = [];
+  page.on('pageerror', error => page.pageErrors.push(error.message));
+  page.consoleErrors = [];
+  page.on('console', message => { if (message.type() === 'error') page.consoleErrors.push(message.text().slice(0, 300)); });
+  page.tagRequests = [];
+  page.filterFailures = [];
+  page.on('request', request => {
+    if (request.url().includes('/article-tags/')) page.tagRequests.push(request.method() + ' ' + new URL(request.url()).pathname);
+  });
+  page.on('response', async response => {
+    if (response.url().includes('/work-queue/') && response.status() >= 400) {
+      page.filterFailures.push({ status: response.status(), sent: response.request().postData(), said: (await response.text()).slice(0, 300) });
+    }
+  });
+  if (language) await page.addInitScript(code => localStorage.setItem('rf_lang', code), language);
+  await page.addInitScript(value => sessionStorage.setItem('rf_token', value), token);
+  return page;
+}
+/* The page is (back) in the app: pick the task and go to one of its pages. */
+async function openStage(page, task, stage = 'screen') {
+  await page.waitForFunction(() => typeof S !== 'undefined' && typeof loadTasks === 'function', null, { timeout: 25000 });
+  await waitFor(page, () => !!S.user && Array.isArray(S.tasks), 'the session is loaded');
+  await page.evaluate(async id => {
+    for (let attempt = 0; attempt < 3 && !(S.tasks || []).some(item => item.task_id === id); attempt += 1) await loadTasks();
+    await pickTask(id, { silent: true });
+  }, task.taskId);
+  await page.waitForFunction(id => typeof S !== 'undefined' && !!S.task && S.task.task_id === id, task.taskId, { timeout: 25000 });
+  await page.waitForTimeout(600);
+  await page.evaluate(where => go(where), stage);
+  await waitFor(page, where => {
+    const node = document.querySelector('#appMain section.page[data-p="' + where + '"]');
+    return !!(node && node.classList.contains('on'));
+  }, 'the page is shown', { arg: stage });
+  if (stage === 'screen') {
+    /* The list keeps the narrowing it remembered: it need not show every report. */
+    await waitFor(page, () => document.querySelectorAll('#rf-reading-list-screen .rf-reading-record').length > 0,
+      'the list shows reports');
+  }
+  await page.waitForTimeout(500);
+}
+/* On a narrow screen the list is a panel of its own that starts closed. */
+async function showList(page) {
+  const toggle = page.locator('#screenQueueToggle');
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  await waitFor(page, () => document.querySelectorAll('#rf-reading-list-screen .rf-reading-record').length > 0, 'the list panel is open');
+  await page.waitForTimeout(300);
+}
+async function enter(page, task, stage = 'screen') {
+  await page.goto(SERVER + '/#workspace/home');
+  await openStage(page, task, stage);
+}
+const blockShown = (page, block = BLOCK) => waitFor(page, selector => {
+  const node = document.querySelector(selector);
+  return !!node && !node.hidden && node.querySelectorAll('input').length > 0 && node.getBoundingClientRect().height > 60;
+}, 'the tag block is shown', { arg: block });
+const currentTitle = page => page.locator('#scrBody .scr-title-text').first().textContent();
+/* What the page sent and got when a tick was saved: ``action`` ticks (or unticks) a box. */
+async function savedAfter(page, action) {
+  const waiting = page.waitForResponse(response => response.request().method() === 'PUT'
+    && response.url().includes(MARKS), { timeout: 15000 });
+  /* Asked together: when the action fails, the wait must not be left to fail on its own later. */
+  const [response] = await Promise.all([waiting, Promise.resolve().then(action)]);
+  return { status: response.status(), body: await response.json(), sent: response.request().postDataJSON() };
+}
+const boxOf = (page, name, block = BLOCK) => page.locator(block + ' .rf-tags-option', { hasText: name }).locator('input').first();
+/* A plain click on a box (for a tick that goes back: ``check`` would tick it again and again). */
+const clickBox = (page, name, block = BLOCK) => boxOf(page, name, block).click();
+/* What the page shows about the current card and its row (runs in the page). */
+function shown() {
+  const options = [...document.querySelectorAll('#scrBody .rf-tags-option')].map(node => ({
+    name: node.querySelector('span').textContent, on: node.querySelector('input').checked }));
+  const row = document.querySelector('#rf-reading-list-screen .rf-reading-record[aria-current="true"]');
+  return {
+    title: (document.querySelector('#scrBody .scr-title-text') || {}).textContent || '',
+    options,
+    picked: [...document.querySelectorAll('#scrBody .rf-tags-picked .chip')].map(node => node.textContent),
+    rowTags: row ? [...row.querySelectorAll('.rf-tag')].map(node => node.textContent) : null,
+    status: (document.querySelector('#scrBody .rf-tags-status') || {}).textContent || '',
+  };
+}
+async function openRow(page, title) {
+  await page.locator(LIST + ' .rf-reading-record', { hasText: title }).first().click();
+  await waitFor(page, text => (document.querySelector('#scrBody .scr-title-text')?.textContent || '') === text,
+    'the report is on show', { arg: title });
+  await blockShown(page);
+}
+const rowCount = page => page.locator(LIST + ' .rf-reading-record').count();
+async function waitRows(page, count, label) {
+  await waitFor(page, n => document.querySelectorAll('#rf-reading-list-screen .rf-reading-record').length === n, label, { arg: count });
+}
+/* The section of the filter panel that counts the tags of one group, lying open. */
+async function useSection(page) {
+  const panel = page.locator(PANEL);
+  if (!(await panel.isVisible())) await page.locator('#screenConditionsToggle').click();
+  await panel.waitFor({ state: 'visible', timeout: 8000 });
+  const section = panel.locator('details', { has: page.locator('summary', { hasText: '用途' }) }).first();
+  if (!(await section.evaluate(node => node.open))) await section.locator('summary').click();
+  await waitFor(page, () => [...document.querySelectorAll('#rf-reading-conditions-screen .rf-reading-values label')]
+    .some(node => node.textContent.startsWith('重点')), 'the counts of the group are shown');
+  return section;
+}
+
+/* ---------- the checks ---------- */
+async function main() {
+  const browser = await chromium.launch();
+  const account = await must('/api/auth/register', { method: 'POST', body: {
+    username: 'tags-owner-' + hex(3), password: PASSWORD } });
+  const token = account.token;
+  const task = await newScreeningTask(token);
+  const design = await newGroup(token, task.base, { name: '研究设计', selection: 'single',
+    export_name: 'design', tags: ['随机对照', '队列', '综述'] });
+  const use = await newGroup(token, task.base, { name: '用途', selection: 'multiple',
+    export_name: 'use', tags: ['重点', '背景', '方法参考'] });
+  const [rct, cohort] = design.tags.map(tag => tag.tag_id);
+  const [key, background, method] = use.tags.map(tag => tag.tag_id);
+  const language = await newGroup(token, task.base, { name: '语言', tags: ['英语', '汉语'] });
+  await must(`${task.base}/article-tags/tags/${language.tags[1].tag_id}`, { method: 'PATCH', token, body: { active: false } });
+  note('runtime reports the switch', (await must('/api/runtime', { token })).article_tags);
+
+  const [first, second, third] = TITLES;
+  let firstKey = '';
+
+  const page = await open(browser, token);
+  page_ = page;
+  await enter(page, task);
+  await blockShown(page);
+  firstKey = await page.evaluate(() => S.articles[S.scrIdx].zotero_key);
+  assert.equal(await currentTitle(page), first, 'the first report is on show');
+  /* The abstract box without the block: the same page with the block left out, for the report. */
+  const withoutBlock = await abstractWithout(page);
+  const loaded = page.loads;
+
+  await check('the block sits between the abstract and the decision row, with the groups and boxes of the task',
+    async () => {
+      const place = await page.evaluate(() => [...document.querySelectorAll('#scrBody > *')]
+        .map(node => node.classList.contains('scr-decisions') ? 'scr-decisions' : node.className.split(' ')[0] || node.tagName));
+      assert.ok(place.indexOf('absbox') < place.indexOf('rf-tags') && place.indexOf('rf-tags') < place.indexOf('scr-decisions'),
+        'the block must come after the abstract box and before the decision row: ' + place.join(','));
+      const groups = await page.evaluate(() => [...document.querySelectorAll('#scrBody .rf-tags-group')].map(group => [
+        group.querySelector('.rf-tags-group-name').textContent,
+        [...group.querySelectorAll('.rf-tags-option')].map(option => option.querySelector('input').type + ':' + option.querySelector('span').textContent)]));
+      assert.deepEqual(groups, [['研究设计', ['radio:随机对照', 'radio:队列', 'radio:综述']],
+        ['用途', ['checkbox:重点', 'checkbox:背景', 'checkbox:方法参考']], ['语言', ['checkbox:英语']]],
+        'a one-choice group is drawn with radio boxes; a tag out of use has no box');
+      const sizes = await page.evaluate(measure);
+      note('three groups at 1280x900', { ...sizes, abstractWithoutBlock: withoutBlock });
+      assert.equal(await page.locator('#scrBody .rf-tags-picked').isVisible(), false, 'nothing picked: no line under the title');
+      await shot(page, 'tags-1280');
+    });
+
+  await check('a tick is saved at once and shows on the row and under the title, without reloading the page',
+    async () => {
+      const answer = await savedAfter(page, () => boxOf(page, '重点').check());
+      assert.equal(answer.status, 200);
+      assert.deepEqual(answer.sent, { stage: 'screen', add: [key], remove: [] });
+      await waitFor(page, () => document.querySelector('#rf-reading-list-screen .rf-reading-record[aria-current="true"] .rf-tag')?.textContent === '重点',
+        'the row of the list shows the tag');
+      const view = await page.evaluate(shown);
+      assert.deepEqual(view.picked, ['重点']);
+      assert.deepEqual(view.rowTags, ['重点']);
+      assert.equal(view.options.find(option => option.name === '重点').on, true);
+      assert.equal(page.loads, loaded, 'the page must not be reloaded');
+      await shot(page, 'tags-1280-ticked');
+    });
+
+  await check('a one-choice group swaps its tick', async () => {
+    await savedAfter(page, () => boxOf(page, '队列').check());
+    const answer = await savedAfter(page, () => boxOf(page, '随机对照').check());
+    assert.deepEqual(answer.sent, { stage: 'screen', add: [rct], remove: [cohort] });
+    await waitFor(page, () => {
+      const inputs = [...document.querySelectorAll('#scrBody .rf-tags-group')][0].querySelectorAll('input');
+      return inputs[0].checked && !inputs[1].checked && !inputs[2].checked;
+    }, 'only the new one is ticked');
+    assert.deepEqual((await page.evaluate(shown)).picked, ['随机对照', '重点']);
+    const marks = await must(`${task.base}/article-tags/marks/${firstKey}`, { token });
+    assert.deepEqual(marks.tags.map(tag => tag.name).sort(), ['重点', '随机对照'].sort(), 'the server holds exactly these');
+  });
+
+  await check('a tick the server refuses goes back and the block says why', async () => {
+    const spare = await newGroup(token, task.base, { name: '备选', tags: ['暂定'] });
+    await page.reload();
+    await openStage(page, task);
+    await openRow(page, first);
+    await must(`${task.base}/article-tags/tags/${spare.tags[0].tag_id}`, { method: 'PATCH', token, body: { active: false } });
+    const answer = await savedAfter(page, () => clickBox(page, '暂定'));
+    assert.equal(answer.status, 400);
+    await waitFor(page, () => {
+      const input = [...document.querySelectorAll('#scrBody .rf-tags-option')].find(node => node.textContent === '暂定')?.querySelector('input');
+      return input && !input.checked && document.querySelector('#scrBody .rf-tags-status').textContent.length > 0;
+    }, 'the box is back and the block says why');
+    const status = await page.locator('#scrBody .rf-tags-status').textContent();
+    assert.ok(status.startsWith('标签没有保存，已改回原来的样子。'), status);
+    note('refusal said', status);
+    await shot(page, 'tags-1280-refused');
+  });
+
+  await check('undo the last change takes it back', async () => {
+    await savedAfter(page, () => boxOf(page, '背景').check());
+    await waitFor(page, () => [...document.querySelectorAll('#scrBody .rf-tags-picked .chip')].some(node => node.textContent === '背景'),
+      'the picked line shows the new tag');
+    assert.equal(await page.locator('#scrBody .rf-tags-undo').isVisible(), true);
+    const answer = await savedAfter(page, () => page.locator('#scrBody .rf-tags-undo').click());
+    assert.deepEqual(answer.sent, { stage: 'screen', add: [], remove: [background] });
+    await waitFor(page, () => ![...document.querySelectorAll('#scrBody .rf-tags-picked .chip')].some(node => node.textContent === '背景'),
+      'the picked line lost the tag');
+    assert.equal(await page.locator('#scrBody .rf-tags-undo').isHidden(), true, 'nothing left to undo');
+    assert.ok(!((await page.evaluate(shown)).rowTags || []).includes('背景'), 'the row lost the tag too');
+  });
+
+  await check('Tab reaches the boxes, Space ticks, and 1 on a box still decides', async () => {
+    /* A click on the abstract sets where Tab starts: the next stop is what comes after the abstract. */
+    await page.locator('#scrBody .absbox').click({ position: { x: 12, y: 8 } });
+    assert.equal(await page.evaluate(() => document.activeElement?.closest('#scrBody .rf-tags') || null), null);
+    /* What Tab must meet inside the block, in order: a one-choice group is one stop (its first box
+       when nothing is ticked, the ticked one otherwise), every box of the other groups is a stop. */
+    const expected = await page.evaluate(() => {
+      const stops = [];
+      for (const group of document.querySelectorAll('#scrBody .rf-tags-group')) {
+        const inputs = [...group.querySelectorAll('input')];
+        if (inputs[0].type === 'radio') stops.push((inputs.find(input => input.checked) || inputs[0]).dataset.tagId);
+        else stops.push(...inputs.map(input => input.dataset.tagId));
+      }
+      return stops;
+    });
+    const seen = [];
+    for (let step = 0; step < 120; step += 1) {
+      await page.keyboard.press('Tab');
+      const at = await page.evaluate(() => ({ id: document.activeElement?.id || '',
+        tag: document.activeElement?.closest('#scrBody .rf-tags') ? document.activeElement.dataset.tagId || document.activeElement.className : '' }));
+      if (at.id === 'btnInc') break;
+      if (at.tag) seen.push(at.tag);
+    }
+    assert.deepEqual(seen, expected, 'Tab walks every box of the block and then reaches the decision buttons');
+    /* Space on a ticked box takes the tick off (a radio box keeps its tick on Space, as everywhere). */
+    await page.locator(`#scrBody .rf-tags-option input[data-tag-id="${key}"]`).focus();
+    const space = await savedAfter(page, () => page.keyboard.press('Space'));
+    assert.deepEqual(space.sent, { stage: 'screen', add: [], remove: [key] });
+    assert.equal((await page.evaluate(shown)).options.find(option => option.name === '重点').on, false, 'Space takes the tick off');
+    await savedAfter(page, () => boxOf(page, '重点').check());
+    await page.locator(`#scrBody .rf-tags-option input[data-tag-id="${key}"]`).focus();
+    await page.keyboard.press('1');
+    await waitFor(page, title => (document.querySelector('#scrBody .scr-title-text')?.textContent || '') === title,
+      'the next report is on show', { arg: second });
+    assert.equal((await must(`${task.base}/decisions`, { token })).decisions.length, 1, 'the report was included');
+    await blockShown(page);
+    assert.deepEqual((await page.evaluate(shown)).options.filter(option => option.on), [], 'the next report starts with nothing ticked');
+  });
+
+  await check('the filter panel has a section per tag group with counts and "no tag"; a tag narrows the list; clearing returns all',
+    async () => {
+      await openRow(page, second);
+      await savedAfter(page, () => boxOf(page, '重点').check());
+      await openRow(page, third);
+      await savedAfter(page, () => boxOf(page, '重点').check());
+      const section = await useSection(page);
+      /* The groups the panel had before the tags are still there. */
+      const summaries = await page.locator(PANEL + ' summary').allTextContents();
+      for (const name of ['发表年份', '刊名 / 出版物', '作者', '文献类型', 'DOI']) {
+        assert.ok(summaries.includes(name), 'the panel lost a group of before: ' + name + ' in ' + summaries.join(' | '));
+      }
+      assert.deepEqual(await section.locator('.rf-reading-values label').allTextContents(),
+        ['重点3', '背景0', '方法参考0', '未打标签21'], 'every tag is a value with its count, then "no tag"');
+      assert.ok((await page.locator(PANEL + ' summary').allTextContents()).includes('标签 · 研究设计'), 'each tag group has a section');
+      const answered = () => page.waitForResponse(response => response.url().includes('/work-queue/screen/filter')
+        && response.request().method() === 'POST' && response.status() === 200, { timeout: 15000 });
+      const keyBox = section.locator('.rf-reading-values label', { hasText: '重点' }).locator('input');
+      const noTagBox = section.locator('.rf-reading-values label', { hasText: '未打标签' }).locator('input');
+      let waiting = answered();
+      await keyBox.check();
+      assert.deepEqual((await waiting).request().postDataJSON().tags,
+        { groups: [{ group_id: use.group_id, tag_ids: [key], untagged: false }] });
+      await waitRows(page, 3, 'the list narrowed to the three with the tag');
+      assert.ok((await page.locator(LIST + ' .rf-reading-record').allTextContents()).every(text => text.includes('重点')));
+      assert.ok((await page.locator(PANEL).textContent()).includes('用途'), 'the bar names the condition');
+      await shot(page, 'tags-filter-1280');
+      /* With the reports that carry none of the tags of the group: everyone again; the ticks stay
+         after the server answered with the counts. */
+      waiting = answered();
+      await noTagBox.check();
+      await waiting;
+      await waitRows(page, TITLES.length, 'with or without a tag of the group: everyone');
+      assert.deepEqual([await keyBox.isChecked(), await noTagBox.isChecked()], [true, true], 'both picks stay');
+      assert.equal(await page.locator(PANEL + ' .rf-reading-values input[type="checkbox"]:checked').count(), 2,
+        'the counts that came back did not take a tick away');
+      await page.locator('.rf-reading-clear-filters:visible').first().click();
+      await waitRows(page, TITLES.length, 'clearing returns every report');
+      assert.equal(await page.locator(PANEL + ' .rf-reading-values input[type="checkbox"]:checked').count(), 0, 'clearing takes every tick');
+    });
+
+  await check('under a tag filter a report whose tag is taken off leaves the list, and comes back on undo',
+    async () => {
+      const section = await useSection(page);
+      const none = section.locator('.rf-reading-values label', { hasText: '未打标签' }).locator('input');
+      if (await none.isChecked()) await none.uncheck();
+      const picked = section.locator('.rf-reading-values label', { hasText: '重点' }).locator('input');
+      if (!(await picked.isChecked())) await picked.check();
+      await waitRows(page, 3, 'the list narrowed to the three');
+      const waiting = page.waitForResponse(response => response.url().includes('/work-queue/screen/filter')
+        && response.request().method() === 'POST', { timeout: 15000 });
+      await savedAfter(page, () => boxOf(page, '重点').uncheck());
+      const answer = await waiting;
+      assert.ok(JSON.stringify(answer.request().postDataJSON().tags).includes(key), 'the list is asked again with the tag condition');
+      assert.equal((await answer.json()).anchor_state, 'filtered_out');
+      await waitFor(page, () => document.querySelectorAll('#rf-reading-list-screen .rf-reading-record').length === 2
+        && !document.querySelector('#rf-reading-list-screen .rf-reading-record[aria-current="true"]'),
+        'the report left the list and is still on show');
+      assert.equal(await currentTitle(page), third);
+      assert.ok((await page.locator(LIST + ' .rf-reading-feedback').textContent()).length > 0, 'the list says so');
+      await shot(page, 'tags-rule7-1280');
+      await savedAfter(page, () => page.locator('#scrBody .rf-tags-undo').click());
+      await waitFor(page, () => document.querySelectorAll('#rf-reading-list-screen .rf-reading-record').length === 3
+        && !!document.querySelector('#rf-reading-list-screen .rf-reading-record[aria-current="true"]'),
+        'the report is back in the list');
+    });
+
+  await check('many groups keep the block short: it scrolls inside and the decision row stays in the viewport',
+    async () => {
+      for (let index = 1; index <= 9; index += 1) await newGroup(token, task.base, { name: '分组' + index, tags: ['甲', '乙', '丙', '丁'] });
+      await page.reload();
+      await openStage(page, task);
+      /* Every report in the list again, for the picture. */
+      const clear = page.locator('.rf-reading-clear-filters:visible').first();
+      if (await clear.isVisible()) await clear.click();
+      await waitRows(page, TITLES.length, 'the list shows every report');
+      /* The card on show after the reload (the first report was included and left the queue). */
+      await waitFor(page, () => typeof S !== 'undefined' && S.articles?.length > 0 && !!S.articles[S.scrIdx],
+        'a report is on show');
+      await blockShown(page);
+      const sizes = await page.evaluate(measure);
+      const without = await abstractWithout(page);
+      note('thirteen groups at 1280x900', { ...sizes, abstractWithoutBlock: without });
+      assert.equal(await page.locator('#scrBody .rf-tags-group').count(), 13);
+      assert.ok(sizes.groups.scroll > sizes.groups.client, 'the groups scroll inside the block');
+      assert.ok(sizes.tags.height <= 170, 'the block stays short: ' + sizes.tags.height);
+      assert.ok(sizes.decisions.bottom <= sizes.viewport, 'the decision row is in the viewport');
+      assert.ok(sizes.scrollWidth <= sizes.width, 'the page does not scroll sideways');
+      await shot(page, 'tags-many-1280');
+    });
+
+  await check('800 pixels wide: nothing overflows and a tick still saves', async () => {
+    await page.setViewportSize({ width: 800, height: 900 });
+    await page.waitForTimeout(800);
+    const sizes = await page.evaluate(measure);
+    note('800 wide', { ...sizes, abstractWithoutBlock: await abstractWithout(page) });
+    assert.ok(sizes.scrollWidth <= sizes.width, 'the page does not scroll sideways: ' + sizes.scrollWidth);
+    assert.ok(sizes.tags && sizes.tags.left >= 0 && sizes.tags.right <= sizes.width, 'the block is inside the page');
+    assert.equal(await page.locator(BLOCK).isVisible(), true);
+    await shot(page, 'tags-800');
+    const answer = await savedAfter(page, () => boxOf(page, '方法参考').check());
+    assert.equal(answer.status, 200);
+    assert.equal(await page.locator('#scrBody .rf-tags-status').isHidden(), true);
+    await shot(page, 'tags-800-ticked');
+  });
+
+  await check('390 pixels wide: nothing overflows and the rows keep their tags on one line', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(1000);
+    const sizes = await page.evaluate(measure);
+    note('390 wide', { ...sizes, abstractWithoutBlock: await abstractWithout(page) });
+    assert.ok(sizes.scrollWidth <= sizes.width, 'the page does not scroll sideways: ' + sizes.scrollWidth);
+    await shot(page, 'tags-390');
+    await showList(page);
+    const rows = await page.evaluate(() => [...document.querySelectorAll('#rf-reading-list-screen .rf-reading-record-tags')]
+      .map(node => ({ height: Math.round(node.getBoundingClientRect().height), scroll: node.scrollWidth, client: node.clientWidth })));
+    note('390 wide row tag lines', rows);
+    assert.ok(rows.length > 0 && rows.every(row => row.height <= 22), 'a row tag line does not wrap');
+    await shot(page, 'tags-390-list');
+    await page.locator('#screenQueueToggle').click();
+    await page.waitForTimeout(500);
+    await page.locator(BLOCK).scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    await shot(page, 'tags-390-card');
+    const answer = await savedAfter(page, () => boxOf(page, '方法参考').uncheck());
+    assert.equal(answer.status, 200);
+  });
+
+  await check('the full-text page has the same block above its decision row and saves with its own stage', async () => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await openStage(page, task, 'fulltext');
+    await waitFor(page, () => S.ftQueue.length === 1, 'the report included on the screening page waits in the full-text queue');
+    const block = FULLTEXT + ' .ft-decide .rf-tags';
+    await blockShown(page, block);
+    const place = await page.evaluate(() => [...document.querySelector('section[data-p="fulltext"] .ft-decide').children]
+      .map(node => node.className.split(' ')[0]));
+    assert.equal(place[0], 'rf-tags', 'the block is the first thing of the decision bar');
+    const answer = await savedAfter(page, () => boxOf(page, '综述', block).check());
+    assert.equal(answer.sent.stage, 'fulltext');
+    assert.equal(answer.status, 200);
+    note('full text at 1280', await page.evaluate(() => {
+      const rect = selector => { const node = document.querySelector(selector); if (!node) return null;
+        const r = node.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), height: Math.round(r.height) }; };
+      return { tags: rect('section[data-p="fulltext"] .ft-decide .rf-tags'), bar: rect('.ft-decide'),
+        decisions: rect('.ft-decide .rf-screening-decisions'), viewport: innerHeight,
+        scrollWidth: document.documentElement.scrollWidth, width: innerWidth };
+    }));
+    await shot(page, 'tags-fulltext-1280');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(900);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page does not scroll sideways');
+    await shot(page, 'tags-fulltext-390');
+  });
+
+  await check('the Arabic interface shows the block from right to left without overflowing', async () => {
+    const arabic = await open(browser, token, { language: 'ar' });
+    page_ = arabic;
+    await enter(arabic, task);
+    await blockShown(arabic);
+    await savedAfter(arabic, () => boxOf(arabic, '方法参考').check());
+    const sizes = await arabic.evaluate(measure);
+    note('Arabic at 1280', sizes);
+    assert.ok(sizes.scrollWidth <= sizes.width, 'the page does not scroll sideways');
+    assert.equal(await arabic.locator('#scrBody .rf-tags-head > strong').textContent(), 'الوسوم');
+    assert.equal(await arabic.locator('#scrBody .rf-tags-undo').textContent(), 'تراجع عن آخر تغيير');
+    await shot(arabic, 'tags-1280-ar');
+    await arabic.locator('#screenConditionsToggle').click();
+    await arabic.locator(PANEL).waitFor({ state: 'visible', timeout: 8000 });
+    await arabic.waitForTimeout(600);
+    await shot(arabic, 'tags-filter-1280-ar');
+    await arabic.setViewportSize({ width: 390, height: 844 });
+    await arabic.waitForTimeout(1000);
+    assert.ok(await arabic.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page does not scroll sideways');
+    await shot(arabic, 'tags-390-ar');
+    assert.deepEqual(arabic.pageErrors, [], 'no script error on the Arabic interface');
+    await arabic.context().close();
+  });
+
+  await check('a server that does not report the switch: nothing of the tags is in the page and nothing is asked',
+    async () => {
+      const plain = await open(browser, token);
+      page_ = plain;
+      await plain.route('**/api/runtime', async route => {
+        const response = await route.fetch();
+        const body = await response.json();
+        delete body.article_tags;
+        await route.fulfill({ response, json: body });
+      });
+      await enter(plain, task);
+      await plain.waitForTimeout(1500);
+      const found = await plain.evaluate(() => ({
+        tags: document.querySelectorAll('.rf-tags, .rf-tags-picked, .rf-reading-record-tags').length,
+        card: [...document.querySelectorAll('#scrBody > *')].map(node => node.className.split(' ')[0]),
+        abstract: Math.round(document.querySelector('#scrBody .absbox').getBoundingClientRect().height),
+      }));
+      note('without the switch', found);
+      assert.equal(found.tags, 0);
+      assert.deepEqual(found.card.filter(name => name.startsWith('rf-tags')), []);
+      assert.deepEqual(plain.tagRequests, [], 'no tag request at all');
+      await plain.locator('#screenConditionsToggle').click();
+      await plain.waitForTimeout(1500);
+      assert.equal(await plain.locator(PANEL + ' summary', { hasText: '标签' }).count(), 0, 'no tag section in the filter panel');
+      await shot(plain, 'tags-off-1280');
+      await plain.context().close();
+    });
+
+  await check('leaving the page and coming back throws nothing', async () => {
+    page_ = page;
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const went = [];
+    for (const where of ['home', 'screen', 'export', 'fulltext', 'screen']) {
+      went.push([where, await page.evaluate(place => go(place), where)]);
+      await page.waitForTimeout(1200);
+      if (where === 'screen') await blockShown(page);
+      if (where === 'fulltext') await blockShown(page, FULLTEXT + ' .ft-decide .rf-tags');
+    }
+    note('going to a page', went);
+    assert.deepEqual(page.pageErrors, [], 'no script error');
+  });
+
+  /* What is on show of the tags in the whole page, shown or only left in the document (runs in the page). */
+  const onShow = () => {
+    const shown = selector => [...document.querySelectorAll(selector)].filter(node => node.getClientRects().length).length;
+    return { task: S.task?.task_id, blocks: document.querySelectorAll('.rf-tags').length, blocksShown: shown('.rf-tags'),
+      pickedShown: shown('#scrBody .rf-tags-picked'), pickedChips: document.querySelectorAll('#scrBody .rf-tags-picked .chip').length,
+      rowTags: document.querySelectorAll('#rf-reading-list-screen .rf-reading-record-tags').length };
+  };
+
+  await check('switching to a task without tag groups and back: the block follows the task', async () => {
+    page_ = page;
+    const groupsBefore = await page.locator('#scrBody .rf-tags-group').count();
+    assert.ok(groupsBefore >= 3, 'the first task has its groups');
+    const other = await newScreeningTask(token);
+    /* The page lets its reader change tasks once what it was still saving or refreshing is done
+       (the pages it just left); so ask until it did. */
+    let picked = null, attempts = 0;
+    const refused = [];
+    for (let attempt = 0; attempt < 15; attempt += 1) {
+      attempts = attempt + 1;
+      picked = await page.evaluate(async id => {
+        await loadTasks();
+        const done = await pickTask(id, { silent: true });
+        return { done, task: S.task?.task_id || null, found: (S.tasks || []).some(item => item.task_id === id),
+          said: [...document.querySelectorAll('[role="status"], [role="alert"]')].map(node => node.textContent.trim())
+            .filter(Boolean).slice(-3) };
+      }, other.taskId);
+      if (picked.task === other.taskId) break;
+      refused.push(picked.said);
+      await page.waitForTimeout(1000);
+    }
+    note('picking the task without tag groups', { attempts, refused, picked });
+    assert.equal(picked.task, other.taskId, 'the other task is picked');
+    assert.equal(picked.found, true);
+    await openStage(page, other, 'screen');
+    await page.waitForTimeout(1200);
+    const without = await page.evaluate(onShow);
+    note('a task without tag groups', without);
+    assert.equal(without.task, other.taskId, 'the other task is open');
+    assert.equal(without.blocksShown, 0, 'no block of the tags is on show');
+    assert.equal(without.pickedShown, 0, 'no picked tags under the title');
+    assert.equal(without.pickedChips, 0, 'no chip of the report of the other task is left under the title');
+    assert.equal(without.rowTags, 0, 'no tags on the rows');
+    await shot(page, 'tags-other-task-1280');
+    await page.evaluate(() => go('fulltext'));
+    await page.waitForTimeout(1200);
+    const fullText = await page.evaluate(onShow);
+    note('a task without tag groups, full-text page', fullText);
+    assert.equal(fullText.blocksShown, 0, 'the full-text page shows no block of the other task');
+    await openStage(page, task, 'screen');
+    await blockShown(page);
+    assert.equal(await page.locator('#scrBody .rf-tags-group').count(), groupsBefore, 'the block is the one of the first task again');
+    assert.deepEqual(page.pageErrors, [], 'no script error');
+  });
+
+  await browser.close();
+  const failed = results.filter(result => result.ok === false);
+  console.log(JSON.stringify({ checks: results.filter(result => result.ok !== null).length, failed: failed.length }));
+  if (failed.length) process.exit(1);
+}
+
+main().catch(error => {
+  console.error((error && error.stack) || error);
+  console.log(JSON.stringify({ checks: results.filter(result => result.ok !== null).length,
+    failed: results.filter(result => result.ok === false).length + 1 }));
+  process.exit(1);
+});

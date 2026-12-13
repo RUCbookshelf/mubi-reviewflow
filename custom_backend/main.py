@@ -2138,7 +2138,11 @@ def runtime() -> dict:
             "decision_batch_submit": runtime_switches.DECISION_BATCH_SUBMIT,
             # Reported for troubleshooting only: activated source records keep no stored
             # payload copies; the reads rebuild them from the article row.
-            "activated_copies_not_stored": runtime_switches.ACTIVATED_COPIES_NOT_STORED}
+            "activated_copies_not_stored": runtime_switches.ACTIVATED_COPIES_NOT_STORED,
+            # The page reads this once as well: may it show the article tags (the block on the
+            # reading card, the tags on the list rows and in the filter panel)? Off, unreadable
+            # or an older server: the page shows nothing of the tags.
+            "article_tags": runtime_switches.ARTICLE_TAGS}
 
 
 _desktop_restart_callback = None

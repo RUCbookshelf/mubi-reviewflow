@@ -132,12 +132,20 @@
     if (isCurrent(session) && reveal.zotero_key === session.key) session.reveal = reveal;
   }
 
-  /* 新的一份回答到手以后停在哪儿：问的那一条，不然第一条待裁决，不然第一条。
-     「已生效」的标记也在这里跟着换；回来的是这回记成「他人生效」的条数。 */
+  /* 新的一份回答到手以后停在哪儿：明确要的那一条（翻页、保存后重载、正在输入的
+     那一条），不然上次看到的那条，不然第一条待裁决，不然第一条。「已生效」的标记
+     也在这里跟着换；回来的是这回记成「他人生效」的条数。 */
   const place = (session, data, wanted) => {
     const marked = rememberFinalized(session, data, true);
     session.data = data;
-    session.key = data.items.find(item => item.zotero_key === wanted)?.zotero_key ||
+    /* 重进页面回到上次看到的那条（位置记忆按用户 + 任务 + 阶段记在本机）；明确的
+       key（翻页、保存后重载）照旧优先；记不住的键落回第一篇待裁。
+       这里读的是工作区 saveView 存的那份偏好（工作区要等第一张卡片画出来
+       才挂载，此刻还不能问它 lastPosition）。 */
+    const remembered = wanted ? null
+      : JSON.parse(localStorage.getItem(workspaceSource().scope()) || 'null')?.key || null;
+    session.key = data.items.find(item => item.zotero_key === remembered)?.zotero_key ||
+      data.items.find(item => item.zotero_key === wanted)?.zotero_key ||
       data.items.find(item => item.status === 'pending')?.zotero_key || data.items[0]?.zotero_key || null;
     return marked;
   };
@@ -634,8 +642,11 @@
         taskId:S.task && S.task.task_id}),
       /* 这页没有用到登录令牌的功能：不给令牌，工作区也不会写离线阅读的上下文。 */
       token: () => null,
-      /* 列表开合、搜索词这些先都不记（位置记忆是后面小份的事）。 */
-      scope: () => '',
+      /* 位置记忆与列表偏好按用户 + 任务 + 阶段记在本机（初筛同款）；
+         没登录或没选任务就不记。 */
+      scope: () => (S.user?.user_id && S.task?.task_id
+        ? 'rf.conflict-view.v1:' + JSON.stringify([S.user.user_id, S.user.username,
+            S.task.task_id, view ? view.stage : mergeStage.value]) : ''),
       sourceId: () => '', sourceName: () => '',
       order: () => 'import', ranked: () => false, shuffled: () => false,
       canEditRetrieval: () => false,
@@ -717,6 +728,7 @@
     stage.value = session.stage;
     stage.addEventListener('change', () => {
       session.stage = stage.value;
+      mergeStage.value = stage.value;   /* 重进页面回到这一阶段（位置记忆按阶段记）。 */
       session.data = null;
       session.finalized = null;
       session.byPeer = null;

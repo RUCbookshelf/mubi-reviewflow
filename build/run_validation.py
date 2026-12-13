@@ -122,9 +122,11 @@ NODE_TEST_FILES = (
     "build/tests/test_218_arbitration_workspace_filter.test.cjs",
     "build/tests/test_218_arbitration_workspace_save.test.cjs",
     "build/tests/test_218_arbitration_workspace_card.test.cjs",
+    "build/tests/test_218_arbitration_workspace_place.test.cjs",
     "build/tests/test_218_arbitration_workspace_pending.test.cjs",
     "build/tests/test_218_arbitration_workspace_peer.test.cjs",
     "build/tests/frontend_unreadable_library.test.cjs",
+    "build/tests/test_218_article_tags_page.test.cjs",
   )
 
 PY_VALIDATORS = (

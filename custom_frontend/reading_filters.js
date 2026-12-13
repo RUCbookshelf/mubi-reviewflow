@@ -31,6 +31,11 @@
   const backendField = field => field === 'doi' ? 'doi_presence' : field;
   const fulltextFacets = ['retrieval_state','attachment_state'];
   const title = key => T('reading.filter_' + key);
+  /* The tag groups the server counts come with the first filtered answer, after the panel is
+     built, so they are told apart from the other groups by their name. A group has one value per
+     tag (the tag's id) and one for the reports that carry none of its tags. */
+  const isTag = field => field.startsWith('tag:');
+  const noTags = 'tag:none';
   const action = (label, onClick, className = 'btn b-out sm') =>
     el('button', {type:'button', class:className, text:label, onclick:onClick});
 
@@ -85,6 +90,7 @@
   }
 
   function optionLabel(field, value, label) {
+    if (isTag(field)) return value === noTags ? T('未打标签') : label === value ? T('已停用') : label;
     if (field === 'doi') return title(value);
     if (field === 'fulltext_availability') return title('fulltext_' + value);
     if (field === 'attachment_state') return T('workspace.attachment_' + (value || 'unavailable'));
@@ -100,6 +106,11 @@
       : [...facets,'source','abstract_state','exclusion_reason',...(stage==='fulltext'?fulltextFacets:[])];
     const groups = ['contains','omits',...fields];
     const fresh = () => Object.fromEntries(groups.map(field => [field, new Map()]));
+    const tagNames = new Map();
+    /* The name a group of tags goes by: the task's own name for it. A pick whose tag the server
+       has not named yet goes by the word for a tag that is out of use. */
+    const tagName = field => tagNames.get(field) || T('标签');
+    const fieldTitle = field => isTag(field) ? T('标签') + ' · ' + tagName(field) : title(field);
     let chosen = fresh();
     let scope;
     let options = Object.fromEntries(fields.map(field => [field,[]]));
@@ -161,23 +172,31 @@
       panel.append(el('div',{class:'rf-reading-phrase'},label,el('div',{},input,add)));
       return {field,label,input,add};
     });
-    const sections = fields.map(field => {
+    /* The hint comes last; the sections are put in front of it, also the ones a page adds later. */
+    const guidance = el('p',{class:'hint rf-reading-filter-hint'});
+    panel.append(guidance);
+    const nameSection = ({field,label,search}) => {
+      label.textContent = fieldTitle(field);
+      search.placeholder = title('find');
+      search.setAttribute('aria-label',search.placeholder + ' · ' + label.textContent);
+    };
+    const addSection = field => {
       const label = el('summary',{});
       const list = el('div',{class:'rf-reading-values'});
       const search = el('input',{class:'input',type:'search',maxlength:120});
       const details = el('details',{},label,search,list);
-      search.hidden = field === 'doi';
+      search.hidden = field === 'doi' || isTag(field);
       search.addEventListener('input', () => {
         clearTimeout(facetTimer);
         facetTimer = setTimeout(() => searchFacet?.(), 240);
         redrawSection(section);
       });
       const section = {field,details,label,search,list};
-      panel.append(details);
+      nameSection(section);
+      guidance.before(details);
       return section;
-    });
-    const guidance = el('p',{class:'hint rf-reading-filter-hint'});
-    panel.append(guidance);
+    };
+    const sections = fields.map(addSection);
 
     function redrawSection({field, details, search, list}) {
       const focused = list.contains(document.activeElement) ? document.activeElement.dataset.filterValue : null;
@@ -239,11 +258,7 @@
         input.placeholder = title('phrase');
         add.setAttribute('aria-label', title('add') + ' · ' + label.textContent);
       }
-      for (const {field,label,search} of sections) {
-        label.textContent = title(field);
-        search.placeholder = title('find');
-        search.setAttribute('aria-label',search.placeholder + ' · ' + label.textContent);
-      }
+      for (const section of sections) nameSection(section);
       redrawOptions();
     }
 
@@ -281,7 +296,7 @@
         if (grouped) wrap.append(operator('('));
         for (const [value,label] of chosen[field]) {
           if (wrap.querySelector('button')) wrap.append(operator('OR'));
-          wrap.append(chip(negative ? '' : title(field),optionLabel(field,value,label),() => chosen[field].delete(value)));
+          wrap.append(chip(negative ? '' : isTag(field) ? tagName(field) : title(field),optionLabel(field,value,label),() => chosen[field].delete(value)));
         }
         if (grouped) wrap.append(operator(')'));
         join(wrap);
@@ -305,6 +320,17 @@
             if (typeof label==='string' && label.length<=350) chosen[field].set(normalize(label),label);
           }
         }
+        /* A tag group narrowed earlier is remembered by the ids of its tags. Its group is only
+           known once the server counts the tags, so it is taken along now and shown then. */
+        for (const [field, labels] of Object.entries(saved || {})) {
+          if (!isTag(field) || groups.includes(field) || !Array.isArray(labels)) continue;
+          groups.push(field);
+          fields.push(field);
+          chosen[field] = new Map();
+          for (const id of labels.slice(0,100)) {
+            if (typeof id==='string' && id.length<=350) chosen[field].set(normalize(id),id);
+          }
+        }
         entries.forEach(({input}) => {input.value = '';});
         sections.forEach(({search}) => {search.value = '';});
       }
@@ -313,27 +339,80 @@
       redrawOptions();
     }
 
-    const selection = () => Object.fromEntries(groups.map(field => [field,[...chosen[field].values()]]));
+    /* What is picked in every group. The tags of a tag group go by their ids: that is what the
+       remembered list keeps and what a request names. */
+    const selection = () => Object.fromEntries(groups.map(field => [field,
+      [...(isTag(field) ? chosen[field].keys() : chosen[field].values())]]));
     function setFacets(facets) {
-      for (const field of fields) options[field] = (facets[backendField(field)]?.values || [])
-        .map(({value,count}) => [normalize(value),{label:value,count}]);
+      for (const field of fields) {
+        if (isTag(field)) continue;
+        options[field] = (facets[backendField(field)]?.values || [])
+          .map(({value,count}) => [normalize(value),{label:value,count}]);
+      }
+      redrawOptions();
+    }
+    /* What the server counted for the tags of each group in use: one section per group, in the
+       order of the task. A group that is no longer in use leaves the panel with its picks. */
+    function setTagFacets(blocks) {
+      const counted = Array.isArray(blocks) ? blocks : [];
+      const inUse = new Set();
+      for (const block of counted) {
+        const field = 'tag:' + block.group_id, known = new Map();
+        inUse.add(field);
+        tagNames.set(field, block.name);
+        for (const tag of block.tags || []) known.set(tag.tag_id, tag.name);
+        if (!sections.some(section => section.field === field)) {
+          if (!fields.includes(field)) { fields.push(field); groups.push(field); }
+          chosen[field] ||= new Map();
+          sections.push(addSection(field));
+        }
+        /* A pick the server no longer counts (its tag is out of use) leaves without a word; the
+           pick of the reports without a tag is not a tag and stays. */
+        for (const id of [...chosen[field].keys()]) if (id !== noTags && !known.has(id)) chosen[field].delete(id);
+        for (const [id, name] of known) if (chosen[field].has(id)) chosen[field].set(id, name);
+      }
+      for (const field of [...fields]) {
+        if (isTag(field) && !inUse.has(field)) {
+          fields.splice(fields.indexOf(field), 1);
+          groups.splice(groups.indexOf(field), 1);
+          delete chosen[field];
+          const at = sections.findIndex(one => one.field === field);
+          if (at >= 0) { sections[at].details.remove(); sections.splice(at, 1); }
+        }
+      }
+      for (const block of counted) {
+        const field = 'tag:' + block.group_id;
+        options[field] = [...(block.tags || []).map(tag => [tag.tag_id, {label: tag.name, count: tag.count}]),
+          [noTags, {label: '', count: block.untagged}]];
+        const section = sections.find(one => one.field === field);
+        /* A group something is picked in lies open, so the ticks are in sight. */
+        if (chosen[field].size) section.details.open = true;
+      }
       redrawOptions();
     }
     function query(search, status) {
       const selected = selection();
-      const filters = Object.fromEntries(fields.filter(field=>selected[field].length)
+      const filters = Object.fromEntries(fields.filter(field=>!isTag(field) && selected[field].length)
         .map(field=>[backendField(field),selected[field]]));
       if (status !== 'all') filters.status = [status === 'skip' ? 'skipped' : status];
+      /* Within one group the tags are "or", from group to group "and". Without a pick the request
+         has no tag condition at all, as before. */
+      const tags = fields.filter(isTag).map(field => [field.slice(4), chosen[field]])
+        .filter(([,picked]) => picked.size)
+        .map(([group_id,picked]) => ({group_id,
+          tag_ids:[...picked.keys()].filter(id=>id!==noTags), untagged:picked.has(noTags)}));
       return {
         query:{text:search.trim(),positive:selected.contains,negative:selected.omits},
         filters,
-        facet_query:Object.fromEntries(sections.filter(({search})=>search.value.trim())
+        ...(tags.length ? {tags:{groups:tags}} : {}),
+        facet_query:Object.fromEntries(sections.filter(({field,search})=>!isTag(field) && search.value.trim())
           .map(({field,search})=>[backendField(field),search.value.trim()]))
       };
     }
     const active = () => groups.some(field => chosen[field].size);
-    return {setRows, setFacets, summarize, relabel, selection, query, active,
-      isOpen:()=>!panel.hidden, matches:(row,term) => matches(row,chosen,term)};
+    const tagsActive = () => groups.some(field => isTag(field) && chosen[field].size);
+    return {setRows, setFacets, setTagFacets, summarize, relabel, selection, query, active, tagsActive,
+      isOpen:()=>!panel.hidden, open:()=>setPanel(true), matches:(row,term) => matches(row,chosen,term)};
   }
 
   window.RFReadingFilters = {mount, metadata, matches, statusMatches};

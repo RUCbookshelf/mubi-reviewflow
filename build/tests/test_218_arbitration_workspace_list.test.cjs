@@ -381,7 +381,10 @@ test('a workspace without the page: nothing of the arbitration page reads the sc
   const source = view.mounted[0].source;
   assert.equal(typeof source.query, 'undefined', 'the page has no server list to ask');
   assert.equal(source.token(), null, 'the page needs no token for its list');
-  assert.equal(source.scope(), '', 'the list settings are not remembered yet');
+  /* Since the position memory joined, the page remembers per user + task and stage. */
+  assert.equal(source.scope(),
+    'rf.conflict-view.v1:' + JSON.stringify([7, '裁决员', 'task-9', 'stage1']),
+    'the list settings are remembered per user, task and stage');
   /* The fifth word (made effective by someone else while the page was open) came with
      the peer suite; the narrowing still holds the own three views. */
   assert.deepEqual({...source.statusLabels}, {pending: '待裁决', include: '已裁决·纳入',

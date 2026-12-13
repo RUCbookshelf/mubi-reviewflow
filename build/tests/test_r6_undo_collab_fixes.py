@@ -373,9 +373,10 @@ class StaticGuardTests(unittest.TestCase):
         # 冲突裁决页接上阅读工作区列表的六句话之后，成员自己的库文件读不出来时的一句说明加入共享词典，令牌上调到 20261212-unreadable-library 并重新钉对。
         # 状态筛选的第三个取值（已裁决）加入共享词典，冲突页自己的两组条件（全文是否可用、仲裁理由）加入工作区词典，令牌上调到 20261212-arbws2-words 并重新钉对。
         # 冲突裁决页页脚「暂未生效」点开的面板十句话（四种原因、每种该怎么办、重新裁决、已不在列表里）加入共享词典，令牌上调到 20261213-arbws7-pending-words 并重新钉对。
-        # 另一位裁决员让裁决生效以后的三句话（列表里那一行的说法、列表换新时的提示、没放回去的理由）加入共享词典，令牌上调到 20261213-arbws6-peer-words 并重新钉对。
-        pinned_token = '20261213-arbws6-peer-words'
-        pinned_sha256 = 'd224fba8fc788e6d7e2d43b1db1678a8b1f2848ae3ba6ecfaaa1bb2b36651bd7'
+        # 标签的句子在十种语言里和别的行分开（同一个外文说法不指两个意思），与第 7 小份合并后令牌上调到 20261213-arbws7-tags2-words 并重新钉对。
+        # 另一位裁决员让裁决生效以后的三句话（列表里那一行的说法、列表换新时的提示、没放回去的理由）加入共享词典；和集成线合并后令牌上调到 20261213-arbws6-merged-words 并重新钉对。
+        pinned_token = '20261213-arbws6-merged-words'
+        pinned_sha256 = '904258ff5f91596bf95d5158a84b1a5e163ff2c73d99e77d0bc2d9e633bb4a4b'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')

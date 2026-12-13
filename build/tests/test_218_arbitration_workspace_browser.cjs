@@ -1209,6 +1209,134 @@ const cardTitleText = page => page.evaluate(() =>
     await check('no uncaught page error', async () => {
       assert.deepEqual(pageErrors, []);
     });
+
+    await check('the page reopens at the reference last looked at, and the keyboard decides and pages', async () => {
+      const page = await openArbitration(browser);
+      await page.locator('#rf-arbitration-stage').selectOption('stage2');
+      await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the second stage lists its conflicts', { arg: STAGE2_CONFLICTS });
+      /* Walk to the second conflict, leave, come back: the page lands there. */
+      const secondTitle = await page.evaluate(() =>
+        document.querySelectorAll('.rf-reading-records .rf-reading-record-title')[1]?.textContent || '');
+      await page.locator('.rf-reading-records .rf-reading-record').nth(1).click();
+      await waitFor(page, title => document.querySelector('#rf-arbitration-card .scr-title-text')?.textContent === title,
+        'the card shows the second conflict', { arg: secondTitle });
+      await nav(page, 'home');
+      await nav(page, 'arbitration');
+      await waitFor(page, () => !!document.querySelector('#rf-arbitration-card'),
+        'the reader card is shown again', { timeout: 30000 });
+      assert.equal(await cardTitle(page), secondTitle, 'the page reopens at the remembered reference');
+      /* The keyboard on a pending reference: the second adjudicator's own
+         second-stage session has both conflicts waiting for them. */
+      const other = await openAs(browser, second.token);
+      await pickTask(other, taskId);
+      await nav(other, 'arbitration');
+      /* The team's first stage is fully settled and reads back read-only, so
+         the second identity works in their own second-stage session. The stage
+         select is disabled while a session request is in flight, so wait for
+         it to come back before switching. */
+      await other.waitForFunction(
+        () => { const node = document.querySelector('#rf-arbitration-stage'); return !!node && !node.disabled; },
+        null, { timeout: 60000 });
+      await other.locator('#rf-arbitration-stage').selectOption('stage2');
+      await waitFor(other, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the second identity sees both conflicts waiting', { arg: STAGE2_CONFLICTS });
+      await waitFor(other, () => !!document.querySelector('#rf-arbitration-card'),
+        'the second identity sees the reader card', { timeout: 30000 });
+      const otherTitles = () => other.evaluate(() =>
+        Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record-title'))
+          .map(node => node.textContent));
+      const otherMetas = () => other.evaluate(() =>
+        Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record-meta'))
+          .map(node => node.textContent));
+      const keyboardReason = 'Outcomes not usable for this review.';
+      const posts = () => other.evaluate(() =>
+        window.__rfRequests.filter(request => request.method === 'POST' && request.url.includes('/screening-arbitrations/session/item')).length);
+      const postsBefore = await posts();
+      /* The stage select keeps the focus after selectOption; the keyboard works
+         on the page itself, so hand the focus back to the body first. */
+      await other.evaluate(() => document.body.focus());
+      /* A single key press can land in a transient overlay or in the page's
+         busy guard, so each key presses until its effect shows. Paging is
+         idempotent at the ends of the queue, and the save keys are swallowed
+         while busy or once decided, so a retry never double-acts. */
+      const pressUntil = async (page, key, probe, arg, label) => {
+        const deadline = Date.now() + 20000;
+        let last;
+        while (Date.now() < deadline) {
+          await page.keyboard.press(key);
+          try {
+            last = await page.evaluate(probe, arg);
+            if (last === true) return;
+          } catch (_) { last = 'evaluate failed'; }
+          await page.waitForTimeout(400);
+        }
+        throw new Error('timed out (' + label + '): ' + JSON.stringify(last));
+      };
+      /* Right pages forward; 1 includes the reference on the card. */
+      const titles = await otherTitles();
+      await pressUntil(other, 'ArrowRight',
+        seen => document.querySelector('#rf-arbitration-card .scr-title-text')?.textContent === seen,
+        titles[1], 'the right arrow pages forward');
+      /* The keyboard decides only a pending reference: fail here, with the row
+         words in the message, if the conflicts do not wait for this identity. */
+      assert.ok(((await otherMetas())[1] || '').includes('待裁决'),
+        'the paged-to reference waits for this identity: ' + JSON.stringify(await otherMetas()));
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        await other.keyboard.press('1');
+        try {
+          if (await other.evaluate(() => (((document.querySelectorAll('.rf-reading-records .rf-reading-record-meta')[1] || {}).textContent) || '').includes('已裁决·纳入'))) break;
+        } catch (_) { /* mid-render: press again */ }
+        await other.waitForTimeout(600);
+      }
+      /* The save keeps the card on the same reference, so the card title cannot
+         tell busy from done: wait for the row to read decided instead, so the
+         next key never lands while the page still busy-guards the keyboard. */
+      await waitFor(other, () => {
+        const metas = Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record-meta'))
+          .map(node => node.textContent);
+        return (metas[1] || '').includes('已裁决·纳入') ? true
+          : metas.join('|') + ' · posts=' + window.__rfRequests.filter(request =>
+              request.method === 'POST' && request.url.includes('/session/item')).length
+          + ' · active=' + ((document.activeElement || {}).id || (document.activeElement || {}).tagName);
+      }, 'the included row reads decided');
+      /* Left pages back; 3 opens the reason UI; a typed reason and Enter save
+         the exclusion. */
+      await pressUntil(other, 'ArrowLeft',
+        seen => document.querySelector('#rf-arbitration-card .scr-title-text')?.textContent === seen,
+        titles[0], 'the left arrow pages back');
+      const reasonDeadline = Date.now() + 20000;
+      while (!(await other.locator('#rf-arbitration-reason').isVisible().catch(() => false))) {
+        if (Date.now() > reasonDeadline) throw new Error('timed out (the 3 key opens the reason UI)');
+        await other.keyboard.press('3');
+        await other.waitForTimeout(400);
+      }
+      await other.locator('#rf-arbitration-reason').selectOption('__custom__');
+      await other.locator('#rf-arbitration-custom').fill(keyboardReason);
+      await other.locator('#rf-arbitration-custom').press('Enter');
+      await waitFor(other, () => {
+        const metas = Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record-meta'))
+          .map(node => node.textContent);
+        return (metas[0] || '').includes('已裁决·排除') ? true
+          : metas.join('|') + ' · posts=' + window.__rfRequests.filter(request =>
+              request.method === 'POST' && request.url.includes('/session/item')).length;
+      }, 'the excluded row reads decided');
+      assert.equal(await posts(), postsBefore + 2, 'the keyboard saved include and exclude');
+      const lastBody = JSON.parse(await other.evaluate(() =>
+        window.__rfRequests.filter(request => request.url.includes('/screening-arbitrations/session/item'))
+          .slice(-1)[0]?.body || '{}'));
+      assert.equal(lastBody.decision, 'exclude', 'the keyboard saved the exclusion');
+      assert.equal(lastBody.reason, keyboardReason, 'the typed reason travels with the keyboard save');
+      /* 2 does nothing: no save, and no skip anywhere. */
+      await other.keyboard.press('2');
+      await other.waitForTimeout(400);
+      assert.equal(await posts(), postsBefore + 2, 'the 2 key sends nothing');
+      for (const label of await other.evaluate(() =>
+        Array.from(document.querySelectorAll('#rf-arbitration-card button')).map(node => node.textContent))) {
+        assert.ok(!/跳过/.test(label), 'no skip button exists');
+      }
+      await shot(other, 'arbws-place-keyboard');
+    });
   } finally {
     await browser.close();
   }

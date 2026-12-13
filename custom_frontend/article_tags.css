@@ -1,0 +1,33 @@
+/* 文献标签在页面上的样子：阅读卡上的标签区、题名下面的已选标签、列表每一行上的标签。
+   颜色、圆角、字号都取页面现有的变量和现成的样式（chip、btn、border）。 */
+.rf-tags{flex-shrink:0;margin:8px 0 10px;padding:5px 14px 8px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
+.rf-tags[hidden],.rf-tags-undo[hidden],.rf-tags-status[hidden],.rf-tags-picked[hidden]{display:none!important}
+.rf-tags-head{display:flex;align-items:center;gap:8px;min-height:26px;font-size:.78rem;color:var(--muted)}
+.rf-tags-head>strong{font-size:.78rem;font-weight:600}
+.rf-tags-undo{margin-inline-start:auto}
+/* 组多了只露出一部分（宽卡片三行、窄卡片两组），其余在区内滚动；上限按行量出来写在元素上
+   （article_tags.js 的 cap），所以总是齐着一行截断。决定行不会被挤出视口。 */
+.rf-tags-groups{display:flex;flex-direction:column;gap:2px;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.rf-tags-group{display:flex;align-items:baseline;gap:0 10px;min-width:0}
+.rf-tags-group-name{flex:0 0 5.5em;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.78rem;font-weight:600;color:var(--muted)}
+.rf-tags-options{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:2px 14px}
+.rf-tags-option{display:inline-flex;align-items:center;gap:6px;min-height:26px;max-width:100%;font-size:.84rem;color:var(--ink);cursor:pointer}
+.rf-tags-option input{flex:none;margin:0;accent-color:var(--primary)}
+.rf-tags-option>span{min-width:0;overflow-wrap:anywhere}
+.rf-tags-status{margin:4px 0 0;font-size:.78rem;color:var(--danger)}
+@media(max-width:480px){
+  .rf-tags{padding:5px 10px 8px}
+  .rf-tags-group{flex-direction:column;gap:0}
+  .rf-tags-group-name{flex:none}
+  .rf-tags-option{min-height:36px}
+}
+/* 题名下面那一行里的已选标签：现成的 chip，点了打开筛选面板。 */
+.rf-tags-picked{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px;max-height:4.6em;overflow:auto}
+.rf-tags-picked .chip{margin:0;padding:1px 10px;border:0;font:inherit;font-size:.78rem;line-height:1.5;cursor:pointer}
+.rf-tags-picked .chip:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.rf-tags-picked .chip.is-off{background:var(--border);color:var(--muted)}
+/* 列表每一行的标签：一行放得下几个放几个，多的收进 +n，不换行。 */
+.rf-reading-record-tags{display:flex;gap:4px;margin-top:3px;overflow:hidden;white-space:nowrap}
+.rf-tag{flex:none;max-width:9em;overflow:hidden;text-overflow:ellipsis;padding:0 7px;border-radius:999px;background:var(--primary-light);color:var(--primary-dark);font-size:10.5px;line-height:1.6}
+.rf-tag.is-off{background:var(--border);color:var(--muted)}
+.rf-tag-more{background:var(--surface);color:var(--muted);border:1px solid var(--border)}
