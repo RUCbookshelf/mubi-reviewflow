@@ -19,7 +19,9 @@
    （``database is locked``）不算失败：隔几秒从上次停下的地方接着做，连着 6 次
    都锁着才 ``failed``（原因 ``library_busy``）。有人请它让路（:meth:`stand_aside` /
    :meth:`LibraryCompactionJobs.forget_task`）→ 停在块与块之间，状态 ``interrupted``，
-   已经做完的块留着。
+   已经做完的块留着。压缩本体回 ``done=False``（比如磁盘在留完原件之后不够压缩）→
+   ``failed``，原因照抄结果里的 ``reason``，**不**记「整理到哪一刻」、**不**写残留
+   （不然以后自动整理会说没事可做，永远不会再来了）。
 5. **核对**：``PRAGMA quick_check`` 不是 ``ok`` → ``failed``（原因
    ``integrity_check``，原件留着）。
 6. **完成**：``done``，记下压缩结果里的各个数。
@@ -47,8 +49,9 @@
   :meth:`LibraryCompactionJobs.note_task_used`）：「打开」= 这个任务在本进程里第一次
   被读到，或者隔了 :data:`OPEN_GAP_SECONDS` 以上又来读。打开的时候：① 上一次压缩
   成功留下的原件——完成以后第一次打开只在任务库里记一笔，**再**打开才删（删之前
-  先核对一遍现在的库是好的，不好就留着）；② 排一个 ``auto`` 作业（这个任务已经有
-  作业在排队或在做就不排）。
+  先核对一遍现在的库过不过「任务库」判定——大小 > 0、``quick_check`` 是 ``ok``、
+  来源记录表在，0 字节的空壳、只有别的表的小库都冒充不了；不过就留着）；② 排一个
+  ``auto`` 作业（这个任务已经有作业在排队或在做就不排）。
 - **导入**（``custom_backend/review_imports_api.py``，:meth:`LibraryCompactionJobs.begin_import`
   / :meth:`LibraryCompactionJobs.end_import`）：导入和整理不同时动一间库。导入开始前先
   扣住这个任务排队里的作业，再等**正在做**的作业做完——同步导入等几秒，后台导入等得久；
@@ -367,9 +370,12 @@ class LibraryCompactionJobs:
     def _settle_kept_backup(self, db_path: Path) -> bool:
         """上一次压缩留下的原件：完成以后第一次打开只记一笔，再打开才删。
 
-        删之前先核对现在的库是好的（``quick_check``）；不好就留着，记账不动，
-        下次打开再试。原件已经不在了（用户自己删的）就把那一笔记账撤掉。
-        回 ``False`` = 库核对不过。
+        删之前先核对现在的库过不过「任务库」判定（大小 > 0、``quick_check`` 是
+        ``ok``、来源记录表在——和留原件、放回原件用同一个
+        :func:`source_record_backup.file_problem`：0 字节的空壳、只有别的表的小库
+        都冒充不了，尤其 0 字节加残留 ``-wal`` 还能读出记账、像是要走删这一步的
+        样子）；不过就留着，记账不动，下次打开再试。原件已经不在了（用户自己
+        删的）就把那一笔记账撤掉。回 ``False`` = 库核对不过。
         """
         backup = source_record_backup
         state = backup.kept_note(db_path)
@@ -381,9 +387,10 @@ class LibraryCompactionJobs:
         if state == backup.BACKUP_KEPT:
             backup.note(db_path, backup.BACKUP_OPENED)
             return True
-        if self._quick_check(db_path) != "ok":
+        problem = backup.file_problem(db_path)
+        if problem is not None:
             logger.warning("library compaction: keeping the backup, the library "
-                           "did not pass quick_check")
+                           "did not pass the check (%s)", problem)
             return False
         backup.remove_backup(db_path)
         backup.forget_note(db_path)
@@ -570,6 +577,15 @@ class LibraryCompactionJobs:
                     "code": "library_busy" if _is_locked(exc) else "compaction_failed",
                     "detail": str(exc)})
             return
+        if not result.get("done"):
+            # 压缩本体什么都没做成（比如磁盘在留完原件之后不够压缩了）：按失败
+            # 结束、原因照抄；不记「整理到哪一刻」、不写残留——不然下一次自动
+            # 整理会看到「没有更新的记录」说没事可做，从此再也不会来。
+            with self._lock:
+                record.update(state=FAILED, phase=None, finished_at=_now(), error={
+                    "code": result.get("reason") or "compaction_failed",
+                    "detail": None})
+            return
         with self._lock:
             record["records_done"] = int(result.get("records_examined", 0))
             record["cleared_article_json"] = int(result.get("cleared_article_json", 0))
@@ -616,7 +632,7 @@ class LibraryCompactionJobs:
             through, residue = notes[_THROUGH_KEY], notes[_RESIDUE_KEY]
         try:
             conn = sqlite3.connect(
-                "file:%s?mode=ro" % Path(db_path).resolve().as_posix(), uri=True,
+                Path(db_path).resolve().as_uri() + "?mode=ro", uri=True,
                 timeout=15)
             try:
                 total, newer = conn.execute(_COUNT_ROWS, (through or "",)).fetchone()
@@ -642,7 +658,7 @@ class LibraryCompactionJobs:
         """
         try:
             conn = sqlite3.connect(
-                "file:%s?mode=ro" % Path(db_path).resolve().as_posix(), uri=True,
+                Path(db_path).resolve().as_uri() + "?mode=ro", uri=True,
                 timeout=15)
             try:
                 newest, left = conn.execute(_AFTER_PASS).fetchone()
@@ -704,7 +720,7 @@ class LibraryCompactionJobs:
     def _quick_check(self, db_path: Path) -> str:
         """``PRAGMA quick_check`` 的第一行（``ok`` 或损坏描述）。"""
         conn = sqlite3.connect(
-            "file:%s?mode=ro" % Path(db_path).resolve().as_posix(), uri=True, timeout=15)
+            Path(db_path).resolve().as_uri() + "?mode=ro", uri=True, timeout=15)
         try:
             return str(conn.execute("PRAGMA quick_check").fetchone()[0])
         finally:

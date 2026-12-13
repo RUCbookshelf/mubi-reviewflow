@@ -1205,6 +1205,13 @@ class ImportOnceCases(MatchingBase):
         copies_stored = mock.patch.object(runtime_switches, "ACTIVATED_COPIES_NOT_STORED", False)
         copies_stored.start()
         self.addCleanup(copies_stored.stop)
+        # 产品里「打开任务时整理任务库」默认是开的：导入一结束就会排一个后台整理作业，
+        # 它会把已激活记录的两列真的清掉。本用例比的是「一次完整导入写下什么」，和
+        # 整理无关——照上面关 ACTIVATED_COPIES_NOT_STORED 的写法，在本用例里显式
+        # 把整理关掉（别的用例不动）。
+        compaction_off = mock.patch.object(runtime_switches, "COMPACT_LIBRARY_ON_OPEN", False)
+        compaction_off.start()
+        self.addCleanup(compaction_off.stop)
         base = shelf(12, "L", seed=23)
         first = ("first.ris", ris(*entries(base), entry(base[5], "LB", suffix=": a review")))
         more = ris(entry(base[2], "N1", suffix=": an update"), entry(base[7], "N2"), ref("N3", base[4][1]),

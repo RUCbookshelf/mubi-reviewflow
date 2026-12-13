@@ -7,10 +7,11 @@
 
 - 每块取约 ``chunk_size`` 条**还有内容**的已激活记录，在一条 ``BEGIN IMMEDIATE``
   事务里核对、清空、提交；块和块之间不占写锁（别人存决定照常）。
-- 核对按列进行：工作副本现建出来和存着的逐字段相同才清工作副本这一列，
-  原始副本同理（两列里有一列对得上就清那一列，互不牵连）。
-- 对不上（现建得出但和存着的不同、或存着的文本解析不开）的记录原样留着，
-  数出来、记下前几个编号。
+- 核对按列进行：工作副本现建出来和存着的**逐字节**相同（入口写法 ``dumps``
+  出来的原文一字不差）才清工作副本这一列，原始副本同理（两列里有一列对得上
+  就清那一列，互不牵连）。
+- 对不上（现建得出但和存着的字节不同——缩进、``ensure_ascii``、键序不同的旧
+  文本也算）的记录原样留着，数出来、记下前几个编号。
 - 建不出来（文献行找不到、``raw_json`` 读不出来、现建时抛了别的错）的记录
   同样原样留着，按原因分开放进结果，不中断作业。
 - 已经清空的记录（两列都是空串）在取数的 ``WHERE`` 里就排除了，重跑不会再读
@@ -26,7 +27,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import shutil
 import sqlite3
@@ -81,10 +81,13 @@ def _free_bytes(db_path: Path) -> int:
 
 
 def _verify(row) -> tuple:
-    """核对一块里的一行：现建两份副本，和存着的两列一列一列比。
+    """核对一块里的一行：现建两份副本，和存着的两列一列一列比**字节**。
 
     返回 ``(该清工作副本, 该清原始副本, 对不上, 建不出来的原因)``。只有列里
-    存着文本才核对、才可能清空；对不上和建不出来都不清、也不抛错。
+    存着文本才核对、才可能清空；对不上和建不出来都不清、也不抛错。「逐字节
+    相同」按字面意思：存着的原文和入口写法（``dumps``）一字不差才清；解析得
+    开、对象一样但字节不同的（缩进、``ensure_ascii``、键序不同的旧文本）当
+    「对不上」原样留着。
     """
     clear_working = clear_original = False
     mismatched = False
@@ -102,9 +105,9 @@ def _verify(row) -> tuple:
         if not stored:
             continue
         try:
-            same = json.loads(stored) == rebuilt
+            same = stored.encode("utf-8") == imports.dumps(rebuilt).encode("utf-8")
         except ValueError:
-            # 存着的文本本身解析不开：当对不上处理，原样保留。
+            # 现建出来序列化不了（比如带了 NaN）：当对不上处理，原样保留。
             same = False
         if name == "article_json":
             clear_working = same

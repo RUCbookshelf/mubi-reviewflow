@@ -57,6 +57,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from test_source_record_copies import build_library, differences, stored_columns  # noqa: E402
 from test_218_source_record_compaction import dump_all  # noqa: E402
 
+from coscreen import meta_notes  # noqa: E402
 from coscreen import review_imports as store  # noqa: E402
 from coscreen import review_workflow as workflow  # noqa: E402
 from coscreen import runtime_switches  # noqa: E402
@@ -246,6 +247,65 @@ class BackupFailureTests(JobBase):
         after_names = sorted(name for name in dir_files(self.task_dir)
                              if not name.endswith(("-wal", "-shm")))
         self.assertEqual(after_names, before_names, "没有多出文件（原件也没留）")
+
+
+class CompactionSpaceShortTests(JobBase):
+    def test_backup_space_enough_but_compaction_space_short_fails_without_notes(self):
+        db = make_library(self.task_dir / "owner.db")
+        before_hash = file_hash(db)
+        # 留原件那一步的剩余空间够（backup_free 给个大的），压缩那一步不够
+        # （压缩本体的剩余空间入口换成 1）：压缩什么都没做成，作业不许记成完成。
+        jobs = self.fresh_manager(backup_free=lambda: 1 << 40)
+
+        def short_free(_db_path):
+            return 1
+
+        with mock.patch.object(source_record_compaction, "_free_bytes", short_free):
+            record = jobs.schedule(self.task_dir, db_path=db, task_id="t1",
+                                   trigger="manual")
+            self.assertIsNotNone(record)
+            status = wait_done(jobs, self.task_dir)
+        self.assertEqual(status["state"], "failed")
+        self.assertEqual(status["error"]["code"], "insufficient_disk_space", "原因照抄")
+        self.assertEqual(status["records_done"], 0)
+        self.assertTrue(status["backup_kept"], "原件是留成了的")
+        self.assertTrue(backup_path(db).is_file())
+        # 不写「整理到哪一刻」、不写残留；「原件留着」那一笔也没写（还没压缩成功）。
+        self.assertEqual(meta_notes.read_notes(db, library_compaction._THROUGH_KEY,
+                                               library_compaction._RESIDUE_KEY),
+                         {library_compaction._THROUGH_KEY: None,
+                          library_compaction._RESIDUE_KEY: None})
+        self.assertIsNone(kept_note(db))
+        self.assertEqual(file_hash(db), before_hash, "库一个字节没动")
+        # 空间回来了：再排一次会真的整理（不会从此「没事可做」）。
+        record = jobs.schedule(self.task_dir, db_path=db, task_id="t1", trigger="manual")
+        self.assertIsNotNone(record)
+        status = wait_done(jobs, self.task_dir)
+        self.assertEqual(status["state"], "done")
+        self.assertGreater(blank_count(db), 0, "真的清了")
+
+
+class HashPathTests(JobBase):
+    def test_a_hash_in_the_task_dir_does_not_hide_the_work(self):
+        # 任务库路径里有 #：裸拼的只读 URI 按「片段」截断，打开的是别的路径，
+        # 检查数出 0 条、整理静默停摆。按 URI 规矩编码之后必须照常整理。
+        task_dir = Path(self._tmp.name) / "data #1" / "task"
+        db = make_library(task_dir / "owner.db")
+        before_hash = file_hash(db)
+        record = self.jobs.schedule(task_dir, db_path=db, task_id="t-hash",
+                                    trigger="manual")
+        self.assertIsNotNone(record)
+        status = wait_done(self.jobs, task_dir)
+        self.assertEqual(status["state"], "done")
+        self.assertGreater(status["records_total"], 0)
+        self.assertEqual(status["records_done"], status["records_total"])
+        self.assertGreater(blank_count(db), 0, "真的清了")
+        self.assertNotEqual(file_hash(db), before_hash)
+        # 「整理到哪一刻」「残留」也照记（只读的查、记账的写，三处都要过 URI 这关）。
+        notes = meta_notes.read_notes(db, library_compaction._THROUGH_KEY,
+                                      library_compaction._RESIDUE_KEY)
+        self.assertIsNotNone(notes[library_compaction._RESIDUE_KEY],
+                             "整理到哪一刻、清不掉的残留都记上了")
 
 
 class IntegrityTests(JobBase):

@@ -6,10 +6,12 @@
 「留原件」这一件事，什么时候留由调用方（接压缩作业的那一份）决定：
 
 - 空间不够就不留、也不报错，结果里写明；
-- 够就先拷到临时名，自己验一遍（``quick_check`` 通过、页数和原库一致，可选钩子也点头），
-  验证通过才改成正式名；验证不过就把临时文件删掉、当作没留；
+- 够就先拷到临时名，自己验一遍（过 :func:`library_problem` 的「任务库」判定、
+  页数和原库一致，可选钩子也点头），验证通过才改成正式名；验证不过就把临时文件
+  删掉、当作没留；
 - 这个目录里已经有一份验证过的原件时，直接返回它，绝不重新拷——第一份才是压缩之前的
-  原件，压缩做了一半以后再拷，拷到的就不是原件了。
+  原件，压缩做了一半以后再拷，拷到的就不是原件了。0 字节的空文件、只有别的表的
+  小库（``quick_check`` 都回 ``ok``）冒充不了原件：当「没有」，重新拷一份真的。
 
 拷贝用 SQLite 自己的备份接口（``sqlite3.Connection.backup``，在只读连接上调），不直接
 拷文件：原库可能带着还没合并回去的 ``-wal`` 文件，直接拷文件会漏掉最后一段已提交的内容。
@@ -41,6 +43,10 @@ _TEMP_SUFFIX = ".tmp"
 #: 验证用的两条 PRAGMA（写死，不拼字符串）。
 _QUICK_CHECK = "PRAGMA quick_check"
 _PAGE_COUNT = "PRAGMA page_count"
+
+#: 「这是一间任务库」判定里的第三条：来源记录表必须在（写死，不拼字符串）。
+_HAS_RECORDS_TABLE = ("SELECT 1 FROM sqlite_master WHERE type='table' "
+                      "AND name='workflow_source_records'")
 
 
 def backup_path(db_path) -> Path:
@@ -90,25 +96,55 @@ def _timestamp(seconds: float) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def library_problem(conn: sqlite3.Connection, size: int) -> str | None:
+    """这间库过不过「真的是一间任务库」的判定；都过回 ``None``，哪条不过回一句
+    写明原因的话（不抛错，``conn`` 上查不出错由调用方的 ``except`` 接住）。
+
+    三条：**文件大小 > 0**（0 字节的空文件 ``quick_check`` 也回 ``ok``，不是好库）；
+    ``quick_check`` 是 ``ok``；``sqlite_master`` 里有 ``workflow_source_records``
+    表（只有别的表的小库不是这间任务库）。看原件（:func:`backup_info`）、验拷贝
+    （``make_backup`` 的 ``_verify_copy``）、放回原件（``source_record_restore`` 的
+    ``_verify_file``）、删原件之前（``library_compaction`` 的
+    ``_settle_kept_backup``）用的都是这一个函数——判定只写这一遍。
+    """
+    if size <= 0:
+        return "the library file is empty"
+    rows = conn.execute(_QUICK_CHECK).fetchall()
+    if len(rows) != 1 or rows[0][0] != "ok":
+        return "quick_check: " + "; ".join(str(row[0]) for row in rows[:5])
+    if conn.execute(_HAS_RECORDS_TABLE).fetchone() is None:
+        return "the library has no workflow_source_records table"
+    return None
+
+
+def file_problem(db_path) -> str | None:
+    """:func:`library_problem` 的文件口径：自己开只读连接；打不开也算不过。"""
+    path = Path(db_path)
+    size = _file_size(path)
+    try:
+        conn = _read_only(path)
+        try:
+            return library_problem(conn, size)
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        return "%s: %s" % (type(exc).__name__, exc)
+
+
 def backup_info(db_path) -> dict | None:
     """已经有一份验证过的原件时返回它的大小和时间；没有给 ``None``。
 
-    「验证过」指这个文件本身是一间健康的 SQLite 库（``quick_check`` 通过）。故意
-    **不**和原库比页数：压缩之后原库变小，页数本来就会不同，比不上就当原件不在，
-    下一次就会把压缩之后拷的东西当成原件盖上去——那正是要挡住的事。
+    「验证过」指过 :func:`library_problem` 的判定（大小 > 0、``quick_check``
+    通过、来源记录表在——0 字节的空文件、只有别的表的小库都当「没有」）。
+    故意**不**和原库比页数：压缩之后原库变小，页数本来就会不同，比不上就当
+    原件不在，下一次就会把压缩之后拷的东西当成原件盖上去——那正是要挡住的事。
     """
     path = backup_path(db_path)
     if not path.is_file():
         return None
-    try:
-        conn = _read_only(path)
-        try:
-            rows = conn.execute(_QUICK_CHECK).fetchall()
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        return None
-    if len(rows) != 1 or rows[0][0] != "ok":
+    if file_problem(path) is not None:
+        # 冒充不了原件（0 字节、无关小库、打不开）：当「没有」，下一次
+        # make_backup 会重新拷一份真的。
         return None
     stat = path.stat()
     return {"bytes": stat.st_size, "modified": _timestamp(stat.st_mtime)}
@@ -122,16 +158,16 @@ def _discard(path: Path) -> None:
         pass
 
 
-def _verify_copy(conn: sqlite3.Connection, page_count: int, verify_hook) -> str | None:
-    """自己验一遍临时文件：``quick_check`` 通过、页数和原库一致、再听可选钩子的。
+def _verify_copy(conn: sqlite3.Connection, path: Path, page_count: int, verify_hook) -> str | None:
+    """自己验一遍临时文件：过「任务库」判定、页数和原库一致、再听可选钩子的。
 
     三样都过才算验证过（回 ``None``）；哪样不过都回一句写明原因的话，不抛错。
     ``verify_hook`` 在前面两样都过了之后才调（无参），它抛出的错算验证不过，
     测试用它来造「验不过」。
     """
-    rows = conn.execute(_QUICK_CHECK).fetchall()
-    if len(rows) != 1 or rows[0][0] != "ok":
-        return "quick_check: " + "; ".join(str(row[0]) for row in rows[:5])
+    problem = library_problem(conn, _file_size(path))
+    if problem is not None:
+        return problem
     copied = conn.execute(_PAGE_COUNT).fetchone()[0]
     if copied != page_count:
         return "page_count %d does not match the library (%d)" % (copied, page_count)
@@ -189,7 +225,7 @@ def make_backup(db_path, *, free=None, verify_hook=None) -> dict:
             dest = sqlite3.connect(str(tmp), timeout=15)
             try:
                 source.backup(dest)
-                detail = _verify_copy(dest, page_count, verify_hook)
+                detail = _verify_copy(dest, tmp, page_count, verify_hook)
             finally:
                 dest.close()
         finally:

@@ -25,6 +25,7 @@ import time
 from pathlib import Path
 
 from coscreen import review_imports as imports
+from coscreen import source_record_backup
 
 #: 一块里要的行：已激活、**至少有一列是空串**的记录。连接条件照压缩作业那条
 #: 一字不差（记录自己有文献行取自己那一行，没有才取它链过去的那一行）。
@@ -60,8 +61,8 @@ _ID_LIMIT = 10
 #: 替换时当前库挪去留底的位置（固定、可推算）。
 _KEPT_SUFFIX = ".before-put-back"
 
-#: 体检用的三条 PRAGMA（写死，不拼字符串）。
-_QUICK_CHECK = "PRAGMA quick_check"
+#: 体检用的两条 PRAGMA（写死，不拼字符串）；「任务库」判定在
+#: ``source_record_backup.library_problem``（用 ``quick_check``）。
 _PAGE_COUNT = "PRAGMA page_count"
 _PAGE_SIZE = "PRAGMA page_size"
 
@@ -163,18 +164,21 @@ def fill_back_copies(db_path, *, chunk_size: int = 2000, max_chunks: int | None 
 
 
 def _verify_file(path: Path) -> str | None:
-    """一间库文件自己的体检：快查通过、页数乘页大小正好是文件自己的大小。
+    """一间库文件自己的体检：过「任务库」判定，页数乘页大小正好是文件自己的大小。
 
-    第二条挡住「旁边还有没合并的 ``-wal``」的库：替换只拷主文件，会丢掉
-    ``-wal`` 里最后一段已提交的内容，这种文件在这里就当没通过。都过回
-    ``None``，哪条不过回一句写明原因的话（不抛错）。
+    第一条（大小 > 0、``quick_check`` 是 ``ok``、来源记录表在，和留原件、删原件
+    用同一个 :func:`source_record_backup.library_problem`——0 字节的空文件、只有
+    别的表的小库都进不来）挡住「不是这间任务库」的冒充货；第二条挡住「旁边还有
+    没合并的 ``-wal``」的库：替换只拷主文件，会丢掉 ``-wal`` 里最后一段已提交的
+    内容，这种文件在这里就当没通过。都过回 ``None``，哪条不过回一句写明原因的
+    话（不抛错）。
     """
     try:
         conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=15)
         try:
-            rows = conn.execute(_QUICK_CHECK).fetchall()
-            if len(rows) != 1 or rows[0][0] != "ok":
-                return "quick_check: " + "; ".join(str(row[0]) for row in rows[:5])
+            problem = source_record_backup.library_problem(conn, path.stat().st_size)
+            if problem is not None:
+                return problem
             page_count = conn.execute(_PAGE_COUNT).fetchone()[0]
             page_size = conn.execute(_PAGE_SIZE).fetchone()[0]
         finally:
@@ -196,7 +200,7 @@ def put_back_original(db_path, original) -> dict:
     原因 ``library_in_use``，什么都不动；原库旁边残留的 ``-wal``、``-shm`` 说明
     上一个使用者没退干净，同样不动（原因同 ``library_in_use``）。
 
-    先验原件（``quick_check`` 通过、页数乘页大小和文件自己的大小一致），验不过回
+    先验原件（过「任务库」判定、页数乘页大小和文件自己的大小一致），验不过回
     ``done=False``、原因 ``original_unverified``，什么都不动。然后：已有的留底
     （``<原库文件名>.before-put-back``）不覆盖，先报 ``previous_copy_left`` 让人
     处理；把当前库挪去留底；把原件**拷贝**一份到原库的位置；拷完在新的原库位置

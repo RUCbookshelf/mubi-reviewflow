@@ -368,7 +368,8 @@ class BackupNoteTests(WiringBase):
             self.open_task()
             self.assertEqual(kept_note(self.db), BACKUP_OPENED)
             wait_done(self.jobs, self.task_dir)
-            with mock.patch.object(self.jobs, "_quick_check", return_value="not ok"):
+            with mock.patch.object(source_record_backup, "file_problem",
+                                   return_value="quick_check: not ok"):
                 self.open_task()
             self.assertTrue(backup_path(self.db).is_file(), "库核对不过：原件留着")
             self.assertEqual(kept_note(self.db), BACKUP_OPENED, "记账不动，下次再试")
@@ -392,6 +393,54 @@ class BackupNoteTests(WiringBase):
             self.db.write_bytes(good)
             self.open_task()
         self.assertFalse(backup_path(self.db).exists())
+
+    def test_a_zero_byte_library_with_a_leftover_wal_keeps_its_backup(self):
+        self.compacted_once()
+        with mock.patch.object(library_compaction, "OPEN_GAP_SECONDS", 0.0):
+            self.open_task()
+            self.assertEqual(kept_note(self.db), BACKUP_OPENED)
+            wait_done(self.jobs, self.task_dir)
+            good = self.db.read_bytes()
+
+            def restore():
+                # 先等作业收尾，再撤掉现场。
+                self.jobs.wait_until_idle(60)
+                for sidecar in ("-wal", "-shm"):
+                    Path(str(self.db) + sidecar).unlink(True)
+                self.db.write_bytes(good)
+            self.addCleanup(restore)
+            # 主文件被截成 0 字节、旁边的 -wal、-shm 还在（复审里「把唯一的原件
+            # 刚好删掉」的那个现场形状）：这样的库核对不过，原件留着、记账不动。
+            self.db.write_bytes(b"")
+            Path(str(self.db) + "-wal").write_bytes(b"a wal left behind by a killed run")
+            Path(str(self.db) + "-shm").write_bytes(b"an shm left behind")
+            self.open_task()                        # 不抛
+            self.assertEqual(wait_done(self.jobs, self.task_dir)["state"],
+                             "nothing_to_do", "0 字节的库查不出要处理的，什么都不动")
+            self.assertTrue(backup_path(self.db).is_file(),
+                            "0 字节 + 残留日志：原件留着")
+
+    def test_an_unrelated_library_at_the_task_spot_keeps_its_backup(self):
+        self.compacted_once()
+        with mock.patch.object(library_compaction, "OPEN_GAP_SECONDS", 0.0):
+            self.open_task()
+            self.assertEqual(kept_note(self.db), BACKUP_OPENED)
+            wait_done(self.jobs, self.task_dir)
+            good = self.db.read_bytes()
+            self.addCleanup(lambda: self.db.write_bytes(good))
+            # 结构完整、也记着「打开过」，但没有 workflow_source_records 表的小库
+            # （只有一张无关表）：冒充不了这间任务库，删原件的那道判定不放它过。
+            decoy = Path(self._tmp.name) / "decoy.db"
+            with closing(sqlite3.connect(decoy)) as conn, conn:
+                conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+                conn.execute("INSERT INTO meta VALUES (?, ?)",
+                             ("source_record_backup", BACKUP_OPENED))
+            self.db.write_bytes(decoy.read_bytes())
+            self.open_task()
+            self.assertEqual(len(self.jobs.history_of(self.task_dir)), 2,
+                             "库核对不过：不去排作业")
+            self.assertEqual(kept_note(self.db), BACKUP_OPENED, "记账不动，下次再试")
+            self.assertTrue(backup_path(self.db).is_file(), "不是任务库：原件留着")
 
     def test_a_backup_that_is_already_gone_takes_its_note_with_it(self):
         self.compacted_once()

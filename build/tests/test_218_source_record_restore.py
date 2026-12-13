@@ -376,6 +376,27 @@ class SourceRecordRestore(unittest.TestCase):
         self.assertFalse(self.kept_of(path).exists())
         self.assertEqual(before_hash, file_hash(path))
 
+    def test_an_empty_or_unrelated_original_is_refused(self):
+        path = self.writable()
+        before_hash = file_hash(path)
+        original = self.original_of(path)
+        # 0 字节的文件冒充原件：quick_check 对空文件也回 ok（0 页乘页大小也是 0），
+        # 但它不是这间任务库：拒绝放回、说清楚原因，库里一个字节不动。
+        original.write_bytes(b"")
+        result = put_back_original(path, original)
+        self.assertFalse(result["done"], result)
+        self.assertEqual("original_unverified", result["reason"])
+        self.assertFalse(self.kept_of(path).exists())
+        self.assertEqual(before_hash, file_hash(path))
+        # 结构完整、只有一张无关表的小库同样冒充不了：也拒绝。
+        with closing(sqlite3.connect(original)) as conn, conn:
+            conn.execute("CREATE TABLE junk (x)")
+        result = put_back_original(path, original)
+        self.assertFalse(result["done"], result)
+        self.assertEqual("original_unverified", result["reason"])
+        self.assertFalse(self.kept_of(path).exists())
+        self.assertEqual(before_hash, file_hash(path))
+
     def test_an_existing_kept_copy_blocks_the_replacement(self):
         path = self.writable()
         original = self.original_of(path)

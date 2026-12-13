@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 import sqlite3
 import sys
@@ -343,6 +344,34 @@ class SourceRecordCompaction(unittest.TestCase):
         self.assertEqual([plain], result["unbuildable_ids"]["rebuild_error"])
         assert_kept(self, path, plain)
         self.assertEqual(len(self.active_ids) - len(self.keepers), result["cleared_article_json"])
+
+    def test_json_in_other_bytes_is_a_mismatch_and_stays(self):
+        path = self.writable()
+        plain = self.role("plain")
+        with closing(workflow.connect(path)) as conn, conn:
+            row = conn.execute("SELECT article_json, original_json FROM "
+                               "workflow_source_records WHERE id=?", (plain,)).fetchone()
+            # 同一个对象、不是入口写法的字节：缩进重写、ensure_ascii 重写（这条
+            # 合成内容全是 ASCII，ensure_ascii 单独用不改变字节，所以两样一起给）
+            rewritten_article = json.dumps(json.loads(row[0]), indent=2, ensure_ascii=False)
+            rewritten_original = json.dumps(json.loads(row[1]), indent=2, ensure_ascii=True)
+            self.assertNotEqual(rewritten_article, row[0], "夹具前提：字节真的变了")
+            self.assertNotEqual(rewritten_original, row[1], "夹具前提：字节真的变了")
+            conn.execute("UPDATE workflow_source_records SET article_json=? WHERE id=?",
+                         (rewritten_article, plain))
+            conn.execute("UPDATE workflow_source_records SET original_json=? WHERE id=?",
+                         (rewritten_original, plain))
+        result = compact_source_records(path, chunk_size=CHUNK)
+        # 两列原样留着（字节原封不动）、数进「对不上」；别的记录照常清。
+        self.assertIn(plain, result["mismatched_ids"], result)
+        self.assertEqual(len(self.keepers) + 1, result["mismatched"], result)
+        self.assertEqual((rewritten_article, rewritten_original), copy_columns(path, plain))
+        self.assertEqual(len(self.active_ids) - len(self.keepers),
+                         result["cleared_article_json"], result)
+        self.assertEqual(len(self.active_ids) - len(self.keepers) - 1,
+                         result["cleared_original_json"], result)
+        # 语义没丢：入口读回和压缩前逐字段相同。
+        self.read_back_entry(path)
 
     def test_not_enough_disk_space_skips_the_job(self):
         path = self.writable()

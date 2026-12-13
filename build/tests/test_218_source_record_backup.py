@@ -39,6 +39,7 @@ from test_source_record_copies import build_library  # noqa: E402
 
 from coscreen import review_workflow as workflow  # noqa: E402
 from coscreen import runtime_switches  # noqa: E402
+from coscreen import source_record_backup  # noqa: E402
 from coscreen.source_record_backup import (  # noqa: E402
     backup_info, backup_path, make_backup, remove_backup, required_space)
 
@@ -243,6 +244,62 @@ class SourceRecordBackup(unittest.TestCase):
         assert_json(self, info)
         # 时间是能看懂的 UTC 字符串（要记进作业记录里）。
         self.assertRegex(info["modified"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+    def test_an_empty_or_unrelated_file_at_the_backup_spot_is_not_a_backup(self):
+        path = self.writable()
+        before = dump_all(path)
+        # 0 字节的文件（外因截断、网盘占位、手工残留）冒充原件：quick_check 对空文件
+        # 也回 ok，但它不是这间任务库——不当「已经有了」，重新拷一份真的。
+        backup_path(path).write_bytes(b"")
+        self.assertIsNone(backup_info(path))
+        result = make_backup(path)
+        self.assertTrue(result["done"], result)
+        self.assertFalse(result["already_there"])
+        self.assertGreater(result["bytes"], 0)
+        self.assertEqual(before, dump_all(backup_path(path)))
+        # 结构完整、只有一张无关表的小库同样冒充不了：也重新拷一份真的。
+        remove_backup(path)
+        with closing(sqlite3.connect(backup_path(path))) as conn, conn:
+            conn.execute("CREATE TABLE junk (x)")
+        self.assertIsNone(backup_info(path))
+        result = make_backup(path)
+        self.assertTrue(result["done"], result)
+        self.assertFalse(result["already_there"])
+        self.assertEqual(before, dump_all(backup_path(path)))
+        self.assertEqual(path.stat().st_size, result["bytes"], "拷的是整间库")
+
+    def test_the_shared_task_library_judgment_rejects_empty_and_sidecar_leftovers(self):
+        path = self.writable()
+        # 判定是一个函数：留原件（看有没有）、验拷贝、放回原件、删原件之前，
+        # 四处共用这一个（起点上还没有它，这里先钉住它存在且可用）。
+        judge = getattr(source_record_backup, "file_problem", None)
+        self.assertIsNotNone(judge, "the shared task-library judgment is missing")
+        self.assertIsNone(judge(path), "一间好库要过得去")
+        # 0 字节：quick_check 对空文件也回 ok，判定不放它过。
+        hollow = Path(self._tmp.name) / "hollow.db"
+        hollow.write_bytes(b"")
+        self.addCleanup(hollow.unlink, True)
+        self.assertIsNotNone(judge(hollow), "0 字节不算好库")
+        # 0 字节 + 残留日志（-wal、-shm 都在，复审里删原件那条的现场形状）：
+        # 同样不放它过。
+        Path(str(hollow) + "-wal").write_bytes(b"a wal left behind by a killed run")
+        Path(str(hollow) + "-shm").write_bytes(b"an shm left behind")
+        self.addCleanup(Path(str(hollow) + "-wal").unlink, True)
+        self.addCleanup(Path(str(hollow) + "-shm").unlink, True)
+        self.assertIsNotNone(judge(hollow), "0 字节 + 残留日志不算好库")
+
+    def test_a_source_that_is_not_a_task_library_makes_no_backup(self):
+        # 原库自己就不是一间任务库（只有一张无关表的小库）：拷出来的也过不了
+        # 「任务库」判定——不盖正式名、当没留，不许当成「验证过的原件」。
+        junk = Path(self._tmp.name) / "junk-source.db"
+        with closing(sqlite3.connect(junk)) as conn, conn:
+            conn.execute("CREATE TABLE junk (x)")
+        self.addCleanup(junk.unlink, True)
+        result = make_backup(junk)
+        self.assertFalse(result["done"], result)
+        self.assertEqual("backup_unverified", result["reason"])
+        self.assertFalse(backup_path(junk).exists())
+        self.assertFalse(temp_path(junk).exists())
 
     def test_removing_the_backup_takes_only_that_file(self):
         path = self.writable()
