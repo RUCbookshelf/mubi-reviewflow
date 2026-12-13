@@ -42,6 +42,16 @@
  *    to the reference whose votes changed; the panel speaks English and
  *    Arabic from right to left on a wide, a medium and a narrow window, and
  *    nothing in it runs past an edge (screenshots are kept);
+ *  - another arbitrator makes references take effect while the page is open
+ *    (a third screener has not voted on the reference the arbitrator is
+ *    typing a reason for, so that one cannot be sealed yet): the page asks
+ *    again on its own, the typed reason stays in its input with the focus,
+ *    the row of the reference that took effect says whose doing it was, the
+ *    counts follow, and the save afterwards goes through with the whole
+ *    reason (screenshots in Chinese and in English);
+ *  - the reference being typed on is the one the other arbitrator made
+ *    effective: the save is refused, the page reloads and the typed reason
+ *    is shown on the page instead of being dropped (screenshot);
  *  - no uncaught page error.
  */
 const fs = require('node:fs');
@@ -237,6 +247,46 @@ async function seedNotReady(arbiter, {first, second}) {
   assert.deepEqual(Object.keys(archived.workflow.pending).sort(), keys, 'every archived reference waits');
   return { taskId, keys, waiting: archived.items.map(item => item.zotero_key),
     titles: titlesAndYears(archived.items), years: yearsOf(archived.items) };
+}
+
+/* ---------- seed of the peer tasks: what another arbitrator makes take effect ----------
+   Three references and three screeners: the first includes everything, the
+   second excludes everything (every reference is a conflict), the third votes
+   on every reference except the ones named in skipped, which cannot be sealed
+   until they vote. The first adjudicator decided the first reference and did
+   not archive; the second adjudicator of the task is the other identity. */
+const PEER_TITLES = ['Peer reference one', 'Peer reference two', 'Peer reference three'];
+const PEER_RIS = PEER_TITLES.map((title, index) =>
+  `TY  - JOUR\nTI  - ${title}\nAU  - Peer Author\nDO  - 10.9999/arbws.q${index + 1}\nPY  - 2021\nER  -\n`).join('\n');
+const PEER_TYPED = '样本太小，而且结局不是事先登记的那一个';
+const PEER_MORE = '，所以不纳入';
+async function seedPeer(arbiter, {first, second, third, other}, skipped = [], name = 'arbws-peer-gate') {
+  const task = await must('/api/tasks', { method: 'POST', token: arbiter.token, body: { name } });
+  const taskId = task.task_id;
+  await importReferences(arbiter.token, taskId, PEER_RIS, 'arbws-peer.ris');
+  await articleKeys(arbiter.token, taskId, PEER_TITLES.length);
+  const listing = await must(`/api/tasks/${taskId}/articles`, { token: arbiter.token });
+  const byTitle = Object.fromEntries((listing.articles || []).map(item => [item.title, item.zotero_key]));
+  const keys = PEER_TITLES.map(title => byTitle[title]);
+  assert.ok(keys.every(Boolean), 'every reference is listed under its title');
+  await businessRole(arbiter.token, taskId, arbiter.user_id, 'reconciler');
+  await inviteCoders(arbiter.token, taskId, [first, second, third]);
+  await must(`/api/tasks/${taskId}/collaboration/invite`, {
+    method: 'POST', token: arbiter.token, body: { username: other.username, role: 'coder' },
+  });
+  await businessRole(arbiter.token, taskId, other.user_id, 'reconciler');
+  await decideAll(first.token, taskId, keys, '/decisions', 'include');
+  await decideAll(second.token, taskId, keys, '/decisions', 'exclude', EXCLUDE_REASON);
+  await decideAll(third.token, taskId, keys.filter((_, index) => !skipped.includes(index)), '/decisions', 'include');
+  await stageModes(arbiter.token, taskId, 'paused');
+  await must(`/api/tasks/${taskId}/screening-arbitrations/session?stage=stage1`, { token: arbiter.token });
+  await must(`/api/tasks/${taskId}/screening-arbitrations/session/item`, {
+    method: 'POST', token: arbiter.token, body: { stage: 'stage1', zotero_key: keys[0], decision: 'include' },
+  });
+  const session = await must(`/api/tasks/${taskId}/screening-arbitrations/session?stage=stage1`, { token: arbiter.token });
+  assert.equal(session.status, 'open', 'the first adjudicator did not archive');
+  assert.equal(session.items.length, PEER_TITLES.length, 'every reference is a conflict for the first adjudicator');
+  return { taskId, keys };
 }
 
 /* ---------- seed: team task, two screeners, dozens of conflicts, all paused ---------- */
@@ -1020,6 +1070,140 @@ const cardTitleText = page => page.evaluate(() =>
         await shot(page, `arbws-pending-${look.name}`);
         await page.context().close();
       }
+    });
+
+    /* ---------- another arbitrator makes references take effect ---------- */
+    /* A third screener of their own (the second identity is the other arbitrator
+       here); the tasks are made now, long after the accounts of the first task,
+       so the registration limit of a minute is not in the way. */
+    const thirdScreener = await register('arbwsst3');
+    const team = { first: screenerA, second: screenerB, third: thirdScreener, other: second };
+    const typing = await seedPeer(arbiter, team, [2], 'arbws-peer-typing-gate');
+    const own = await seedPeer(arbiter, team, [], 'arbws-peer-own-gate');
+    const openPeer = async which => {
+      const page = await openAs(browser, arbiter.token);
+      await pickTask(page, which.taskId);
+      await nav(page, 'arbitration');
+      await waitFor(page, () => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === 3,
+        'the three conflicts are listed', { timeout: 30000 });
+      await page.bringToFront();
+      return page;
+    };
+    const openReasonFor = async (page, title) => {
+      await page.locator('.rf-reading-records .rf-reading-record', { hasText: title }).click();
+      await waitFor(page, wanted => (document.querySelector('#rf-arbitration-card .scr-title')?.textContent || '') === wanted,
+        'the card shows the reference', { arg: title });
+      await page.getByRole('button', { name: '3 排除', exact: true }).click();
+      const reason = page.locator('#rf-arbitration-reason');
+      /* With the reason library the reason is chosen from a list and the typed one
+       * goes into a field of its own; without it (not loaded, or unavailable) the
+       * page falls back to one text field. */
+      const custom = (await reason.evaluate(node => node.tagName)) === 'SELECT'
+        ? (await reason.selectOption('__custom__'), page.locator('#rf-arbitration-custom'))
+        : reason;
+      await custom.type(PEER_TYPED, { delay: 12 });
+      return custom;
+    };
+    const rowMeta = (page, title) => page.evaluate(wanted => {
+      const row = Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record'))
+        .find(entry => entry.querySelector('.rf-reading-record-title')?.textContent === wanted);
+      return row ? { meta: row.querySelector('.rf-reading-record-meta')?.textContent || '', state: row.dataset.status } : null;
+    }, title);
+
+    await check('another arbitrator makes references take effect while the page is open: the typed reason stays, the row says whose doing it was, the counts follow', async () => {
+      const page = await openPeer(typing);
+      const waiting = PEER_TITLES[2], decided = PEER_TITLES[0], leaving = PEER_TITLES[1];
+      assert.deepEqual((await listRows(page)).map(row => [row.title, row.meta]), [
+        [decided, '2021 · 已裁决·纳入'], [leaving, '2021 · 待裁决'], [waiting, '2021 · 待裁决']]);
+      assert.deepEqual(await statusOptions(page), ['全部文献 · 3', '待裁决 · 2', '已裁决 · 1']);
+      assert.equal(await progressText(page), '裁决进度 1 / 3 · 剩余 2');
+      const custom = await openReasonFor(page, waiting);
+      assert.equal(await custom.inputValue(), PEER_TYPED);
+      const inputId = await custom.evaluate(node => node.id);
+      assert.equal(await page.evaluate(() => document.activeElement?.id), inputId,
+        'the arbitrator is typing in the reason');
+      const before = (await page.evaluate(() => window.__rfRequests)).length;
+      /* The other arbitrator decides everything their way and archives: the two
+       * references every screener voted on take effect, the one still waiting
+       * for the third screener does not. */
+      const archived = await adjudicateAll(second.token, typing.taskId, typing.keys, 'include');
+      assert.deepEqual([...archived.workflow.sealed].sort(), [...typing.keys.slice(0, 2)].sort(),
+        'the two references every screener voted on took effect: ' + JSON.stringify(archived.workflow));
+      assert.deepEqual(archived.workflow.pending, {[typing.keys[2]]: 'pending_screening'},
+        'the reference the third screener has not voted on waits');
+      /* Nobody touches the page: it asks again on its own and the row changes. */
+      await waitFor(page, wanted => {
+        const row = Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record'))
+          .find(entry => entry.querySelector('.rf-reading-record-title')?.textContent === wanted);
+        return (row?.querySelector('.rf-reading-record-meta')?.textContent || '').includes('已由他人生效');
+      }, 'the row of the reference the other arbitrator made effective is marked', { timeout: 45000, arg: decided });
+      const sent = (await page.evaluate(() => window.__rfRequests)).slice(before);
+      assert.ok(sent.some(request => request.method === 'GET' && /session\?stage=stage1/.test(request.url)),
+        'the page asked for the session again by itself');
+      assert.equal(sent.filter(request => request.method === 'POST').length, 0, 'and wrote nothing');
+      assert.equal(await custom.inputValue(), PEER_TYPED, 'the typed reason is still in its input');
+      assert.equal(await custom.isFocused(), true, 'the focus never left the input');
+      assert.equal(await custom.isDisabled(), false, 'the input stays usable');
+      assert.equal(await cardTitle(page), waiting, 'the arbitrator stays on the reference they were typing for');
+      assert.deepEqual(await rowMeta(page, decided), { meta: '2021 · 已由他人生效', state: 'peer' });
+      assert.deepEqual((await listRows(page)).map(row => row.title), [decided, waiting],
+        'the reference the other arbitrator decided differently left the list');
+      assert.deepEqual(await statusOptions(page), ['全部文献 · 2', '待裁决 · 1', '已裁决 · 1'], 'the counts follow');
+      assert.equal(await progressText(page), '裁决进度 1 / 2 · 剩余 1');
+      assert.equal((await badge(page)).text, '第 2 / 2');
+      assert.ok((await page.evaluate(() => document.getElementById('toasts')?.textContent || ''))
+        .includes('他人让 1 条裁决生效了，列表已更新。'), 'one line says what happened');
+      await custom.type(PEER_MORE, { delay: 12 });
+      assert.equal(await custom.inputValue(), PEER_TYPED + PEER_MORE, 'typing goes on where it was');
+      await shot(page, 'arbws-peer-typing');
+      /* The save goes through with the whole reason. */
+      const savedFrom = (await page.evaluate(() => window.__rfRequests)).length;
+      await page.getByRole('button', { name: '3 排除', exact: true }).click();
+      await waitFor(page, wanted => {
+        const row = Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record'))
+          .find(entry => entry.querySelector('.rf-reading-record-title')?.textContent === wanted);
+        return (row?.querySelector('.rf-reading-record-meta')?.textContent || '').includes('已裁决·排除');
+      }, 'the reference is excluded', { arg: waiting });
+      const saves = (await page.evaluate(() => window.__rfRequests)).slice(savedFrom)
+        .filter(request => request.method === 'POST' && /session\/item/.test(request.url));
+      assert.equal(saves.length, 1, 'one save');
+      assert.equal(JSON.parse(saves[0].body).reason, PEER_TYPED + PEER_MORE, 'with the whole typed reason');
+      /* The same moment in English. */
+      await page.evaluate(() => RFLang.set('en'));
+      await waitFor(page, wanted => {
+        const row = Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record'))
+          .find(entry => entry.querySelector('.rf-reading-record-title')?.textContent === wanted);
+        return (row?.querySelector('.rf-reading-record-meta')?.textContent || '').endsWith('In effect by someone else');
+      }, 'the row speaks English', { arg: decided });
+      await shot(page, 'arbws-peer-en');
+      await page.context().close();
+    });
+
+    await check('the reference being typed on is the one the other arbitrator made effective: the save is refused and the typed reason stays on the page', async () => {
+      const page = await openPeer(own);
+      const typed = PEER_TITLES[2], kept = PEER_TITLES[0];
+      const custom = await openReasonFor(page, typed);
+      assert.equal(await custom.inputValue(), PEER_TYPED);
+      const archived = await adjudicateAll(second.token, own.taskId, own.keys, 'include');
+      assert.deepEqual([...archived.workflow.sealed].sort(), [...own.keys].sort(), 'every reference took effect');
+      await page.getByRole('button', { name: '3 排除', exact: true }).click();
+      await waitFor(page, () => (document.querySelector('#rf-arbitration-reader .mp-error')?.textContent || '')
+        .includes('该条目的仲裁已生效，不能改判。'), 'the refusal is shown');
+      const note = page.locator('#rf-arbitration-kept');
+      await waitFor(page, () => !!document.querySelector('#rf-arbitration-kept .rf-arbitration-kept-draft'),
+        'the typed reason is held on the page');
+      assert.equal(await note.getAttribute('data-rf-key'), own.keys[2], 'named after the reference it was typed for');
+      assert.equal(await page.locator('#rf-arbitration-kept .rf-arbitration-kept-draft').textContent(), PEER_TYPED,
+        'word for word');
+      assert.equal(await page.locator('#rf-arbitration-kept p').first().textContent(), '你正在输入的理由还在这里，可以复制：');
+      assert.equal(await page.locator('#rf-arbitration-custom:visible').count(), 0, 'it is not put into another reference');
+      assert.deepEqual(await rowMeta(page, kept), { meta: '2021 · 已由他人生效', state: 'peer'},
+        'the reference decided the same way stayed and is marked');
+      assert.deepEqual((await listRows(page)).map(row => row.title), [kept]);
+      await shot(page, 'arbws-peer-refused');
+      await page.getByRole('button', { name: '知道了', exact: true }).click();
+      await waitFor(page, () => !document.querySelector('#rf-arbitration-kept'), 'the note goes away');
+      await page.context().close();
     });
 
     await check('no uncaught page error', async () => {

@@ -26,8 +26,14 @@ archived adjudications that have not taken effect yet opens into a panel of
 the references grouped by reason, each group saying what to do, with the way
 back to the reference whose screening votes changed; the panel speaks English
 and Arabic from right to left on a wide, a medium and a narrow window without
-running past an edge; screenshots are kept; no uncaught page error; and
-before the arbitrator decides, nothing of the two screeners is on the page.
+running past an edge; another arbitrator making references take effect while
+the page is open is noticed by the page on its own — the typed reason stays in
+its input, the row of the reference that took effect says whose doing it was,
+the counts follow and the save afterwards goes through with the whole reason;
+when the reference being typed on is the one that took effect, the refused
+save reloads the page and the typed reason is shown on it; screenshots are
+kept; no uncaught page error; and before the arbitrator decides, nothing of
+the two screeners is on the page.
 """
 from __future__ import annotations
 
@@ -47,7 +53,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_arbitration_workspace_browser.cjs"
 SERVER_PORT = 19900
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 19
+EXPECTED_CHECKS = 21
 
 
 def _node_exe() -> str | None:
@@ -74,20 +80,29 @@ def _healthy(port: int) -> bool:
         return False
 
 
-def _spawn(port: int, data_dir: Path) -> subprocess.Popen:
+def _spawn(port: int, data_dir: Path):
+    """The instance and the file its error output goes to.
+
+    The output goes to a file, never to a pipe nobody reads: once a pipe is
+    full the instance blocks on its next write and every later request hangs.
+    """
     env = {**os.environ, "COBOOKSHELF_DATA_DIR": str(data_dir),
            "REVIEWFLOW_MODE": "server", "PYTHONDONTWRITEBYTECODE": "1"}
     launch = (
         "import sys; sys.path.insert(0, %r)\n"
+        "import faulthandler; faulthandler.dump_traceback_later(300, repeat=True)\n"
         "import uvicorn\n"
         "from build.launcher import build_app\n"
         "uvicorn.run(build_app(), host='127.0.0.1', port=%d, log_level='warning')\n"
     ) % (str(REPO), port)
-    return subprocess.Popen([sys.executable, "-c", launch], cwd=str(REPO), env=env,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    log_path = data_dir.parent / f"{data_dir.name}.log"
+    log = log_path.open("wb")
+    proc = subprocess.Popen([sys.executable, "-c", launch], cwd=str(REPO), env=env,
+                            stdout=subprocess.DEVNULL, stderr=log)
+    return proc, log, log_path
 
 
-def _stop(proc: subprocess.Popen) -> None:
+def _stop(proc: subprocess.Popen, log) -> None:
     if proc.poll() is None:
         proc.terminate()
         try:
@@ -95,8 +110,7 @@ def _stop(proc: subprocess.Popen) -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=10)
-    if proc.stderr:
-        proc.stderr.close()
+    log.close()
 
 
 class ArbitrationWorkspaceBrowserTests(unittest.TestCase):
@@ -111,12 +125,13 @@ class ArbitrationWorkspaceBrowserTests(unittest.TestCase):
         data_dir = Path(tempfile.mkdtemp(prefix="rf_arbws_server_"))
         artifacts = Path(tempfile.mkdtemp(prefix="rf_arbws_artifacts_"))
         port = _free_port(SERVER_PORT)
-        server = _spawn(port, data_dir)
+        server, server_log, server_log_path = _spawn(port, data_dir)
         try:
             deadline = time.monotonic() + READY_TIMEOUT
             while not _healthy(port):
                 if server.poll() is not None:
-                    err = server.stderr.read().decode("utf-8", "replace")[-2500:] if server.stderr else ""
+                    server_log.flush()
+                    err = server_log_path.read_text(encoding="utf-8", errors="replace")[-2500:]
                     self.fail(f"the isolated instance exited early (port {port}):\n{err}")
                 if time.monotonic() > deadline:
                     self.fail(f"the isolated instance was not ready within {READY_TIMEOUT}s (port {port})")
@@ -134,13 +149,15 @@ class ArbitrationWorkspaceBrowserTests(unittest.TestCase):
                           f"all {EXPECTED_CHECKS} browser checks must run:\n" + output[-4000:])
             self.assertIn('"failed":0', output, "no check may fail:\n" + output[-4000:])
         finally:
-            _stop(server)
+            _stop(server, server_log)
             keep = os.environ.get("REVIEWFLOW_ARBWS_KEEP")
             if keep:
                 Path(keep).mkdir(parents=True, exist_ok=True)
                 shutil.copytree(artifacts, keep, dirs_exist_ok=True)
+                shutil.copyfile(server_log_path, Path(keep) / "instance.log")
             shutil.rmtree(data_dir, ignore_errors=True)
             shutil.rmtree(artifacts, ignore_errors=True)
+            server_log_path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
