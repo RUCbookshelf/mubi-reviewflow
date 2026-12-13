@@ -3,9 +3,10 @@
  * Real-browser acceptance: the article tags on the conflict adjudication page.
  *
  * A real team task built through the product's own interfaces: the owner (from here on the
- * arbitrator) invites two screeners; each screener tags and votes; the owner tags as well while
- * screening is still open; every stage is paused; the arbitrator opens the adjudication page.
- * Everything under test goes through the pages.
+ * arbitrator) invites two screeners; each screener tags and votes; every stage is paused; the
+ * arbitrator tags under the stage of the adjudication page, which the server lets through on the
+ * right to adjudicate alone; the arbitrator opens the adjudication page. Everything under test
+ * goes through the pages.
  *
  * Run (the gate file build/tests/test_218_article_tags_browser.py starts and stops an isolated
  * server-mode instance and skips honestly when Playwright is not configured):
@@ -20,28 +21,39 @@
  *  1) before the conclusion: no reveal is asked, no panel, and no tag of either screener is
  *     anywhere on the page (not on a row, not under the title, no box ticked); the name of a tag
  *     that was taken out of use after a screener tagged with it is not in the text of the page;
- *  2) the tag block sits on the arbitration card under the abstract, before the note row;
- *  3) the rows carry the arbitrator's own tags and no other;
+ *     the rows carry the arbitrator's own tags and no other;
+ *  2) 800 and 390 pixels wide: the block is on the card, the list (a panel of its own there) shows
+ *     the tags of a row on one line, the search finds the report by that tag, and nothing runs out
+ *     of the page sideways;
+ *  3) the tag block sits on the arbitration card under the abstract, before the note row;
  *  4) the tag groups of the filter panel count the rows of the list, with "untagged"; picking a
  *     tag narrows the list; the counts are the arbitrator's own;
  *  5) the quick search finds a report by the name of a tag the arbitrator put on it, and never
  *     by a tag only a screener put on it;
- *  6) a tick on the card: saved (then the row shows it, it is still there after a reload, the
- *     list narrows by it and the search finds it) — or, while the server refuses the arbitrator's
- *     tick (the stage is paused for the adjudication), the box goes back and the block says why;
- *  7) the conclusion: the panel of the original screening decisions carries each screener's tags
+ *  6) a tick on the card is saved: the request goes under the stage of the adjudication page, the
+ *     server answers 200, the tick stays, the row and the line under the title show the tag at
+ *     once, and the tag group of the filter panel counts it;
+ *  7) the tag is still there after a reload of the page;
+ *  8) the tag group of the filter panel narrows the list to that report;
+ *  9) the quick search finds that report by the name of that tag;
+ * 10) the tick taken off on the card in a list narrowed by that tag: the row leaves, the card
+ *     stays on the report, and the list says so;
+ * 11) the condition unticked: the list is whole again and nothing on the page remembers the tag;
+ * 12) a refusal of the server, made once by holding back the one save request and answering it
+ *     as the server answers a task that is read-only (409): the tick goes back, the block says why,
+ *     the row does not learn it, no page error; the hold is taken off at once;
+ * 13) 390 pixels wide: after a save the card shows its tick and the row its tag;
+ * 14) the conclusion: the panel of the original screening decisions carries each screener's tags
  *     on that screener's line; a tag out of use is grey and says so;
- *  8) the other conflicts stay blind after that conclusion;
- *  9) after the archive: a report in effect has no box on its card, the line under its title
+ * 15) the other conflicts stay blind after that conclusion;
+ * 16) 800 and 390 pixels wide after the conclusion: the panel of the original decisions carries
+ *     the tags of the screeners, and the tag groups of the filter panel count the tags of the
+ *     arbitrator only;
+ * 17) the Arabic interface: the block from right to left, the panel with the tags, no script error;
+ * 18) after the archive: a report in effect has no box on its card, the line under its title
  *     shows the arbitrator's tags; the tags on the page are the arbitrator's own;
- * 10) 800 and 390 pixels wide: the block is on the card, the list (a panel of its own there) shows
- *     the tags of a row on one line, the search finds the report by that tag, and nothing runs out
- *     of the page sideways;
- * 11) the same widths after the conclusion: the panel of the original decisions carries the tags
- *     of the screeners, and the tag groups of the filter panel count the tags of the arbitrator only;
- * 12) the Arabic interface: the block from right to left, the panel with the tags, no script error;
- * 13) a server whose /api/runtime does not report the switch: nothing of the tags, nothing asked;
- * 14) no uncaught page error.
+ * 19) a server whose /api/runtime does not report the switch: nothing of the tags, nothing asked;
+ * 20) no uncaught page error.
  *
  * Playwright 1.64 does not await async predicates in waitForFunction; every wait below polls
  * page.evaluate explicitly. Nothing is clicked while the page is busy with a write.
@@ -173,22 +185,13 @@ async function newTask(token) {
 async function newGroup(token, base, name, tags) {
   return (await must(base + '/article-tags/groups', { method: 'POST', token, body: { name, tags } })).group;
 }
-async function tag(token, base, key, ids, { mustSave = true } = {}) {
-  const answer = await http(base + MARKS + encodeURIComponent(key), { method: 'PUT', token, body: { stage: 'screen', add: ids } });
-  if (mustSave) assert.equal(answer.status, 200, `tagging ${key}: ${answer.status} ${answer.text.slice(0, 300)}`);
+/* Tags put on reports through the product's interface before the page is opened: ``stage`` is the
+   one the page would report (a screener's marks under "screen", the arbitrator's own under
+   "arbitration"). */
+async function tag(token, base, key, ids, { stage = 'screen' } = {}) {
+  const answer = await http(base + MARKS + encodeURIComponent(key), { method: 'PUT', token, body: { stage, add: ids } });
+  assert.equal(answer.status, 200, `tagging ${key}: ${answer.status} ${answer.text.slice(0, 300)}`);
   return answer;
-}
-
-/* The arbitrator may tag while screening is open only with the right to screen: a reconciler has
-   it by the switch of screening participation; should the server not know that switch for the
-   owner, the owner is a coder for a moment. Answers which way was taken. */
-async function screeningRight(on, owner, base, token) {
-  const flipped = await http(`${base}/collaboration/members/${owner.userId}/screening`,
-    { method: 'PUT', token, body: { screening_enabled: on } });
-  if (flipped.status === 200) return 'participation';
-  await must(`${base}/collaboration/business-role/${owner.userId}`,
-    { method: 'PUT', token, body: { business_role: on ? 'coder' : 'reconciler' } });
-  return 'role';
 }
 
 async function pauseEveryStage(token, base) {
@@ -325,6 +328,41 @@ async function openRow(page, title, { block = true } = {}) {
   await page.waitForTimeout(500);
 }
 const read = page => page.evaluate(state);
+const mark = title => String(title).replace(/^.*report /, 'report ');
+const rowOf = (seen, title) => seen.rows.find(row => row.title === title) || { tags: ['(no such row)'] };
+const ticksOf = seen => seen.boxes.filter(box => box.on).map(box => box.name);
+const unticked = seen => ticksOf(seen).length === 0 && seen.picked.length === 0;
+/* Of what the page shows, the few fields a failure should print. */
+const short = seen => ({ title: mark(seen.title), rows: seen.rows.map(row => [mark(row.title), row.tags]), picked: seen.picked,
+  on: ticksOf(seen), status: seen.status, notice: seen.notice, reveal: seen.reveal });
+/* The page as it is once ``pick`` holds of what it shows; still not after 15 seconds is a failure. */
+async function readWhen(page, pick, label) {
+  let seen = await read(page);
+  const deadline = Date.now() + 15000;
+  while (!pick(seen) && Date.now() < deadline) {
+    await page.waitForTimeout(150);
+    seen = await read(page);
+  }
+  assert.ok(pick(seen), `${label}: ${JSON.stringify(short(seen))}`);
+  return seen;
+}
+/* Below 1000 pixels the list is a panel of its own, closed to begin with and opened by its
+   button; it opens with a movement. Open, and at rest. */
+async function listOpenAtRest(page) {
+  const toggle = page.locator('#arbitrationQueueToggle');
+  if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+  await waitFor(page, () => {
+    const dock = document.querySelector('#rf-reading-list-arbitration').closest('.rf-reading-dock');
+    return !dock.hidden && !dock.classList.contains('is-moving')
+      && document.querySelector('#rf-reading-list-arbitration').getBoundingClientRect().height > 150;
+  }, 'the list is open and at rest');
+  await page.waitForTimeout(400);
+}
+/* The filter panel lies over the page below 1180 pixels: closed, so that it covers nothing. */
+async function filterClosed(page) {
+  if (await page.locator(PANEL).isVisible()) await page.locator('#arbitrationConditionsToggle').click();
+  await page.locator(PANEL).waitFor({ state: 'hidden', timeout: 8000 });
+}
 /* What the page sent and got when a box was ticked: ``action`` ticks (or unticks) a box. */
 async function savedAfter(page, action) {
   const waiting = page.waitForResponse(response => response.request().method() === 'PUT'
@@ -431,20 +469,18 @@ async function finish(browser) {
       await must(base + '/team-progress', { token: who.token });
     }
     const off = process.env.REVIEWFLOW_TAGS_OFF === '1';
+    /* Tags put on reports through the product's interface before the page is opened. */
+    const put = (who, table, stage) => Promise.all(Object.entries(table).map(([title, names]) =>
+      tag(who.token, base, task.byTitle[title], names.map(name => ids[name]), { stage })));
     let ids = {};
     if (!off) {
       const design = await newGroup(owner.token, base, DESIGN, [RCT, COHORT, REVIEW]);
       const use = await newGroup(owner.token, base, USE, [KEY, BACKGROUND, FULLTEXT, HIDDEN]);
       for (const group of [design, use]) for (const tag of group.tags) ids[tag.name] = tag.tag_id;
-      /* Tags are applied while screening is still open: each screener their own, the arbitrator their own. */
-      const put = (who, table) => Promise.all(Object.entries(table).map(([title, names]) =>
-        tag(who.token, base, task.byTitle[title], names.map(name => ids[name]))));
-      await put(a, TAGS_OF_A);
-      await put(b, TAGS_OF_B);
-      const way = await screeningRight(true, owner, base, owner.token);
-      await put(owner, TAGS_OF_MINE);
-      await screeningRight(false, owner, base, owner.token);
-      note('how the arbitrator got to tag', way);
+      /* The tags of the screeners go on while screening is still open, under the stage of the
+         screening page. */
+      await put(a, TAGS_OF_A, 'screen');
+      await put(b, TAGS_OF_B, 'screen');
       /* One of the tags a screener used is taken out of use from here on. */
       await must(base + '/article-tags/tags/' + ids[HIDDEN], { method: 'PATCH', token: owner.token, body: { active: false } });
     }
@@ -453,6 +489,14 @@ async function finish(browser) {
     const planB = Object.fromEntries(TITLES.map((title, index) => [task.byTitle[title], index < CONFLICTS.length ? 'exclude' : 'include']));
     pageErrors.push(...await voteAs(browser, a, planA, task), ...await voteAs(browser, b, planB, task));
     await pauseEveryStage(owner.token, base);
+    if (!off) {
+      /* The tags the arbitrator put on before this session, saved the way the adjudication page
+         saves: under its stage, while every stage is paused, with no right to screen. */
+      const mine = await put(owner, TAGS_OF_MINE, 'arbitration');
+      note('the server answering the marks of the arbitrator under the stage of the adjudication page',
+        mine.map(answer => ({ status: answer.status, stage: answer.data.stage, saved: answer.data.saved })));
+      for (const answer of mine) assert.equal(answer.data.stage, 'arbitration', 'saved under the stage the page reports');
+    }
 
     /* ---- the adjudication page ---- */
     const page = await enterArbitration(browser, owner.token, task);
@@ -508,16 +552,7 @@ async function finish(browser) {
         assert.ok(wide.page <= wide.width, 'the page does not scroll sideways');
         assert.ok(wide.block > 60, 'the block is on the card');
         await shot(page, 'arb-tags-' + name);
-        /* Below 1000 pixels the list is a panel of its own, closed to begin with and opened by its
-           button; it opens with a movement, so it is measured and taken once it has come to rest. */
-        const toggle = page.locator('#arbitrationQueueToggle');
-        if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-        await waitFor(page, () => {
-          const dock = document.querySelector('#rf-reading-list-arbitration').closest('.rf-reading-dock');
-          return !dock.hidden && !dock.classList.contains('is-moving')
-            && document.querySelector('#rf-reading-list-arbitration').getBoundingClientRect().height > 150;
-        }, 'the list is open and at rest');
-        await page.waitForTimeout(400);
+        await listOpenAtRest(page);
         const row = page.locator(LIST + ' .rf-reading-record', { hasText: CONFLICTS[1] }).first();
         await row.scrollIntoViewIfNeeded();
         const line = await row.evaluate(node => {
@@ -597,56 +632,139 @@ async function finish(browser) {
       await search(page, '');
     });
 
-    /* ---- a tick on the card: saved, or refused because the stage is paused ---- */
-    let savedTick = false, tickedName = '';
-    await check('a tick on the card is saved, or goes back with the words of the server while it refuses the arbitrator tick', async () => {
+    /* ---- a tick on the card: saved by the server under the stage of the adjudication page ---- */
+    const marksPath = title => `/api/tasks/${task.taskId}/article-tags/marks/${task.byTitle[title]}`;
+    const namesOnServer = async title => (await http(marksPath(title), { token: owner.token })).data.tags.map(tag => tag.name);
+    const countIn = (options, name) => (options.find(([text]) => text === name) || [null, null])[1];
+
+    await check('a tick on the card is saved under the stage of the adjudication page: the tick stays, the row and the line under the title show the tag at once, the group counts it', async () => {
       await openRow(page, CONFLICTS[2]);
+      assert.ok(unticked(await read(page)), 'the arbitrator had no tag on this report');
       const answer = await savedAfter(page, () => boxOf(page, REVIEW).click());
-      note('what the server said of a tick on the adjudication page', { status: answer.status,
-        code: answer.body?.detail?.code || answer.body?.detail?.error_code || null });
-      if (answer.status === 200) {
-        savedTick = true;
-        tickedName = REVIEW;
-        assert.deepEqual(answer.sent, { stage: 'screen', add: [ids[REVIEW]], remove: []}, 'one change, sent under the stage the server knows for marks');
-        assert.equal(await boxOf(page, REVIEW).isChecked(), true, 'the box shows the tick');
-        const row = (await read(page)).rows.find(item => item.title === CONFLICTS[2]);
-        assert.deepEqual(row.tags, [REVIEW], 'the row of the report shows the tag at once');
-        assert.deepEqual((await read(page)).picked, [REVIEW], 'and the line under the title');
-      } else {
-        assert.ok([403, 409].includes(answer.status), 'a refusal of the server, not an accident: ' + answer.status);
-        await waitFor(page, name => {
-          const input = [...document.querySelectorAll('#rf-arbitration-card .rf-tags input')]
-            .find(one => one.parentElement.querySelector('span').textContent === name);
-          return input && !input.checked && document.querySelector('#rf-arbitration-card .rf-tags-status').textContent.length > 0;
-        }, 'the tick went back and the block says why', { arg: REVIEW });
-        const seen = await read(page);
-        assert.match(seen.status, /标签没有保存，已改回原来的样子。/, seen.status);
-        assert.deepEqual(seen.rows.find(item => item.title === CONFLICTS[2]).tags, [], 'the row did not learn the refused tick');
-      }
+      note('what the server answered to a tick on the card of the adjudication page', { status: answer.status, sent: answer.sent,
+        stage: answer.body?.stage, saved: answer.body?.saved, after: answer.body?.after?.tag_ids });
+      assert.equal(answer.status, 200, `saving the tick failed: ${answer.status} ${JSON.stringify(answer.body).slice(0, 300)}`);
+      assert.deepEqual(answer.sent, { stage: 'arbitration', add: [ids[REVIEW]], remove: [] }, 'one change, sent under the stage of the adjudication page');
+      assert.equal(answer.body.stage, 'arbitration', 'the server files it under that stage');
+      assert.equal(answer.body.saved, true);
+      const seen = await readWhen(page, one => ticksOf(one).join() === REVIEW && one.picked.join() === REVIEW
+        && rowOf(one, CONFLICTS[2]).tags.join() === REVIEW, 'the tick stays; the row and the line under the title show the tag');
+      note('the card and the rows after the save', short(seen));
+      const design = await optionsOf(await tagSection(page, DESIGN));
+      note('the counts of the group ' + DESIGN + ' after the save', design);
+      assert.equal(countIn(design, REVIEW), '1', 'the group counts the tag just saved');
+      assert.equal(countIn(design, '未打标签'), String(CONFLICTS.length - 1), 'one report fewer without a tag of the group');
+      assert.deepEqual(await namesOnServer(CONFLICTS[2]), [REVIEW], 'it is in the store of the arbitrator');
+      await shot(page, 'arb-tags-saved-1280');
       assert.deepEqual(page.pageErrors, []);
     });
-    if (savedTick) {
-      await check('a tag ticked on the adjudication page is still there after a reload, and the list narrows by it', async () => {
-        await page.reload();
-        await pickTheTask(page, task);
+
+    await check('the tag is still there after a reload of the page', async () => {
+      await page.reload();
+      await pickTheTask(page, task);
+      await quiet(page);
+      await page.evaluate(() => go('arbitration'));
+      await waitFor(page, () => !!document.querySelector('#rf-arbitration-card'), 'the page is back', { timeout: 30000 });
+      const drawn = await readWhen(page, one => rowOf(one, CONFLICTS[1]).tags.join() === TAGS_OF_MINE[CONFLICTS[1]].join()
+        && rowOf(one, CONFLICTS[2]).tags.join() === REVIEW, 'the rows come back with their tags, the saved one among them');
+      note('the rows after the reload', short(drawn).rows);
+      await openRow(page, CONFLICTS[2]);
+      await readWhen(page, one => one.picked.join() === REVIEW && ticksOf(one).join() === REVIEW, 'the card shows the tick and the line under the title');
+      await shot(page, 'arb-tags-saved-reload-1280');
+      assert.deepEqual(page.pageErrors, []);
+    });
+
+    await check('the tag group of the filter panel narrows the list to that report', async () => {
+      const design = await tagSection(page, DESIGN);
+      await tickOption(page, design, REVIEW);
+      assert.deepEqual((await read(page)).rows.map(row => row.title), [CONFLICTS[2]], 'only the report that carries the saved tag stays');
+      await shot(page, 'arb-tags-saved-filter-1280');
+      await tickOption(page, design, REVIEW, false);
+      assert.equal((await read(page)).rows.length, CONFLICTS.length, 'unticked, the list is whole again');
+    });
+
+    await check('the quick search finds that report by the name of the saved tag', async () => {
+      assert.deepEqual(await search(page, REVIEW), [CONFLICTS[2]], 'the search by the tag saved on the card finds its report');
+      await shot(page, 'arb-tags-saved-search-1280');
+      await search(page, '');
+    });
+
+    await check('the tick taken off on the card in a list narrowed by that tag: the row leaves, the card stays on the report, and the list says so', async () => {
+      const design = await tagSection(page, DESIGN);
+      await tickOption(page, design, REVIEW);
+      assert.deepEqual((await read(page)).rows.map(row => row.title), [CONFLICTS[2]], 'narrowed to the report on show');
+      const answer = await savedAfter(page, () => boxOf(page, REVIEW).click());
+      note('what the server answered to the tick taken off', { status: answer.status, sent: answer.sent, after: answer.body?.after?.tag_ids });
+      assert.equal(answer.status, 200, `taking the tick off failed: ${answer.status}`);
+      assert.deepEqual(answer.sent, { stage: 'arbitration', add: [], remove: [ids[REVIEW]] }, 'taken off under the stage of the adjudication page too');
+      const seen = await readWhen(page, one => one.rows.length === 0 && one.title === CONFLICTS[2] && unticked(one)
+        && one.notice.includes('不在筛选结果中'), 'the row left the narrowed list, the card stayed on the report, the list says so');
+      note('the list and the card after the tick came off', short(seen));
+      await shot(page, 'arb-tags-untick-list-1280');
+      assert.deepEqual(page.pageErrors, []);
+    });
+
+    await check('the condition unticked: the list is whole again and nothing on the page remembers the tag', async () => {
+      const design = await tagSection(page, DESIGN);
+      await tickOption(page, design, REVIEW, false);
+      await readWhen(page, one => one.rows.length === CONFLICTS.length && unticked(one)
+        && rowOf(one, CONFLICTS[2]).tags.length === 0 && !one.notice, 'the list is whole again; the row, the line under the title and the boxes are as before');
+      const counted = await optionsOf(design);
+      note('the counts of the group ' + DESIGN + ' after the tick came off', counted);
+      assert.deepEqual(counted.map(([, number]) => number), ['0', '0', '0', String(CONFLICTS.length)], 'the group counts the tag no more');
+      assert.deepEqual(await search(page, REVIEW), [], 'the search does not find it either');
+      await search(page, '');
+      assert.deepEqual(await namesOnServer(CONFLICTS[2]), [], 'nothing of it is left in the store of the arbitrator');
+    });
+
+    await check('a refusal of the server, made once by holding back the save and answering it as the server answers a task that is read-only: the tick goes back, the block says why, the row does not learn it', async () => {
+      await openRow(page, CONFLICTS[2]);
+      /* One request, and only that one: the hold answers it itself and is taken off at once. */
+      const matcher = url => url.pathname.includes('/article-tags/marks/') && !url.pathname.endsWith('/keyed');
+      let held = null;
+      const handler = async route => {
+        held = { method: route.request().method(), body: route.request().postDataJSON() };
+        await route.fulfill({ status: 409, contentType: 'application/json',
+          body: JSON.stringify({ detail: { code: 'task_read_only', version: 1, workflow_settings: {} } }) });
+      };
+      await page.route(matcher, handler, { times: 1 });
+      try {
         await quiet(page);
-        await page.evaluate(() => go('arbitration'));
-        await waitFor(page, () => !!document.querySelector('#rf-arbitration-card'), 'the page is back', { timeout: 30000 });
-        const rows = (await read(page)).rows;
-        assert.deepEqual(rows.find(row => row.title === CONFLICTS[2]).tags, [tickedName], 'still on its row');
-        const design = await tagSection(page, DESIGN);
-        await tickOption(page, design, tickedName);
-        assert.deepEqual((await read(page)).rows.map(row => row.title), [CONFLICTS[2]], 'the list narrows by it');
-        await tickOption(page, design, tickedName, false);
-      });
-    } else {
-      await check('while the server refuses the tick, the filter group and the search go on counting the tags of the arbitrator only', async () => {
-        const design = await optionsOf(await tagSection(page, DESIGN));
-        assert.equal((design.find(([text]) => text === REVIEW) || [])[1], '0', 'the refused tick is not counted');
-        assert.deepEqual(await search(page, REVIEW), []);
-        await search(page, '');
-      });
-    }
+        await boxOf(page, REVIEW).click();
+        for (const deadline = Date.now() + 15000; !held && Date.now() < deadline;) await page.waitForTimeout(100);
+        assert.deepEqual(held, { method: 'PUT', body: { stage: 'arbitration', add: [ids[REVIEW]], remove: [] } }, 'the one save request was held');
+        const seen = await readWhen(page, one => unticked(one) && one.status.startsWith('标签没有保存，已改回原来的样子。'),
+          'the tick went back, the block says why');
+        note('the words of the block after the refusal', seen.status);
+        assert.deepEqual(rowOf(seen, CONFLICTS[2]).tags, [], 'the row did not learn the refused tick');
+        await shot(page, 'arb-tags-refused-1280');
+      } finally {
+        await page.unroute(matcher, handler);
+      }
+      assert.deepEqual(await namesOnServer(CONFLICTS[2]), [], 'the refused tick never reached the store');
+      assert.deepEqual(page.pageErrors, []);
+    });
+
+    await check('390 pixels wide: after a save the card shows its tick and the row its tag', async () => {
+      await page.setViewportSize({ width: 390, height: 1400 });
+      await page.waitForTimeout(900);
+      await filterClosed(page);
+      await blockShown(page);
+      await listOpenAtRest(page);
+      const answer = await savedAfter(page, () => boxOf(page, RCT).click());
+      assert.equal(answer.status, 200, `saving the tick at 390 failed: ${answer.status}`);
+      assert.deepEqual(answer.sent, { stage: 'arbitration', add: [ids[RCT]], remove: [] });
+      await readWhen(page, one => ticksOf(one).join() === RCT && rowOf(one, CONFLICTS[2]).tags.join() === RCT,
+        'at 390 the card shows its tick and the row its tag');
+      const seen = await read(page);
+      assert.ok(seen.page <= seen.width, 'the page does not scroll sideways');
+      await shot(page, 'arb-tags-saved-390');
+      const takenOff = await savedAfter(page, () => boxOf(page, RCT).click());
+      assert.equal(takenOff.status, 200, `taking the tick off at 390 failed: ${takenOff.status}`);
+      await readWhen(page, one => unticked(one) && rowOf(one, CONFLICTS[2]).tags.length === 0, 'the tick is off again');
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.waitForTimeout(600);
+    });
 
     await check('the conclusion: each screener line of the panel carries that screener own tags; a tag out of use is grey', async () => {
       assert.equal(page.revealRequests.length, 0, 'nothing was asked of the reveal before the conclusion');
