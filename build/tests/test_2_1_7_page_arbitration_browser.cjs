@@ -185,6 +185,13 @@ async function waitFor(page, predicate, label, { timeout = 20000, interval = 150
   throw new Error(`timed out (${label}): ${JSON.stringify(last)}`);
 }
 
+/* The page does nothing while a request that counts as a write is still on its way (it only says
+   "wait for the current save or upload to finish"): act in a quiet moment. */
+async function quiet(page) {
+  await waitFor(page, () => apiPendingWrites === 0 && !screenSaving && !window.WorkflowControls?.refreshing(),
+    'the page is idle');
+}
+
 async function openAs(browser, base, token, hash, { language = null, taskId = null } = {}) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, acceptDownloads: true });
   const page = await context.newPage();
@@ -241,6 +248,7 @@ async function goHomeTab(page, tab) {
 async function inviteMember(page, username, role) {
   await page.locator('#teamInviteName').fill(username);
   await page.locator('#teamInviteRole').selectOption(role);
+  await quiet(page);
   const [response] = await Promise.all([
     page.waitForResponse(item => item.url().includes('/collaboration/invite')
       && item.request().method() === 'POST', { timeout: 15000 }),
@@ -270,6 +278,7 @@ async function setStageModes(page, modes) {
   for (let index = 0; index < modes.length; index += 1) {
     await selects.nth(index).selectOption(modes[index]);
   }
+  await quiet(page);
   const [response] = await Promise.all([
     page.waitForResponse(item => new URL(item.url()).pathname.endsWith('/workflow-settings')
       && item.request().method() === 'PUT', { timeout: 15000 }),
@@ -282,6 +291,7 @@ async function setStageModes(page, modes) {
 /* Decide the reference shown now; waits until the page has recorded it. */
 async function screenDecide(page, kind, key) {
   if (kind === 'exclude') await page.locator('#excReason').selectOption('人群不符');
+  await quiet(page);
   const [response] = await Promise.all([
     page.waitForResponse(item => new URL(item.url()).pathname.endsWith('/decisions')
       && item.request().method() === 'POST', { timeout: 15000 }),
@@ -307,8 +317,12 @@ async function decideScreenPlan(page, plan) {
       buttons: !!document.querySelector('#btnInc'),
     }));
     if (shown.key !== target || !shown.buttons) {
-      assert.equal(await page.evaluate(key => openReadingArticle('screen', key), target), true,
-        `the reference must open for a decision: ${target}`);
+      /* The page opens nothing while a request that counts as a write is still on its way
+         (it says "wait for the current save or upload to finish"): wait for a quiet moment and
+         keep trying, as a reader who clicks again does. */
+      await quiet(page);
+      await waitFor(page, key => openReadingArticle('screen', key),
+        `the reference must open for a decision: ${target}`, { timeout: 20000, arg: target });
       await page.waitForTimeout(300);
     }
     await screenDecide(page, plan[target], target);
@@ -347,6 +361,7 @@ function conflictRow(page, key) {
 }
 
 async function mergeSave(page) {
+  await quiet(page);
   const [response] = await Promise.all([
     page.waitForResponse(item => /\/screening-arbitrations\/(server-save)?$/.test(new URL(item.url()).pathname)
       && item.request().method() === 'POST', { timeout: 20000 }),
@@ -377,6 +392,7 @@ async function readerDecideEvery(page) {
   const decided = [];
   for (let guard = 0; guard < 20; guard += 1) {
     if (await page.locator('#rf-arbitration-include').count()) {
+      await quiet(page);
       const [response] = await Promise.all([
         page.waitForResponse(item => new URL(item.url()).pathname.endsWith('/screening-arbitrations/session/item')
           && item.request().method() === 'POST', { timeout: 20000 }),
@@ -398,6 +414,7 @@ async function readerDecideEvery(page) {
 }
 
 async function readerArchive(page) {
+  await quiet(page);
   const [response] = await Promise.all([
     page.waitForResponse(item => new URL(item.url()).pathname.endsWith('/screening-arbitrations/session/finish')
       && item.request().method() === 'POST', { timeout: 30000 }),
