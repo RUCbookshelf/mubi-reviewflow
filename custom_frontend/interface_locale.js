@@ -5868,12 +5868,12 @@
        左侧列表行上本人状态的四种说法（待裁决 / 已裁决·纳入 / 已裁决·排除 / 已生效）。 */
     ["第 {0} / {1}", "Item {0} of {1}", "Élément {0} sur {1}", "Запись {0} из {1}", "Elemento {0} de {1}", "{0} / {1} 件目", "Item {0} de {1}", "Eintrag {0} von {1}", "Запис {0} од {1}", "{0} / {1}번째"],
     ["复筛裁决", "Full-text adjudication", "Arbitrage texte intégral", "Арбитраж полнотекстового отбора", "Arbitraje de texto completo", "本文の判定", "Arbitragem de texto integral", "Volltext-Entscheidung", "Решавање по пуним текстовима", "전문 판정"],
-    ["待裁决", "To adjudicate", "À arbitrer", "Ждёт решения", "Pendiente de arbitrar", "判定待ち", "Pendente de arbitragem", "Zu entscheiden", "Чека решавање", "판정 대기"],
+    ["待裁决", "To adjudicate", "À arbitrer", "Ждёт решения", "Pendiente de arbitrar", "裁決待ち", "Aguardando decisão", "Zu entscheiden", "Чека решавање", "재결 대기"],
     ["已裁决·纳入", "Adjudicated · include", "Arbitré · inclus", "Решено · включить", "Arbitrado · incluir", "判定済み・包含", "Arbitrado · incluir", "Entschieden · einschließen", "Одлучено · укључити", "판정됨 · 포함"],
     ["已裁决·排除", "Adjudicated · exclude", "Arbitré · exclu", "Решено · исключить", "Arbitrado · excluir", "判定済み・除外", "Arbitrado · excluir", "Entschieden · ausschließen", "Одлучено · искључити", "판정됨 · 제외"],
     ["已生效", "In effect", "En vigueur", "Вступило в силу", "En vigor", "確定済み", "Em vigor", "In Kraft", "Ступило на снагу", "확정됨"],
     /* 状态筛选的第三个取值（全部 / 待裁决 / 已裁决）：计数只算本人的状态。 */
-    ["已裁决", "Adjudicated", "Arbitré", "Решено", "Decidido", "判定済み", "Decidido", "Entschieden", "Одлучено", "판정됨"],
+    ["已裁决", "Adjudicated", "Arbitré", "Решено", "Decidido", "裁決済み", "Decidido", "Entschieden", "Одлучено", "판정됨"],
     /* 冲突裁决改名（用户 2026-12-08 定名）：页面标题下的那句说明。 */
     ["裁决前不显示两位筛选员的选择和理由。", "Before adjudication, the two screeners’ choices and reasons are not shown.", "Avant l’arbitrage, les choix et les motifs des deux évaluateurs ne sont pas affichés.", "До арбитража выбор и доводы двух участников скрининга не показываются.", "Antes del arbitraje no se muestran las decisiones ni los motivos de los dos revisores.", "裁定の前に、二人のスクリーナーの選択と理由は表示されません。", "Antes da arbitragem, as escolhas e os motivos dos dois triadores não são mostrados.", "Vor der Entscheidung werden die Entscheidungen und Begründungen der beiden Screener nicht angezeigt.", "Пре решавања сукоба не приказују се избори и разлози два члана која врше преглед.", "조정 전에는 두 선별원의 선택과 사유를 표시하지 않습니다."],
     /* 筛选没全部暂停时冲突裁决页的引导页：还差哪些阶段、谁能暂停、
