@@ -27,12 +27,15 @@
      what was read before. A first read that fails answers null: nothing shows. */
   function definitionsFor() {
     const scope = scopeNow();
+    /* No task open: there are no groups to read (the page asks nothing of a task that is not there). */
+    if (!S.task) return Promise.resolve(null);
     if (definitions?.scope === scope && Date.now() - definitions.at < definitionsAfter) return Promise.resolve(definitions);
     if (definitionsFlight?.scope === scope) return definitionsFlight.promise;
     const flight = {scope};
     flight.promise = api(tagsPath() + '/definitions').then(result => {
       if (flight.scope === scopeNow()) {
-        definitions = {scope, groups: Array.isArray(result.groups) ? result.groups : [], at: Date.now()};
+        definitions = {scope, groups: Array.isArray(result.groups) ? result.groups : [],
+          canManage: result.can_manage === true, at: Date.now()};
       }
       return definitions?.scope === scope ? definitions : null;
     }, () => {
@@ -73,12 +76,15 @@
     let state = blocks.get(page);
     if (state) return state;
     const title = el('strong', {id: 'rf-tags-title-' + page, text: T('标签')});
+    /* The way to the page that manages the groups: on show for a reader the server lets manage them. */
+    const manage = el('button', {type: 'button', class: 'btn b-out sm rf-tags-manage', text: T('管理标签组'), hidden: ''});
+    manage.addEventListener('click', () => window.RFArticleTagsManage?.open?.());
     const undo = el('button', {type: 'button', class: 'btn b-out sm rf-tags-undo', text: T('撤销刚才的修改'), hidden: ''});
     const groups = el('div', {class: 'rf-tags-groups', 'data-rf-verbatim': ''});
     const status = el('p', {class: 'rf-tags-status', role: 'status', hidden: ''});
     const node = el('section', {class: 'rf-tags', 'aria-labelledby': title.id, hidden: ''},
-      el('div', {class: 'rf-tags-head'}, title, undo), groups, status);
-    state = {page, node, title, undo, groups, status, key: '', article: null, ticket: 0,
+      el('div', {class: 'rf-tags-head'}, title, manage, undo), groups, status);
+    state = {page, node, title, manage, undo, groups, status, key: '', article: null, ticket: 0,
       marks: new Set(), built: '', chain: Promise.resolve(), busy: 0, failed: false, inputs: new Map()};
     undo.addEventListener('click', () => undoLast(state));
     /* The number keys decide and Shift with an arrow picks a reason wherever the focus is on the card.
@@ -102,22 +108,40 @@
     return state;
   }
 
+  /* What the block shows: the groups that have a tag in use and, only while this report carries a
+     mark on them, a tag or a whole group that is out of use (or a group without a tag in use). Such
+     a tag is a grey ticked box that can only be unticked: once it is, it does not come back. */
+  function rowsOf(state) {
+    const carries = group => group.tags.some(tag => state.marks.has(tag.tag_id));
+    return (definitions?.groups || [])
+      .filter(group => (group.active && group.tags.some(tag => tag.active)) || carries(group))
+      .map(group => [group, group.tags.filter(tag => tag.active || state.marks.has(tag.tag_id))]);
+  }
+  const viewOf = (tag, group) => ({...tag, group_name: group.name, group_active: group.active});
+
   function build(state) {
-    const groups = activeGroups();
-    const signature = JSON.stringify(groups.map(group => [group.group_id, group.name, group.selection,
-      group.tags.filter(tag => tag.active).map(tag => [tag.tag_id, tag.name])]));
+    const rows = rowsOf(state);
+    const signature = JSON.stringify(rows.map(([group, tags]) => [group.group_id, group.name, group.selection, group.active,
+      tags.map(tag => [tag.tag_id, tag.name, tag.active])]));
     if (state.built === signature) return;
     state.built = signature;
     state.inputs.clear();
-    state.groups.replaceChildren(...groups.map(group => {
+    state.groups.replaceChildren(...rows.map(([group, tags]) => {
       const single = group.selection === 'single';
       const name = el('span', {class: 'rf-tags-group-name', id: 'rf-tags-group-' + state.page + '-' + group.group_id,
         text: group.name, title: group.name});
-      const options = group.tags.filter(tag => tag.active).map(tag => {
-        const input = el('input', {type: single ? 'radio' : 'checkbox', 'data-tag-id': tag.tag_id});
-        if (single) input.name = 'rf-tags-' + state.page + '-' + group.group_id;
+      const options = tags.map(tag => {
+        const locked = !isOn(viewOf(tag, group));
+        const input = el('input', {type: single && !locked ? 'radio' : 'checkbox', 'data-tag-id': tag.tag_id});
+        if (single && !locked) input.name = 'rf-tags-' + state.page + '-' + group.group_id;
         input.addEventListener('change', () => toggle(state, group, tag, input.checked));
         state.inputs.set(tag.tag_id, input);
+        const words = T('已停用');
+        if (locked) {
+          input.setAttribute('aria-label', tag.name + '（' + words + '）');
+          return el('label', {class: 'rf-tags-option is-locked', title: named(viewOf(tag, group))},
+            input, el('span', {text: tag.name}), el('small', {text: words}));
+        }
         return el('label', {class: 'rf-tags-option'}, input, el('span', {text: tag.name}));
       });
       return el('div', {class: 'rf-tags-group', role: 'group', 'aria-labelledby': name.id}, name,
@@ -136,8 +160,10 @@
     state.groups.style.maxHeight = rows.length > shown ? rows[shown].offsetTop - rows[0].offsetTop + 'px' : '';
   }
 
-  /* The boxes show what is saved (or, until the server answers, what was just ticked). */
+  /* The boxes show what is saved (or, until the server answers, what was just ticked). The rows
+     are made first: a tag that was just taken off while it is out of use leaves the block. */
   function sync(state) {
+    build(state);
     for (const [id, input] of state.inputs) {
       input.checked = state.marks.has(id);
       input.disabled = state.failed;
@@ -146,9 +172,51 @@
     state.node.setAttribute('aria-busy', String(state.busy > 0));
     state.undo.hidden = !(lastChange && lastChange.page === state.page);
     state.undo.disabled = state.busy > 0;
+    state.manage.hidden = !canManage();
+    /* While the page draws the next report it switches every control of the card off and then
+       puts this block back as it is: the button is switched on again here. */
+    state.manage.disabled = false;
     state.node.hidden = false;
     cap(state);
     paintPicked(state);
+    panelEntries();
+  }
+
+  /* Who may manage the groups of the open task: what the server said with the groups. Off, unread
+     or another task: nobody (the server would refuse all the same). */
+  const canManage = () => !!(switchedOn && definitions?.scope === scopeNow() && definitions.canManage);
+  const groupsNow = () => definitions?.scope === scopeNow() ? definitions.groups : [];
+
+  /* The way to the page that manages the groups at the end of every filter panel: the one place a
+     reader who may manage them finds it while the task has no group yet. */
+  function panelEntries() {
+    const allowed = canManage();
+    for (const page of pages) {
+      const panel = document.getElementById('rf-reading-conditions-' + page);
+      if (!panel) continue;
+      let line = panel.querySelector(':scope > .rf-reading-tag-manage');
+      if (!line) {
+        const button = el('button', {type: 'button', class: 'btn b-out sm rf-tags-manage', text: T('管理标签组')});
+        button.addEventListener('click', () => window.RFArticleTagsManage?.open?.());
+        line = el('div', {class: 'rf-reading-tag-manage'}, button);
+        panel.append(line);
+      }
+      line.hidden = !allowed;
+      line.querySelector('.rf-tags-manage').textContent = T('管理标签组');
+    }
+  }
+
+  /* The groups changed: every block on show follows them; a card whose task has a group in use
+     now gets its block. */
+  function follow() {
+    for (const state of blocks.values()) {
+      if (!state.key) continue;
+      if (state.node.isConnected && !state.node.hidden) {
+        sync(state);
+        if (!state.failed && !state.groups.children.length) state.node.remove();
+      } else if (rowsOf(state).length && hostOf(state.page)?.isConnected) showCard(state.page, state.article);
+    }
+    panelEntries();
   }
 
   /* A change that was sent for the report that was on show before this one: only the undo
@@ -186,8 +254,9 @@
       return true;
     };
     if (!await definitionsFor() || !place()) return;
-    /* A task without a group in use has no block. */
-    if (!activeGroups().length) { state.node.remove(); return; }
+    /* A task that never had a tag group has no block and asks nothing; the way to the page that
+       manages the groups is at the end of the filter panel all the same. */
+    if (!(definitions?.groups || []).length) { state.node.remove(); panelEntries(); return; }
     let marks;
     try { marks = (await api(tagsPath() + '/marks/' + encodeURIComponent(key))).tags; }
     catch (error) {
@@ -201,8 +270,19 @@
     }
     if (!place()) return;
     state.marks = new Set((Array.isArray(marks) ? marks : []).map(tag => tag.tag_id));
+    /* A task without anything to tick has no block, unless this report still carries a mark. */
+    if (!rowsOf(state).length) { state.node.remove(); return; }
     build(state);
+    /* Another report: the groups start from their first row. */
+    state.groups.scrollTop = 0;
     sync(state);
+  }
+
+  /* The server refused a tag that was ticked: it may have been stopped a moment ago. The groups are
+     read again at once, so the block shows what can still be ticked. */
+  function reread() {
+    if (definitions) definitions.at = 0;
+    definitionsFor().then(fresh => { if (fresh) follow(); });
   }
 
   /* One change of one report. The box shows the tick at once; the server's answer is what counts:
@@ -220,6 +300,7 @@
         settle(state, key, result.after?.tag_ids || []);
       } catch (error) {
         if (undoed) lastChange = undoed;
+        if (error.errorCode === 'article_tags_tag_unavailable') reread();
         if (state.key !== key) return;
         rollback?.();
         state.status.textContent = (rollback ? T('标签没有保存，已改回原来的样子。') + ' ' : '') + error.message;
@@ -232,6 +313,8 @@
   }
 
   function toggle(state, group, tag, checked) {
+    /* A tag that is out of use can only be taken off this report, never put on. */
+    if (checked && !isOn(viewOf(tag, group))) { sync(state); return; }
     const add = [], remove = [];
     if (checked) add.push(tag.tag_id); else remove.push(tag.tag_id);
     /* A one-choice group: ticking one ticks off the other that was on. */
@@ -281,6 +364,33 @@
       return chip;
     }));
     line.hidden = !tags.length;
+  }
+
+  /* ---- The option of the export page ---- */
+  /* "Export the tags" under the export buttons of the decisions: off every time the page is
+     opened, and on show only while the switch is on. Ticked, the decisions export asks the server
+     for the tags of the reader (what the file then holds is the server's business). */
+  let exportTags = false;
+  function exportOption() {
+    const anchor = document.getElementById('dlDecisions')?.parentElement;
+    let label = document.getElementById('rf-tags-export');
+    if (!label && anchor) {
+      const box = el('input', {type: 'checkbox'});
+      box.addEventListener('change', () => { exportTags = box.checked; });
+      label = el('label', {class: 'rf-tags-export', id: 'rf-tags-export'}, box, el('span', {}));
+      anchor.after(label);
+    }
+    if (label) {
+      label.lastElementChild.textContent = T('导出标签（本人打的标签）');
+      /* The switch went off in between: the tick is gone, as the option was. */
+      label.querySelector('input').checked = exportTags;
+      label.hidden = !switchedOn;
+    }
+    return label || null;
+  }
+  /* What the decisions export asks in addition: nothing unless the option is ticked. */
+  function exportQuery() {
+    return exportTags && switchedOn ? (typeof scrQ === 'function' && scrQ() ? '&' : '?') + 'with_tags=true' : '';
   }
 
   /* ---- The rows of the list ----
@@ -333,19 +443,48 @@
   function relabel() {
     for (const state of blocks.values()) {
       state.title.textContent = T('标签');
+      state.manage.textContent = T('管理标签组');
       state.undo.textContent = T('撤销刚才的修改');
       if (!state.node.hidden) { state.status.textContent = ''; state.status.hidden = true; sync(state); }
     }
+    exportOption();
   }
 
   window.RFArticleTags = {
     /* The server's switch, read once when the app is entered; off, unreadable or an older server: off. */
     setSwitch(on) {
       switchedOn = on === true;
-      if (!switchedOn) for (const state of blocks.values()) hide(state);
+      if (!switchedOn) { exportTags = false; for (const state of blocks.values()) hide(state); }
+      exportOption();
     },
     isOn: () => switchedOn,
-    showCard, rowTags,
+    showCard, rowTags, exportQuery,
+    /* The tags the task still has, group by group; null when this page does not know them (the
+       switch is off, they could not be read, or another task is open). The filter panel drops a
+       remembered condition whose tag or group is out of use before it asks the server. */
+    knownTags() {
+      if (!switchedOn || definitions?.scope !== scopeNow()) return null;
+      return new Map(definitions.groups.filter(group => group.active)
+        .map(group => [group.group_id, new Set(group.tags.filter(tag => tag.active).map(tag => tag.tag_id))]));
+    },
+    /* What the list awaits before it asks the server: the groups of the task, when they are not
+       read yet; null when there is nothing to wait for. It never refuses. */
+    definitionsPending() {
+      return switchedOn && definitions?.scope !== scopeNow() ? definitionsFor().catch(() => null) : null;
+    },
+    /* For the page that manages the groups (article_tags_manage.js). */
+    canManage,
+    groups: groupsNow,
+    /* The groups were changed there: read them again at once; the blocks, the panels and the
+       lists of the open pages follow. Answers whether they could be read. */
+    async refresh() {
+      if (definitions) definitions.at = 0;
+      const fresh = await definitionsFor();
+      if (!fresh) return false;
+      follow();
+      for (const page of pages) window.RFReadingWorkspace?.tagsRedefined?.(page);
+      return true;
+    },
     scopeChanged() { if (lastChange) lastChange = null; }
   };
   document.addEventListener('reviewflow:language-changed', relabel);

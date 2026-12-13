@@ -18,9 +18,20 @@ It can also be run by hand against an instance started separately:
 Covered (what the .cjs says at its top): the tag block on the title/abstract
 card and on the full-text page, ticking, a one-choice group, undo, a refused
 tick, the keyboard, the tag groups of the filter panel with counts, a report
-leaving a list narrowed by tags, many groups, 800 and 390 pixels, the Arabic
-interface, a server that does not report the switch, leaving the page, and
-switching to a task without tag groups and back.
+leaving a list narrowed by tags, many groups, a tag out of use that the report
+carries (a grey box that can only be unticked), a remembered tag condition
+whose tag was stopped, the page that manages the groups (a new group, a tag
+added, renamed, stopped and enabled again, a group renamed and moved, what the
+server refuses, a member of a team task against the owner, 800 and 390
+pixels), the option "export the tags" of the export page, the two tag records
+of the trace page, 800 and 390 pixels, the Arabic interface, a server that
+does not report the switch, leaving the page, and switching to a task without
+tag groups and back.
+
+The second test starts the instance with the switch really off
+(REVIEWFLOW_ARTICLE_TAGS=off) and runs the two checks the .cjs has for that:
+nothing of the tags in the page, not one request of them, and a decision
+saved as before.
 """
 from __future__ import annotations
 
@@ -40,7 +51,8 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_article_tags_browser.cjs"
 SERVER_PORT = 19890
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 16
+EXPECTED_CHECKS = 26
+EXPECTED_CHECKS_SWITCH_OFF = 2
 
 
 def _node_exe() -> str | None:
@@ -67,9 +79,9 @@ def _healthy(port: int) -> bool:
         return False
 
 
-def _spawn(port: int, data_dir: Path) -> subprocess.Popen:
+def _spawn(port: int, data_dir: Path, server_env: dict | None = None) -> subprocess.Popen:
     env = {**os.environ, "COBOOKSHELF_DATA_DIR": str(data_dir),
-           "REVIEWFLOW_MODE": "server", "PYTHONDONTWRITEBYTECODE": "1"}
+           "REVIEWFLOW_MODE": "server", "PYTHONDONTWRITEBYTECODE": "1", **(server_env or {})}
     launch = (
         "import sys; sys.path.insert(0, %r)\n"
         "import uvicorn\n"
@@ -97,14 +109,14 @@ class ArticleTagsBrowserTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("REVIEWFLOW_PLAYWRIGHT") and os.environ.get("PLAYWRIGHT_BROWSERS_PATH"),
                          "playwright runtime not configured")
-    def test_article_tags_browser_acceptance(self):
+    def _gate(self, expected_checks: int, server_env: dict | None = None, gate_env: dict | None = None) -> None:
         node = _node_exe()
         if node is None:
             self.skipTest("node is not available")
         data_dir = Path(tempfile.mkdtemp(prefix="rf_218_article_tags_server_"))
         artifacts = Path(tempfile.mkdtemp(prefix="rf_218_article_tags_artifacts_"))
         port = _free_port(SERVER_PORT)
-        server = _spawn(port, data_dir)
+        server = _spawn(port, data_dir, server_env)
         try:
             deadline = time.monotonic() + READY_TIMEOUT
             while not _healthy(port):
@@ -117,19 +129,28 @@ class ArticleTagsBrowserTests(unittest.TestCase):
             env = {**os.environ,
                    "REVIEWFLOW_TAGS_URL": f"http://127.0.0.1:{port}",
                    "REVIEWFLOW_TAGS_DATA": str(data_dir),
-                   "REVIEWFLOW_TAGS_ARTIFACTS": str(artifacts)}
+                   "REVIEWFLOW_TAGS_ARTIFACTS": str(artifacts),
+                   **(gate_env or {})}
             result = subprocess.run([node, str(CJS)], cwd=str(REPO), env=env,
                                     capture_output=True, text=True, encoding="utf-8", errors="replace",
                                     timeout=600)
             output = (result.stdout or "") + (result.stderr or "")
             self.assertEqual(result.returncode, 0,
                              "article tags browser acceptance failed:\n" + output[-8000:])
-            self.assertIn(f'"checks":{EXPECTED_CHECKS}', output,
-                          f"all {EXPECTED_CHECKS} browser checks must run:\n" + output[-4000:])
+            self.assertIn(f'"checks":{expected_checks}', output,
+                          f"all {expected_checks} browser checks must run:\n" + output[-4000:])
         finally:
             _stop(server)
             shutil.rmtree(data_dir, ignore_errors=True)
             shutil.rmtree(artifacts, ignore_errors=True)
+
+    def test_article_tags_browser_acceptance(self):
+        self._gate(EXPECTED_CHECKS)
+
+    def test_article_tags_browser_server_switch_off(self):
+        """The switch really off on the server: the page has nothing of the tags."""
+        self._gate(EXPECTED_CHECKS_SWITCH_OFF, server_env={"REVIEWFLOW_ARTICLE_TAGS": "off"},
+                   gate_env={"REVIEWFLOW_TAGS_OFF": "1"})
 
 
 if __name__ == "__main__":

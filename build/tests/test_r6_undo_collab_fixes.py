@@ -376,8 +376,9 @@ class StaticGuardTests(unittest.TestCase):
         # 标签的句子在十种语言里和别的行分开（同一个外文说法不指两个意思），与第 7 小份合并后令牌上调到 20261213-arbws7-tags2-words 并重新钉对。
         # 另一位裁决员让裁决生效以后的三句话（列表里那一行的说法、列表换新时的提示、没放回去的理由）加入共享词典；和集成线合并后令牌上调到 20261213-arbws6-merged-words 并重新钉对。
         # 「待裁决」「已裁决」两行的外文换成自己的说法（日语、葡萄牙语、韩语），令牌上调到 20261213-tagsr2-step0-words 并重新钉对。
-        pinned_token = '20261213-tagsr2-step0-words'
-        pinned_sha256 = 'c35bc3a9c478a73a664eefedb30fafd7ad9b90387dceb62a67fc0c502cc0e0cd'
+        # 管理标签组的浮层十二句、导出页的「导出标签」一句、轨迹页的「打上标签」「去掉标签」两句加入词典；和集成线合并后令牌上调到 20261213-tags-r2-manage-words 并重新钉对。
+        pinned_token = '20261213-tags-r2-manage-words'
+        pinned_sha256 = '6ba4dcd028853e551c50a2ee3a9520c0dcd8e6abd54566f2be6c643fdb35f076'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')

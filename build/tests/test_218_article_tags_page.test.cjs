@@ -18,6 +18,7 @@ const root = path.resolve(__dirname, '../..');
 const read = name => fs.readFileSync(path.join(root, 'custom_frontend', name), 'utf8').replace(/\r\n/g, '\n');
 const tags = read('article_tags.js');
 const filters = read('reading_filters.js');
+const manage = read('article_tags_manage.js');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const flush = async () => { for (let i = 0; i < 12; i += 1) await settle(); };
 /* What the page scripts build comes from another realm: compare it as plain data. */
@@ -83,6 +84,9 @@ function node(tag) {
     contains(other) { return !!other && (other === this || this.children.some(child => child.contains(other))); },
     focus() { document.activeElement = this; },
     blur() { if (document.activeElement === this) document.activeElement = null; },
+    /* A dialog of the page: shown on top, closed with its word to the page. */
+    showModal() { this.open = true; },
+    close() { this.open = false; this.dispatchEvent({type: 'close'}); },
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
     dispatchEvent(event) { event.currentTarget = this; for (const handler of this.listeners[event.type] || []) handler(event); },
     querySelector(selector) { return under(this, selector)[0] || null; },
@@ -91,7 +95,7 @@ function node(tag) {
 }
 /* tag, .class, #id, [attr] and [attr="value"], joined by spaces for "inside". */
 function compound(element, part) {
-  const pieces = part.match(/^[a-z]+|\.[\w-]+|#[\w-]+|\[[^\]]+\]/g) || [];
+  const pieces = part.match(/^[a-z][0-9a-z]*|\.[\w-]+|#[\w-]+|\[[^\]]+\]/g) || [];
   return pieces.length > 0 && pieces.every(piece => {
     if (piece[0] === '.') return element.classList.contains(piece.slice(1));
     if (piece[0] === '#') return element.id === piece.slice(1);
@@ -161,13 +165,15 @@ const FACETS = () => [
 
 /* The fake elements close over this one document; the sandbox gets the same object. */
 let document = null;
-async function openPage({switch: on = true, groups = GROUPS(), refuse = () => false} = {}) {
+async function openPage({switch: on = true, groups = GROUPS(), refuse = () => false, canManage = false} = {}) {
   const marks = {K1: [], K2: ['key', 'background', 'method', 'old'], K3: ['key']};
   const calls = [];
   const workspace = [];
   const relayed = [];
   const clock = {now: 1_000_000};
   let narrow = false;
+  /* What the server numbers new groups and tags with. */
+  let made = 0;
   const body = node('body');
   body.append(el('section', {'data-p': 'screen'},
     el('div', {class: 'rf-reading-workspace'}, el('div', {class: 'card', id: 'scrCard'}, el('div', {id: 'scrBody'},
@@ -176,6 +182,8 @@ async function openPage({switch: on = true, groups = GROUPS(), refuse = () => fa
   body.append(el('section', {'data-p': 'fulltext'}, el('div', {class: 'ft-decide'},
     el('div', {class: 'row rf-screening-decisions'}))));
   body.append(el('button', {id: 'screenConditionsToggle', type: 'button', hidden: ''}));
+  body.append(el('section', {class: 'page rf-export-page', 'data-p': 'export'},
+    el('div', {class: 'card'}, el('div', {class: 'row'}, el('button', {id: 'dlDecisions', type: 'button'})))));
   body.append(el('div', {class: 'rf-reading-workspace', id: 'panel-host'}));
   document = {
     activeElement: null, body,
@@ -188,7 +196,51 @@ async function openPage({switch: on = true, groups = GROUPS(), refuse = () => fa
   const answer = (url, init = {}) => {
     const method = (init.method || 'GET').toUpperCase();
     /* What the server would answer: a copy, so that a change on the server is a new answer. */
-    if (url.endsWith('/article-tags/definitions')) return {available: true, groups: JSON.parse(JSON.stringify(groups))};
+    if (url.endsWith('/article-tags/definitions')) return {available: true, can_manage: canManage,
+      groups: JSON.parse(JSON.stringify(groups))};
+    /* Managing the groups: every change is one request; the refusal of a request is the one of the test. */
+    const groupOf = id => groups.find(group => group.group_id === id);
+    const tagOf = id => groups.flatMap(group => group.tags).find(tag => tag.tag_id === id);
+    if (url.endsWith('/article-tags/groups') && method === 'POST') {
+      if (refuse(init.body)) throw Object.assign(new Error(refuse.message || '服务器拒绝了这一次。'), {errorCode: refuse.errorCode});
+      const group = {group_id: 'N' + ++made, name: init.body.name, selection: init.body.selection || 'multiple',
+        export_name: init.body.export_name || init.body.name.replace(/\s+/g, '_'), position: groups.length, active: true, tags: []};
+      groups.push(group);
+      return {group: JSON.parse(JSON.stringify(group))};
+    }
+    if (url.endsWith('/article-tags/groups/reorder')) {
+      const at = new Map(init.body.group_ids.map((id, index) => [id, index]));
+      groups.sort((one, other) => at.get(one.group_id) - at.get(other.group_id));
+      groups.forEach((group, index) => { group.position = index; });
+      return {groups: JSON.parse(JSON.stringify(groups))};
+    }
+    const patchGroup = url.match(/\/article-tags\/groups\/([^/]+)$/);
+    if (patchGroup && method === 'PATCH') {
+      if (refuse(init.body)) throw Object.assign(new Error(refuse.message || '服务器拒绝了这一次。'), {errorCode: refuse.errorCode});
+      Object.assign(groupOf(patchGroup[1]), init.body);
+      return {group: JSON.parse(JSON.stringify(groupOf(patchGroup[1])))};
+    }
+    const addTag = url.match(/\/article-tags\/groups\/([^/]+)\/tags$/);
+    if (addTag && method === 'POST') {
+      if (refuse(init.body)) throw Object.assign(new Error(refuse.message || '服务器拒绝了这一次。'), {errorCode: refuse.errorCode});
+      const group = groupOf(addTag[1]);
+      const tag = {tag_id: 'n' + ++made, name: init.body.name, position: group.tags.length, active: true};
+      group.tags.push(tag);
+      return {group_id: group.group_id, tag: JSON.parse(JSON.stringify(tag))};
+    }
+    const orderTags = url.match(/\/article-tags\/groups\/([^/]+)\/tags\/reorder$/);
+    if (orderTags) {
+      const group = groupOf(orderTags[1]), at = new Map(init.body.tag_ids.map((id, index) => [id, index]));
+      group.tags.sort((one, other) => at.get(one.tag_id) - at.get(other.tag_id));
+      group.tags.forEach((tag, index) => { tag.position = index; });
+      return {group: JSON.parse(JSON.stringify(group))};
+    }
+    const patchTag = url.match(/\/article-tags\/tags\/([^/]+)$/);
+    if (patchTag && method === 'PATCH') {
+      if (refuse(init.body)) throw Object.assign(new Error(refuse.message || '服务器拒绝了这一次。'), {errorCode: refuse.errorCode});
+      Object.assign(tagOf(patchTag[1]), init.body);
+      return {tag: JSON.parse(JSON.stringify(tagOf(patchTag[1])))};
+    }
     if (url.endsWith('/article-tags/marks/keyed')) {
       return {available: true, marks: Object.fromEntries(init.body.zotero_keys.filter(key => key in marks)
         .map(key => [key, marks[key].map(tag_id => ({tag_id, group_id: tag_id in WORDS && tag_id.length === 3 ? 'G1' : 'G2',
@@ -197,7 +249,7 @@ async function openPage({switch: on = true, groups = GROUPS(), refuse = () => fa
     const key = url.split('/article-tags/marks/')[1];
     if (method === 'GET') return {available: true, article_key: key,
       tags: (marks[key] || []).map(tag_id => ({tag_id, name: WORDS[tag_id]}))};
-    if (refuse(init.body)) throw new Error('服务器拒绝了这一次。');
+    if (refuse(init.body)) throw Object.assign(new Error('服务器拒绝了这一次。'), {errorCode: refuse.errorCode});
     const before = [...marks[key]];
     for (const id of init.body.remove || []) marks[key].splice(marks[key].indexOf(id), 1);
     for (const id of init.body.add || []) if (!marks[key].includes(id)) marks[key].push(id);
@@ -221,6 +273,8 @@ async function openPage({switch: on = true, groups = GROUPS(), refuse = () => fa
     addEventListener() {},
     S: {task: {task_id: 'T'}, user: {user_id: 'u'}, page: 'screen'},
     taskApi: () => '/api/tasks/T',
+    /* What the decisions export already asks (the screener). */
+    scrQ: () => '',
     /* Words come back as their key: what a sentence is is plain to see. */
     T: (key, ...args) => args.length ? key.replace(/\{(\d)\}/g, (_, index) => args[+index] ?? '') : key,
     api: async (url, init = {}) => {
@@ -229,6 +283,7 @@ async function openPage({switch: on = true, groups = GROUPS(), refuse = () => fa
     },
     RFReadingWorkspace: {
       tagsChanged: (...args) => workspace.push(['tagsChanged', ...args]),
+      tagsRedefined: (...args) => workspace.push(['tagsRedefined', ...args]),
       openFilters: (...args) => workspace.push(['openFilters', ...args]),
     },
   };
@@ -236,6 +291,7 @@ async function openPage({switch: on = true, groups = GROUPS(), refuse = () => fa
   vm.createContext(page);
   vm.runInContext(tags, page, {filename: 'article_tags.js'});
   vm.runInContext(filters, page, {filename: 'reading_filters.js'});
+  vm.runInContext(manage, page, {filename: 'article_tags_manage.js'});
   page.RFArticleTags.setSwitch(on);
   const boxIn = (root, name) => [...document.querySelectorAll(root + ' .rf-tags-option')]
     .find(option => option.textContent === name)?.querySelector('input') || null;
@@ -251,6 +307,7 @@ async function tick(box, checked) {
   await flush();
 }
 const puts = view => view.calls.filter(call => call.method === 'PUT');
+const writes = view => view.calls.filter(call => call.method !== 'GET');
 
 /* ---------- the reading card ---------- */
 
@@ -269,12 +326,24 @@ test('the switch off: nothing of the tags is in the page and nothing is asked', 
   assert.equal(view.page.RFArticleTags.isOn(), false);
 });
 
-test('a task without a group in use has no block', async () => {
-  const view = await openPage({groups: GROUPS().map(group => ({...group, active: false}))});
+test('a task without a group in use has no block, unless the report still carries a mark on one', async () => {
+  const off = {groups: GROUPS().map(group => ({...group, active: false}))};
+  const view = await openPage(off);
   await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
   assert.equal(view.block(), null);
-  same(view.calls.map(call => call.url.split('/article-tags/')[1]), ['definitions'],
-    'the groups are read, the tags of the report are not');
+  same(view.calls.map(call => call.url.split('/article-tags/')[1]), ['definitions', 'marks/K1'],
+    'the groups and the tags of the report are read, to see whether it carries a mark');
+  /* K2 carries tags of the group that is out of use: the block comes with them, grey and ticked. */
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K2'});
+  same(view.block().querySelectorAll('.rf-tags-option').map(option => option.className + ':' + option.textContent),
+    ['rf-tags-option is-locked:重点已停用', 'rf-tags-option is-locked:背景已停用',
+      'rf-tags-option is-locked:方法参考已停用', 'rf-tags-option is-locked:旧标签已停用'],
+    'only the group the report carries a mark of is on show, every box grey');
+  /* A task that never had a group asks nothing about the tags of the report. */
+  const none = await openPage({groups: []});
+  await none.page.RFArticleTags.showCard('screen', {zotero_key: 'K2'});
+  assert.equal(none.block(), null);
+  same(none.calls.map(call => call.url.split('/article-tags/')[1]), ['definitions']);
 });
 
 test('the groups are read again after a minute: a group added in another window appears on the next card', async () => {
@@ -303,7 +372,7 @@ test('the groups are read again after a minute: a group added in another window 
   assert.ok(view.box('新标签') && !view.box('又一个'), 'what was read before is still what the card shows');
 });
 
-test('the block sits between the abstract and the decision row; a one-choice group has radio boxes; a tag out of use has no box',
+test('the block sits between the abstract and the decision row; a one-choice group has radio boxes; a tag out of use has no box of its own',
   async () => {
     const view = await openPage();
     await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K2'});
@@ -315,10 +384,10 @@ test('the block sits between the abstract and the decision row; a one-choice gro
       group.querySelector('.rf-tags-group-name').textContent,
       group.querySelectorAll('.rf-tags-option').map(option => option.querySelector('input').type + ':' + option.textContent)]),
     [['研究设计', ['radio:随机对照', 'radio:队列', 'radio:综述']],
-      ['用途', ['checkbox:重点', 'checkbox:背景', 'checkbox:方法参考']]],
-    'the tag out of use has no box');
+      ['用途', ['checkbox:重点', 'checkbox:背景', 'checkbox:方法参考', 'checkbox:旧标签已停用']]],
+    'the tag out of use that the report carries is a grey ticked box at the end of its group');
     same(view.block().querySelectorAll('input').filter(input => input.checked).map(input => input.parentElement.textContent),
-      ['重点', '背景', '方法参考'], 'what the reader tagged before is ticked');
+      ['重点', '背景', '方法参考', '旧标签已停用'], 'what the reader tagged before is ticked');
     assert.equal(view.block().querySelectorAll('.rf-tags-group')[0].querySelectorAll('input')[0].name,
       view.block().querySelectorAll('.rf-tags-group')[0].querySelectorAll('input')[1].name, 'the boxes of a one-choice group are one group');
     same(view.picked().querySelectorAll('.chip').map(chip => chip.textContent), ['重点', '背景', '方法参考', '旧标签'],
@@ -333,6 +402,69 @@ test('the block sits between the abstract and the decision row; a one-choice gro
     assert.equal(view.block().querySelector('.rf-tags-undo').hidden, true, 'nothing to undo yet');
     assert.equal(view.block().querySelector('.rf-tags-undo').textContent, '撤销刚才的修改');
   });
+
+test('a grey box of a tag out of use can only be unticked: the mark goes, and the box does not come back', async () => {
+  const view = await openPage();
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K2'});
+  const box = view.box('旧标签已停用');
+  const option = box.parentElement;
+  assert.ok(option.classList.contains('is-locked'), 'the option is marked as the grey one');
+  assert.equal(box.type, 'checkbox', 'it is a box of its own, even in a group with one choice');
+  assert.equal(box.disabled, false, 'it can be unticked');
+  assert.equal(box.getAttribute('aria-label'), '旧标签（已停用）');
+  assert.equal(option.title, '用途: 旧标签（已停用）');
+  assert.equal(option.querySelector('small').textContent, '已停用');
+  assert.equal(puts(view).length, 0);
+  await tick(box, false);
+  same(plain(puts(view).at(-1).body), {stage: 'screen', add: [], remove: ['old']}, 'unticking it only takes the mark off');
+  assert.equal(view.box('旧标签已停用'), null, 'the box left with the mark');
+  assert.ok(view.box('重点'), 'the boxes in use stay');
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K2'});
+  assert.equal(view.box('旧标签已停用'), null, 'on the next card there is still no way to tick it again');
+  /* A tag of a group that is out of use, carried by the report, is the same grey box. */
+  for (const group of view.groups) group.active = group.group_id !== 'G2';
+  view.clock.now += 61_000;
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K3'});
+  const locked = view.box('重点已停用');
+  assert.ok(locked && locked.checked, 'it is on show, ticked');
+  locked.checked = true;
+  locked.dispatchEvent({type: 'change'});
+  await flush();
+  assert.equal(puts(view).length, 1, 'nothing is sent to put a tag out of use on');
+  await tick(locked, false);
+  same(plain(puts(view).at(-1).body), {stage: 'screen', add: [], remove: ['key']}, 'taking the mark off goes all the same');
+});
+
+test('a tick the server refuses because its tag was stopped makes the page read the groups again', async () => {
+  const refuse = body => body.add.includes('method');
+  refuse.errorCode = 'article_tags_tag_unavailable';
+  const view = await openPage({refuse});
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+  /* The tag is stopped while the card is on show; the page does not know yet. */
+  view.groups.find(group => group.group_id === 'G2').tags.find(tag => tag.tag_id === 'method').active = false;
+  const reads = () => view.calls.filter(call => call.url.endsWith('/article-tags/definitions')).length;
+  await tick(view.box('方法参考'), true);
+  assert.equal(reads(), 2, 'the groups are read again at once, without waiting a minute');
+  assert.equal(view.box('方法参考'), null, 'the tag that was stopped has no box now');
+  assert.ok(view.box('重点'), 'the other boxes stay');
+  assert.match(view.block().querySelector('.rf-tags-status').textContent, /服务器拒绝了这一次。$/);
+});
+
+test('the page tells which tags the task still has once the groups are read; with the switch off nothing is waited for', async () => {
+  const view = await openPage();
+  const tags = view.page.RFArticleTags;
+  assert.equal(tags.knownTags(), null, 'nothing is known before the groups were read');
+  const pending = tags.definitionsPending();
+  assert.equal(typeof pending?.then, 'function', 'the groups are being read');
+  await pending;
+  same([...tags.knownTags()].map(([group, ids]) => [group, [...ids]]),
+    [['G1', ['rct', 'cohort', 'review']], ['G2', ['key', 'background', 'method']]], 'the tags in use, group by group');
+  assert.equal(tags.definitionsPending(), null, 'nothing to wait for now');
+  const off = await openPage({switch: false});
+  assert.equal(off.page.RFArticleTags.definitionsPending(), null);
+  assert.equal(off.page.RFArticleTags.knownTags(), null);
+  same(off.calls, [], 'the switch off asks nothing');
+});
 
 test('a tick is saved at once; a refusal puts the box back and says why', async () => {
   const view = await openPage({refuse: body => body.add.includes('key')});
@@ -596,6 +728,34 @@ test('a remembered tag narrowing comes back by the ids of its tags', async () =>
     ['重点3+', '背景0', '方法参考0', '未打标签21'], 'the section of the group appears with the tick on its tag');
 });
 
+test('a remembered tag condition whose tag or group is out of use leaves before the server is asked', async () => {
+  const view = await openPage();
+  const remembered = {'tag:G1': ['cohort'], 'tag:G2': ['key', 'old', 'tag:none'], 'tag:G9': ['x']};
+  /* The groups were not read: the page cannot know, and takes nothing out. */
+  const blind = panel(view);
+  blind.conditions.setRows([], 'scope', remembered);
+  same(blind.conditions.query('', 'all').tags, {groups: [
+    {group_id: 'G1', tag_ids: ['cohort'], untagged: false},
+    {group_id: 'G2', tag_ids: ['key', 'old'], untagged: true},
+    {group_id: 'G9', tag_ids: ['x'], untagged: false}]});
+  await view.page.RFArticleTags.definitionsPending();
+  /* The tag out of use and the group the task does not have leave; the rest stays. */
+  const board = panel(view);
+  board.conditions.setRows([], 'scope', remembered);
+  same(board.conditions.query('', 'all').tags, {groups: [
+    {group_id: 'G1', tag_ids: ['cohort'], untagged: false},
+    {group_id: 'G2', tag_ids: ['key'], untagged: true}]});
+  same(board.conditions.selection()['tag:G2'], ['key', 'tag:none'], 'what is remembered no longer names the tag out of use');
+  /* A group that is out of use leaves whole, its pick of the reports without a tag included. */
+  for (const group of view.groups) group.active = group.group_id !== 'G2';
+  view.clock.now += 61_000;
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+  const stopped = panel(view);
+  stopped.conditions.setRows([], 'scope', remembered);
+  same(stopped.conditions.query('', 'all').tags, {groups: [{group_id: 'G1', tag_ids: ['cohort'], untagged: false}]});
+  same(stopped.conditions.selection()['tag:G2'], [], 'and nothing of it is remembered any more');
+});
+
 test('a group the server no longer counts leaves the panel with its picks', async () => {
   const view = await openPage();
   const board = panel(view);
@@ -634,3 +794,322 @@ test('a server that did not count the tags leaves the panel as it was; the count
     same(values(sectionOf(board, '研究设计')).map(row => row.textContent),
       ['随机对照2', '队列1', '综述0', '未打标签21']);
   });
+
+/* ---------- the page that manages the groups ---------- */
+
+const dialog = () => document.querySelector('.rf-tags-dialog');
+const click = async node => { node.focus(); node.dispatchEvent({type: 'click'}); await flush(); };
+const submit = async form => { form.querySelector('input')?.focus(); form.dispatchEvent({type: 'submit', preventDefault() {}}); await flush(); };
+const textsOf = (root, selector) => [...root.querySelectorAll(selector)].map(node => node.textContent);
+const rowNames = root => textsOf(root, '.rf-tags-manage-row .rf-tags-manage-name');
+const tagNames = root => textsOf(root, '.rf-tags-manage-tag .rf-tags-manage-name');
+/* The button with ``word`` on the line of the group or the tag called ``name``. */
+const onLine = (word, name) => [...dialog().querySelectorAll('.rf-tags-manage-row button, .rf-tags-manage-tag button')]
+  .find(button => button.textContent === word && button.parentElement.querySelector('.rf-tags-manage-name')?.textContent === name);
+const statusOf = () => dialog().querySelector('.rf-tags-dialog-status');
+
+test('the way to the page that manages the groups: on show for whom the server says so, nowhere for anybody else', async () => {
+  const view = await openPage();
+  panel(view);
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+  const line = () => document.getElementById('rf-reading-conditions-screen').querySelector('.rf-reading-tag-manage');
+  assert.equal(view.page.RFArticleTags.canManage(), false);
+  assert.equal(view.block().querySelector('.rf-tags-manage').hidden, true, 'no way in from the block');
+  assert.ok(line(), 'the line at the end of the filter panel is there');
+  assert.equal(line().hidden, true, 'and it is not on show');
+  view.page.RFArticleTagsManage.open();
+  assert.equal(view.page.RFArticleTagsManage.isOpen(), false, 'called from elsewhere: no page');
+  assert.equal(dialog(), null);
+  same(writes(view), [], 'nothing was asked');
+  /* The server says this reader may manage them. */
+  const chief = await openPage({canManage: true});
+  await chief.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+  assert.equal(chief.block().querySelector('.rf-tags-manage').hidden, false, 'the way in from the block is on show');
+  assert.equal(chief.block().querySelector('.rf-tags-manage').textContent, '管理标签组');
+  chief.page.RFArticleTagsManage.open();
+  assert.equal(chief.page.RFArticleTagsManage.isOpen(), true);
+  assert.equal(dialog().open, true);
+  assert.equal(dialog().querySelector('h2').textContent, '管理标签组');
+  same(rowNames(dialog()), ['研究设计', '用途'], 'a group each, in the order of the task, those out of use included');
+  same(tagNames(dialog()), ['随机对照', '队列', '综述', '重点', '背景', '方法参考', '旧标签']);
+  same(textsOf(dialog(), '.rf-tags-manage-meta'), ['单选 · 导出用的名字: design', '多选 · 导出用的名字: use']);
+  assert.equal(onLine('重新启用', '旧标签') && onLine('重新启用', '旧标签').parentElement.querySelector('.rf-tags-manage-off').textContent,
+    '已停用', 'a tag out of use says so and says how to get it back');
+  /* The switch off: nothing of it, for the same reader. */
+  chief.page.RFArticleTags.setSwitch(false);
+  assert.equal(chief.page.RFArticleTags.canManage(), false);
+  await click(dialog().querySelector('.rf-tags-manage-close'));
+  assert.equal(dialog(), null, 'closing takes the page away');
+  chief.page.RFArticleTagsManage.open();
+  assert.equal(chief.page.RFArticleTagsManage.isOpen(), false, 'and it does not open with the switch off');
+});
+
+test('a task without any group has no block; the way to the page that manages the groups is at the end of the filter panel',
+  async () => {
+    const view = await openPage({groups: [], canManage: true});
+    const board = panel(view);
+    await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+    assert.equal(view.block(), null);
+    const line = board.node.querySelector('.rf-reading-tag-manage');
+    assert.equal(line.hidden, false, 'the one way in while the task has no group');
+    await click(line.querySelector('button'));
+    assert.equal(view.page.RFArticleTagsManage.isOpen(), true);
+    const [name, several] = dialog().querySelectorAll('.rf-tags-new-group input, .rf-tags-new-group select');
+    name.value = '方法'; several.value = 'multiple';
+    await submit(dialog().querySelector('.rf-tags-new-group'));
+    /* A group without a tag has nothing to tick: the card waits for its first tag. */
+    assert.equal(view.block(), null, 'still no block');
+    assert.equal(name.disabled, false, 'the form for a new group can be used again after the server answered');
+    const made = dialog().querySelector('.rf-tags-manage-group');
+    made.querySelector('.rf-tags-add-tag input').value = '随机对照';
+    await submit(made.querySelector('.rf-tags-add-tag'));
+    /* The card on show gets its block at once. */
+    assert.ok(view.block(), 'the block is on the card');
+    same(textsOf(view.block(), '.rf-tags-group-name'), ['方法']);
+    assert.equal(view.box('随机对照').type, 'checkbox');
+    assert.equal(textsOf(view.block(), '.rf-tags-manage')[0], '管理标签组');
+    assert.equal(line.hidden, false);
+  });
+
+test('after the page drew the next report, with every control of the card switched off while it did, the way to the page that manages the groups works again',
+  async () => {
+    const view = await openPage({canManage: true});
+    await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+    const button = view.block().querySelector('.rf-tags-manage');
+    /* What the page does when it draws a report: every control of the card off, then the card anew. */
+    const body = document.getElementById('scrBody');
+    const host = body.querySelector('.scr-decisions');
+    body.querySelectorAll('button,input,select').forEach(control => { control.disabled = true; });
+    body.replaceChildren();
+    body.append(host);
+    await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+    assert.equal(view.block().querySelector('.rf-tags-manage'), button, 'the block is put back as it was');
+    assert.equal(button.disabled, false, 'and its button is on again');
+    assert.equal(view.box('重点').disabled, false, 'so are the boxes');
+    await click(button);
+    assert.equal(view.page.RFArticleTagsManage.isOpen(), true, 'it opens the page');
+  });
+
+test('while the server is asked nothing on the page that manages the groups can be used; afterwards everything can', async () => {
+  const view = await openPage({canManage: true});
+  await view.page.RFArticleTags.definitionsPending();
+  const realApi = view.page.api;
+  let answer;
+  view.page.api = (url, init = {}) => new Promise(resolve => { answer = () => resolve(realApi(url, init)); });
+  view.page.RFArticleTagsManage.open();
+  const form = dialog().querySelector('.rf-tags-new-group');
+  form.querySelector('input').value = '新组';
+  await submit(form);
+  assert.equal(dialog().getAttribute('aria-busy'), 'true');
+  assert.equal(form.querySelector('input').disabled, true, 'a field cannot be typed in');
+  assert.equal(dialog().querySelector('.rf-tags-manage-close').disabled, true, 'nor can the page be closed');
+  /* The server answers, and the groups are read again. */
+  for (let step = 0; step < 4 && dialog().getAttribute('aria-busy') === 'true'; step += 1) { answer(); await flush(); }
+  assert.equal(dialog().getAttribute('aria-busy'), null);
+  assert.equal(form.querySelector('input').disabled, false, 'the form can be used again');
+  assert.equal(dialog().querySelector('.rf-tags-manage-close').disabled, false, 'and the page can be closed');
+  same(rowNames(dialog()).slice(-1), ['新组']);
+});
+
+test('a new group is asked for with its name and how many a record may carry; an export name only when one is typed', async () => {
+  const refuse = body => body.name === '第 21 个';
+  refuse.message = '一个任务最多建 20 个标签组。';
+  const view = await openPage({canManage: true, refuse});
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+  view.page.RFArticleTagsManage.open();
+  const form = dialog().querySelector('.rf-tags-new-group');
+  const [name, several, exportName] = form.querySelectorAll('input, select');
+  same(textsOf(form, 'label span'), ['标签组的名字', '每条文献能选几个', '导出用的名字']);
+  await submit(form);
+  same(writes(view), [], 'nothing typed as a name: nothing asked');
+  name.value = '  全文获取  '; several.value = 'single';
+  await submit(form);
+  same(writes(view).map(call => [call.method, call.url.split('/article-tags/')[1], call.body]),
+    [['POST', 'groups', {name: '全文获取', selection: 'single'}]], 'no export name in the request when none was typed');
+  same([view.groups.at(-1).name, view.groups.at(-1).selection, view.groups.at(-1).export_name], ['全文获取', 'single', '全文获取'],
+    'the server kept the display name as the export name');
+  assert.equal(name.value, '', 'the form is empty for the next one');
+  assert.equal(name.disabled, false, 'and can be used again');
+  /* A group just made has no tag yet, so nothing to tick: it is not on the card before its first tag. */
+  same(textsOf(view.block(), '.rf-tags-group-name'), ['研究设计', '用途'], 'nothing of it on the card yet');
+  assert.equal(dialog().querySelectorAll('.rf-tags-manage-group')[2].querySelectorAll('.rf-tags-manage-tag').length, 0, 'the page lists it, without a tag');
+  const made = dialog().querySelectorAll('.rf-tags-manage-group')[2];
+  made.querySelector('.rf-tags-add-tag input').value = '未获取';
+  await submit(made.querySelector('.rf-tags-add-tag'));
+  same(textsOf(view.block(), '.rf-tags-group-name'), ['研究设计', '用途', '全文获取'],
+    'with its first tag the group is on the card at once, without a reload and without waiting a minute');
+  assert.equal(view.block().querySelectorAll('.rf-tags-group')[2].querySelector('input').type, 'radio', 'a group with one choice has radio boxes');
+  same(view.workspace.filter(item => item[0] === 'tagsRedefined').map(item => item[1]),
+    ['screen', 'fulltext', 'screen', 'fulltext'], 'after each change the lists are asked again, so the counts of the tags follow');
+  name.value = '语言'; several.value = 'multiple'; exportName.value = 'lang';
+  await submit(form);
+  same(writes(view).at(-1).body, {name: '语言', selection: 'multiple', export_name: 'lang'});
+  same(rowNames(dialog()), ['研究设计', '用途', '全文获取', '语言']);
+  /* What the server refuses stays on show as the server said it; what was typed stays in the form. */
+  name.value = '第 21 个';
+  await submit(form);
+  assert.equal(statusOf().hidden, false);
+  assert.equal(statusOf().textContent, '一个任务最多建 20 个标签组。');
+  assert.equal(statusOf().getAttribute('role'), 'alert');
+  assert.equal(name.value, '第 21 个');
+  assert.equal(dialog().getAttribute('aria-busy'), null, 'the page can be used again');
+  same(rowNames(dialog()), ['研究设计', '用途', '全文获取', '语言'], 'nothing changed');
+});
+
+test('a name is changed in place; what the server refuses stays on show as the server said it; Escape puts the name back', async () => {
+  const refuse = body => body.name === '研究类型';
+  refuse.message = '已经有一个同名的标签组。';
+  const view = await openPage({canManage: true, refuse});
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+  view.page.RFArticleTagsManage.open();
+  await click(onLine('改名', '研究设计'));
+  const input = dialog().querySelector('.rf-tags-rename input');
+  assert.equal(input.value, '研究设计', 'the name is in the field');
+  assert.equal(document.activeElement, input, 'and the field has the keyboard');
+  input.value = '设计类型';
+  await submit(input.parentElement);
+  same(writes(view).at(-1), {method: 'PATCH', url: '/api/tasks/T/article-tags/groups/G1', body: {name: '设计类型'}});
+  assert.equal(dialog().querySelector('.rf-tags-rename'), null, 'the form left with the change');
+  same(rowNames(dialog()), ['设计类型', '用途']);
+  assert.equal(view.groups[0].name, '设计类型');
+  /* A name the server refuses. */
+  await click(onLine('改名', '用途'));
+  const field = dialog().querySelector('.rf-tags-rename input');
+  field.value = '研究类型';
+  await submit(field.parentElement);
+  assert.equal(statusOf().textContent, '已经有一个同名的标签组。');
+  assert.equal(dialog().querySelector('.rf-tags-rename input').value, '研究类型', 'the form stays with what was typed');
+  assert.equal(document.activeElement, dialog().querySelector('.rf-tags-rename input'), 'and the keyboard with it');
+  assert.equal(view.groups[1].name, '用途', 'nothing changed');
+  /* Escape ends the changing of the name, and nothing else. */
+  const form = dialog().querySelector('.rf-tags-rename');
+  form.dispatchEvent({type: 'keydown', key: 'Escape', preventDefault() {}, stopPropagation() {}});
+  await flush();
+  assert.equal(dialog().querySelector('.rf-tags-rename'), null);
+  assert.equal(dialog().open, true, 'the page itself stays open');
+  assert.equal(writes(view).length, 2);
+  /* A tag is renamed the same way. */
+  await click(onLine('改名', '重点'));
+  const tagField = dialog().querySelector('.rf-tags-rename input');
+  tagField.value = '核心';
+  await submit(tagField.parentElement);
+  same(writes(view).at(-1), {method: 'PATCH', url: '/api/tasks/T/article-tags/tags/key', body: {name: '核心'}});
+  assert.ok(tagNames(dialog()).includes('核心'));
+  assert.equal(view.block().querySelector('.rf-tags-picked'), null, 'nothing on this card to show under the title');
+});
+
+test('the arrows swap neighbours and ask the server for the whole order; the arrow at an end is grey', async () => {
+  const view = await openPage({canManage: true});
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+  view.page.RFArticleTagsManage.open();
+  const arrows = root => [...root.querySelectorAll('button')].filter(button => button.getAttribute('aria-label'));
+  const rows = () => dialog().querySelectorAll('.rf-tags-manage-group');
+  const head = row => row.querySelector('.rf-tags-manage-row');
+  assert.deepEqual(arrows(head(rows()[0])).map(button => button.disabled), [true, false], 'the first group cannot go up');
+  assert.deepEqual(arrows(head(rows()[1])).map(button => button.disabled), [false, true], 'the last group cannot go down');
+  same(textsOf(head(rows()[0]), 'button[aria-label]'), ['↑', '↓']);
+  await click(arrows(head(rows()[0]))[1]);
+  same(writes(view).at(-1), {method: 'POST', url: '/api/tasks/T/article-tags/groups/reorder', body: {group_ids: ['G2', 'G1']}});
+  same(view.groups.map(group => group.group_id), ['G2', 'G1']);
+  same(rowNames(dialog()), ['用途', '研究设计'], 'the list on the page follows');
+  assert.equal(document.activeElement.getAttribute('aria-label'), '下移', 'the keyboard stays on the arrow that was used');
+  same(textsOf(view.block(), '.rf-tags-group-name'), ['用途', '研究设计'], 'and so does the block on show');
+  /* The order of the tags of a group: the whole group is sent, those out of use included. */
+  const tags = () => rows()[0].querySelectorAll('.rf-tags-manage-tag');
+  assert.deepEqual(arrows(tags()[3]).map(button => button.disabled), [false, true]);
+  await click(arrows(tags()[1])[0]);
+  same(writes(view).at(-1), {method: 'POST', url: '/api/tasks/T/article-tags/groups/G2/tags/reorder',
+    body: {tag_ids: ['background', 'key', 'method', 'old']}});
+  same(view.groups[0].tags.map(tag => tag.name), ['背景', '重点', '方法参考', '旧标签']);
+  same(tagNames(dialog()).slice(0, 4), ['背景', '重点', '方法参考', '旧标签']);
+  same(textsOf(view.block().querySelectorAll('.rf-tags-group')[0], '.rf-tags-option span'), ['背景', '重点', '方法参考']);
+});
+
+test('a tag is added to its group with one request; a name the group has already is refused as the server says', async () => {
+  const refuse = body => body.name === '重点';
+  refuse.message = '这个组里已经有一个同名的标签。';
+  const view = await openPage({canManage: true, refuse});
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+  view.page.RFArticleTagsManage.open();
+  const add = dialog().querySelectorAll('.rf-tags-manage-group')[0].querySelector('.rf-tags-add-tag');
+  await submit(add);
+  same(writes(view), [], 'nothing typed: nothing asked');
+  add.querySelector('input').value = '质性';
+  await submit(add);
+  same(writes(view).at(-1), {method: 'POST', url: '/api/tasks/T/article-tags/groups/G1/tags', body: {name: '质性'}});
+  same(tagNames(dialog()).slice(0, 4), ['随机对照', '队列', '综述', '质性'], 'the new tag is at the end of its group');
+  same(textsOf(view.block().querySelectorAll('.rf-tags-group')[0], '.rf-tags-option span'), ['随机对照', '队列', '综述', '质性'],
+    'and on the card on show');
+  assert.equal(document.activeElement, dialog().querySelectorAll('.rf-tags-manage-group')[0].querySelector('.rf-tags-add-tag input'),
+    'the keyboard is back in the field for the next tag');
+  add.querySelector('input').value = '重点';
+  await submit(add);
+  assert.equal(statusOf().textContent, '这个组里已经有一个同名的标签。');
+  same(view.groups[0].tags.map(tag => tag.name), ['随机对照', '队列', '综述', '质性']);
+});
+
+test('stopping a group or a tag is one request; the block on show follows at once, and a mark on what is out of use stays as the grey box',
+  async () => {
+    const view = await openPage({canManage: true});
+    await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K2'});
+    view.page.RFArticleTagsManage.open();
+    assert.equal(onLine('停用', '用途').textContent, '停用');
+    await click(onLine('停用', '用途'));
+    same(writes(view).at(-1), {method: 'PATCH', url: '/api/tasks/T/article-tags/groups/G2', body: {active: false}});
+    assert.equal(onLine('重新启用', '用途').textContent, '重新启用', 'the same place says how to get it back');
+    const stopped = dialog().querySelectorAll('.rf-tags-manage-group')[1];
+    assert.ok(stopped.className.includes('is-off') && stopped.querySelector('.rf-tags-manage-row .rf-tags-manage-off'));
+    /* The card on show (K2 carries marks of the group) keeps them as grey boxes that can only be unticked. */
+    const locked = () => view.block().querySelectorAll('.rf-tags-option.is-locked').length;
+    assert.equal(locked(), 4, 'every tag of the group out of use is the grey box');
+    await click(onLine('重新启用', '用途'));
+    same(writes(view).at(-1), {method: 'PATCH', url: '/api/tasks/T/article-tags/groups/G2', body: {active: true}});
+    assert.equal(locked(), 1, 'back in use: only the tag that was stopped before is still grey');
+    /* One tag. */
+    await click(onLine('停用', '重点'));
+    same(writes(view).at(-1), {method: 'PATCH', url: '/api/tasks/T/article-tags/tags/key', body: {active: false}});
+    assert.equal(locked(), 2);
+    assert.ok(view.box('重点已停用'), 'the mark on the tag that was stopped is the grey box');
+    await click(onLine('重新启用', '重点'));
+    same(writes(view).at(-1), {method: 'PATCH', url: '/api/tasks/T/article-tags/tags/key', body: {active: true}});
+    assert.equal(locked(), 1);
+    assert.equal(view.box('重点').checked, true, 'and the tick is where it was');
+  });
+
+/* ---------- the export option and the trace page ---------- */
+
+test('the option "export the tags" of the export page: on show only with the switch on, off every time, and in the export only when ticked',
+  async () => {
+    const view = await openPage({switch: false});
+    const tags = view.page.RFArticleTags;
+    const option = () => document.getElementById('rf-tags-export');
+    assert.equal(option().hidden, true, 'the switch off: the option is not on show');
+    tags.setSwitch(true);
+    assert.equal(option().hidden, false, 'it sits under the export buttons of the decisions');
+    assert.equal(document.getElementById('dlDecisions').parentElement.nextElementSibling, option(), 'right after the row of the buttons');
+    assert.equal(option().querySelector('input').checked, false, 'off');
+    assert.equal(option().lastElementChild.textContent, '导出标签（本人打的标签）');
+    assert.equal(tags.exportQuery(), '', 'the decisions export is asked for as before');
+    const box = option().querySelector('input');
+    box.checked = true;
+    box.dispatchEvent({type: 'change'});
+    assert.equal(tags.exportQuery(), '?with_tags=true');
+    view.page.scrQ = () => '?screener=me';
+    assert.equal(tags.exportQuery(), '&with_tags=true', 'after what the export asks already');
+    tags.setSwitch(false);
+    assert.equal(option().hidden, true, 'the switch off hides it');
+    assert.equal(tags.exportQuery(), '', 'and nothing is asked for');
+    tags.setSwitch(true);
+    assert.equal(option().querySelector('input').checked, false, 'off again: a tick is never remembered');
+    assert.equal(tags.exportQuery(), '');
+    same(writes(view), [], 'the option itself asks nothing');
+  });
+
+test('the trace page knows the two tag records and names a tag as the reading card does', () => {
+  const source = read('research_trace.js');
+  assert.match(source, /actions\.article_tag_added='打上标签';/);
+  assert.match(source, /actions\.article_tag_removed='去掉标签';/);
+  assert.equal((source.match(/if\(isTag\(value\)\)return tagText\(value\);/g) || []).length, 2,
+    'in the table of the records and in the change of one record');
+  assert.match(source, /const tagText=value=>\[value\.group_name\?value\.group_name\+': '\+value\.name:value\.name,value\.active===false\?T\('已停用'\):null\]/);
+});

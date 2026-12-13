@@ -341,8 +341,24 @@
 
     /* What is picked in every group. The tags of a tag group go by their ids: that is what the
        remembered list keeps and what a request names. */
-    const selection = () => Object.fromEntries(groups.map(field => [field,
-      [...(isTag(field) ? chosen[field].keys() : chosen[field].values())]]));
+    /* A remembered tag the task no longer has (stopped since, or its group was) leaves the
+       conditions before the server is asked, so the first request is not refused. It is not put
+       back: nothing of the page asks for it again. */
+    function pruneTags() {
+      const known = window.RFArticleTags?.knownTags?.();
+      if (!known) return;
+      for (const field of groups) {
+        if (!isTag(field)) continue;
+        const tags = known.get(field.slice(4));
+        for (const id of [...chosen[field].keys()]) {
+          /* The pick of the reports without a tag stays as long as the group is in use. */
+          const keep = id === noTags ? !!tags : !!tags?.has(id);
+          if (!keep) chosen[field].delete(id);
+        }
+      }
+    }
+    const selection = () => { pruneTags(); return Object.fromEntries(groups.map(field => [field,
+      [...(isTag(field) ? chosen[field].keys() : chosen[field].values())]])); };
     function setFacets(facets) {
       for (const field of fields) {
         if (isTag(field)) continue;
@@ -392,6 +408,7 @@
     }
     function query(search, status) {
       const selected = selection();
+      redrawOptions();
       const filters = Object.fromEntries(fields.filter(field=>!isTag(field) && selected[field].length)
         .map(field=>[backendField(field),selected[field]]));
       if (status !== 'all') filters.status = [status === 'skip' ? 'skipped' : status];

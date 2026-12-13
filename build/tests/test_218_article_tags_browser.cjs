@@ -16,7 +16,18 @@
  *  - the full-text page has the same block above its decision row and saves with its own stage;
  *  - the Arabic interface shows the block from right to left without overflowing;
  *  - a server that does not report the switch (or an older one): nothing of the tags is in the page;
- *  - leaving the page and coming back throws nothing.
+ *  - leaving the page and coming back throws nothing;
+ *  - a tag out of use that the report carries is a grey ticked box that can only be unticked;
+ *  - a remembered tag condition whose tag was stopped leaves before the first request;
+ *  - the page that manages the groups: a new group, a tag added, renamed, stopped and enabled
+ *    again, a group renamed and moved, what the server refuses, a team task (a member gets none
+ *    of it, the owner does), 800 and 390 pixels wide;
+ *  - the export page has the option "export the tags", off every time; the trace page lists the
+ *    tag records;
+ *  - switching to a task without tag groups and back.
+ *
+ * With REVIEWFLOW_TAGS_OFF=1 in the environment the instance was started with the switch off
+ * (REVIEWFLOW_ARTICLE_TAGS=off): only the two checks of that case run.
  *
  * The account, the task, the reports and the tag groups are prepared through the API; everything
  * under test goes through the page. How high the abstract box is with and without the block is
@@ -293,12 +304,77 @@ async function useSection(page) {
   return section;
 }
 
+async function finish(browser) {
+  await browser.close();
+  const failed = results.filter(result => result.ok === false);
+  console.log(JSON.stringify({ checks: results.filter(result => result.ok !== null).length, failed: failed.length }));
+  if (failed.length) process.exit(1);
+}
+
+/* The instance was started with the switch off (REVIEWFLOW_ARTICLE_TAGS=off): the page shows
+   nothing of the tags, asks nothing of them, and decides as before. */
+async function switchOff(browser, token) {
+  const task = await newScreeningTask(token);
+  const refused = await http(`${task.base}/article-tags/groups`, { method: 'POST', token, body: { name: '建不了的' } });
+  const runtime = await must('/api/runtime', { token });
+  note('the server with the switch off', { runtime: runtime.article_tags, groupsAnswer: refused.status,
+    said: (refused.data?.detail || {}).error_code });
+  const off = await open(browser, token);
+  page_ = off;
+
+  await check('the switch is off on the server: the page shows nothing of the tags and asks nothing', async () => {
+    assert.equal(runtime.article_tags, false, 'the runtime says so');
+    assert.equal(refused.status, 404, 'the server answers the tag routes with "not there"');
+    await enter(off, task);
+    await off.waitForTimeout(1500);
+    const found = await off.evaluate(async () => {
+      window.RFArticleTagsManage.open();
+      await new Promise(resolve => setTimeout(resolve, 300));
+      return { isOn: window.RFArticleTags.isOn(),
+        /* Nodes of the tags in the document, hidden or not, the option of the export page included. */
+        tags: document.querySelectorAll('.rf-tags, .rf-tags-picked, .rf-reading-record-tags, .rf-tags-export, .rf-reading-tag-manage')
+          .length - document.querySelectorAll('dialog.rf-tags-dialog').length,
+        shown: [...document.querySelectorAll('.rf-tags, .rf-tags-picked, .rf-reading-record-tags, .rf-tags-export, .rf-reading-tag-manage, .rf-tags-manage')]
+          .filter(node => node.getClientRects().length > 0).length,
+        ways: [...document.querySelectorAll('.rf-tags-manage')].filter(node => node.getClientRects().length).length,
+        page: !!document.querySelector('dialog.rf-tags-dialog'),
+        card: [...document.querySelectorAll('#scrBody > *')].map(node => node.className.split(' ')[0]) };
+    });
+    note('with the switch off on the server', found);
+    assert.equal(found.isOn, false);
+    assert.equal(found.shown, 0, 'not a node of the tags is on show');
+    assert.equal(found.ways, 0, 'no way to the page that manages the groups');
+    assert.equal(found.page, false, 'and a call from elsewhere opens nothing');
+    assert.deepEqual(found.card.filter(name => name.startsWith('rf-tags')), []);
+    assert.deepEqual(off.tagRequests, [], 'not one tag request');
+    await off.locator('#screenConditionsToggle').click();
+    await off.waitForTimeout(1200);
+    assert.equal(await off.locator(PANEL + ' summary', { hasText: '标签' }).count(), 0, 'no tag group in the filter panel');
+    await shot(off, 'tags-server-off-1280');
+    assert.deepEqual(off.pageErrors, [], 'no script error');
+  });
+
+  await check('with the switch off on the server a decision is saved as before', async () => {
+    await off.locator('#screenQueueToggle').isVisible() && (await off.locator('#screenQueueToggle').click());
+    await off.locator('#scrBody .absbox').click({ position: { x: 12, y: 8 } });
+    const waiting = off.waitForResponse(response => response.request().method() === 'POST'
+      && response.url().includes('/decisions') && !response.url().includes('/batch'), { timeout: 15000 });
+    await off.keyboard.press('1');
+    const answer = await waiting;
+    assert.ok(answer.status() >= 200 && answer.status() < 300, 'the decision was saved: ' + answer.status());
+    assert.equal((await must(`${task.base}/decisions`, { token })).decisions.length, 1, 'and is on the server');
+    assert.deepEqual(off.pageErrors, []);
+  });
+  await finish(browser);
+}
+
 /* ---------- the checks ---------- */
 async function main() {
   const browser = await chromium.launch();
   const account = await must('/api/auth/register', { method: 'POST', body: {
     username: 'tags-owner-' + hex(3), password: PASSWORD } });
   const token = account.token;
+  if (process.env.REVIEWFLOW_TAGS_OFF === '1') return switchOff(browser, token);
   const task = await newScreeningTask(token);
   const design = await newGroup(token, task.base, { name: '研究设计', selection: 'single',
     export_name: 'design', tags: ['随机对照', '队列', '综述'] });
@@ -404,12 +480,16 @@ async function main() {
     /* A click on the abstract sets where Tab starts: the next stop is what comes after the abstract. */
     await page.locator('#scrBody .absbox').click({ position: { x: 12, y: 8 } });
     assert.equal(await page.evaluate(() => document.activeElement?.closest('#scrBody .rf-tags') || null), null);
-    /* What Tab must meet inside the block, in order: a one-choice group is one stop (its first box
-       when nothing is ticked, the ticked one otherwise), every box of the other groups is a stop. */
+    /* What Tab must meet inside the block, in order: the way to the page that manages the groups
+       (for a reader who may), then a one-choice group is one stop (its first box when nothing is
+       ticked, the ticked one otherwise), every box of the other groups is a stop. */
     const expected = await page.evaluate(() => {
       const stops = [];
+      const manage = document.querySelector('#scrBody .rf-tags-head .rf-tags-manage');
+      if (manage && !manage.hidden) stops.push(manage.className);
       for (const group of document.querySelectorAll('#scrBody .rf-tags-group')) {
         const inputs = [...group.querySelectorAll('input')];
+        if (!inputs.length) continue;
         if (inputs[0].type === 'radio') stops.push((inputs.find(input => input.checked) || inputs[0]).dataset.tagId);
         else stops.push(...inputs.map(input => input.dataset.tagId));
       }
@@ -521,8 +601,9 @@ async function main() {
       await blockShown(page);
       const sizes = await page.evaluate(measure);
       const without = await abstractWithout(page);
-      note('thirteen groups at 1280x900', { ...sizes, abstractWithoutBlock: without });
-      assert.equal(await page.locator('#scrBody .rf-tags-group').count(), 13);
+      /* Twelve on the card: the task has thirteen, but the spare group of the refused tick has no tag in use. */
+      note('twelve groups on the card at 1280x900', { ...sizes, abstractWithoutBlock: without });
+      assert.equal(await page.locator('#scrBody .rf-tags-group').count(), 12);
       assert.ok(sizes.groups.scroll > sizes.groups.client, 'the groups scroll inside the block');
       assert.ok(sizes.tags.height <= 170, 'the block stays short: ' + sizes.tags.height);
       assert.ok(sizes.decisions.bottom <= sizes.viewport, 'the decision row is in the viewport');
@@ -530,7 +611,372 @@ async function main() {
       await shot(page, 'tags-many-1280');
     });
 
+  await check('a tag out of use that the report carries is a grey ticked box that can only be unticked', async () => {
+    page_ = page;
+    await openRow(page, first);
+    await savedAfter(page, () => boxOf(page, '背景').check());
+    /* The tag is stopped while the report still carries it; a reload reads the groups again. */
+    await must(`${task.base}/article-tags/tags/${background}`, { method: 'PATCH', token, body: { active: false } });
+    await page.reload();
+    await openStage(page, task);
+    await openRow(page, first);
+    const box = page.locator(`#scrBody .rf-tags input[data-tag-id="${background}"]`);
+    await waitFor(page, id => !!document.querySelector(`#scrBody .rf-tags-option.is-locked input[data-tag-id="${id}"]`),
+      'the tag out of use is the grey box', { arg: background });
+    assert.equal(await box.count(), 1, 'one box for the tag: the grey one');
+    assert.equal(await box.getAttribute('type'), 'checkbox');
+    assert.equal(await box.isChecked(), true);
+    assert.equal(await box.isDisabled(), false);
+    assert.equal(await box.getAttribute('aria-label'), '背景（已停用）');
+    assert.equal(await page.locator('#scrBody .rf-tags-picked .chip.is-off', { hasText: '背景' }).count(), 1,
+      'the tag is grey under the title too');
+    await shot(page, 'tags-locked-1280');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(900);
+    await page.locator(BLOCK).scrollIntoViewIfNeeded();
+    await shot(page, 'tags-locked-390');
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'the page does not scroll sideways');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.waitForTimeout(600);
+    const answer = await savedAfter(page, () => box.click());
+    assert.deepEqual(answer.sent, { stage: 'screen', add: [], remove: [background] });
+    assert.equal(answer.status, 200);
+    await waitFor(page, id => !document.querySelector(`#scrBody .rf-tags input[data-tag-id="${id}"]`),
+      'the box left with the mark', { arg: background });
+    assert.equal(await page.locator('#scrBody .rf-tags-picked .chip', { hasText: '背景' }).count(), 0, 'the tag left the line under the title');
+    /* The tag is in use again, and the page knows it. */
+    await must(`${task.base}/article-tags/tags/${background}`, { method: 'PATCH', token, body: { active: true } });
+    await page.reload();
+    await openStage(page, task);
+    await openRow(page, first);
+    assert.equal(await page.locator(`#scrBody .rf-tags input[data-tag-id="${background}"]`).getAttribute('type'), 'checkbox', 'back in use: a box of its own');
+    assert.equal(await page.locator(`#scrBody .rf-tags input[data-tag-id="${background}"]`).isChecked(), false);
+    assert.deepEqual(page.pageErrors, []);
+  });
+
+  await check('a remembered tag condition whose tag was stopped leaves before the first request: the list is not refused',
+    async () => {
+      page_ = page;
+      /* Narrow the list by a tag; the page remembers the narrowing. */
+      const section = await useSection(page);
+      const tagBox = section.locator('.rf-reading-values label', { hasText: '重点' }).locator('input');
+      if (!(await tagBox.isChecked())) await tagBox.check();
+      await waitRows(page, 3, 'the list narrowed to the three with the tag');
+      await page.waitForTimeout(1500);
+      await must(`${task.base}/article-tags/tags/${key}`, { method: 'PATCH', token, body: { active: false } });
+      page.filterFailures = [];
+      const asked = [];
+      const listener = request => {
+        if (request.url().includes('/work-queue/screen/filter') && request.method() === 'POST') asked.push(request.postData() || '');
+      };
+      page.on('request', listener);
+      await page.reload();
+      await openStage(page, task);
+      await page.waitForTimeout(1500);
+      page.off('request', listener);
+      assert.deepEqual(page.filterFailures, [], 'no request of the list was refused');
+      assert.ok(asked.length > 0, 'the list was asked');
+      assert.ok(asked.every(body => !/"tags"\s*:/.test(body)), 'no request names a tag: ' + asked.join(' | ').slice(0, 300));
+      await waitRows(page, TITLES.length, 'every report is back: the condition out of use is gone');
+      if (!(await page.locator(PANEL).isVisible())) await page.locator('#screenConditionsToggle').click();
+      await page.waitForTimeout(500);
+      assert.equal(await page.locator(PANEL + ' .rf-reading-values input[type="checkbox"]:checked').count(), 0, 'nothing is ticked in the panel');
+      assert.equal(await page.locator('.rf-reading-condition-chip:visible').count(), 0, 'the bar names no condition');
+      await shot(page, 'tags-remembered-pruned-1280');
+      await must(`${task.base}/article-tags/tags/${key}`, { method: 'PATCH', token, body: { active: true } });
+      await page.reload();
+      await openStage(page, task);
+      assert.deepEqual(page.pageErrors, []);
+    });
+
+  /* ---------- the page that manages the groups ---------- */
+  const DIALOG = 'dialog.rf-tags-dialog';
+  /* The group made on this page, by the id the server gave it (its name changes in these checks). */
+  let madeGroup = '';
+  const madeOnPage = () => page.locator(`${DIALOG} .rf-tags-manage-group[data-group="${madeGroup}"]`);
+  const lineNamed = (group, name) => group.locator('.rf-tags-manage-tag').filter({ hasText: name });
+  /* The next change of the groups the server answers: ``where`` is a pattern for the path. */
+  const change = (page, where, method) => page.waitForResponse(response => response.url().includes('/article-tags/')
+    && response.request().method() === method && where.test(new URL(response.url()).pathname), { timeout: 15000 });
+  const namesOnCard = () => page.evaluate(() => [...document.querySelectorAll('#scrBody .rf-tags-group-name')].map(node => node.textContent));
+  const cardHasTag = name => waitFor(page, word => [...document.querySelectorAll('#scrBody .rf-tags-option > span')]
+    .some(node => node.textContent === word), 'the tag is on the card', { arg: name });
+  const cardLacksTag = name => waitFor(page, word => ![...document.querySelectorAll('#scrBody .rf-tags-option > span')]
+    .some(node => node.textContent === word), 'the tag is not on the card', { arg: name });
+  /* The page closed, whatever a check before left open. */
+  const shut = async target => {
+    if (!(await target.locator(DIALOG).count())) return;
+    await target.evaluate(() => document.querySelector('dialog.rf-tags-dialog').close());
+    await target.locator(DIALOG).waitFor({ state: 'detached', timeout: 5000 });
+  };
+
+  await check('the page that manages the groups: a new group is made on it, with its choice and its export name', async () => {
+    page_ = page;
+    /* Every group of the task has a line, also one that has no tag in use and so is not on the card. */
+    const before = (await must(`${task.base}/article-tags/definitions`, { token })).groups.length;
+    await page.locator('#scrBody .rf-tags-manage').click();
+    await page.locator(DIALOG).waitFor({ state: 'visible', timeout: 8000 });
+    assert.equal(await page.locator(DIALOG + ' > header h2').textContent(), '管理标签组');
+    assert.equal(await page.locator(DIALOG + ' .rf-tags-manage-group').count(), before, 'a line per group of the task');
+    await shot(page, 'tags-manage-1280');
+    const form = page.locator(DIALOG + ' .rf-tags-new-group');
+    await form.locator('input').nth(0).fill('全文获取');
+    await form.locator('select').selectOption('single');
+    await form.locator('input').nth(1).fill('fulltext');
+    const waiting = change(page, /\/article-tags\/groups$/, 'POST');
+    await form.locator('button[type="submit"]').click();
+    const answer = await waiting;
+    assert.equal(answer.status(), 201);
+    madeGroup = (await answer.json()).group.group_id;
+    const made = (await must(`${task.base}/article-tags/definitions`, { token })).groups.find(group => group.name === '全文获取');
+    assert.deepEqual([made.selection, made.export_name, made.active], ['single', 'fulltext', true], 'what the server kept');
+    /* The page lists it at once (no reload), and can be used again. */
+    await madeOnPage().waitFor({ timeout: 8000 });
+    assert.equal(await form.locator('input').nth(0).isEditable(), true, 'the form for a new group works again');
+    assert.equal(await form.locator('input').nth(0).inputValue(), '', 'and is empty');
+    /* A group without a tag has nothing to tick: it is not on the card before its first tag. */
+    assert.ok(!(await namesOnCard()).includes('全文获取'));
+    await shot(page, 'tags-manage-new-group-1280');
+  });
+
+  await check('a tag is added to its group on the page, renamed, stopped and enabled again; the card follows', async () => {
+    page_ = page;
+    const group = madeOnPage;
+    for (const name of ['未获取', '已索取']) {
+      await group().locator('.rf-tags-add-tag input').fill(name);
+      const waiting = change(page, /\/groups\/[^/]+\/tags$/, 'POST');
+      await group().locator('.rf-tags-add-tag button[type="submit"]').click();
+      assert.equal((await waiting).status(), 201);
+    }
+    await waitFor(page, () => [...document.querySelectorAll('#scrBody .rf-tags-group')].some(row =>
+      row.querySelector('.rf-tags-group-name').textContent === '全文获取' && row.querySelectorAll('input[type="radio"]').length === 2),
+    'with its tags the group is on the card, as a one-choice group');
+    /* Renamed in place: Enter in the field saves it. */
+    await lineNamed(group(), '已索取').getByRole('button', { name: '改名', exact: true }).click();
+    await group().locator('.rf-tags-rename input').fill('已收到');
+    let waiting = change(page, /\/article-tags\/tags\/[^/]+$/, 'PATCH');
+    await group().locator('.rf-tags-rename input').press('Enter');
+    assert.equal((await waiting).status(), 200);
+    await lineNamed(group(), '已收到').waitFor({ timeout: 8000 });
+    assert.equal(await lineNamed(group(), '已索取').count(), 0, 'the page says the new name');
+    await cardHasTag('已收到');
+    /* Stopped: the line says so, the same place offers to enable it again, the card has no box for it. */
+    const lineStopped = () => lineNamed(group(), '未获取').filter({ hasText: '已停用' });
+    waiting = change(page, /\/article-tags\/tags\/[^/]+$/, 'PATCH');
+    await lineNamed(group(), '未获取').getByRole('button', { name: '停用', exact: true }).click();
+    assert.equal((await waiting).status(), 200);
+    await lineStopped().waitFor({ timeout: 8000 });
+    assert.equal(await lineStopped().getByRole('button', { name: '重新启用', exact: true }).count(), 1, 'the same place offers to enable it again');
+    await waitFor(page, () => ![...document.querySelectorAll('#scrBody .rf-tags-option > span')].some(node => node.textContent === '未获取'),
+      'the tag out of use has no box on the card');
+    await shot(page, 'tags-manage-stopped-1280');
+    waiting = change(page, /\/article-tags\/tags\/[^/]+$/, 'PATCH');
+    await lineStopped().getByRole('button', { name: '重新启用', exact: true }).click();
+    assert.equal((await waiting).status(), 200);
+    await waitFor(page, () => [...document.querySelectorAll('dialog.rf-tags-dialog .rf-tags-manage-tag')]
+      .some(node => node.textContent.includes('未获取') && !node.textContent.includes('已停用')), 'the page says it is in use again');
+    await waitFor(page, () => [...document.querySelectorAll('#scrBody .rf-tags-option > span')].some(node => node.textContent === '未获取'),
+      'enabled again: the box is back on the card');
+  });
+
+  await check('a group is renamed in place and moved; the card follows the new name and the new order', async () => {
+    page_ = page;
+    const group = madeOnPage;
+    const row = () => group().locator('.rf-tags-manage-row');
+    const before = await namesOnCard();
+    await row().getByRole('button', { name: '改名', exact: true }).click();
+    await group().locator('.rf-tags-rename input').fill('全文状态');
+    let waiting = change(page, /\/article-tags\/groups\/[^/]+$/, 'PATCH');
+    await group().locator('.rf-tags-rename input').press('Enter');
+    assert.equal((await waiting).status(), 200);
+    await row().locator('.rf-tags-manage-name', { hasText: '全文状态' }).waitFor({ timeout: 8000 });
+    await waitFor(page, () => [...document.querySelectorAll('#scrBody .rf-tags-group-name')].some(node => node.textContent === '全文状态'),
+      'so does the card');
+    /* Escape puts a name back and keeps the page open. */
+    await row().getByRole('button', { name: '改名', exact: true }).click();
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator(DIALOG).evaluate(node => node.open), true, 'the page stays open');
+    assert.equal(await page.locator(DIALOG + ' .rf-tags-rename').count(), 0, 'the name is as it was');
+    /* Up once: in front of the group that was before it, on the page and on the card. */
+    waiting = change(page, /\/groups\/reorder$/, 'POST');
+    await row().getByRole('button', { name: '上移' }).click();
+    assert.equal((await waiting).status(), 200);
+    await waitFor(page, () => document.querySelector('dialog.rf-tags-dialog')?.getAttribute('aria-busy') === null, 'the page can be used again');
+    const after = await namesOnCard();
+    const order = (await must(`${task.base}/article-tags/definitions`, { token })).groups.map(group => group.name);
+    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('dialog.rf-tags-dialog .rf-tags-manage-row .rf-tags-manage-name')]
+      .map(node => node.textContent)), order, 'the page lists the groups in the order of the task');
+  });
+
+  await check('what the server refuses is on show as the server said it, and what was typed stays', async () => {
+    page_ = page;
+    const form = page.locator(DIALOG + ' .rf-tags-new-group');
+    const status = page.locator(DIALOG + ' .rf-tags-dialog-status');
+    await form.locator('input').nth(0).fill('用途');
+    let waiting = change(page, /\/article-tags\/groups$/, 'POST');
+    await form.locator('button[type="submit"]').click();
+    assert.equal((await waiting).status(), 409);
+    await status.waitFor({ state: 'visible', timeout: 5000 });
+    assert.equal(await status.textContent(), '已经有一个同名的标签组。');
+    assert.equal(await status.getAttribute('role'), 'alert');
+    assert.equal(await form.locator('input').nth(0).inputValue(), '用途', 'what was typed stays');
+    await shot(page, 'tags-manage-refused-1280');
+    const group = () => madeOnPage();
+    await group().locator('.rf-tags-add-tag input').fill('已收到');
+    waiting = change(page, /\/groups\/[^/]+\/tags$/, 'POST');
+    await group().locator('.rf-tags-add-tag button[type="submit"]').click();
+    assert.equal((await waiting).status(), 409);
+    /* The line was on show with the sentence before: wait for the sentence of this refusal. */
+    await page.locator(DIALOG + ' .rf-tags-dialog-status', { hasText: '这个组里已经有一个同名的标签。' }).waitFor({ timeout: 5000 });
+    assert.equal(await page.locator(DIALOG).evaluate(node => node.getAttribute('aria-busy')), null, 'the page can be used again');
+    await form.locator('input').nth(0).fill('');
+    await page.locator(DIALOG + ' .rf-tags-manage-close').click();
+    await page.locator(DIALOG).waitFor({ state: 'detached', timeout: 5000 });
+    assert.deepEqual(page.pageErrors, []);
+  });
+
+  await check('a team task: a member does not get the page that manages the groups, the owner does', async () => {
+    page_ = page;
+    const memberName = 'tags-member-' + hex(3);
+    const member = await must('/api/auth/register', { method: 'POST', body: { username: memberName, password: PASSWORD } });
+    const team = await newScreeningTask(token);
+    const me = await must('/api/auth/me', { token });
+    const them = await must('/api/auth/me', { token: member.token });
+    const role = (who, business) => must(`${team.base}/collaboration/business-role/${who}`, { method: 'PUT', token, body: { business_role: business } });
+    await must(team.base + '/team-progress', { token });
+    await must(`${team.base}/collaboration/invite`, { method: 'POST', token, body: { username: memberName, role: 'coder' } });
+    await role(me.user_id, 'coder');
+    await role(them.user_id, 'coder');
+    await must('/api/tasks?include_archived=true', { token: member.token });
+    await must(team.base + '/team-progress', { token: member.token });
+    await newGroup(token, team.base, { name: '团队组', tags: ['甲', '乙'] });
+    /* The member tags like the owner; the way to the page is not on show, and a call from elsewhere opens nothing. */
+    const guest = await open(browser, member.token);
+    page_ = guest;
+    await enter(guest, team);
+    await blockShown(guest);
+    const seen = await guest.evaluate(async () => {
+      const places = [...document.querySelectorAll('.rf-tags-manage')];
+      window.RFArticleTagsManage.open();
+      await new Promise(resolve => setTimeout(resolve, 400));
+      return { canManage: window.RFArticleTags.canManage(),
+        places: places.map(node => ({ inBlock: !!node.closest('.rf-tags'), shown: node.getClientRects().length > 0 })),
+        page: !!document.querySelector('dialog.rf-tags-dialog') };
+    });
+    note('a member of the team task', seen);
+    assert.equal(seen.canManage, false);
+    assert.equal(seen.page, false, 'a call from elsewhere opens nothing');
+    /* In the block and at the end of the filter panel of each reading page that is in the document. */
+    assert.ok(seen.places.length >= 2, 'the places of the way in are in the page: ' + seen.places.length);
+    assert.ok(seen.places.some(place => place.inBlock) && seen.places.some(place => !place.inBlock));
+    assert.ok(seen.places.every(place => !place.shown), 'and none of them is on show');
+    const refused = await http(`${team.base}/article-tags/groups`, { method: 'POST', token: member.token, body: { name: '成员建的' } });
+    assert.equal(refused.status, 403, 'the server refuses the member all the same');
+    await shot(guest, 'tags-member-1280');
+    await guest.context().close();
+    /* The owner of the team task: the way in is on show in both places, and the page opens. */
+    const owner = await open(browser, token);
+    page_ = owner;
+    await enter(owner, team);
+    await blockShown(owner);
+    assert.equal(await owner.locator('#scrBody .rf-tags-manage').isVisible(), true, 'in the block');
+    await owner.locator('#screenConditionsToggle').click();
+    assert.equal(await owner.locator('#rf-reading-conditions-screen .rf-reading-tag-manage').isVisible(), true, 'at the end of the filter panel');
+    await owner.locator('#scrBody .rf-tags-manage').click();
+    await owner.locator(DIALOG).waitFor({ state: 'visible', timeout: 8000 });
+    assert.equal(await owner.locator(DIALOG + ' .rf-tags-manage-group').count(), 1);
+    assert.deepEqual(owner.pageErrors, []);
+    await owner.context().close();
+  });
+
+  await check('800 and 390 pixels wide: the page that manages the groups fits and nothing runs out of it', async () => {
+    page_ = page;
+    await shut(page);
+    await page.locator('#scrBody .rf-tags-manage').click();
+    await page.locator(DIALOG).waitFor({ state: 'visible', timeout: 8000 });
+    for (const [width, height, name] of [[800, 900, 'tags-manage-800'], [390, 844, 'tags-manage-390']]) {
+      await page.setViewportSize({ width, height });
+      await page.waitForTimeout(700);
+      const box = await page.evaluate(() => {
+        const node = document.querySelector('dialog.rf-tags-dialog'), rect = node.getBoundingClientRect();
+        return { left: Math.round(rect.left), right: Math.round(rect.right), top: Math.round(rect.top), bottom: Math.round(rect.bottom),
+          scroll: node.scrollWidth, client: node.clientWidth, width: innerWidth, height: innerHeight, page: document.documentElement.scrollWidth };
+      });
+      note('the page that manages the groups at ' + width, box);
+      assert.ok(box.left >= 0 && box.right <= box.width, 'inside the viewport sideways');
+      assert.ok(box.top >= 0 && box.bottom <= box.height, 'inside the viewport from top to bottom');
+      assert.ok(box.scroll <= box.client, 'nothing runs out of it sideways');
+      assert.ok(box.page <= box.width, 'the page does not scroll sideways');
+      await shot(page, name);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.waitForTimeout(400);
+    await page.locator(DIALOG + ' .rf-tags-manage-close').click();
+    await page.locator(DIALOG).waitFor({ state: 'detached', timeout: 5000 });
+  });
+
+  await check('the export page has the option "export the tags", off every time the page is opened; ticked, the decisions export asks for the tags',
+    async () => {
+      page_ = page;
+      await page.evaluate(() => go('export'));
+      const option = page.locator('#rf-tags-export');
+      await option.waitFor({ state: 'visible', timeout: 8000 });
+      assert.equal(await option.locator('input').isChecked(), false, 'off when the page is opened');
+      /* Asked for and clicked together, so that a click that fails leaves no waiting promise behind. */
+      const exported = () => Promise.all([page.waitForRequest(request => request.url().includes('/export/decisions'), { timeout: 15000 }),
+        page.locator('#dlDecisions').click()]).then(([request]) => request.url());
+      assert.ok(!(await exported()).includes('with_tags'), 'unticked: the export is asked for as before');
+      await option.locator('input').check();
+      assert.ok((await exported()).includes('with_tags=true'), 'ticked: the tags are asked for');
+      await option.scrollIntoViewIfNeeded();
+      await shot(page, 'tags-export-1280');
+      /* Off again after the page was opened anew. */
+      await page.reload();
+      await openStage(page, task);
+      await page.evaluate(() => go('export'));
+      await option.waitFor({ state: 'visible', timeout: 8000 });
+      assert.equal(await option.locator('input').isChecked(), false, 'not remembered');
+      await page.evaluate(() => go('screen'));
+      await blockShown(page);
+      assert.deepEqual(page.pageErrors, []);
+    });
+
+  await check('the trace page lists a tag put on a record and one taken off: when, which record, which tag', async () => {
+    page_ = page;
+    await openRow(page, first);
+    const box = page.locator(`#scrBody .rf-tags input[data-tag-id="${background}"]`);
+    await savedAfter(page, () => box.check());
+    await savedAfter(page, () => box.uncheck());
+    const listed = await must(`${task.base}/trace/events?limit=50`, { token });
+    const mine = (listed.events || []).filter(event => String(event.action).startsWith('article_tag_'));
+    note('tag events on the server', mine.map(event => [event.action, event.subject_id, event.after || event.before]));
+    assert.ok(mine.some(event => event.action === 'article_tag_added' && (event.after || {}).name === '背景'), 'the server kept the putting on');
+    await page.evaluate(() => go('trace'));
+    /* The records are on the second tab of the trace page. */
+    await page.locator('#researchTracePage [role="tab"]', { hasText: '记录明细' }).click();
+    await page.locator('#researchTracePage .trace-table').first().waitFor({ state: 'visible', timeout: 15000 });
+    const words = await page.locator('#researchTracePage .trace-table').first().innerText();
+    assert.ok(words.includes('打上标签') && words.includes('用途: 背景'), 'the putting on is a row with the tag as the reading card names it');
+    assert.ok(words.includes('去掉标签'), 'the taking off is a row too');
+    const filters = await page.locator('#researchTracePage select').last().locator('option').allTextContents();
+    assert.ok(filters.includes('打上标签') && filters.includes('去掉标签'), 'both can be picked as the kind of record');
+    /* Only the taking off, for the picture. */
+    await page.locator('#researchTracePage select').last().selectOption('article_tag_removed');
+    await page.locator('#researchTracePage').getByRole('button', { name: '查询', exact: true }).click();
+    await waitFor(page, () => {
+      const rows = [...document.querySelectorAll('#researchTracePage .trace-table tbody tr')];
+      return rows.length > 0 && rows.every(row => row.textContent.includes('去掉标签'));
+    }, 'only the taking off is listed');
+    await shot(page, 'tags-trace-1280');
+    await page.evaluate(() => go('screen'));
+    await blockShown(page);
+    assert.deepEqual(page.pageErrors, []);
+  });
+
   await check('800 pixels wide: nothing overflows and a tick still saves', async () => {
+    /* On the screening page again, whatever the check before left on show. */
+    await page.evaluate(() => go('screen'));
+    await blockShown(page);
     await page.setViewportSize({ width: 800, height: 900 });
     await page.waitForTimeout(800);
     const sizes = await page.evaluate(measure);
@@ -604,6 +1050,15 @@ async function main() {
     assert.ok(sizes.scrollWidth <= sizes.width, 'the page does not scroll sideways');
     assert.equal(await arabic.locator('#scrBody .rf-tags-head > strong').textContent(), 'الوسوم');
     assert.equal(await arabic.locator('#scrBody .rf-tags-undo').textContent(), 'تراجع عن آخر تغيير');
+    /* The page that manages the groups, from right to left. */
+    await arabic.locator('#scrBody .rf-tags-manage').click();
+    await arabic.locator(DIALOG).waitFor({ state: 'visible', timeout: 8000 });
+    assert.equal(await arabic.locator(DIALOG + ' > header h2').textContent(), 'إدارة مجموعات الوسوم');
+    assert.ok(await arabic.evaluate(() => document.querySelector('dialog.rf-tags-dialog').scrollWidth
+      <= document.querySelector('dialog.rf-tags-dialog').clientWidth), 'nothing runs out of the page sideways');
+    await shot(arabic, 'tags-manage-1280-ar');
+    await arabic.keyboard.press('Escape');
+    await arabic.locator(DIALOG).waitFor({ state: 'detached', timeout: 5000 });
     await shot(arabic, 'tags-1280-ar');
     await arabic.locator('#screenConditionsToggle').click();
     await arabic.locator(PANEL).waitFor({ state: 'visible', timeout: 8000 });
@@ -637,6 +1092,14 @@ async function main() {
       note('without the switch', found);
       assert.equal(found.tags, 0);
       assert.deepEqual(found.card.filter(name => name.startsWith('rf-tags')), []);
+      const managed = await plain.evaluate(async () => {
+        window.RFArticleTagsManage.open();
+        await new Promise(resolve => setTimeout(resolve, 300));
+        return { page: !!document.querySelector('dialog.rf-tags-dialog'),
+          ways: [...document.querySelectorAll('.rf-tags-manage')].filter(node => node.getClientRects().length).length };
+      });
+      assert.deepEqual(managed, { page: false, ways: 0 }, 'nothing of the page that manages the groups either');
+      assert.equal(await plain.locator('#rf-tags-export').isVisible().catch(() => false), false, 'and no option to export the tags');
       assert.deepEqual(plain.tagRequests, [], 'no tag request at all');
       await plain.locator('#screenConditionsToggle').click();
       await plain.waitForTimeout(1500);
@@ -713,10 +1176,7 @@ async function main() {
     assert.deepEqual(page.pageErrors, [], 'no script error');
   });
 
-  await browser.close();
-  const failed = results.filter(result => result.ok === false);
-  console.log(JSON.stringify({ checks: results.filter(result => result.ok !== null).length, failed: failed.length }));
-  if (failed.length) process.exit(1);
+  await finish(browser);
 }
 
 main().catch(error => {

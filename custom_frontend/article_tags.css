@@ -14,6 +14,10 @@
 .rf-tags-option{display:inline-flex;align-items:center;gap:6px;min-height:26px;max-width:100%;font-size:.84rem;color:var(--ink);cursor:pointer}
 .rf-tags-option input{flex:none;margin:0;accent-color:var(--primary)}
 .rf-tags-option>span{min-width:0;overflow-wrap:anywhere}
+/* 还打着、但已经停用的标签：灰的、已勾上的勾，只能取消；取消以后这个勾就消失（article_tags.js 的 build）。 */
+.rf-tags-option.is-locked{color:var(--muted)}
+.rf-tags-option.is-locked input{accent-color:var(--muted)}
+.rf-tags-option.is-locked small{font-size:.72rem}
 .rf-tags-status{margin:4px 0 0;font-size:.78rem;color:var(--danger)}
 @media(max-width:480px){
   .rf-tags{padding:5px 10px 8px}
@@ -31,3 +35,42 @@
 .rf-tag{flex:none;max-width:9em;overflow:hidden;text-overflow:ellipsis;padding:0 7px;border-radius:999px;background:var(--primary-light);color:var(--primary-dark);font-size:10.5px;line-height:1.6}
 .rf-tag.is-off{background:var(--border);color:var(--muted)}
 .rf-tag-more{background:var(--surface);color:var(--muted);border:1px solid var(--border)}
+/* 去管理标签组的入口：标签区块头里「标签」后面一个不显眼的按钮，筛选面板末尾一行（任务还没有标签组时只有它在）。 */
+.rf-tags-manage{margin-inline-start:8px}
+.rf-reading-tag-manage{margin:10px 0 2px}
+.rf-reading-tag-manage[hidden]{display:none!important}
+/* 导出页「决策 CSV」按钮下面那一行：导出标签的选项（每次打开页面都是不勾的）。 */
+.rf-tags-export{display:flex;align-items:center;gap:8px;margin:10px 0 2px;font-size:.84rem;color:var(--ink);cursor:pointer}
+.rf-tags-export input{flex:none;margin:0;accent-color:var(--primary)}
+.rf-tags-export[hidden]{display:none!important}
+/* 管理标签组的浮层。样子照本应用别的浮层：1 像素 --border 边框、12 像素圆角、--surface 底色；
+   字号和按钮都是现成的（.hint、.btn.sm、.input）。 */
+.rf-tags-dialog{margin:auto;width:min(720px,calc(100vw - 28px));max-height:calc(100dvh - 32px);overflow:auto;overscroll-behavior:contain;padding:16px 18px;border:1px solid var(--border);border-radius:12px;background:var(--surface);color:var(--ink);font-family:var(--font-body)}
+.rf-tags-dialog::backdrop{background:rgb(20 34 36 / 35%)}
+.rf-tags-dialog>header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 8px}
+.rf-tags-dialog>header h2{margin:0;font-size:1.12rem}
+.rf-tags-dialog-status{margin:8px 0 0;font-size:.84rem}
+.rf-tags-dialog-status.is-refused{color:var(--danger)}
+.rf-tags-dialog-status[hidden]{display:none!important}
+.rf-tags-new-group{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 12px;margin:12px 0;padding:10px 12px;border:1px solid var(--border);border-radius:10px}
+.rf-tags-new-group label{display:flex;flex:1 1 10em;flex-direction:column;gap:4px;min-width:0;font-size:.78rem;color:var(--muted)}
+.rf-tags-new-group label:nth-of-type(2){flex-basis:12em}
+.rf-tags-new-group .input{width:auto;min-width:0;font-size:.84rem}
+.rf-tags-manage-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.rf-tags-manage-group{padding:8px 12px;border:1px solid var(--border);border-radius:10px}
+.rf-tags-manage-group.is-off{border-style:dashed}
+.rf-tags-manage-row,.rf-tags-manage-tag{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-height:30px}
+.rf-tags-manage-name{min-width:0;max-width:100%;overflow-wrap:anywhere;font-size:.9rem}
+.rf-tags-manage-row>.rf-tags-manage-name{font-weight:600;font-size:.95rem}
+.rf-tags-manage-meta{flex:1 1 8em;min-width:0;font-size:.78rem;color:var(--muted);overflow-wrap:anywhere}
+.rf-tags-manage-off{font-size:.75rem;color:var(--muted)}
+.rf-tags-manage-group.is-off>.rf-tags-manage-row>.rf-tags-manage-name,.rf-tags-manage-tag.is-off>.rf-tags-manage-name{color:var(--muted)}
+.rf-tags-manage-tag>.rf-tags-manage-name{flex:1 1 8em;font-size:.84rem}
+.rf-tags-manage-tags{list-style:none;margin:4px 0 0;padding:0 0 0 12px;border-inline-start:2px solid var(--border)}
+.rf-tags-rename{display:inline-flex;flex:1 1 12em;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.rf-tags-rename .input{flex:1 1 8em;width:auto;min-width:0;padding:4px 8px;font-size:.84rem}
+.rf-tags-add-tag{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.rf-tags-add-tag .input{flex:1 1 10em;width:auto;min-width:0;padding:4px 8px;font-size:.84rem}
+.rf-tags-dialog .btn.sm{padding:2px 9px}
+.rf-tags-dialog :is(button,input,select):focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+@media(max-width:480px){.rf-tags-dialog{width:calc(100vw - 16px);max-height:calc(100dvh - 16px);padding:12px}}

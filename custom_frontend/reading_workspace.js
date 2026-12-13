@@ -324,6 +324,13 @@
     if (!view.ready || !view.source.showing() || !wantsQuery(view)) return;
     const scope = view.scope, ticket = ++view.queryTicket;
     const current = () => ticket === view.queryTicket && scope === view.source.scope() && view.source.showing();
+    /* The tag conditions are checked against the task's tag groups first (a tag that is out of use
+       leaves them), so the groups are read before the body is put together. */
+    const pending = window.RFArticleTags?.definitionsPending?.();
+    if (pending) {
+      await pending;
+      if (ticket !== view.queryTicket || !view.ready || !view.source.showing()) return;
+    }
     const body = readingListFilter(view);
     if (cursor) body.cursor = cursor;
     if (!cursor && anchor) body.anchor_key = anchor;
@@ -960,6 +967,12 @@
         for (const row of view.result.items) if (row.key===key) row.tags=tags;
         drawList(view);
       }
+    },
+    /* The tag groups of the task changed (they are managed on a page of their own): a list the
+       server filters asks again, so the counts of the tags follow. */
+    tagsRedefined(stage){
+      const view=views.get(stage);
+      if(view?.ready && view.source.showing() && wantsQuery(view)) queryList(view,{anchor:currentKey(view)});
     },
     /* 画下一篇卡片的那一会儿，页面把卡片上的按钮全置灰（renderScreen）。笔记按钮是同一个元素每张卡接着用的，
        新卡片画好了要把它恢复成能点的：不然从第二张卡起它一直是灰的。 */
