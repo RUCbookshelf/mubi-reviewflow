@@ -266,6 +266,8 @@ test('the import, the home tabs and the import button are hooked: the page text 
       + '    window.RFLibraryCompaction?.policy?.();'), 'the block hears every read of the workflow settings');
     const workspace = read('import_export_workspace.js');
     assert.ok(workspace.includes("||!!window.RFLibraryCompaction?.importHeld?.();start.title="), 'the import button waits while the block holds it');
+    assert.ok(workspace.includes('start.disabled=!allowed||!queued.length||!!window.RFLibraryCompaction?.importHeld?.();'),
+      'also where the import page judges by its own policy whether the button may be pressed');
     assert.ok(workspace.includes('UI.refreshQueue=renderQueue;'), 'and the block can have the list of files drawn again');
   });
 
@@ -659,6 +661,36 @@ test('leaving the page stops the reading; coming back reads again and follows on
   assert.equal(view.reads(), 4);
   same(view.lines(), ['刚刚整理完。处理了 300 条，清掉了 0 处内容。']);
   assert.equal(view.timers.size, 0);
+});
+
+test('a read on its way when the page is left: its answer arriving later is not followed up', async () => {
+  let release = null, waiting = 0;
+  const answers = [job('running', {phase: 'check'}), job('running', {phase: 'size'}), job('running', {phase: 'backup'})];
+  const view = await openPage({answer: async () => {
+    const next = answers.length > 1 ? answers.shift() : answers[0];
+    if (next.phase === 'size') { waiting += 1; await new Promise(resolve => { release = resolve; }); }
+    return next;
+  }});
+  await enter(view);
+  assert.equal(view.timers.size, 1);
+  await view.fire();
+  await flush();
+  assert.equal(waiting, 1, 'the second read is on its way');
+  assert.equal(view.timers.size, 0, 'nothing is planned while it is out');
+  /* The page is left before the answer comes. */
+  view.S.page = 'screen';
+  await view.emit('reviewflow:workspace-changed');
+  release();
+  await flush();
+  assert.equal(view.reads(), 2);
+  same(view.lines(), ['正在整理：估算…']);
+  same(view.timers.size, 0, 'the answer of the page that was left plans no next read');
+  /* Back on the page: read again and follow on. */
+  view.clock.now += 2000;
+  view.S.page = 'home';
+  await view.emit('reviewflow:workspace-changed');
+  assert.equal(view.reads(), 3);
+  same(view.timers.size, 1);
 });
 
 test('coming back at once does not read again what was read a moment ago', async () => {
