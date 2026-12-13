@@ -40,6 +40,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend import main as main_mod  # noqa: E402
 from coscreen import review_corrections as corrections  # noqa: E402
+from coscreen import runtime_switches  # noqa: E402
 
 ITEM = "IRL1T1D-TEAM-1"
 ITEM2 = "IRL1T1D-TEAM-2"
@@ -397,18 +398,24 @@ class TeamRemediationTests(unittest.TestCase):
 
         broken()
         try:
-            for name in ("t1downer", "t1dmember", "t1dcoder"):
-                for path in self.ACTIVE_VIEWS:
-                    response = self.client.get(
-                        f"/api/tasks/{self.task_id}{path}",
-                        headers=self._auth(name))
-                    self.assertEqual(response.status_code, 503,
-                                     (name, path, response.text))
-                    self.assertNotIn("T1D-", response.text, (name, path))
-                    detail = response.json()["detail"]
-                    if isinstance(detail, dict):
-                        self.assertEqual(detail.get("error_code"),
-                                         "storage_unavailable", (name, path))
+            # 「读不出来的库也照常回答」这个开关开着时，读筛选员库出错的视图回的是全站统一的那句
+            # 「可能正被占用」（原因代码 screening_library_busy）；其余视图、以及开关关着时，
+            # 照旧是 storage_unavailable。两种情况都是 503，都不带归档的那一篇。
+            for switched_on, codes in ((True, {"storage_unavailable", "screening_library_busy"}),
+                                       (False, {"storage_unavailable"})):
+                with mock.patch.object(runtime_switches, "UNREADABLE_LIBRARIES_ANSWERED", switched_on):
+                    for name in ("t1downer", "t1dmember", "t1dcoder"):
+                        for path in self.ACTIVE_VIEWS:
+                            response = self.client.get(
+                                f"/api/tasks/{self.task_id}{path}",
+                                headers=self._auth(name))
+                            self.assertEqual(response.status_code, 503,
+                                             (switched_on, name, path, response.text))
+                            self.assertNotIn("T1D-", response.text, (switched_on, name, path))
+                            detail = response.json()["detail"]
+                            if isinstance(detail, dict):
+                                self.assertIn(detail.get("error_code"), codes,
+                                              (switched_on, name, path, detail))
         finally:
             healed()
         # 修复后同一视图恢复 200（故障不是永久降级）。
