@@ -2099,7 +2099,7 @@
          'Списак је промењен после одлуке (тражена улога пријављивања коректора тада се разликује од садашње), не може се саставити нови запис одлуке; овог пута ништа није исправљено.', '중재 이후 명단이 바뀌어(수정자의 당시 필수 선별 역할이 지금과 다름) 새 중재 기록을 만들 수 없어 이번에는 수정하지 않았습니다.']},
 
     {keys: ['library_compaction_in_progress'], aliasOnly: true,
-     ev: 'custom_backend/library_compaction.py:475、494、499（POST 已有作业在排队或在做；打开任务的接线同一句）',
+     ev: 'custom_backend/library_compaction.py:164、402、752、757（POST 已有作业在排队或在做；导入开始前等不完正在做的作业，同步导入和后台导入同一句）',
      s: ['任务库正在后台整理，请稍等片刻再试。',
          'The task library is being tidied in the background. Please wait a moment and try again.',
          'La bibliothèque de la tâche est en cours de rangement en arrière-plan. Patientez un instant, puis réessayez.', 'Библиотека задачи приводится в порядок в фоновом режиме. Подождите немного и повторите попытку.',
@@ -2108,7 +2108,7 @@
          'Библиотека задатка се уређује у позадини. Сачекајте тренутак и покушајте поново.', '작업 라이브러리를 백그라운드에서 정리하고 있습니다. 잠시 후 다시 시도해 주세요.']},
 
     {keys: ['library_compaction_disabled'], aliasOnly: true,
-     ev: 'custom_backend/library_compaction.py:470、482、491（COMPACT_LIBRARY_ON_OPEN 关着时两个接口都 409）',
+     ev: 'custom_backend/library_compaction.py:732、740、749（COMPACT_LIBRARY_ON_OPEN 关着时两个接口都 409）',
      s: ['这台服务器上没有开启任务库整理。',
          'Task library tidying is not enabled on this server.',
          'Le rangement des bibliothèques de tâches n’est pas activé sur ce serveur.', 'Наведение порядка в библиотеках задач не включено на этом сервере.',

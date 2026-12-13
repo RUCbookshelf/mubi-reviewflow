@@ -5,8 +5,12 @@
 都已各自交付，但产品里还没有任何地方调用它们。本模块就是那个「管理员」：有人说
 「给这个任务整理一下任务库」，它在后台排一个作业，一步一步做——
 
-1. **检查**：只读打开任务库，数「已激活、两列至少一列还有内容」的记录数。
-   一条都没有 → ``nothing_to_do`` 结束：不留原件、不整理碎片，库一个字节不动。
+1. **检查**：只读打开任务库，数要处理的记录——已激活、两列至少一列还有内容的。
+   自动触发的作业只认**上次压缩以后新进来的**：上次整理到哪一刻、当时清不掉的还剩
+   几条，都记在任务库里，留下的那几条再看也还是清不掉，不必每次打开都白跑一遍；
+   条数和上次留下的对不上（删过、先暂存后激活的记录带着内容进来了）才整个再看。
+   手动触发的作业永远看全部。要处理的是 0 → ``nothing_to_do`` 结束：不留原件、
+   不整理碎片，库一个字节不动。
 2. **大小**：``auto`` 触发、要处理的条数超过 :data:`AUTO_RECORD_LIMIT` →
    ``needs_manual`` 结束（等用户以后手动点）。``manual`` 不看这个数。
 3. **原件**：``source_record_backup.make_backup``（目录里已有验证过的原件时不重拷）。
@@ -25,8 +29,8 @@
 压缩结果里写明跳过了；手动触发的作业照旧整理。
 
 - 作业记录只在内存里（按任务目录一份，只留最近几条），不往任务目录写任何状态
-  文件；后端重启以后作业表是空的，没做完的作业不会自己续（以后接线那一步靠
-  「打开任务时重新检查」补上）。
+  文件；后端重启以后作业表是空的，没做完的作业不会自己续（靠「打开任务时重新
+  检查」补上）。
 - 全局一个后台守护线程，一次只做一个作业，别的排队；同一个任务同时最多一个
   作业（排队里或在做），又来一个请求不重复排。
 - 和后台导入错开：构造时给一个可选的「这个任务现在有没有导入在做」的判断函数
@@ -37,9 +41,26 @@
 - ``coscreen.runtime_switches.COMPACT_LIBRARY_ON_OPEN`` 关着的时候排不了任何
   作业：排作业的入口什么都不做，两个接口都回 409 ``library_compaction_disabled``。
 
-**这一份只做管理员本身**：不接「打开任务」「导入」「删除任务」——那是下一步的
-组装。删除任务将来用的两个函数（:meth:`LibraryCompactionJobs.stand_aside` /
-:meth:`LibraryCompactionJobs.forget_task`）这里就提供并测试，但不接到删除接口上。
+**接在产品里的四处**（接线人加的，都有测试）：
+
+- **打开任务**（``custom_backend/main.py`` 的「进度」那个读接口里调
+  :meth:`LibraryCompactionJobs.note_task_used`）：「打开」= 这个任务在本进程里第一次
+  被读到，或者隔了 :data:`OPEN_GAP_SECONDS` 以上又来读。打开的时候：① 上一次压缩
+  成功留下的原件——完成以后第一次打开只在任务库里记一笔，**再**打开才删（删之前
+  先核对一遍现在的库是好的，不好就留着）；② 排一个 ``auto`` 作业（这个任务已经有
+  作业在排队或在做就不排）。
+- **导入**（``custom_backend/review_imports_api.py``，:meth:`LibraryCompactionJobs.begin_import`
+  / :meth:`LibraryCompactionJobs.end_import`）：导入和整理不同时动一间库。导入开始前先
+  扣住这个任务排队里的作业，再等**正在做**的作业做完——同步导入等几秒，后台导入等得久；
+  等不完回 409 ``library_compaction_in_progress``，什么都不写。导入做完（没出错）再排
+  一个 ``auto`` 作业：新导进来的记录还没压缩，这是最该整理的时候。
+- **删除任务**（``custom_backend/main.py``）：先请作业在块与块之间停下来
+  （:meth:`LibraryCompactionJobs.stand_aside`），停不下来按「任务有操作进行中」回 409；
+  目录挪走以后 :meth:`LibraryCompactionJobs.forget_task`。
+- **和后台导入错开**：判断函数由 ``custom_backend/main.py`` 交给管理员。
+
+测试套件里这个开关默认是关的（``build/tests/conftest.py``）：作业会在测试建的库上
+真的动手，和用例的断言、临时目录的清理抢时间；专门测它的用例自己打开。
 """
 
 from __future__ import annotations
@@ -58,6 +79,7 @@ from typing import Callable
 from fastapi import Depends, HTTPException
 
 from coscreen import runtime_switches
+from coscreen import meta_notes
 from coscreen import source_record_backup
 from coscreen import source_record_compaction
 from coscreen.tasks import slugify_screener
@@ -87,6 +109,10 @@ AUTO_RECORD_LIMIT = 50_000
 #: 一阵，别人的保存要等它做完；只清两列，空间以后手动整理时再还）。
 AUTO_VACUUM_BYTES = 400 * 1024 * 1024
 
+#: 「打开任务」怎么算：同一个任务在这个后端进程里第一次被读到算一次；之后隔了这么多
+#: 秒以上再被读到，算又打开了一次（页面开着没动、隔一阵回来接着做也算）。
+OPEN_GAP_SECONDS = 600.0
+
 #: 压缩本体报「库被占着」时：第一次加上重试，总共最多试这么多次。
 _BUSY_ATTEMPTS = 6
 #: 两次尝试之间隔几秒。
@@ -96,6 +122,21 @@ _BUSY_WAIT_SECONDS = 3.0
 _KEPT_PER_TASK = 8
 #: 排队里没轮到的作业再查一次「导入在做」的间隔秒数。
 _BUSY_POLL_SECONDS = 0.1
+
+#: 压缩成功以后记在任务库 ``meta`` 表里的两笔（``coscreen.meta_notes``）：整理到哪一刻
+#: （那之后进来的记录才算新的）、当时清不掉的还剩几条。
+_THROUGH_KEY = "source_record_compacted_through"
+_RESIDUE_KEY = "source_record_residue"
+
+#: 要处理的条数：两列至少一列还有内容的已激活记录一共几条、其中创建时刻在上次
+#: 整理之后的有几条（查询里排除已经清空的，不读它们的大文本）。
+_COUNT_ROWS = ("SELECT COUNT(*), COALESCE(SUM(created_at>?),0) "
+               "FROM workflow_source_records "
+               "WHERE state='active' AND (article_json<>'' OR original_json<>'')")
+#: 压缩做完以后：全部记录里最晚的创建时刻、还带着内容的已激活记录有几条。
+_AFTER_PASS = ("SELECT (SELECT MAX(created_at) FROM workflow_source_records), "
+               "(SELECT COUNT(*) FROM workflow_source_records "
+               "WHERE state='active' AND (article_json<>'' OR original_json<>''))")
 
 
 class _StandAside(Exception):
@@ -112,6 +153,19 @@ def _key(task_dir: os.PathLike | str) -> str:
 
 def _is_locked(exc: sqlite3.OperationalError) -> bool:
     return "database is locked" in str(exc).lower()
+
+
+def _interrupt(record: dict, code: str) -> None:
+    """把一条还没做完的作业记成「停了」；``code`` 是停下的原因（调用方拿着锁）。"""
+    record.update(state=INTERRUPTED, phase=None, finished_at=_now(),
+                  error={"code": code, "detail": None})
+
+
+def in_progress_error() -> HTTPException:
+    """409 ``library_compaction_in_progress``：接口和导入的闸门共用这一句。"""
+    return HTTPException(409, {"error_code": "library_compaction_in_progress",
+                               "message_key": "library_compaction_in_progress",
+                               "params": {}})
 
 
 def owner_db_path(info, user) -> Path:
@@ -152,6 +206,8 @@ class LibraryCompactionJobs:
         self._busy_check = busy_check
         self._backup_free = backup_free
         self._chunk_size = compact_chunk_size
+        self._last_used: dict[str, float] = {}     # 任务号 -> 上一次「打开」的时刻
+        self._holds: dict[str, int] = {}           # 任务号 -> 正在进行的导入个数
 
     # ------------------------------------------------------------------
     # 排队与查询
@@ -160,7 +216,7 @@ class LibraryCompactionJobs:
                  trigger: str, auto_limit: int = AUTO_RECORD_LIMIT) -> dict | None:
         """排一个作业。开关关着、或者这个任务已有一个没做完的作业 → ``None``。
 
-        ``trigger`` 是 ``auto``（以后接在「打开任务」上）或 ``manual``（接口上
+        ``trigger`` 是 ``auto``（打开任务的时候、导入做完的时候）或 ``manual``（接口上
         手动点）；``auto_limit`` 只对 ``auto`` 生效（测试里换小）。返回这次作业
         的对外视图；调用方在排不上时回 409 ``library_compaction_in_progress``。
         """
@@ -230,19 +286,23 @@ class LibraryCompactionJobs:
             yield from history
 
     # ------------------------------------------------------------------
-    # 让路（删除任务的流程将来调用；这一份只提供并测试）
+    # 让路（删除任务的流程调用）
     # ------------------------------------------------------------------
     def stand_aside(self, task_dir: os.PathLike | str, timeout: float) -> bool:
         """请这个任务正在做的作业在块与块之间停下来，等到它停了或超时。
 
         回了 ``True`` 以后这个模块保证不再碰这个目录（作业已停在 ``interrupted``
         或者本来就没有）。停下时已经做完的块留着（压缩本体一块一个事务）。
+        还在排队里的作业没轮到就不用说停：当场记成 ``interrupted``，不用等。
         """
         record = self._latest(task_dir)
         if record is None or record["state"] not in UNFINISHED:
             return True
         with self._lock:
             record["_aside"] = True
+            if record["state"] == QUEUED:
+                _interrupt(record, "delete_requested")
+                return True
         deadline = time.monotonic() + timeout
         while True:
             with self._lock:
@@ -264,13 +324,148 @@ class LibraryCompactionJobs:
         with self._lock:
             record["_aside"] = True
             if record["state"] == QUEUED:
-                record.update(state=INTERRUPTED, phase=None, finished_at=_now(),
-                              error={"code": "task_deleted", "detail": None})
+                _interrupt(record, "task_deleted")
 
     def _latest(self, task_dir: os.PathLike | str) -> dict | None:
         with self._lock:
             history = self._history.get(_key(task_dir))
             return history[-1] if history else None
+
+    # ------------------------------------------------------------------
+    # 接在产品里：打开任务、导入
+    # ------------------------------------------------------------------
+    def note_task_used(self, info, user) -> None:
+        """页面读了「进度」= 有人在看这个任务（``main.py`` 的进度接口每个请求调一次）。
+
+        第一次读到、或者距上一次「打开」隔了 :data:`OPEN_GAP_SECONDS` 以上才算一次
+        「打开」。打开时做两件事（见模块说明）：处理上一次压缩留下的原件，排一个
+        ``auto`` 作业。这个任务有作业在排队或在做、或者正有导入在动这间库，这次
+        就什么都不做（导入做完的时候它自己会排一个作业）。任何一步出错都只记
+        日志：读进度不能因为它失败。
+        """
+        if not runtime_switches.COMPACT_LIBRARY_ON_OPEN:
+            return
+        task_id = info.task_id
+        now = time.monotonic()
+        with self._lock:
+            last = self._last_used.get(task_id)
+            if last is not None and now - last < OPEN_GAP_SECONDS:
+                return
+            self._last_used[task_id] = now
+        try:
+            if (self.busy(info.dir) or self._held_for_import(task_id)
+                    or self._import_running(info.dir)):
+                return
+            db_path = owner_db_path(info, user)
+            if not self._settle_kept_backup(db_path):
+                return  # 库核对不过：这次不去动这间库
+            self.schedule(info.dir, db_path=db_path, task_id=task_id, trigger="auto")
+        except Exception:  # noqa: BLE001
+            logger.warning("library compaction: could not check a task on open",
+                           exc_info=True)
+
+    def _settle_kept_backup(self, db_path: Path) -> bool:
+        """上一次压缩留下的原件：完成以后第一次打开只记一笔，再打开才删。
+
+        删之前先核对现在的库是好的（``quick_check``）；不好就留着，记账不动，
+        下次打开再试。原件已经不在了（用户自己删的）就把那一笔记账撤掉。
+        回 ``False`` = 库核对不过。
+        """
+        backup = source_record_backup
+        state = backup.kept_note(db_path)
+        if state is None:
+            return True
+        if not backup.backup_path(db_path).is_file():
+            backup.forget_note(db_path)
+            return True
+        if state == backup.BACKUP_KEPT:
+            backup.note(db_path, backup.BACKUP_OPENED)
+            return True
+        if self._quick_check(db_path) != "ok":
+            logger.warning("library compaction: keeping the backup, the library "
+                           "did not pass quick_check")
+            return False
+        backup.remove_backup(db_path)
+        backup.forget_note(db_path)
+        return True
+
+    def begin_import(self, task_id: str, patience: float) -> None:
+        """导入开始动这间库之前调（会等，放线程里）：导入和整理不同时动一间库。
+
+        先扣住这个任务排队里的作业（:meth:`hold`），再等**正在做**的作业做完，最多
+        ``patience`` 秒。等不完抛 409 ``library_compaction_in_progress``，扣住的那份
+        已放开，导入什么都不写。成了以后导入做完必须调 :meth:`end_import`。
+        """
+        self.hold(task_id)
+        try:
+            if not self.wait_while_running(task_id, patience):
+                raise in_progress_error()
+        except BaseException:
+            self.release(task_id)
+            raise
+
+    def end_import(self, info, user, imported: bool) -> None:
+        """导入做完了（成没成都要调）：放开 :meth:`begin_import` 扣住的那份。
+
+        ``imported`` 是真（这次导入没出错）就给这个任务排一个 ``auto`` 作业：新导
+        进来的记录还没压缩。出错只记日志，不影响导入自己的结果。
+        """
+        self.release(info.task_id)
+        if not imported:
+            return
+        try:
+            db_path = owner_db_path(info, user)
+            self.schedule(info.dir, db_path=db_path, task_id=info.task_id,
+                          trigger="auto")
+        except Exception:  # noqa: BLE001
+            logger.warning("library compaction: could not schedule after an import",
+                           exc_info=True)
+
+    def hold(self, task_id: str) -> None:
+        """有一次导入开始动这个任务的库了：它排队里的作业先不出队（见 :meth:`release`）。"""
+        with self._lock:
+            self._holds[task_id] = self._holds.get(task_id, 0) + 1
+
+    def release(self, task_id: str) -> None:
+        """:meth:`hold` 的另一半：这个任务的导入少了一个，扣着的作业没了就放行。"""
+        with self._lock:
+            left = self._holds.get(task_id, 0) - 1
+            if left > 0:
+                self._holds[task_id] = left
+            else:
+                self._holds.pop(task_id, None)
+
+    def _held_for_import(self, task_id: str) -> bool:
+        return self._holds.get(task_id, 0) > 0
+
+    def _import_running(self, task_dir) -> bool:
+        """后台导入在做（判断函数说；函数出错按「不挡」算，只记日志）。"""
+        check = self._busy_check
+        if check is None:
+            return False
+        try:
+            return bool(check(Path(task_dir)))
+        except Exception:  # noqa: BLE001
+            logger.warning("library compaction busy-check failed; not holding back",
+                           exc_info=True)
+            return False
+
+    def wait_while_running(self, task_id: str, patience: float) -> bool:
+        """等这个任务**正在做**的作业做完，最多 ``patience`` 秒。
+
+        做完了、或者本来就没有在做的 → ``True``；到点还在做 → ``False``。排队里的
+        不算：它们被 :meth:`hold` 扣着，不会在导入中间冒出来。
+        """
+        deadline = time.monotonic() + patience
+        while True:
+            with self._lock:
+                running = any(record["task_id"] == task_id and record["state"] == RUNNING
+                              for record in self._all_records())
+            if not running:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.05)
 
     # ------------------------------------------------------------------
     # 后台这一侧
@@ -296,6 +491,10 @@ class LibraryCompactionJobs:
                 time.sleep(_BUSY_POLL_SECONDS)
                 continue
             if self._held_back(record):
+                # 这个作业要等导入做完：让到队尾去，别挡着别的任务的作业。
+                with self._lock:
+                    if self._pending and self._pending[0] == key:
+                        self._pending.rotate(-1)
                 time.sleep(_BUSY_POLL_SECONDS)
                 continue
             with self._lock:
@@ -311,24 +510,23 @@ class LibraryCompactionJobs:
                                       error={"code": "compaction_failed", "detail": None})
 
     def _held_back(self, record: dict) -> bool:
-        """有后台导入在做 → 这个作业先不出队（判断函数出错按「不挡」算，只记日志）。"""
-        check = self._busy_check
-        if check is None:
-            return False
-        try:
-            return bool(check(Path(record["_key"])))
-        except Exception:  # noqa: BLE001
-            logger.warning("library compaction busy-check failed; not holding back",
-                           exc_info=True)
-            return False
+        """导入在做 → 这个作业先不出队：同步导入由 :meth:`hold` 说，后台导入由判断
+        函数说（函数出错按「不挡」算，只记日志）。"""
+        if self._held_for_import(record["task_id"]):
+            return True
+        return self._import_running(record["_key"])
 
     def _run(self, record: dict) -> None:
         db_path = Path(record["_db_path"])
         with self._lock:
+            if record["state"] != QUEUED:
+                # 排在队里的时候被请开了（删除任务）：不再启动。
+                return
             record.update(state=RUNNING, phase="check", started_at=_now())
 
-        # 1. 检查：只读数一数要处理的条数。一条都没有就结束，库一个字节不动。
-        records_total = self._count_pending_records(db_path)
+        # 1. 检查：只读数一数要处理的条数。没有就结束，库一个字节不动。
+        records_total = self._count_pending_records(
+            db_path, everything=record["trigger"] == "manual")
         with self._lock:
             record["records_total"] = records_total
             if records_total == 0:
@@ -390,26 +588,73 @@ class LibraryCompactionJobs:
                               error={"code": "integrity_check", "detail": check})
             return
 
-        # 6. 完成。
+        # 6. 完成。原件留着就先在任务库里记一笔（什么时候删见 note_task_used），记完了
+        #    才标 done：标了 done，等的人（删除任务）就当这个作业不再碰这间库。记不上
+        #    （很老的库没有那张表）不算压缩失败——原件照留，不自动删。
+        if record["backup_kept"]:
+            try:
+                if not source_record_backup.note(db_path, source_record_backup.BACKUP_KEPT):
+                    logger.warning("library compaction: could not note the kept backup")
+            except Exception:  # noqa: BLE001
+                logger.warning("library compaction: could not note the kept backup",
+                               exc_info=True)
+        self._note_the_pass(db_path)
         with self._lock:
             record.update(state=DONE, phase=None, finished_at=_now())
 
-    def _count_pending_records(self, db_path: Path) -> int:
-        """要处理的条数：已激活、两列至少一列还有内容。只读打开，不建库。"""
+    def _count_pending_records(self, db_path: Path, everything: bool = False) -> int:
+        """要处理的条数；没有就是 0。
+
+        ``everything``（手动触发）数全部还带着内容的已激活记录。自动触发只认上次
+        压缩以后新进来的（见模块说明第 1 步）：任务库里记着上次整理到哪一刻、当时
+        清不掉的还剩几条——条数和记的一样、也没有更新的记录，就是 0。
+        只读打开，不建库；读不了（表不在的空壳库、坏库）按 0 条算。
+        """
+        through = residue = None
+        if not everything:
+            notes = meta_notes.read_notes(db_path, _THROUGH_KEY, _RESIDUE_KEY)
+            through, residue = notes[_THROUGH_KEY], notes[_RESIDUE_KEY]
         try:
             conn = sqlite3.connect(
                 "file:%s?mode=ro" % Path(db_path).resolve().as_posix(), uri=True,
                 timeout=15)
             try:
-                return int(conn.execute(
-                    "SELECT COUNT(*) FROM workflow_source_records "
-                    "WHERE state='active' AND (article_json<>'' OR original_json<>'')"
-                ).fetchone()[0])
+                total, newer = conn.execute(_COUNT_ROWS, (through or "",)).fetchone()
             finally:
                 conn.close()
         except sqlite3.Error:
-            # 表不在（还没导入过的空壳库）或者读不了：按没有要处理的算。
             return 0
+        total = int(total)
+        if everything or total == 0 or through is None or residue is None:
+            return total
+        try:
+            left = int(residue)
+        except ValueError:
+            return total
+        if total == left and int(newer) == 0:
+            return 0
+        return total
+
+    def _note_the_pass(self, db_path: Path) -> None:
+        """压缩做完了：记下整理到哪一刻、清不掉的还剩几条（下次的检查据此少看）。
+
+        记不上（很老的库没有那张表）不算失败：下次的检查整个再看一遍就是。
+        """
+        try:
+            conn = sqlite3.connect(
+                "file:%s?mode=ro" % Path(db_path).resolve().as_posix(), uri=True,
+                timeout=15)
+            try:
+                newest, left = conn.execute(_AFTER_PASS).fetchone()
+            finally:
+                conn.close()
+            written = meta_notes.write_notes(db_path, {_THROUGH_KEY: newest or "",
+                                                       _RESIDUE_KEY: int(left)})
+        except (sqlite3.Error, OSError, ValueError) as exc:
+            logger.warning("library compaction: could not note where the pass ended (%s)", exc)
+            return
+        if not written:
+            logger.warning("library compaction: could not note where the pass ended")
 
     def _compact_with_retries(self, record: dict, db_path: Path,
                               skip_vacuum: bool) -> dict:
@@ -489,11 +734,6 @@ def register_library_compaction_routes(app, require_user, *, jobs: LibraryCompac
                                    "message_key": "library_compaction_disabled",
                                    "params": {}})
 
-    def _in_progress() -> HTTPException:
-        return HTTPException(409, {"error_code": "library_compaction_in_progress",
-                                   "message_key": "library_compaction_in_progress",
-                                   "params": {}})
-
     @app.get("/api/tasks/{task_id}/library-compaction")
     def library_compaction_status(task_id: str, user: dict = Depends(require_user)) -> dict:
         if not runtime_switches.COMPACT_LIBRARY_ON_OPEN:
@@ -509,10 +749,10 @@ def register_library_compaction_routes(app, require_user, *, jobs: LibraryCompac
             raise _disabled()
         info = require_task_owner(task_id, user)
         if jobs.busy(info.dir):
-            raise _in_progress()
+            raise in_progress_error()
         record = jobs.schedule(
             info.dir, db_path=owner_db_path(info, user), task_id=info.task_id,
             trigger="manual")
         if record is None:
-            raise _in_progress()
+            raise in_progress_error()
         return record
