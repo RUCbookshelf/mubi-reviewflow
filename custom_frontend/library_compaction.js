@@ -237,7 +237,15 @@
   /* ---- 导入被整理挡住 ---- */
   const refused = {node: null, said: null, progress: null, track: null, view: null, key: '', params: null,
     raw: '', taskId: '', timer: 0, ticket: 0, inFlight: false, held: false, waiting: false, over: false};
-  const ENDED = '任务库整理完了，可以重新导入了。';
+  /* 整理停下来以后，导入页那一行怎么说（按钮照旧恢复、选好的文件照旧留着、不自动重新导入）。
+     做完了才说「整理完了」；没做完、中途停下按实情说。别的结束（要处理的记录太多、自动整理没接；
+     读不出是什么状态）都说「停下了」那一句：不说做完了，也不编原因。 */
+  const ENDED = {
+    done: ['fresh', '任务库整理完了，可以重新导入了。'],
+    failed: ['warn', '整理停下了，任务库和整理前一样，可以重新导入了。'],
+    interrupted: ['warn', '整理中途停下了，下次打开任务时会重新检查；现在可以重新导入了。'],
+  };
+  const endedWords = state => ENDED[state === 'nothing_to_do' ? 'done' : state] || ENDED.failed;
   const importShown = () => !!refused.node && refused.node.isConnected && S.page === 'import' && !document.hidden;
 
   function ensureNotice() {
@@ -274,8 +282,10 @@
   function paintProgress() {
     if (!refused.node) return;
     refused.node.classList.toggle('is-over', refused.over);
-    if (refused.over) paint(refused.progress, words('fresh', [T(ENDED)]));
-    else if (refused.view && UNFINISHED.has(refused.view.state)) paint(refused.progress, describe(refused.view));
+    if (refused.over) {
+      const [tone, words_] = endedWords(refused.view?.state);
+      paint(refused.progress, words(tone, [T(words_)]));
+    } else if (refused.view && UNFINISHED.has(refused.view.state)) paint(refused.progress, describe(refused.view));
     else { refused.progress.replaceChildren(); refused.track.hidden = true; }
   }
   function followImport() {

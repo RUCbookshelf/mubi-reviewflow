@@ -836,17 +836,77 @@ test('the status cannot be read: only the sentence of the server, no line of pro
   assert.equal(view.reads(), 1, 'and nothing is asked again');
 });
 
-test('the pass is already over when the status is read: the line says so at once and the button is not held', async () => {
-  for (const answer of [job('done', {records_total: 3, records_done: 3}), job('failed'), job('nothing_to_do'), job('interrupted'), base()]) {
+/* How the pass ended decides the line of the import page: only a pass that ran to its end says "tidied";
+   one that did not finish or stopped halfway says so; any other end (too many records for the automatic pass,
+   no pass on record, a state the page does not know) says that the tidying stopped and the library is as it
+   was. In every case the button is let go, the files stay and nothing is imported again by itself. */
+const DONE = '任务库整理完了，可以重新导入了。';
+const STOPPED = '整理停下了，任务库和整理前一样，可以重新导入了。';
+const HALTED = '整理中途停下了，下次打开任务时会重新检查；现在可以重新导入了。';
+const END_LINES = [
+  ['done', job('done', {records_total: 3, records_done: 3}), DONE],
+  ['nothing to do', job('nothing_to_do'), DONE],
+  ['failed', job('failed', {records_total: 9, records_done: 4, error: {code: 'library_busy', detail: 'locked'}}), STOPPED],
+  ['failed without a reason', job('failed'), STOPPED],
+  ['interrupted', job('interrupted', {records_total: 9, records_done: 4, error: {code: 'task_deleted'}}), HALTED],
+  ['too many records for the automatic pass', job('needs_manual', {trigger: 'auto', records_total: 80214}), STOPPED],
+  ['no pass on record', base(), STOPPED],
+  ['a state the page does not know', {state: 'paused_by_server'}, STOPPED],
+];
+
+test('the pass is already over when the status is read: the line says how it ended, the button is not held', async () => {
+  const chosen = document.getElementById('fileList').textContent;
+  for (const [name, answer, line] of END_LINES) {
     const view = await openPage({answer: () => answer});
     view.S.page = 'import';
     assert.equal(view.compaction.importRefused(refusal()), true);
     await flush();
-    same(view.noticeLines(), ['任务库整理完了，可以重新导入了。'], JSON.stringify(answer.state));
-    assert.equal(view.compaction.importHeld(), false);
-    same(view.timers.size, 0);
+    same(view.noticeLines(), [line], name + ' (' + JSON.stringify(answer.state) + ')');
+    assert.equal(view.notice().querySelector('.rf-libcomp-import-said').textContent, '任务库正在后台整理，请稍等片刻再试。',
+      name + ': the sentence of the server stays');
+    assert.equal(view.compaction.importHeld(), false, name + ': the button is let go');
+    assert.equal(view.notice().classList.contains('is-over'), true, name);
+    same(view.timers.size, 0, name + ': nothing is followed');
+    assert.equal(document.getElementById('fileList').textContent, chosen, name + ': the chosen files are still there');
+    same(view.posts(), [], name + ': nothing was imported again by itself');
   }
 });
+
+test('the pass is followed and does not finish: the line says the tidying stopped, the button comes back, nothing is imported again',
+  async () => {
+    for (const [end, line] of [[job('failed', {error: {code: 'insufficient_disk_space', detail: 'x'}}), STOPPED],
+      [job('interrupted', {records_total: 30, records_done: 12}), HALTED]]) {
+      const answers = [];
+      const view = await openPage({answer: () => answers.length ? answers.shift() : job('done')});
+      /* The block of the task settings exists (its line is translated on a change of language, and the line
+         of the import page with it). */
+      await enter(view);
+      answers.length = 0;
+      answers.push(job('running', {phase: 'compact', records_total: 30, records_done: 6}), end);
+      view.S.page = 'import';
+      const files = document.getElementById('fileList');
+      const chosen = files.textContent;
+      assert.equal(view.compaction.importRefused(refusal()), true);
+      await flush();
+      same(view.noticeLines(), ['正在整理，已处理 6 / 共 30 条'], 'while the pass runs: its progress');
+      assert.equal(view.compaction.importHeld(), true, 'the import button waits');
+      await view.fire();
+      assert.equal(view.timers.size, 0, 'the pass is over: nothing more is read');
+      same(view.noticeLines(), [line], 'the line says how the pass ended (' + end.state + ')');
+      assert.equal(view.notice().querySelector('.rf-libcomp-import-said').textContent, '任务库正在后台整理，请稍等片刻再试。');
+      assert.equal(view.compaction.importHeld(), false, 'the button is let go');
+      assert.equal(view.notice().classList.contains('is-over'), true);
+      assert.equal(files.textContent, chosen, 'the files are still there for the next try');
+      same(view.posts(), [], 'nothing was imported again by itself');
+      same(view.toasts, []);
+      /* A change of language says the line again in the new words. */
+      const words = key => 'EN:' + key;
+      view.page.T = (key, ...args) => words(args.length ? key.replace(/\{(\d)\}/g, (_, index) => args[+index] ?? '') : key);
+      view.page.RFLang.get = () => 'en';
+      await view.emit('reviewflow:language-changed');
+      same(view.noticeLines(), ['EN:' + line], 'translated again after a change of language');
+    }
+  });
 
 test('only the refusal of a running pass is taken; anything else is left to the page', async () => {
   const view = await openPage();

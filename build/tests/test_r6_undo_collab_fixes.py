@@ -379,8 +379,9 @@ class StaticGuardTests(unittest.TestCase):
         # 管理标签组的浮层十二句、导出页的「导出标签」一句、轨迹页的「打上标签」「去掉标签」两句加入词典；和集成线合并后令牌上调到 20261213-tags-r2-manage-words 并重新钉对。
         # 冲突裁决页页脚「暂未生效」那一条改成只说数（新句子）；和集成线合并后令牌上调到 20261213-arbws8-count-sentence 并重新钉对。
         # the task library tidying sentences joined the interface dictionary
-        pinned_token = '20261214-library-compaction-words'
-        pinned_sha256 = '8c2ff266a0209c6eb054de3eff9718e1ee161b815a36d9d4c82c38ae84cfd574'
+        # The import page says how a tidying pass that blocked the import ended (finished, stopped, stopped halfway)
+        pinned_token = '20261214-import-tidying-ended'
+        pinned_sha256 = '30c2a421062bf0cca796594aa5667254912f7409a3296df9bc53198358d8f55b'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')

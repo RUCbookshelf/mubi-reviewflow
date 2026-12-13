@@ -15,8 +15,8 @@ Covered (what the .cjs says at its top): the block in the task settings for the 
 for a member of a team task, every state put in the way of the status answer with screenshots
 at 1280, 800 and 390 pixels, the real pass started from the button over records that came in
 through the real import, an import refused by a running pass (the synchronous answer and the
-background job), leaving the page, a server that does not report the switch, and the Arabic
-interface.
+background job; then the pass ending done, failed or interrupted), leaving the page, a server that
+does not report the switch, and the Arabic interface.
 
 The second test starts the instance with the switch really off
 (REVIEWFLOW_COMPACT_LIBRARY_ON_OPEN=off) and runs the checks the .cjs has for that: nothing of
@@ -40,7 +40,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_library_compaction_browser.cjs"
 PORTS = (19741, 19742, 19743, 19744, 19745, 19746)
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 15
+EXPECTED_CHECKS = 18      # 15 + the pass ending failed / interrupted / failed on the Arabic page
 EXPECTED_CHECKS_SWITCH_OFF = 2
 # The test suite starts with the tidying switch off (conftest); the instance of the first test
 # needs it on. Records imported while the activated copies are kept stand for the libraries of

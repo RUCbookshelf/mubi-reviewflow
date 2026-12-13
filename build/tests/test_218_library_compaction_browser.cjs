@@ -11,6 +11,8 @@
  *  - an import refused by a running pass, the synchronous answer and the background job alike: the
  *    sentence of the server, under it the progress, the import button waits, the chosen files stay;
  *    when the pass is over the line says so and the button is back; nothing is imported again;
+ *    when the pass ends another way, failed or interrupted, the line says that instead (only a
+ *    pass that got done says the tidying is finished), and the Arabic interface says it in Arabic;
  *  - a server that does not report the switch: nothing of the tidying, not one request, and the
  *    refusal is said as before;
  *  - the Arabic interface shows the block from right to left;
@@ -73,7 +75,13 @@ const START = BLOCK + ' .rf-libcomp-start';
 const TRACK = BLOCK + ' .rf-libcomp-track';
 const NOTICE = '#rf-libcomp-import';
 const SAID = '任务库正在后台整理，请稍等片刻再试。';
-const ENDED = '任务库整理完了，可以重新导入了。';
+/* What the line under the sentence of the server says once the pass that held the import is over.
+   Only a pass that got done says the tidying is finished. */
+const ENDED = {
+  done: '任务库整理完了，可以重新导入了。',
+  failed: '整理停下了，任务库和整理前一样，可以重新导入了。',
+  interrupted: '整理中途停下了，下次打开任务时会重新检查；现在可以重新导入了。',
+};
 const REFUSAL = {detail: {error_code: 'library_compaction_in_progress', message_key: 'library_compaction_in_progress', params: {}}};
 const DISABLED = {detail: {error_code: 'library_compaction_disabled', message_key: 'library_compaction_disabled', params: {}}};
 const minutesAgo = minutes => new Date(Date.now() - minutes * 60000).toISOString();
@@ -593,11 +601,15 @@ const justDone = (page, status) => page.evaluate(arg => T('刚刚整理完。处
     /* An import refused by a running pass, in a task without sources (its import page shows the
        upload box at once). ``way`` is 'sync' (the import request itself answers 409) or
        'background' (the request is taken as a job, the job fails with that answer). ``chosen``:
-       the files chosen in this task so far; they all have to stay in the list. */
-    async function refusedImport(way, fileName, chosen) {
+       the files chosen in this task so far; they all have to stay in the list. ``ending`` is how
+       the pass ends ('done', 'failed' or 'interrupted'); ``tab`` is the page (the Arabic one too). */
+    async function refusedImport(way, fileName, chosen, ending = 'done', tab = page) {
       const base = `/api/tasks/${fresh.taskId}`;
       const progress = [job('running', { phase: 'compact', trigger: 'manual', records_total: 300, records_done: 60 }),
-        job('running', { phase: 'verify', trigger: 'manual', records_total: 300, records_done: 300 }), job('done', { records_total: 300, records_done: 300 })];
+        job('running', { phase: 'verify', trigger: 'manual', records_total: 300, records_done: 300 }),
+        job(ending, { trigger: 'manual', records_total: 300, records_done: 300,
+          error: ending === 'failed' ? { code: 'insufficient_disk_space', detail: 'x' }
+            : ending === 'interrupted' ? { code: 'task_deleted', detail: null } : null })];
       let reads = 0, posts = 0, release = false, afterRelease = 0;
       /* The pass stays on its first step until the gate lets it go on (the pictures are taken
          meanwhile), then goes on to the end. */
@@ -620,23 +632,30 @@ const justDone = (page, status) => page.evaluate(arg => T('刚刚整理完。处
           : { ...common, status: 'failed', phase: 'error', percent: 100, error: { status: 409, body: REFUSAL } };
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(view) });
       };
-      await pick(page, fresh.taskId);
-      await page.evaluate(() => { window.__toasts.length = 0; });
-      await page.evaluate(() => go('import'));
-      assert.equal(await shownPage(page), 'import');
-      await page.waitForTimeout(500);
-      await page.setInputFiles('#importFile', { name: fileName, mimeType: 'text/plain', buffer: Buffer.from(risOf(way, 5, 1), 'utf8') });
-      await waitFor(page, () => { const node = document.getElementById('ioImportStart'); return !!node && !node.disabled; }, 'the import button is ready');
+      if (!tab.url().startsWith(SERVER)) await tab.goto(SERVER + '/#workspace/home');   // a page opened afresh
+      await pick(tab, fresh.taskId);
+      await tab.evaluate(() => { window.__toasts.length = 0; });
+      await tab.evaluate(() => go('import'));
+      assert.equal(await shownPage(tab), 'import');
+      await tab.waitForTimeout(500);
+      await tab.setInputFiles('#importFile', { name: fileName, mimeType: 'text/plain', buffer: Buffer.from(risOf(way, 5, 1), 'utf8') });
+      await waitFor(tab, () => { const node = document.getElementById('ioImportStart'); return !!node && !node.disabled; }, 'the import button is ready');
       /* The answers are put in the way only now: the task settings of the same task, left a moment
          ago, must not use them up. */
-      await page.route('**/library-compaction', answer);
-      await page.route(isImport, way === 'sync' ? takeImport : route => {
+      await tab.route('**/library-compaction', answer);
+      await tab.route(isImport, way === 'sync' ? takeImport : route => {
         posts += 1;
         return route.fulfill({ status: 202, contentType: 'application/json',
           body: JSON.stringify({ job_id: jobId, status: 'queued', status_url: `${base}/import-jobs/${jobId}` }) });
       });
-      if (way === 'background') await page.route(isJob, answerJob);
-      const look = () => page.evaluate(selector => {
+      if (way === 'background') await tab.route(isJob, answerJob);
+      /* The Arabic page is not compared word by word: both lines are said, in Arabic. */
+      const arabic = tab !== page;
+      const saidInArabic = (state, label) => {
+        assert.equal(/[\u4e00-\u9fff]/.test(state.said + state.progress), false, `${label}: no Chinese is left on the Arabic interface`);
+        assert.ok(state.said.length > 10 && state.progress.length > 10, `${label}: both lines are said (${JSON.stringify(state)})`);
+      };
+      const look = () => tab.evaluate(selector => {
         const notice = document.querySelector(selector);
         const start = document.getElementById('ioImportStart');
         return { shown: !!notice && !notice.hidden,
@@ -651,44 +670,65 @@ const justDone = (page, status) => page.evaluate(arg => T('刚刚整理完。处
         assert.ok(state.files.includes(fileName), `${label}: the file just chosen is still listed (${JSON.stringify(state.files)})`);
         assert.deepEqual([...state.files].sort(), [...new Set(chosen)].sort(), `${label}: the files chosen so far, and nothing else`);
       };
-      await page.locator('#ioImportStart').click();
-      await waitFor(page, selector => { const node = document.querySelector(selector); return !!node && !node.hidden; }, 'the notice of the refusal', { arg: NOTICE });
-      await waitFor(page, selector => (document.querySelector(selector)?.textContent || '').includes('已处理'), 'the progress under the sentence', { arg: NOTICE });
-      await page.waitForTimeout(400);
+      await tab.locator('#ioImportStart').click();
+      await waitFor(tab, selector => { const node = document.querySelector(selector); return !!node && !node.hidden; }, 'the notice of the refusal', { arg: NOTICE });
+      if (arabic) {
+        await waitFor(tab, selector => (document.querySelector(selector + ' .rf-libcomp-import-progress')?.textContent || '').length > 5,
+          'the progress under the sentence', { arg: NOTICE });
+      } else {
+        await waitFor(tab, selector => (document.querySelector(selector)?.textContent || '').includes('已处理'), 'the progress under the sentence', { arg: NOTICE });
+      }
+      await tab.waitForTimeout(400);
       const waiting = await look();
-      note(`the refused import (${way}), waiting`, waiting);
+      note(`the refused import (${way}, ${ending}), waiting`, waiting);
       assert.equal(waiting.shown, true);
-      assert.equal(waiting.said, SAID, 'the sentence of the server');
-      assert.equal(waiting.progress, '正在整理，已处理 60 / 共 300 条', 'under it the progress');
+      if (arabic) saidInArabic(waiting, 'while waiting');
+      else {
+        assert.equal(waiting.said, SAID, 'the sentence of the server');
+        assert.equal(waiting.progress, '正在整理，已处理 60 / 共 300 条', 'under it the progress');
+      }
       assert.equal(waiting.bar, true, 'with its bar');
       assert.equal(waiting.disabled, true, 'the import button waits');
       filesStay(waiting, 'while waiting');
       assert.equal(waiting.where, 'upload-submit', 'the notice sits right above the import button');
-      assert.equal(await page.evaluate(() => window.RFLibraryCompaction.importHeld()), true);
-      assert.ok(!(await toasts(page)).some(text => text.includes('导入失败')), JSON.stringify(await toasts(page)));
+      assert.equal(await tab.evaluate(() => window.RFLibraryCompaction.importHeld()), true);
+      assert.ok(!(await toasts(tab)).some(text => text.includes('导入失败')), JSON.stringify(await toasts(tab)));
       assert.ok(reads >= 1, 'the page read the status of the pass');
-      if (way === 'sync') await widths(page, 'libcomp-import-waiting', '#io-upload', { wholePage: false });
+      if (way === 'sync' && !arabic) await widths(page, 'libcomp-import-waiting', '#io-upload', { wholePage: false });
       release = true;
-      await waitFor(page, ([selector, ended]) => (document.querySelector(selector)?.textContent || '').includes(ended),
-        'the end of the pass', { arg: [NOTICE, ENDED], timeout: 20000 });
-      await page.waitForTimeout(300);
+      if (arabic) {
+        /* The Arabic line is not looked for word by word from here: the button coming back says
+           the pass is over in the page. */
+        await waitFor(tab, () => { const node = document.getElementById('ioImportStart'); return !!node && !node.disabled; }, 'the end of the pass', { timeout: 20000 });
+      } else {
+        await waitFor(tab, ([selector, ended]) => (document.querySelector(selector)?.textContent || '').includes(ended),
+          'the end of the pass', { arg: [NOTICE, ENDED[ending]], timeout: 20000 });
+      }
+      await tab.waitForTimeout(300);
       const over = await look();
-      note(`the refused import (${way}), over`, over);
+      note(`the refused import (${way}, ${ending}), over`, over);
       assert.equal(over.shown, true);
-      assert.equal(over.said, SAID);
-      assert.equal(over.progress, ENDED);
+      if (arabic) saidInArabic(over, 'at the end');
+      else {
+        assert.equal(over.said, SAID);
+        /* Of the three lines only the one of how the pass ended is said. */
+        for (const [kind, line] of Object.entries(ENDED)) {
+          assert.equal(over.progress.includes(line), kind === ending, `${ending}: the line of "${kind}" is ${kind === ending ? '' : 'not '}said`);
+        }
+      }
       assert.equal(over.bar, false, 'the bar is gone');
       assert.equal(over.disabled, false, 'the import button is back');
       filesStay(over, 'at the end');
-      assert.equal(await page.evaluate(() => window.RFLibraryCompaction.importHeld()), false);
+      assert.equal(await tab.evaluate(() => window.RFLibraryCompaction.importHeld()), false);
       assert.equal(posts, 1, 'nothing was imported again by itself');
       if (way === 'sync') {
-        await scrollTo(page, '#io-upload');
-        await shot(page, 'libcomp-import-over-1280');
+        await scrollTo(tab, '#io-upload');
+        await shot(tab, ending === 'done' ? 'libcomp-import-over-1280'
+          : 'libcomp-import-' + ending + (tab === page ? '' : '-ar') + '-1280');
       }
-      await page.unroute('**/library-compaction');
-      await page.unroute(isImport);
-      if (way === 'background') await page.unroute(isJob);
+      await tab.unroute('**/library-compaction');
+      await tab.unroute(isImport);
+      if (way === 'background') await tab.unroute(isJob);
     }
 
     await check('an import refused by a running pass (the synchronous answer): the sentence, the progress under it, the button waits, the files stay, then the button is back',
@@ -702,6 +742,30 @@ const justDone = (page, status) => page.evaluate(arg => T('刚刚整理完。处
       async () => {
         page_ = page;
         await refusedImport('background', 'refused-bg.ris', ['refused-bg.ris']);
+        await enter(page, small);
+      });
+
+    await check('the pass that held the import fails in the end: the line says the tidying stopped and the library is as it was, not that the tidying is finished; the button is back, the files stay, nothing is imported again',
+      async () => {
+        page_ = page;
+        await refusedImport('sync', 'stopped.ris', ['stopped.ris'], 'failed');
+        await enter(page, small);
+      });
+
+    await check('the pass that held the import was interrupted in the end: the line says so and that the next open checks again; the button is back, the files stay, nothing is imported again',
+      async () => {
+        page_ = page;
+        await refusedImport('background', 'halted.ris', ['halted.ris'], 'interrupted');
+        await enter(page, small);
+      });
+
+    await check('the Arabic interface says the stopped tidying in Arabic, and the import button is back',
+      async () => {
+        const arabic = await open(browser, token, { language: 'ar' });
+        page_ = arabic;
+        await refusedImport('sync', 'stopped-ar.ris', ['stopped-ar.ris'], 'failed', arabic);
+        assert.deepEqual(arabic.pageErrors, [], 'no script error on the Arabic interface');
+        await arabic.context().close();
         await enter(page, small);
       });
 

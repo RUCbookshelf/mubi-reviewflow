@@ -243,3 +243,19 @@ test('the full-text saved-decision toast splits preset reasons from free text', 
   assert.ok(ftBlock.includes("option.value === reason && !option.hasAttribute('data-library')"),
     'full-text preset detection must exclude reusable-library options');
 });
+
+test('arabic dictionary covers the line of an ended task library tidying on the import page', () => {
+  const entries = loadArabicDictionary();
+  const rows = readFileSync(path.join(frontend, 'interface_locale.js'), 'utf8');
+  const script = readFileSync(path.join(frontend, 'library_compaction.js'), 'utf8');
+  /* What the line under the refusal of an import says once the pass that held it is over. */
+  const keys = ['任务库整理完了，可以重新导入了。', '整理停下了，任务库和整理前一样，可以重新导入了。',
+    '整理中途停下了，下次打开任务时会重新检查；现在可以重新导入了。'];
+  for (const key of keys) {
+    assert.ok(script.includes(key), 'the line left the page script, re-pin this test: ' + key);
+    assert.ok(rows.includes(key), 'the line is not in the interface dictionary: ' + key);
+    const value = entries[key];
+    assert.ok(typeof value === 'string' && value.trim(), 'missing arabic entry: ' + key);
+    assert.doesNotMatch(value, CJK, 'arabic value contains CJK: ' + key);
+  }
+});
