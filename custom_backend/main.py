@@ -5048,10 +5048,6 @@ def delete_task(
         # 等不到就按在途写操作的规矩回 409（任务原样保留）。
         if not import_jobs.stand_aside(info.dir, TaskLockMiddleware.READ_DRAIN_TIMEOUT):
             raise _bad("任务有操作进行中（后台导入正在写入），请等待后再删除。", 409)
-        # 任务库整理（custom_backend.library_compaction）：它动的是任务库，不占中间件的
-        # 写计数。先请它在块与块之间停下来（排队里的当场停），停不下来同样回 409。
-        if not library_compaction_jobs.stand_aside(info.dir, TaskLockMiddleware.READ_DRAIN_TIMEOUT):
-            raise _bad("任务有操作进行中（任务库正在后台整理），请等待后再删除。", 409)
         inflight = TaskLockMiddleware.inflight(info.task_id)
         if inflight > 1:
             raise _bad(f"任务有操作进行中（{inflight - 1} 个写请求未完成），请等待后再删除。", 409)
@@ -5070,6 +5066,11 @@ def delete_task(
             if time.monotonic() >= deadline:
                 raise _bad("任务或任务列表仍有读取请求未完成，请稍后重试删除。", 409)
             time.sleep(0.02)
+        # 任务库整理（custom_backend.library_compaction）：它动的是任务库，不占中间件的
+        # 写计数。别的拒绝都过了、真的要动目录了，才请它在块与块之间停下来（排队里的
+        # 当场停）——删除因为别的原因被拒时，整理照常做完。停不下来同样回 409。
+        if not library_compaction_jobs.stand_aside(info.dir, TaskLockMiddleware.READ_DRAIN_TIMEOUT):
+            raise _bad("任务有操作进行中（任务库正在后台整理），请等待后再删除。", 409)
         if purge:
             try:
                 tasks_mod.purge_task(task_id, DATA_DIR)

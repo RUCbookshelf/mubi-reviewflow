@@ -29,6 +29,7 @@
 
 删除任务：
 - 正在做的作业在块与块之间停下来再删；怎么都劝不停的回 409（任务原样保留）；
+- 删除因为别的原因被拒时，整理不被请开，照常做完；
 - 排队里的作业当场停下；被请开过的排队作业之后也不会启动。
 
 和后台导入错开（main.py 把 import_jobs.unfinished_for 交给管理员）。
@@ -959,6 +960,23 @@ class WiringHttpTests(unittest.TestCase):
         deleted = self.client.delete(f"/api/tasks/{self.task_id}", headers=self.owner["headers"])
         self.assertEqual(deleted.status_code, 200, deleted.text)
         self.assertIsNone(tasks_mod.find_task(self.task_id, main_mod.DATA_DIR))
+
+    def test_a_delete_refused_for_another_reason_does_not_stop_the_tidying_job(self):
+        make_library(self.db)
+        with mock.patch.object(source_record_compaction, "compact_source_records",
+                               slow_compaction(3.0)), \
+                mock.patch.object(main_mod.TaskLockMiddleware, "inflight", return_value=2):
+            self.start_job()
+            wait_until(lambda: self.jobs.status(self.info.dir)["state"] == "running", 30,
+                       "作业没开始")
+            refused = self.client.delete(f"/api/tasks/{self.task_id}",
+                                         headers=self.owner["headers"])
+            self.assertEqual(refused.status_code, 409, refused.text)
+            self.assertIn("个写请求未完成", refused.json()["detail"], "拒绝的原因是别的写请求")
+            self.assertEqual(self.jobs.status(self.info.dir)["state"], "running",
+                             "删除被拒了：整理没有被请开，照常做")
+        self.assertEqual(wait_done(self.jobs, self.info.dir)["state"], "done")
+        self.assertIsNotNone(tasks_mod.find_task(self.task_id, main_mod.DATA_DIR))
 
     def test_deleting_the_task_stops_a_running_job_and_forgets_it(self):
         make_library(self.db)
