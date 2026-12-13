@@ -129,8 +129,12 @@ ptm = _p22_load_candidate(
 # reference's effective arbitration row (decision_arbitration_rows) instead of
 # the newest record only; the per-reviewer exports and "decisions" keep the
 # original anchor.
+# "decisions" was re-anchored once as well, when its two busy refusals started to
+# come from the one constructor every busy answer uses (same status 503 and the
+# same sentence, in the common answer shape). How the tables are read and that a
+# damaged library is skipped are as they were.
 _P22_BASELINE_FUNCTION_AST_SHA256 = {
-    "decisions": "79157ac54bc087a810f2b97adbb02583d59d06dff62394ffb8eedeb0191dcb20",
+    "decisions": "068b54684a69b7e4e4d0dd66ca9eb520d5c131233465ada4620d3abdff8e165c",
     "outcomes": "5ee667084de4c8d41913f2993272b44e2d83e8e336824d502b8144ede66069e1",
 }
 
