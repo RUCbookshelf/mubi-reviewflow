@@ -17,9 +17,7 @@ from typing import Any, Iterator
 from coscreen import __version__
 
 SCHEMA_VERSION = "reviewflow.research-trace/1"
-#: ``arbitration``（裁决页的文章标签）是页面与保存请求里已在用的阶段词：
-#: 裁决员个人的一份标记按这个阶段记事件。
-STAGES = ("screen", "fulltext", "coding", "arbitration")
+STAGES = ("screen", "fulltext", "coding")
 _MAX_JSON_BYTES = 1_000_000
 _TRACE_TABLES = {
     "trace_store", "trace_settings", "trace_operations", "trace_clear_operations",

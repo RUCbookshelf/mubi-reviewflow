@@ -1014,8 +1014,9 @@ def register_article_tag_routes(
     # 标记：写（走和保存决定同一道门）
     # =========================================================================
     def _save_marks(runtime, ctx, user, stage, key, add_ids, remove_ids):
-        """写进这个人自己的库；研究轨迹照常记 article_tag_added / article_tag_removed
-        （阶段名照调用方报的来；裁决页是 ``arbitration``）。
+        """写进这个人自己的库。初筛页、复筛页的研究轨迹照常记 article_tag_added /
+        article_tag_removed；裁决页（``arbitration``）打的标签不进研究轨迹——轨迹只记
+        初筛、复筛、编码三个阶段，裁决决定本来也不记。
         """
         try:
             definitions = _read_definitions(ctx.owner_db)
@@ -1040,7 +1041,7 @@ def register_article_tag_routes(
                                                        for tag_id in members[:2])},
                              message="单选的标签组一次只能打一个标签。")
             prepare_article_tag_storage(ctx.actor_db)
-            trace = _trace(ctx.info, user)
+            trace = None if stage == "arbitration" else _trace(ctx.info, user)
             with closing(store.connect(ctx.actor_db)) as conn, conn:
                 if trace is not None:
                     from coscreen.research_trace import begin_capture_transaction

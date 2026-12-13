@@ -12,8 +12,9 @@ builds them), with the ARTICLE_TAGS switch on:
 4. the same arbitrator answering ``screen`` still hits the stage guard (409 stage_paused);
 5. a personal task answering ``arbitration`` is a 400, as for an unknown stage value;
 6. a report outside the writable domain is a 400 ``team_flow_invalid_item_keys``;
-7. the research trace of the arbitrator's library carries ``article_tag_added`` with the
-   ``arbitration`` stage name.
+7. the marks saved from the arbitration page leave the research trace as it was: no
+   tag event is added, and the trace keeps its three stages;
+8. a member whose only standing is "adjudicator" saves their own tags the same way.
 
 Run: pytest build/tests/test_218_article_tags_arbitration_save.py
 """
@@ -401,16 +402,46 @@ class ArticleTagsArbitrationSaveTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 400, resp.text[:300])
         self.assertEqual(resp.json()["detail"]["code"], "team_flow_invalid_item_keys")
 
-    def test_07_the_trace_carries_the_added_event_with_the_arbitration_stage(self):
+    def test_07_the_arbitration_page_marks_leave_the_research_trace_as_it_was(self):
+        # The research trace keeps its three stages (title screening, full text, coding);
+        # the arbitration page is outside it, as arbitration decisions are.
+        research_trace = importlib.import_module("coscreen.research_trace")
+        self.assertEqual(research_trace.STAGES, ("screen", "fulltext", "coding"))
         label = "trace"
         self._tagged_team(label)
         tag_id = self.tag_defs[label]["SaveTagA"]
+        before = self._trace_rows(label, OWNER, "D03")
         self._put_marks(label, OWNER, "D03", [tag_id])
-        events = self._trace_rows(label, OWNER, "D03")
-        self.assertIn(("arbitration", "article_tag_added"), events)
         self._remove_marks(label, OWNER, "D03", [tag_id])
-        events = self._trace_rows(label, OWNER, "D03")
-        self.assertIn(("arbitration", "article_tag_removed"), events)
+        self.assertEqual(self._trace_rows(label, OWNER, "D03"), before)
+
+    def test_08_a_member_who_only_adjudicates_saves_their_own_tags(self):
+        # X joins as a member whose only standing is "adjudicator": the same save
+        # answers 200 and lands in X's own library; nobody else's library gets it.
+        # X answering ``screen`` is still refused by the screening guard.
+        label = "member"
+        self._tagged_team(label)
+        collab = importlib.import_module("coscreen.task_collaboration")
+        tasks = importlib.import_module("coscreen.tasks")
+        info = tasks.find_task(self.task_id[label], self.main_mod.DATA_DIR)
+        store = collab.shared_store_path(info.dir)
+        owner_id = self.users[OWNER]["user_id"]
+        member_id = self.users[X]["user_id"]
+        collab.grant_role(store, actor_user_id=owner_id, user_id=member_id,
+                          role="reconciler", task_id=self.task_id[label])
+        collab.set_business_role(store, actor_user_id=owner_id, user_id=member_id,
+                                 business_role="reconciler", task_id=self.task_id[label])
+        self._open(label, who=X)
+        tag_id = self.tag_defs[label]["SaveTagA"]
+        self._put_marks(label, X, "D03", [tag_id])
+        self.assertEqual(self._mark_rows(label, X, "D03"), [tag_id])
+        for other in (OWNER, A, B):
+            self.assertEqual(self._mark_rows(label, other, "D03"), [])
+        resp = self.client.put(
+            f"{self._api(label)}{MARKS}/marks/D03",
+            json={"stage": "screen", "add": [tag_id]}, headers=self._auth(X))
+        self.assertEqual(resp.status_code, 403, resp.text[:300])
+        self.assertEqual(resp.json()["detail"]["error_code"], "screening_not_enabled")
 
 
 if __name__ == "__main__":
