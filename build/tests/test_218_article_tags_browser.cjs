@@ -247,7 +247,15 @@ async function showList(page) {
   const toggle = page.locator('#screenQueueToggle');
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
   await waitFor(page, () => document.querySelectorAll('#rf-reading-list-screen .rf-reading-record').length > 0, 'the list panel is open');
-  await page.waitForTimeout(300);
+  /* The panel keeps moving for a moment after its rows are there (longer on a busy machine), and a
+     height measured meanwhile comes out a few pixels off: wait until two readings in a row agree. */
+  await waitFor(page, () => {
+    const shape = [...document.querySelectorAll('#rf-reading-list-screen .rf-reading-record, #rf-reading-list-screen .rf-reading-record-tags')]
+      .map(node => Math.round(node.getBoundingClientRect().top) + ':' + Math.round(node.getBoundingClientRect().height * 100)).join('|');
+    const settled = shape === window.__tagsListShape;
+    window.__tagsListShape = shape;
+    return settled;
+  }, 'the list panel has stopped moving', { interval: 250 });
 }
 async function enter(page, task, stage = 'screen') {
   await page.goto(SERVER + '/#workspace/home');
