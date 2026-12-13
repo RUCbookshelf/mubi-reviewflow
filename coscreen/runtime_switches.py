@@ -170,3 +170,7 @@ UNREADABLE_LIBRARIES_ANSWERED = _switch("UNREADABLE_LIBRARIES_ANSWERED")
 #: 没有文献行，两列照旧存着；读这两列的地方都走取记录入口（record_copies），列空就按
 #: 文献行现建。关掉：激活照旧把两份内容写进库里。
 ACTIVATED_COPIES_NOT_STORED = _switch("ACTIVATED_COPIES_NOT_STORED")
+#: 允许在后台整理任务库（把已激活来源记录的两份大 JSON 一块一块核对后清空；
+#: 管理员：custom_backend.library_compaction）。关掉：排不了任何整理作业，
+#: 两个接口都回 409 library_compaction_disabled；已经排上的照常做完。
+COMPACT_LIBRARY_ON_OPEN = _switch("COMPACT_LIBRARY_ON_OPEN")

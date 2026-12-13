@@ -10902,6 +10902,14 @@ register_import_job_routes(app, require_user, jobs=import_jobs, runtime=app.stat
     receive_upload=_store_upload, parse_stored=_parse_stored_upload, task_or_404=_task_or_404,
     progress_path=_import_progress_path)
 
+# 任务库整理（压缩作业）的管理员：手动触发 + 读进度（custom_backend.library_compaction）。
+from custom_backend.library_compaction import LibraryCompactionJobs, register_library_compaction_routes
+
+library_compaction_jobs = LibraryCompactionJobs()
+register_library_compaction_routes(app, require_user, jobs=library_compaction_jobs,
+    task_or_404=_task_or_404, require_task_owner=_require_task_owner,
+    task_visible_to=_task_visible_to)
+
 from custom_backend.review_corrections_api import register_review_corrections_routes
 
 register_review_corrections_routes(app, require_user, _task_or_404)

@@ -2097,6 +2097,24 @@
          'La lista de participantes cambió tras el arbitraje (el rol de cribado requerido de quien corrige entonces difiere del actual), no se puede armar un nuevo registro de arbitraje; esta vez no se corrigió nada.', '仲裁の後に名簿が変わり（修正者の当時の必須スクリーニングの役割が現在と違う）、新しい仲裁記録を組み立てられないため、今回は修正しませんでした。',
          'A lista de participantes mudou após a arbitragem (o papel de triagem exigido de quem corrige na época difere do atual), não é possível montar um novo registro de arbitragem; nada foi corrigido desta vez.', 'Die Liste hat sich nach der Entscheidung geändert (die damals erforderliche Screening-Rolle der korrigierenden Person weicht von der heutigen ab), ein neuer Entscheidungseintrag lässt sich nicht zusammenstellen; diesmal wurde nichts korrigiert.',
          'Списак је промењен после одлуке (тражена улога пријављивања коректора тада се разликује од садашње), не може се саставити нови запис одлуке; овог пута ништа није исправљено.', '중재 이후 명단이 바뀌어(수정자의 당시 필수 선별 역할이 지금과 다름) 새 중재 기록을 만들 수 없어 이번에는 수정하지 않았습니다.']},
+
+    {keys: ['library_compaction_in_progress'], aliasOnly: true,
+     ev: 'custom_backend/library_compaction.py:475、494、499（POST 已有作业在排队或在做；打开任务的接线同一句）',
+     s: ['任务库正在后台整理，请稍等片刻再试。',
+         'The task library is being tidied in the background. Please wait a moment and try again.',
+         'La bibliothèque de la tâche est en cours de rangement en arrière-plan. Patientez un instant, puis réessayez.', 'Библиотека задачи приводится в порядок в фоновом режиме. Подождите немного и повторите попытку.',
+         'La biblioteca de la tarea se está ordenando en segundo plano. Espere un momento e inténtelo de nuevo.', 'タスクのライブラリをバックグラウンドで整理しています。少し待ってからもう一度お試しください。',
+         'A biblioteca da tarefa está sendo organizada em segundo plano. Aguarde um momento e tente novamente.', 'Die Aufgabenbibliothek wird im Hintergrund aufgeräumt. Bitte warten Sie einen Moment und versuchen Sie es erneut.',
+         'Библиотека задатка се уређује у позадини. Сачекајте тренутак и покушајте поново.', '작업 라이브러리를 백그라운드에서 정리하고 있습니다. 잠시 후 다시 시도해 주세요.']},
+
+    {keys: ['library_compaction_disabled'], aliasOnly: true,
+     ev: 'custom_backend/library_compaction.py:470、482、491（COMPACT_LIBRARY_ON_OPEN 关着时两个接口都 409）',
+     s: ['这台服务器上没有开启任务库整理。',
+         'Task library tidying is not enabled on this server.',
+         'Le rangement des bibliothèques de tâches n’est pas activé sur ce serveur.', 'Наведение порядка в библиотеках задач не включено на этом сервере.',
+         'La ordenación de bibliotecas de tareas no está habilitada en este servidor.', 'このサーバーではタスクライブラリの整理が有効になっていません。',
+         'A organização da biblioteca de tarefas não está habilitada neste servidor.', 'Das Aufräumen von Aufgabenbibliotheken ist auf diesem Server nicht aktiviert.',
+         'Уређивање библиотека задатака није укључено на овом серверу.', '이 서버에서는 작업 라이브러리 정리가 활성화되어 있지 않습니다.']},
   ];
 
   /* 第一类注册：按服务端原句（中文句按中文、英文句按英文槽）查，无别名。

@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import sqlite3
 import time
@@ -34,6 +35,8 @@ from pathlib import Path
 
 from coscreen import review_imports as imports
 from coscreen import source_record_format
+
+logger = logging.getLogger(__name__)
 
 #: 一块里要的行：本行的几列连文献行的十二列，连接条件和入口的
 #: ``_ALL_COPY_ROWS`` 一字不差（记录自己有文献行就取自己那一行，没有才取
@@ -113,7 +116,8 @@ def _verify(row) -> tuple:
 
 
 def compact_source_records(db_path, *, chunk_size: int = 2000, disk_free=None,
-                           max_chunks: int | None = None, record_gate=None) -> dict:
+                           max_chunks: int | None = None, record_gate=None,
+                           progress=None, vacuum: bool = True) -> dict:
     """压一间任务库：已激活记录的两份副本，核对得上一字不差才清空。
 
     ``db_path`` 是任务库（属主库）文件路径。``chunk_size`` 是每块的记录条数
@@ -124,6 +128,14 @@ def compact_source_records(db_path, *, chunk_size: int = 2000, disk_free=None,
     写明。``max_chunks`` 给成整数时做满这么多块就停（结果里 ``stopped_early``
     是 ``True``），中断续跑用。``record_gate`` 是每条记录核对前调一次的钩子
     （参数是记录编号），它抛出的错算没料到的错：整块回滚、往上抛。
+
+    ``progress`` 是进度回调：每提交完一块调一次，参数是到那一块为止的累计数
+    （字典：``records_done`` 已处理的条数、``cleared_article_json`` /
+    ``cleared_original_json`` 两列各清了多少）。回调抛出的错不影响作业：
+    记一行日志（不带文献内容）继续。不传时行为和从前一字不差。
+    ``vacuum=False`` 跳过最后那一步整理碎片，结果里 ``vacuum`` 写成
+    ``{"done": False, "note": "skipped_by_caller", …}``（整理碎片会把整间库
+    锁住一阵，调用方想自己挑时间整理时用）；不传时照常整理。
 
     结果里的数：``records_examined`` 看了多少条（还有内容的已激活记录）、
     ``already_cleared`` 开工时就已经清空的条数、``cleared_article_json`` /
@@ -191,6 +203,14 @@ def compact_source_records(db_path, *, chunk_size: int = 2000, disk_free=None,
                     # 标记也一起回滚。
                     source_record_format.mark_new_format(conn)
                 conn.execute("COMMIT")
+                if progress is not None:
+                    try:
+                        progress({"records_done": result["records_examined"] + len(rows),
+                                  "cleared_article_json": result["cleared_article_json"],
+                                  "cleared_original_json": result["cleared_original_json"]})
+                    except Exception:  # noqa: BLE001 - 进度回调不许影响作业
+                        logger.warning("library compaction progress callback failed",
+                                       exc_info=True)
             except BaseException:
                 # 这一整块一条都不留：前面几条已执行的清空一起回滚，已提交的块不动。
                 try:
@@ -205,7 +225,9 @@ def compact_source_records(db_path, *, chunk_size: int = 2000, disk_free=None,
         else:
             # 做满块数停下、而且最后一块还是满的：库里可能还有没做的记录。
             result["stopped_early"] = last_chunk_full
-        result["vacuum"] = _vacuum(db_path, conn, disk_free)
+        result["vacuum"] = _vacuum(db_path, conn, disk_free) if vacuum else {
+            "done": False, "note": "skipped_by_caller",
+            "required_bytes": db_path.stat().st_size, "free_bytes": free}
     finally:
         conn.close()
     result["elapsed_seconds"] = time.monotonic() - started
