@@ -1061,6 +1061,21 @@
          'Ова фаза је завршена и запечаћена; њене одлуке су само за читање и више се не могу мењати.',
          '이 단계는 완료되어 봉인되었으며 판정은 읽기 전용이므로 더 이상 수정할 수 없습니다.']},
 
+    /* 同一个错误码（stage_completed_read_only）的第二句：被拒的这一篇定下来了，这一步还没有——这个人在
+       这一步的队列里还有没定下来的文献。这一步全部定完了才是上面那一句。哪一句由服务端按这个人的队列选。 */
+    {keys: ['team.reference_settled_read_only'], aliasOnly: true,
+     ev: 'custom_backend/review_workflow_api.py:2732（_settled_read_only_key：被拒时这个人这一步还有没定下来的文献，把 team.stage_completed_read_only 换成这一句；信封无 message）',
+     s: ['这篇文献的判定已经定下来了，不能再修改。',
+         'The decision on this reference is settled; it can no longer be changed.',
+         'La décision sur cette référence est arrêtée ; elle ne peut plus être modifiée.',
+         'Решение по этой записи уже принято окончательно; его больше нельзя изменить.',
+         'La decisión sobre esta referencia ya está tomada; ya no puede modificarse.',
+         'この文献の判定はすでに確定しているため、変更できません。',
+         'A decisão sobre esta referência já está definida; não pode mais ser modificada.',
+         'Die Entscheidung zu dieser Referenz ist festgelegt; sie kann nicht mehr geändert werden.',
+         'Одлука за ову референцу је коначна; више се не може мењати.',
+         '이 문헌의 판정은 이미 확정되었으므로 더 이상 수정할 수 없습니다.']},
+
     {keys: ['import_review.storage_unavailable'], aliasOnly: true,
      ev: 'custom_backend/main.py:2838、4152、4186、7047、review_corrections_api.py:107/355（信封无 message）',
      s: ['导入复核归档暂不可用，请稍后重试。',

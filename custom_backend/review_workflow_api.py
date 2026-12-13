@@ -2714,7 +2714,7 @@ class WorkflowRuntime:
                         "item_keys": list(exc.item_keys),
                         "details": str(exc), "message": str(exc)}
         if exc.message_key is not None:
-            detail["message_key"] = exc.message_key
+            detail["message_key"] = self._settled_read_only_key(task_id, user, exc)
             detail["params"] = dict(exc.params)
         if exc.version is not None:
             detail["version"] = exc.version
@@ -2725,6 +2725,30 @@ class WorkflowRuntime:
             except (HTTPException, sqlite3.Error, OSError):
                 pass  # 回显失败不吞业务拒绝
         return HTTPException(exc.status, detail)
+
+    #: 「已定下来、只读」的第二句：被拒的这一篇定下来了，这一步还没有。
+    REFERENCE_SETTLED_READ_ONLY = "team.reference_settled_read_only"
+
+    def _settled_read_only_key(self, task_id: str, user: dict, exc: Exception):
+        """``stage_completed_read_only`` 的那句话按事实选；别的拒绝原样交回。
+
+        被拒的这一篇已经定下来了，这一步不一定：这个人这一步的队列里还有没定下来的文献时，
+        说的是这一篇（team.reference_settled_read_only）；这一步全部定完了，才是原来那一句
+        （该阶段已完成并封存）。错误码不变。数的是这个人这一步队列里还没完成的篇数，和页面
+        「范围」那一行、只读卡片上那一句是同一个事实。只在拒绝的路上多这一次读（写窗已经
+        关了才数得出整个队列）；读不出来时还是原来那一句。
+        """
+        if (getattr(exc, "code", None) != "stage_completed_read_only"
+                or exc.message_key != "team.stage_completed_read_only"
+                or exc.stage not in ("screen", "fulltext")):
+            return exc.message_key
+        try:
+            pending = self.queue(task_id, user, exc.stage, view="counts").get("pending")
+        except (HTTPException, sqlite3.Error, OSError, RuntimeError):
+            return exc.message_key
+        if type(pending) is int and pending > 0:
+            return self.REFERENCE_SETTLED_READ_ONLY
+        return exc.message_key
 
 
 class SettingsIn(BaseModel):

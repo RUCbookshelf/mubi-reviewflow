@@ -187,7 +187,15 @@
   }
 
   const reasonLabels={task_read_only:'This item is read-only under the current workflow policy.',stage_paused:'This stage is paused.',article_not_eligible:'This article is not eligible for this stage.',article_outside_scope:'This article is outside the permitted sources.',requirement_mapping_gap:'Evidence field mapping needs owner review. Existing values are preserved.',coding_submission_access_denied:'You do not have permission for this action.',saved_state_changed:'The current saved state has changed. Reload before retrying.',unlinked_subject:'This history record cannot be linked to the current task.',no_linked_latest_save:'There is no linked latest save to undo.',workflow_version_conflict:'Workflow changed. Your draft is retained. Refresh the policy, review the changes and retry.',import_catalogue_changed:'The current saved state has changed. Reload before retrying.',missing_evidence_file:'The saved evidence image is no longer in the data directory, so this save cannot be undone.',fulltext_not_retrieved:'The full text of this report was not retrieved, so it cannot be assessed. Change its retrieval status first.'};
-  W.reason = value => T(reasonLabels[value] || value || '');
+  W.reason = (value, stage) => T(value === 'stage_completed_read_only' ? settledWords(stage) : reasonLabels[value] || value || '');
+  /* 「已定下来、只读」那一句按事实说（stage 只在只读卡片上问）。这个人这一步还有没定下来的文献——页面
+     自己的队列里看得到——说的是这一篇；这一步全部定完了，说的是这一步。服务器拒绝保存时的那句
+     也按同一个事实选（它数的是这个人这一步的队列）。 */
+  const settledLeft = stage => ((stage === 'screen' ? S.articles : stage === 'fulltext' ? S.ftQueue : null) || [])
+    .some(article => !article.completed);
+  function settledWords(stage) {
+    return settledLeft(stage) ? '这篇文献的判定已经定下来了，不能再修改。' : '该阶段已完成并封存，判定为只读，不能再修改。';
+  }
   /* F65（r10-u1，前端半步）：403 文案此前是「已译的中文句 + 空格 + 后端英文原串」，
      中英混排。这里把两段都过 T()（词典按中英双键索引，后端英文原串命中即译全）；
      仍未注册的技术串只在**不是 403** 时追加——403 的统一句式已说明「你无权执行
@@ -700,6 +708,10 @@
     const item=await api(taskApi()+'/work-items/'+stage+'/'+encodeURIComponent(key));
     if(current!==scope()||ticket!==tickets[stage]||!W.renderAllowed())return null;
     if(readOnlyKeys[stage]===key){item.writable=false;item.reason=T('This saved article is outside the selected queue. Return to the queue to continue.');}
+    /* 队列说这一篇已经定下来了（已完成、不可写）：卡片跟着队列，画成「已定下来、只读」。初筛那一篇的
+       单独读取不看团队里定没定下来，只按它画的话，一张已经定下来的卡还带着能点的按钮（点了是被拒）。 */
+    const settled=(stage==='screen'?S.articles:stage==='fulltext'?S.ftQueue:null)?.find?.(article=>article?.zotero_key===key&&article.completed===true&&article.reason==='stage_completed_read_only');
+    if(settled){item.writable=false;item.reason='stage_completed_read_only';}
     items[stage]={...item,key};return item;
   };
   W.updateProgress=async stage=>{
@@ -722,7 +734,7 @@
     for(const id of ids){const b=$('#'+id);if(b)b.disabled=!writable;}
     const skip = stage === 'screen' ? $('#btnSkip') : stage === 'fulltext' ? $('#ftSkip') : null;
     if (skip && (item?.saved || S.screeningEnabled === false)) skip.disabled = true;
-    const notice=tools(stage).querySelector('.wf-readonly');notice.replaceChildren();if(item && item.key===key&&!item.writable)notice.append(n('span','Read-only: current policy or source scope does not allow saving.'),document.createTextNode(' '),n('span',W.reason(item.reason)));
+    const notice=tools(stage).querySelector('.wf-readonly');notice.replaceChildren();if(item && item.key===key&&!item.writable)notice.append(n('span','Read-only: current policy or source scope does not allow saving.'),document.createTextNode(' '),n('span',W.reason(item.reason,stage)));
     if(stage!=='coding')W.decorateReasons(stage);
   };
   W.canSave=(stage,decision)=>{

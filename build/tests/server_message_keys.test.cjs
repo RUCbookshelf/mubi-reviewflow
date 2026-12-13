@@ -256,7 +256,7 @@ const NEW_FILE = 'custom_frontend/server_messages_locale.js';
 test('按键注册的键全部解析，且键总数与文件一致', () => {
   const mine = loadNewCorpus(makeHarness()); // 仅本文件：键集合不被其它文件干扰
   const keyed = new Set(mine.aliasRows.flatMap(entry => entry.aliases || []));
-  assert.equal(keyed.size, 131, '按键注册的键总数应为 131');
+  assert.equal(keyed.size, 132, '按键注册的键总数应为 132');
   const harness = loadNewCorpus(loadBaseline(makeHarness()));
   const missing = [];
   for (const key of keyed) {
@@ -402,6 +402,37 @@ test('新语料的中文源串都有阿语条目，且阿语无拉丁字母/中�
     const stripped = stripAllowed(translated);
     assert.doesNotMatch(stripped, /[A-Za-z]/, `阿语含拉丁字母：${entry[0].slice(0, 30)}`);
     assert.doesNotMatch(stripped, /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/, `阿语含中日韩字符：${entry[0].slice(0, 30)}`);
+  }
+});
+
+/* 「已定下来、只读」的两句话：同一个错误码（stage_completed_read_only），服务端按事实选键——被拒的这一篇
+   定下来了、这一步还没有，说的是这一篇；这一步全部定完了，说的是这一步。两个键各按各的键取词，
+   十种语言都有；只读卡片上那一句也在界面词典里（按句），阿语两句都有。 */
+const SETTLED_PAIR = [
+  ['team.stage_completed_read_only', '该阶段已完成并封存，判定为只读，不能再修改。'],
+  ['team.reference_settled_read_only', '这篇文献的判定已经定下来了，不能再修改。'],
+];
+test('已定下来、只读：两句话各按各的键取词，十种语言齐全，卡片上那一句在界面词典里，阿语两句都有', () => {
+  const harness = loadNewCorpus(loadBaseline(makeHarness()));
+  const arabic = harness.window.RFArabic;
+  const sentences = new Set();
+  for (const [key, sentence] of SETTLED_PAIR) {
+    const row = harness.dict.get(key);
+    assert.ok(row, key + ' 没有按键注册');
+    assert.equal(row[0], sentence, key + ' 的中文句');
+    for (let slot = 0; slot < 10; slot++)
+      assert.ok(typeof row[slot] === 'string' && row[slot].trim(), `${key} 第 ${slot} 槽为空`);
+    assert.ok(!sentences.has(row[1]), '两句话的英文不能是同一句');
+    sentences.add(row[1]);
+    /* 卡片那一句（workflow_locale.js，按句注册）：界面词典里取得到十种语言。 */
+    const card = harness.dict.get(sentence);
+    assert.ok(card, key + ' 的句子不在界面词典里');
+    for (let slot = 0; slot < 10; slot++)
+      assert.ok(typeof card[slot] === 'string' && card[slot].trim(), `${key} 卡片那一句第 ${slot} 槽为空`);
+    assert.equal(card[1], row[1], key + ' 卡片那一句和按键那句是同一句');
+    const translated = arabic && arabic.get(sentence);
+    assert.ok(translated && translated.trim(), key + ' 缺阿语条目');
+    assert.doesNotMatch(translated, /[A-Za-z]/, key + ' 阿语含拉丁字母');
   }
 });
 

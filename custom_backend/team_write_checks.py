@@ -573,6 +573,9 @@ def _require_stage_open(
         inputs.collab_conn, task_id=inputs.scope.task_id, stage=history_stage)
     blocked.extend(key for key in keys if key in protected)
     if blocked:
+        # 这里只定错误码。拒绝的那句话按事实选（这一篇定下来了，还是这一步全部定完了）：
+        # 要数这个人整个队列，写窗里数不了，由 HTTP 层在窗口关了以后选
+        # （review_workflow_api.WorkflowRuntime._settled_read_only_key）。
         raise TeamWriteBlocked(
             "stage_completed_read_only",
             message_key="team.stage_completed_read_only",
