@@ -175,14 +175,17 @@ async function openPage({
   /* What the server knows about the study designs of the task (null: it cannot
      classify), whether the local switch is on, and whether the answer waits or
      never comes. */
-  designs = null, designOn = false, holdDesigns = false, designFails = false,
+  designs = null, designOn = false, holdDesigns = false, designFails = false, designTruncated = false,
 } = {}) {
   const apiCalls = [];
   const cardPieces = {slots: [], highlights: [], annotations: []};
   if (designOn) store.set(DESIGN_SWITCH, 'true');
   let releaseDesigns = () => {};
   const designsGate = new Promise(resolve => { releaseDesigns = resolve; });
-  const designAnswer = () => designs && typeof designs === 'object'
+  /* A truncated answer carries part of the catalogue only: the page must not take the
+     references it leaves out for ones without a design. */
+  const designAnswer = () => designTruncated ? {available: true, truncated: true, items: {K1: TRIAL}}
+    : designs && typeof designs === 'object'
     ? {available: true, truncated: false, items: designs} : {available: false, truncated: false, items: {}};
   const answers = (url, init = {}) => {
     if (url.endsWith('/study-designs')) {
@@ -502,10 +505,24 @@ test('with the switch on but no classification of the reference on show there is
 test('a server that cannot classify, or does not answer, leaves the card without a badge and says nothing', async () => {
   const unavailable = await openPage({designOn: true});
   assert.equal(badgeOf(unavailable), null, 'no badge when the server says it cannot classify');
+  const partial = await openPage({designOn: true, designTruncated: true});
+  assert.equal(badgeOf(partial), null, 'no badge when the server could classify only part of the catalogue');
   const failing = await openPage({designOn: true, designFails: true});
   await flush();
   assert.equal(badgeOf(failing), null, 'no badge when the request fails');
   assert.equal(under(failing.body, '.mp-error')[0] || null, null, 'a failed request is not an error on the page');
+});
+
+test('the badge is the one of the reference on show, never of another reference', async () => {
+  const view = await openPage({designOn: true, designs: {K2: TRIAL}});
+  assert.equal(badgeOf(view), null, 'the first reference has no design of its own');
+  await view.rows()[1].dispatchEvent({type: 'click'});
+  await flush();
+  assert.ok(badgeOf(view), 'the second reference wears its own badge');
+  assert.equal(view.authorsRow().textContent, 'Grace', 'on its own card');
+  await view.rows()[2].dispatchEvent({type: 'click'});
+  await flush();
+  assert.equal(badgeOf(view), null, 'and it does not follow to the third one');
 });
 
 test('a classification that arrives after the card joins the card on show without drawing the card again', async () => {
