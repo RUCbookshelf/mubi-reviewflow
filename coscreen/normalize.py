@@ -12,6 +12,8 @@ import re
 import string
 import unicodedata
 
+from coscreen import runtime_switches
+
 # DOI 前缀（大小写不敏感；scheme 可省略，覆盖用户从地址栏粘贴的形态）：
 # https://doi.org/ 、http://dx.doi.org/ 、doi.org/ 、dx.doi.org/ 、www.doi.org/ 、doi:
 # （全角冒号 "doi：" 已由 NFKC 折叠为 ASCII 冒号后再匹配）
@@ -145,9 +147,15 @@ def normalize_doi(doi: str) -> str:
     """
     if not doi:
         return ""
-    s = "".join(ch for ch in str(doi) if unicodedata.category(ch) != "Cf")
-    s = unicodedata.normalize("NFKC", s)
-    s = _MULTI_WS_RE.sub("", s).lower()
+    s = str(doi)
+    if runtime_switches.IMPORT_PREPARE_LEAN and s.isascii():
+        # 纯 ASCII 输入里没有 Cf 类不可见字符，NFKC 对 ASCII 也是恒等变换：
+        # 前两步原样跳过，直接进删空白与后续步骤（结果与逐字符过滤逐字相同）。
+        s = _MULTI_WS_RE.sub("", s).lower()
+    else:
+        s = "".join(ch for ch in s if unicodedata.category(ch) != "Cf")
+        s = unicodedata.normalize("NFKC", s)
+        s = _MULTI_WS_RE.sub("", s).lower()
     while True:
         m = _DOI_PREFIX_RE.match(s)
         if not m:

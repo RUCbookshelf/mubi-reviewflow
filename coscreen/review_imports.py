@@ -22,8 +22,8 @@ from coscreen import db as articles_db, review_workflow as workflow
 from coscreen import runtime_switches
 from coscreen import source_record_format
 from coscreen.dedup import (
-    _identity_doi, _key_merge_confirmed, _norm_doi, _norm_title, find_duplicates,
-    is_journal_pattern_doi,
+    _PATTERN_DOI_MARKER, _identity_doi, _key_merge_confirmed, _norm_doi, _norm_title,
+    find_duplicates, is_journal_pattern_doi,
 )
 from coscreen.models import Article
 
@@ -611,6 +611,33 @@ _FILE_ORDER_IN_BATCH = ('SELECT record_id,MIN(file_index) FROM workflow_import_m
                         'WHERE batch_id=? AND record_id IN (SELECT value FROM json_each(?)) '
                         'GROUP BY record_id')
 
+#: 大库快速路的记录清单（IMPORT_PREPARE_LEAN）：只读参与判定要用的几列。
+#: ``record_doi`` 是工作副本里的 DOI（json_extract 在 SQLite 里取；副本不是
+#: 合法 JSON 时给 NULL，后面按缺 DOI 处理）。两份副本激活后被清空的库里
+#: （ACTIVATED_COPIES_NOT_STORED）列是空串，同一 JOIN 按 record_copies 的取行
+#: 条件从文献行补（列空 ⇔ 已激活有文献行）。其余取行顺序与全列清单相同。
+_LEAN_PENDING_ROWS = (
+    "SELECT r.id, r.incoming_key, r.staged_key, r.row_index, r.created_at, "
+    "CASE WHEN r.article_json<>'' AND json_valid(r.article_json) "
+    "THEN json_extract(r.article_json,'$.doi') "
+    "ELSE COALESCE(a.doi,'') END AS record_doi "
+    "FROM workflow_source_records r LEFT JOIN articles a "
+    "ON r.canonical_key IS NOT NULL AND a.zotero_key=COALESCE("
+    "(SELECT o.zotero_key FROM articles o WHERE o.zotero_key=r.staged_key), "
+    "r.canonical_key) "
+    "WHERE r.state!='withdrawn' ORDER BY r.created_at, r.id")
+
+
+def _record_json_text(conn: sqlite3.Connection, row: dict) -> str:
+    """行上的工作副本全文。快速路的清单行不带这一列：按记录编号回读一份
+    （列里存着就用列里的，空串按文献行现建——与全列清单加补空的读法逐字相同），
+    结果写回行上，同一条记录只回读一次。"""
+    text = row.get('article_json')
+    if not text:
+        text = dumps(record_copies(conn, [row['id']], only='article_json')[row['id']]['article_json'])
+        row['article_json'] = text
+    return text
+
 
 def import_order(conn: sqlite3.Connection, record_ids, *, batch_id: str | None = None) -> dict:
     """这几条记录在导入里的先后：``{记录编号: 最早出现在第几个文件}``，不在成员表里的没有这一项。
@@ -679,20 +706,32 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
         # 契约 §2 replace 前置：暂存批在被更正提交启用前不得被普通激活接口
         # 激活（activate() 会拒）。状态值 'held' 只用于本批次自有语义。
         conn.execute("UPDATE workflow_import_batches SET status='held' WHERE id=?", (batch_id,))
+    lean = runtime_switches.IMPORT_PREPARE_LEAN
     rows = active_rows(conn)
     by_key = {r['zotero_key']: r for r in rows}
     by_doi = {}
-    for row in rows:
-        doi = _norm_doi(row['doi'])
-        # 期刊样式 DOI（如 ERIC 的 10.1002/(issn)…）是整刊标识，不能把
-        # 不同文献链到同一活动行（r17：否则同刊不同文献被配成 exact_doi，
-        # 再以「信息差异」要求人工核验）。
-        if doi and not is_journal_pattern_doi(doi):
-            by_doi.setdefault(doi, canonical(conn, row['zotero_key']))
-    pending = [dict(r) for r in conn.execute(
-        "SELECT * FROM workflow_source_records WHERE state!='withdrawn' "
-        "ORDER BY created_at,id")]
-    _fill_blank_payloads(conn, pending)
+    if lean:
+        # 大库快速路：期刊样式检查直接看上面刚算好的规范化结果里有没有整刊
+        # 标记（同一个 DOI 不再规范第二遍）；规范键到命中才算（prepare 不写
+        # 文献表，重复链接在此期间不会变）；记录清单只读判定要用的几列，
+        # 全文要比对时才按编号回读（_record_json_text）。
+        for row in rows:
+            doi = _norm_doi(row['doi'])
+            if doi and _PATTERN_DOI_MARKER not in doi:
+                by_doi.setdefault(doi, row['zotero_key'])
+        pending = [dict(r) for r in conn.execute(_LEAN_PENDING_ROWS)]
+    else:
+        for row in rows:
+            doi = _norm_doi(row['doi'])
+            # 期刊样式 DOI（如 ERIC 的 10.1002/(issn)…）是整刊标识，不能把
+            # 不同文献链到同一活动行（r17：否则同刊不同文献被配成 exact_doi，
+            # 再以「信息差异」要求人工核验）。
+            if doi and not is_journal_pattern_doi(doi):
+                by_doi.setdefault(doi, canonical(conn, row['zotero_key']))
+        pending = [dict(r) for r in conn.execute(
+            "SELECT * FROM workflow_source_records WHERE state!='withdrawn' "
+            "ORDER BY created_at,id")]
+        _fill_blank_payloads(conn, pending)
     pending_keys, pending_dois, by_staged_key = {}, {}, {}
     # 创建时刻并列的同键 / 同 DOI 记录记下来：循环完了只认先导入的那条。
     tied_keys, tied_dois = {}, {}
@@ -701,8 +740,11 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
         first = by_staged_key.setdefault(r['staged_key'], r)
         if first is not r and first['created_at'] == r['created_at']:
             tied_keys.setdefault(r['staged_key'], [first]).append(r)
-        doi = _norm_doi(json.loads(r['article_json']).get('doi'))
-        if doi and not is_journal_pattern_doi(doi):
+        if lean:
+            doi = _norm_doi(r['record_doi'])
+        else:
+            doi = _norm_doi(json.loads(r['article_json']).get('doi'))
+        if doi and _PATTERN_DOI_MARKER not in doi:
             first = pending_dois.setdefault(doi, r)
             if first is not r and first['created_at'] == r['created_at']:
                 tied_dois.setdefault(doi, [first]).append(r)
@@ -746,9 +788,23 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
         if title:
             batch_peers_by_title.setdefault(title, []).append((seq, ref, peer_article))
 
-    for row in rows:
-        if row['is_duplicate_of'] is None:
-            _index_peer(('active', row['zotero_key']), Article.from_dict(row))
+    if lean:
+        # 快速路：索引用轻列入建（两个决定性字段——身份 DOI、规范化题名——
+        # 直接取自行上）；命中要比对时再按整行建 Article，行就是 active_rows
+        # 的行，建出来与老路相同。
+        for row in rows:
+            if row['is_duplicate_of'] is None:
+                ref = ('active', row['zotero_key'])
+                ident = _identity_doi(row['doi'] or '')
+                if ident:
+                    peers_by_doi.setdefault(ident, []).append((ref, row))
+                title = _norm_title(row['title'] or '')
+                if title:
+                    peers_by_title.setdefault(title, []).append((ref, row))
+    else:
+        for row in rows:
+            if row['is_duplicate_of'] is None:
+                _index_peer(('active', row['zotero_key']), Article.from_dict(row))
     staged_peers = [dict(record) for record in conn.execute('''SELECT * FROM workflow_source_records
             WHERE state='staged' AND canonical_key IS NULL AND target_record_id IS NULL''')]
     _fill_blank_payloads(conn, staged_peers)
@@ -817,13 +873,15 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
             # whose physical key differs from the uploaded source key.
             for prior_row in key_priors:
                 conflicting = conflicting or not _key_merge_confirmed(
-                    Article.from_dict(json.loads(prior_row['article_json'])), art)
+                    Article.from_dict(json.loads(_record_json_text(conn, prior_row))), art)
                 prior_key_row, prior_root = record_target(conn, prior_row['id'])
                 key_refs.add(('active', prior_key_row) if prior_key_row else ('record', prior_root))
             prior = pending_dois.get(doi_identity) if doi_identity else None
             doi_ref = None
             if doi_identity and doi_identity in by_doi:
-                doi_ref = ('active', by_doi[doi_identity])
+                # 快速路存的键到命中才算规范键；老路存的就是规范键。
+                doi_ref = ('active', by_doi[doi_identity] if lean
+                           else canonical(conn, by_doi[doi_identity]))
             elif prior:
                 prior_key_row, prior_root = record_target(conn, prior['id'])
                 doi_ref = ('active', prior_key_row) if prior_key_row else ('record', prior_root)
@@ -876,9 +934,9 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
                                           reason_codes, conflict_fields))
                 elif prior is not None:
                     prior_ok, prior_reasons, prior_fields = identity.identity_evidence(
-                        Article.from_dict(json.loads(prior['article_json'])), art,
+                        Article.from_dict(json.loads(_record_json_text(conn, prior))), art,
                         source_same=identity.same_source_record(
-                            json.loads(prior['article_json']), art.raw))
+                            json.loads(_record_json_text(conn, prior)), art.raw))
                     if prior_ok:
                         target, outcome = prior['id'], 'exact_staged'
                     else:
@@ -897,9 +955,9 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
                                           conflict_fields))
                 elif key_priors:
                     prior_ok, prior_reasons, prior_fields = identity.identity_evidence(
-                        Article.from_dict(json.loads(key_priors[0]['article_json'])), art,
+                        Article.from_dict(json.loads(_record_json_text(conn, key_priors[0]))), art,
                         source_same=identity.same_source_record(
-                            json.loads(key_priors[0]['article_json']), art.raw))
+                            json.loads(_record_json_text(conn, key_priors[0])), art.raw))
                     if prior_ok:
                         target, outcome = key_priors[0]['id'], 'exact_staged'
                     else:
@@ -935,7 +993,9 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
                 for seq, ref, peer_article in batch_peers_by_title.get(peer_title, []):
                     batch_hits.setdefault(seq, (ref, peer_article))
                 peers.extend(batch_hits[seq] for seq in sorted(batch_hits))
-                for peer_ref, peer_art in peers:
+                for peer_ref, peer_row in peers:
+                    peer_art = (peer_row if isinstance(peer_row, Article)
+                                else Article.from_dict(peer_row))
                     cls, reasons, fields = identity.classify_content_pair(peer_art, art)
                     if cls in ('identity_conflict', 'confirmed_duplicate'):
                         hit_class, hit_reasons, hit_fields, hit_peer = cls, reasons, fields, peer_ref

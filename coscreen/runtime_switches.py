@@ -183,3 +183,11 @@ COMPACT_LIBRARY_ON_OPEN = _switch("COMPACT_LIBRARY_ON_OPEN")
 #: 状态和 updated_at），那样的写入不能不记。关掉：冻结的重开照旧算一次写入，
 #: 进度在下次读取时整个重算。
 ARBITRATION_FROZEN_OPEN_UNTOUCHED = _switch("ARBITRATION_FROZEN_OPEN_UNTOUCHED")
+#: 往已有大量文献的库里再导入一小批时，「准备」（coscreen.review_imports.prepare）
+#: 不再把整个库从头读一遍：来源记录清单只读参与判定的几列（DOI 由 SQLite 的
+#: json_extract 从工作副本里取，列空时按文献行取），要全文比对的少数几条才回读；
+#: 活动文献的查重索引用轻列入建，规范键到命中才算；期刊样式检查复用已经算好的
+#: 规范化结果，同一个 DOI 不再规范化两遍；DOI 规范化对纯 ASCII 输入跳过不可见
+#: 字符过滤与 NFKC 折叠（这两步对 ASCII 恒等，coscreen.normalize.normalize_doi）。
+#: 结果与改动前逐字相同。关掉：全部回到改动之前的读法与算法。
+IMPORT_PREPARE_LEAN = _switch("IMPORT_PREPARE_LEAN")

@@ -47,7 +47,7 @@ import unicodedata
 
 from rapidfuzz import fuzz, process
 
-from coscreen import config, dedup_gpu
+from coscreen import config, dedup_gpu, runtime_switches
 from coscreen.models import Article, compute_content_hash
 from coscreen.normalize import (
     _first_author_head,
@@ -171,6 +171,15 @@ def titles_normalized_once():
         _title_memo.titles = outer
 
 
+#: ASCII 段的「标点/符号 → 空格」对照表，按与逐字符循环相同的类别规则预生成：
+#: 类别以 P 或 S 开头的换成空格，其余原样。纯 ASCII 题名用它一次扫描替换
+#: （C 级），与逐字符循环逐字相同。
+_ASCII_PUNCT_TO_SPACE = {
+    _code: (" " if unicodedata.category(chr(_code)).startswith(("P", "S")) else chr(_code))
+    for _code in range(128)
+}
+
+
 def normalize_title_candidate(title: str) -> str:
     """Canonical title key for human-review candidates (not an automatic match)."""
     memo = getattr(_title_memo, "titles", None)
@@ -178,15 +187,17 @@ def normalize_title_candidate(title: str) -> str:
         known = memo.get(title)
         if known is not None:
             return known
-    normalized = unicodedata.normalize("NFKC", title or "").casefold()
-    parts: list[str] = []
-    for char in normalized:
-        category = unicodedata.category(char)
-        if category.startswith(("P", "S")):
-            parts.append(" ")
-        else:
-            parts.append(char)
-    result = " ".join("".join(parts).split())
+    text = title or ""
+    if runtime_switches.IMPORT_PREPARE_LEAN and text.isascii():
+        # 纯 ASCII 输入：NFKC 是恒等变换，逐字符类别替换用预生成的对照表
+        # 一次扫描完成，结果与逐字符循环逐字相同。
+        normalized = text.casefold().translate(_ASCII_PUNCT_TO_SPACE)
+    else:
+        normalized = unicodedata.normalize("NFKC", text).casefold()
+        normalized = "".join(
+            " " if unicodedata.category(char).startswith(("P", "S")) else char
+            for char in normalized)
+    result = " ".join(normalized.split())
     if memo is not None:
         memo[title] = result
     return result
