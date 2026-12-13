@@ -624,3 +624,47 @@ test('the server sentence of the count stays registered under its key', () => {
   assert.equal(typeof arabicDictionary()['有 {n} 条已归档的仲裁暂未在流程里生效。重新打开本页会自动重试；如果一直出现，请任务属主检查团队设置。'],
     'string', 'and it has its Arabic sentence');
 });
+
+test('the control names the count alone: it asks for the short sentence first and leaves what to do to the panel', () => {
+  const holder = node('footer');
+  const asked = [];
+  const context = {window: {RFServerMessage: (key, params = {}) => {
+    asked.push(key);
+    return key === 'team.arbitration_seal_pending_count' ? `count ${params.n}`
+      : key === 'team.arbitration_seal_pending' ? `long ${params.n}` : null;
+  }}, document: {}, el, T: key => key};
+  vm.runInNewContext(panelFile, context, {filename: 'arbitration_pending.js'});
+  assert.equal(context.window.RFArbitrationPending.footer(holder,
+    {owner: {}, stage: 'stage1', data: SESSION(), count: 6, redraw() {}, jump() {}}), true);
+  assert.deepEqual(asked, ['team.arbitration_seal_pending_count'], 'the control asks for the count alone');
+  assert.equal(under(holder, '#rf-arbitration-pending-toggle')[0].textContent, 'count 6',
+    'the control says how many, not what to do about them');
+});
+
+test('a dictionary without the count alone still gives the control the long sentence', () => {
+  const holder = node('footer');
+  const context = {window: {RFServerMessage: key => key === 'team.arbitration_seal_pending' ? 'long 4' : null},
+    document: {}, el, T: key => key};
+  vm.runInNewContext(panelFile, context, {filename: 'arbitration_pending.js'});
+  assert.equal(context.window.RFArbitrationPending.footer(holder,
+    {owner: {}, stage: 'stage1', data: SESSION(), count: 4, redraw() {}, jump() {}}), true);
+  assert.equal(under(holder, '#rf-arbitration-pending-toggle')[0].textContent, 'long 4');
+});
+
+test('the count alone is registered under its key in ten languages and in Arabic, as the first sentence of the long one', () => {
+  const cellsOf = alias => {
+    const row = vocabulary.split('\n').find(line => line.includes(`aliases: ['${alias}']`));
+    assert.ok(row, `${alias} stays registered`);
+    return JSON.parse(row.slice(row.indexOf('["'), row.indexOf('"]') + 2));
+  };
+  const short = cellsOf('team.arbitration_seal_pending_count');
+  const long = cellsOf('team.arbitration_seal_pending');
+  assert.equal(short.length, 10, 'ten languages');
+  short.forEach((cell, index) => {
+    assert.ok(cell.includes('{n}'), `language ${index} keeps the count`);
+    assert.ok(long[index].startsWith(cell) && long[index].length > cell.length,
+      `language ${index}: the count alone is the first sentence of the long one, without the advice`);
+  });
+  assert.equal(typeof arabicDictionary()['有 {n} 条已归档的仲裁暂未在流程里生效。'], 'string',
+    'and it has its Arabic sentence');
+});

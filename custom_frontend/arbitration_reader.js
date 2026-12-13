@@ -985,7 +985,7 @@
   if (!window.RFArbitrationPending && document.createElement) {
     try {
       const panel = document.createElement('script');
-      panel.src = './arbitration_pending.js?v=20261213-arbws7-pending';
+      panel.src = './arbitration_pending.js?v=20261213-arbws8-count-only';
       panel.async = true;
       panel.onload = () => { if (view && isCurrent(view)) render(view); };
       (document.head || document.documentElement).append(panel);

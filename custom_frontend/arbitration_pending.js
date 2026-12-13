@@ -135,8 +135,12 @@
      underneath. Returns false when the sentence is not available, so the page
      shows what it showed before. */
   function footer(host, {owner, stage, data, count, busy, redraw, jump}) {
+    /* The control names the count only. What to do about it differs by reason, so the
+       panel says it once per group; a dictionary without the short sentence (an older
+       one) gets the long one, as before. */
     const sentence = typeof window.RFServerMessage === 'function'
-      ? window.RFServerMessage('team.arbitration_seal_pending', {n: count}) : null;
+      ? window.RFServerMessage('team.arbitration_seal_pending_count', {n: count})
+        || window.RFServerMessage('team.arbitration_seal_pending', {n: count}) : null;
     if (!sentence) return false;
     if (!state || state.owner !== owner || state.stage !== stage) state = {owner, stage, open: false, focus: ''};
     if (!(count > 0)) state.open = false;
