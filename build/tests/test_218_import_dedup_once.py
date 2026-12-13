@@ -1198,6 +1198,13 @@ class ImportOnceCases(MatchingBase):
         """第一步之后分别动一下库，再导第二批：把一行标成重复（不影响「像不像」，还是只比新进的）；
         改一行的题名、改一行的 DOI、删掉一行（记着的对不准了，这一步照旧全量比）；把记着的删掉
         （相当于上一次没记成）。五种都和开关全关时一样。"""
+        # 这份用例会在两步导入之间用 SQL 直接删一行文献行。新格式（激活后两列写空）下那样
+        # 会留下「已激活 + 两列空 + 没有文献行」的库，下一次导入补空那一步会报
+        # CopiesNotStored。所以本用例的导入照老格式落盘：激活写空的开关在本用例内临时
+        # 关掉（三条线一致，断言一条不少）。
+        copies_stored = mock.patch.object(runtime_switches, "ACTIVATED_COPIES_NOT_STORED", False)
+        copies_stored.start()
+        self.addCleanup(copies_stored.stop)
         base = shelf(12, "L", seed=23)
         first = ("first.ris", ris(*entries(base), entry(base[5], "LB", suffix=": a review")))
         more = ris(entry(base[2], "N1", suffix=": an update"), entry(base[7], "N2"), ref("N3", base[4][1]),
