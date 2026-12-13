@@ -8,7 +8,7 @@
  * is written down. What the block looks like on a real page (where it sits, how tall, the Arabic
  * interface, the widths) is the business of test_218_article_tags_browser.cjs.
  */
-const test = require('node:test');
+const suite = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -24,12 +24,21 @@ const flush = async () => { for (let i = 0; i < 12; i += 1) await settle(); };
 /* What the page scripts build comes from another realm: compare it as plain data. */
 const plain = value => JSON.parse(JSON.stringify(value));
 const same = (actual, expected, message) => assert.deepEqual(plain(actual), plain(expected), message);
+/* Every test ends in time or is red: one that never settles is marked failed, it does not hold the suite. */
+const test = (name, run) => suite(name, {timeout: 5000}, run);
 
 /* ---------- the fake page ---------- */
 const BOOLEAN = ['hidden', 'disabled', 'inert', 'checked'];
 const REFLECTED = ['id', 'value', 'title', 'type', 'name', 'tabindex'];
+/* Where a node sits among the others (its parent and its neighbours) is kept out of the properties
+   a printer lists, see the end of node(). The message of a failed assertion prints its two sides
+   as they are: with every getter run, as deep as the value goes, and without asking a node for a
+   shorter form of itself. Nothing of a page is a circle to that printer, so through the parent,
+   the neighbours and the children it reaches every node once more for every way there is to it,
+   and with one node of this file on one side the message grew into all the memory of the machine
+   instead of turning the test red. With the children as the only way on, it prints each node once. */
 function node(tag) {
-  return {
+  const item = {
     tag, children: [], attrs: {}, dataset: {}, listeners: {}, style: {}, open: false,
     id: '', value: '', title: '', hidden: false, disabled: false, checked: false,
     get textContent() { return this._text + this.children.map(child => child.textContent).join(''); },
@@ -42,10 +51,7 @@ function node(tag) {
       add(...names) { for (const name of names) this.names.add(name); },
       remove(...names) { for (const name of names) this.names.delete(name); },
       contains(name) { return this.names.has(name); }},
-    parentElement: null,
     get isConnected() { let at = this; while (at) { if (at === document.body) return true; at = at.parentElement; } return false; },
-    get nextElementSibling() { const at = this.parentElement; return at ? at.children[at.children.indexOf(this) + 1] || null : null; },
-    get lastElementChild() { return this.children[this.children.length - 1] || null; },
     /* Rows lie 28 pixels apart, as on the page. */
     get offsetTop() { const at = this.parentElement; return at ? at.children.indexOf(this) * 28 : 0; },
     remove() {
@@ -92,6 +98,12 @@ function node(tag) {
     querySelector(selector) { return under(this, selector)[0] || null; },
     querySelectorAll(selector) { return under(this, selector); },
   };
+  Object.defineProperties(item, {
+    parentElement: {value: null, writable: true},
+    nextElementSibling: {get() { const at = this.parentElement; return at ? at.children[at.children.indexOf(this) + 1] || null : null; }},
+    lastElementChild: {get() { return this.children[this.children.length - 1] || null; }},
+  });
+  return item;
 }
 /* tag, .class, #id, [attr] and [attr="value"], joined by spaces for "inside". */
 function compound(element, part) {
@@ -1103,6 +1115,30 @@ test('the option "export the tags" of the export page: on show only with the swi
     assert.equal(option().querySelector('input').checked, false, 'off again: a tick is never remembered');
     assert.equal(tags.exportQuery(), '');
     same(writes(view), [], 'the option itself asks nothing');
+  });
+
+test('the page opened with the switch on: the option "export the tags" is on show from the start and not ticked, and so the next time the page is opened',
+  async () => {
+    /* The page is loaded with the switch on, as a reader comes to it: nothing is touched before the look. */
+    const view = await openPage();
+    const option = document.getElementById('rf-tags-export');
+    assert.ok(option, 'the option is on the page');
+    const box = option.querySelector('input');
+    assert.equal(option.hidden, false, 'on show from the start');
+    assert.equal(option.lastElementChild.textContent, '导出标签（本人打的标签）');
+    assert.equal(box.type, 'checkbox');
+    assert.equal(box.checked, false, 'not ticked when the page is opened');
+    assert.equal(view.page.RFArticleTags.exportQuery(), '', 'and the decisions export asks for nothing more');
+    same(writes(view), [], 'nothing was asked');
+    /* Ticked, then the page opened anew: the tick stays with the page that was left. */
+    box.checked = true;
+    box.dispatchEvent({type: 'change'});
+    assert.equal(view.page.RFArticleTags.exportQuery(), '?with_tags=true');
+    const again = await openPage();
+    assert.equal(again.page.RFArticleTags.exportQuery(), '', 'the decisions export asks for nothing more on the page opened anew');
+    assert.equal(document.getElementById('rf-tags-export').querySelector('input').checked, false,
+      'not ticked the next time the page is opened');
+    same(again.calls, [], 'nothing was asked');
   });
 
 test('the trace page knows the two tag records and names a tag as the reading card does', () => {
