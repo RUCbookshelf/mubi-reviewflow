@@ -879,9 +879,11 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
             prior = pending_dois.get(doi_identity) if doi_identity else None
             doi_ref = None
             if doi_identity and doi_identity in by_doi:
-                # 快速路存的键到命中才算规范键；老路存的就是规范键。
-                doi_ref = ('active', by_doi[doi_identity] if lean
-                           else canonical(conn, by_doi[doi_identity]))
+                # 两条路都指到保留行：同一 DOI 排在最前的那一行自己也可能是重复行
+                # （查重页可以把后导入的那条留作保留行）。老路建索引时已经算过；
+                # 快速路到命中才算，只有命中的才花这一次点查。
+                doi_ref = ('active', canonical(conn, by_doi[doi_identity]) if lean
+                           else by_doi[doi_identity])
             elif prior:
                 prior_key_row, prior_root = record_target(conn, prior['id'])
                 doi_ref = ('active', prior_key_row) if prior_key_row else ('record', prior_root)

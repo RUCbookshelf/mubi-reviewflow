@@ -64,8 +64,9 @@ def payload(key, title, doi, *, authors="Doe, Jane"):
 def build_library(db: Path, *, blank: bool) -> None:
     """一间「已经导入过一批」的库。
 
-    两个来源；激活 30 条（每 10 条创建时刻并列一块，其中第 3、4 条同一 DOI 且并列；
-    第 10 条的文献行随后被改过标题）；暂存 5 条（0、1 同一导入键不同暂存键且并列；
+    两个来源；激活 32 条（每 10 条创建时刻并列一块，其中第 3、4 条同一 DOI 且并列；
+    第 10 条的文献行随后被改过标题；最后两条同一 DOI，排在前面那条是重复行）；
+    暂存 5 条（0、1 同一导入键不同暂存键且并列；
     2、3 同一 DOI 且并列；4 已链接到 0）；blank=True 时激活记录的两份副本按
     ACTIVATED_COPIES_NOT_STORED 的样子清成空串。
     """
@@ -110,6 +111,18 @@ def build_library(db: Path, *, blank: bool) -> None:
         rows.append((rid, "s1", "d-st-%d" % index, row_no, "st.ris", body, body,
                      incoming, key, linked, None, "new", "staged", T0))
         members.append(("old", rid, 0))
+    # 同一 DOI 排在前面的一行自己反而是重复行：查重页可以把后导入的那条留作
+    # 保留行（old-31），先导入的 old-30 链到它上面。再导入这一 DOI 时要比的是
+    # 保留行，不是排在前面那条。
+    for index in (30, 31):
+        rid = key = "old-%02d" % index
+        doi, title = "10.9/kept-later", "Old report number %d" % index
+        body = "" if blank else payload(key, title, doi)
+        rows.append((rid, "s1", "d-old-%02d" % index, index + 1, "old.ris", body, body,
+                     key, key, key, None, "new", "active", T0))
+        members.append(("old", rid, 0))
+        arts.append((key, "JOUR", title, "Doe, Jane", "J", 2020, doi, "A. " * 10, "",
+                     "ris", "{}", "", "old-31" if index == 30 else None, index + 1))
     with closing(sqlite3.connect(str(db))) as conn:
         conn.execute("INSERT INTO workflow_sources(id,name,normalized_name,active,created_at) "
                      "VALUES('s1','s1','s1',1,?)", (T0,))
@@ -178,6 +191,11 @@ def batch_one() -> list[dict]:
                 authors="Doe, Jane", year=2020, journal="J", item_type="JOUR",
                 abstract="A. " * 10, source_format="ris"),
         Article(zotero_key="twin-hit", title="Old report number 3", doi="10.9/twin",
+                authors="Doe, Jane", year=2020, journal="J", item_type="JOUR",
+                abstract="A. " * 10, source_format="ris"),
+        # 题名和那条重复行（old-30）一样、和保留行（old-31）不一样：比的对象选错，
+        # 「要人工核验」就变成了「同一报告」。
+        Article(zotero_key="kept-later-hit", title="Old report number 30", doi="10.9/kept-later",
                 authors="Doe, Jane", year=2020, journal="J", item_type="JOUR",
                 abstract="A. " * 10, source_format="ris"),
         Article(zotero_key="content-hit", title="Staged report number 0", doi="",
