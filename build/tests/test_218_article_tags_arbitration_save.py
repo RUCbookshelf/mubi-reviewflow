@@ -380,7 +380,6 @@ class ArticleTagsArbitrationSaveTests(unittest.TestCase):
         self.assertEqual(resp.json()["detail"]["code"], "stage_paused")
 
     def test_05_a_personal_task_answers_400_for_the_arbitration_stage(self):
-        label = "personal"
         # A personal task (no team): the arbitrator stage value is not known here.
         resp = self.client.post(
             "/api/tasks", json={"name": "a218asv-personal-" + uuid.uuid4().hex[:8]},
