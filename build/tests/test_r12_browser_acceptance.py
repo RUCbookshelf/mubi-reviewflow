@@ -44,7 +44,7 @@ NODE_CANDIDATES = (r"C:\Users\example\AppData\Local\hermes\node\node.exe",)
 SERVER_PORT = 19711
 DESKTOP_PORT = 19712
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 21  # 2026-11-10 门禁收尾：+1 条「en 导航成功且目标页可见」（19/20 病灶对症钉）
+EXPECTED_CHECKS = 22  # 2026-12-14：开关那一步拆成三条（已定下来的只读；新打开的页面；关闭开关）
 
 
 def _node_exe() -> str | None:

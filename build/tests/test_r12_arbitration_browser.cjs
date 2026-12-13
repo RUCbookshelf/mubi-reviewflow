@@ -662,7 +662,11 @@ let TASK_ID = '';
     });
 
     /* ===== 5. 开关打开 → 可筛选；关闭 → 引导恢复且决定不丢 ===== */
-    await check('5 负责人打开开关后裁决员能筛选并保存', async () => {
+    /* 团队规矩默认那一档：两个人意见一致的文献就算定下来了，裁决过的也算。到这一步，这个任务
+       初筛的四篇都已经定下来（三篇两人一致、一篇裁决生效），所以后来才获准参与筛选的裁决员
+       在初筛没有可筛的：服务器拒绝对已定下来的文献写入，新打开的页面显示初筛已完成。复筛还有
+       一篇只有一个人投过（K3），裁决员在那里能保存。 */
+    await check('5 负责人打开开关后裁决员获得筛选权；初筛已定下来的文献只读', async () => {
       await setStageModes(ownerPage, ['all', 'all', 'all']);
       await goHomeTab(ownerPage, 'tasks');
       await clickToggle(ownerPage, 'r12badj');
@@ -677,19 +681,52 @@ let TASK_ID = '';
         return !text.includes('允许参与筛选');
       }, '初筛引导消失');
       assert.equal(noticeGone, true);
-      const posts = [];
-      const listener = request => {
-        if (request.method() === 'POST' && /\/api\/tasks\/[^/]+\/decisions$/.test(new URL(request.url()).pathname)) {
-          posts.push(request);
-        }
-      };
-      adjPage.on('request', listener);
+      /* 初筛四篇都已经定下来：列表里每一篇都是「已完成、不可写」。 */
+      await waitFor(adjPage, count => Array.isArray(S.articles) && S.articles.length === count
+        && S.articles.every(article => article.completed === true && article.writable === false
+          && article.reason === 'stage_completed_read_only'),
+      '初筛每一篇都已定下来', { timeout: 20000, arg: ARTICLE_COUNT });
+      /* 直接向服务器写也被拒：结构化的 409，带翻译键，只点名被拒的那一篇。 */
+      const refused = await fetch(SERVER + `/api/tasks/${TASK_ID}/decisions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + adj.token },
+        body: JSON.stringify({ zotero_key: K1, decision: 'include' }),
+      });
+      assert.equal(refused.status, 409, '已定下来的文献必须拒绝新的筛选决定');
+      const refusal = (await refused.json()).detail;
+      assert.equal(refusal.code, 'stage_completed_read_only');
+      assert.equal(refusal.message_key, 'team.stage_completed_read_only');
+      assert.deepEqual(refusal.item_keys, [K1]);
+      const after = await requireOk(SERVER, `/api/tasks/${TASK_ID}/decisions`, { token: adj.token });
+      assert.equal(after.total, 0, '被拒的决定不能留下来');
+    });
+
+    await check('5 新打开的页面：初筛显示已完成；复筛里还没定下来的那一篇能保存', async () => {
+      const fresh = await openAs(browser, SERVER, adj.token, 'workspace/screen');
       try {
-        const response = await screenDecide(adjPage, 'include');
-        assert.equal(posts.length, 1);
-        assert.equal((await response.json()).saved, true);
+        await waitFor(fresh, count => typeof S !== 'undefined' && S.screeningEnabled === true
+          && Array.isArray(S.articles) && S.articles.length === count, '新页面的初筛队列就绪',
+        { timeout: 25000, arg: ARTICLE_COUNT });
+        /* 没有留给这位裁决员的初筛文献：不显示可判的卡片，显示已完成。 */
+        await waitFor(fresh, () => S.scrIdx === -1, '初筛没有留给这位裁决员的文献', { timeout: 15000 });
+        assert.equal(await fresh.locator('#btnInc').count(), 0, '初筛页不应再有可判的卡片');
+        assert.ok((await fresh.locator('#scrBody').innerText()).includes('初筛已完成'),
+          '初筛页应显示已完成');
+
+        await nav(fresh, 'fulltext');
+        await waitFor(fresh, key => Array.isArray(S.ftQueue)
+          && S.ftQueue.some(item => item.zotero_key === key && item.completed === false && item.writable === true),
+        '复筛里还没定下来的那一篇在队列里', { timeout: 25000, arg: K3 });
+        const others = await fresh.evaluate(key => (S.ftQueue || []).filter(item => item.zotero_key !== key)
+          .every(item => item.completed === true && item.writable === false), K3);
+        assert.equal(others, true, '复筛里其余的文献都已定下来、只读');
+        await decideFulltextPlan(fresh, { [K3]: 'include' });
+        assert.deepEqual(await fresh.evaluate(() => Object.keys(S.ftDec || {})), [K3]);
+        const saved = await requireOk(SERVER, `/api/tasks/${TASK_ID}/stage2/decisions`, { token: adj.token });
+        assert.deepEqual(saved.decisions.map(row => [row.zotero_key, row.decision]), [[K3, 'include']],
+          '裁决员在复筛保存的决定在服务器上');
       } finally {
-        adjPage.off('request', listener);
+        await fresh.context().close();
       }
     });
 
@@ -709,16 +746,17 @@ let TASK_ID = '';
       }, '关闭后初筛页恢复引导', { timeout: 20000, arg: GUIDANCE_ZH });
       const body = (await adjPage.locator('#scrScreeningNotice:visible').innerText()).trim();
       assert.ok(body.includes(GUIDANCE_ZH), '关闭后初筛页必须恢复引导：' + body.slice(0, 200));
-      const decisions = await requireOk(SERVER, `/api/tasks/${TASK_ID}/decisions`, { token: adj.token });
-      assert.equal(decisions.total, 1, '已保存的裁决员决定不得因关闭开关而丢失');
-      await waitFor(adjPage, taskId => S.screenLoadedTask === taskId && Object.keys(S.decisions || {}).length === 1,
-        'initial screening decisions reloaded', { timeout: 20000, arg: TASK_ID });
-      const kept = await adjPage.evaluate(() => Object.keys(S.decisions || {}).length);
-      assert.equal(kept, 1, '页面重新载入后应仍能看到已保存决定');
+      const decisions = await requireOk(SERVER, `/api/tasks/${TASK_ID}/stage2/decisions`, { token: adj.token });
+      assert.deepEqual(decisions.decisions.map(row => row.zotero_key), [K3], '已保存的裁决员决定不得因关闭开关而丢失');
+      await nav(adjPage, 'fulltext');
+      await waitFor(adjPage, () => Object.keys(S.ftDec || {}).length === 1,
+        '复筛决定重新载入', { timeout: 20000 });
+      assert.deepEqual(await adjPage.evaluate(() => Object.keys(S.ftDec || {})), [K3],
+        '页面重新载入后应仍能看到已保存决定');
     });
 
     /* ===== 6. CSV 上传回退（server）与 desktop 模式 ===== */
-    await check('6 服务器模式 CSV 上传仍可合并并保存', async () => {
+    await check('6 服务器模式 CSV 上传仍能合并；已生效的裁决改不了，没有可保存的行', async () => {
       const csvFiles = [];
       for (const [name, account] of [['r12bs1', s1], ['r12bs2', s2]]) {
         const response = await fetch(SERVER + `/api/tasks/${TASK_ID}/export/decisions`, {
@@ -733,24 +771,24 @@ let TASK_ID = '';
       await adjPage.locator('#mergeStage').selectOption('stage1');
       await adjPage.waitForTimeout(300);
       await adjPage.setInputFiles('#mergeFiles', csvFiles);
-      await waitFor(adjPage, () => document.querySelector('#mergeSaveStatus').textContent.includes('已合并'),
-        'CSV 合并完成', { timeout: 20000 });
-      assert.match(await adjPage.locator('#mergeSaveStatus').innerText(), /已合并 2 份决策 CSV/);
-      const conflicts = await adjPage.locator('#confBody select').count();
-      assert.ok(conflicts >= 1, '上传的 CSVs 应产生冲突行');
-      /* 第一条冲突在前面的服务器保存里已经在团队流程里生效（结论为排除）：
-         改成另一个结论会被拒绝并说明原因；按原结论再保存一次照常成功。 */
-      await adjPage.locator('#confBody select').first().selectOption('include');
-      await adjPage.locator('#mergeSave').click();
-      await waitFor(adjPage, () => document.querySelector('#mergeSaveStatus').textContent.includes('已生效'),
-        '已生效的条目拒绝改判', { timeout: 15000 });
-      assert.match(await adjPage.locator('#mergeSaveStatus').innerText(), /该条目的仲裁已生效，不能改判/);
-      await adjPage.locator('#confBody select').first().selectOption('exclude');
-      await adjPage.locator('#confBody input').first().fill('证据不足，按排除处理');
-      await adjPage.locator('#mergeSave').click();
-      await waitFor(adjPage, () => document.querySelector('#mergeSaveStatus').textContent.includes('已保存'),
-        'CSV 保存完成', { timeout: 15000 });
-      assert.match(await adjPage.locator('#mergeSaveStatus').innerText(), /仲裁记录 #\d+ 已保存；0 条仍待仲裁/);
+      await waitFor(adjPage, key => Array.isArray(S.merge?.merged) && S.merge.merged.some(row => row.zotero_key === key),
+        'CSV 合并完成', { timeout: 20000, arg: K0 });
+      assert.equal(await adjPage.evaluate(() => Object.keys(S.merge.summary.participation).length), 2,
+        '两份决策 CSV 都并进来了');
+      /* 表里唯一有冲突的那一篇（K0），前面的仲裁已经在团队流程里生效：行是只读的，
+         结论照生效的那一个显示；保存按钮不能用，旁边说一句没有可保存的行。 */
+      const merged = await adjPage.evaluate(() => (S.merge.merged || [])
+        .map(row => ({ key: row.zotero_key, status: row.status, finalized: row.finalized === true })));
+      const conflicts = merged.filter(row => row.status === 'conflict');
+      assert.equal(conflicts.length, 1, '上传的 CSV 应产生一条冲突行');
+      assert.equal(conflicts[0].key, K0);
+      assert.equal(conflicts[0].finalized, true, '这一条的仲裁已生效');
+      const row = adjPage.locator('#confBody tr[data-finalized="true"]');
+      assert.equal(await row.count(), 1, '已生效的行要标出来');
+      assert.equal(await row.locator('select').isDisabled(), true, '已生效的行改不了');
+      assert.equal(await row.locator('select').inputValue(), 'exclude', '结论照生效的那一个显示');
+      assert.equal(await adjPage.locator('#mergeSave').isDisabled(), true, '没有可保存的行');
+      assert.match(await adjPage.locator('#mergeSaveStatus').innerText(), /没有可保存的行/);
     });
 
     await check('6 desktop 模式服务器加载入口隐藏/禁用，CSV 流程不变', async () => {
@@ -824,7 +862,9 @@ let TASK_ID = '';
       await setStageModes(ownerPage, ['paused', 'paused', 'paused']);
       await nav(enAdj, 'merge');
       const loaded = await serverLoad(enAdj);
-      assert.match(loaded.status, /^Loaded decisions from \d+ screeners on the server\.$/,
+      /* 这个任务里有冲突的文献都已经有生效的裁决，所以后面跟一句「没有可保存的」。 */
+      assert.match(loaded.status,
+        /^Loaded decisions from \d+ screeners on the server\. There is nothing to save: every reference with a conflict already has an adjudication in effect\.$/,
         '服务器加载成功文案必须英文：' + loaded.status);
       assert.ok(!cjk(loaded.status));
       await enAdj.context().close();
