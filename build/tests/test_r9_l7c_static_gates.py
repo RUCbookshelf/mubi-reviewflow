@@ -686,3 +686,42 @@ def test_loader_script_elements_carry_no_text_and_match_the_manifest():
         f"scanner-only={sorted(scanned - parsed_srcs)}")
     for src in parsed_srcs:
         assert src in set(seen["manifest"]), f"manifest misses loaded module {src}"
+
+
+# --------------------------------------------------------------------------- #
+# a script a loaded module brings in itself is reached; a mention is not
+# --------------------------------------------------------------------------- #
+def test_manifest_script_a_loaded_module_brings_in_is_reached(tmp_path):
+    """RED at baseline: the reader of the arbitration page loads its pending panel at
+    runtime (it creates a script element and assigns its `src`), so the panel is in no
+    `<script src>` of index.html. The reverse rule knew one runtime form only (the Service
+    Worker) and called arbitration_pending.js a dead file: the gate failed on a clean tree
+    (probe: `custom_frontend/arbitration_pending.js is not loaded by index.html - dead
+    file`). Control: point the reader at another name and the panel is a dead file again."""
+    tree = _tree(tmp_path, (IMPORT_GATE,))
+    frontend = tree / "custom_frontend"
+    reader = frontend / "arbitration_reader.js"
+    text = reader.read_text(encoding="utf-8")
+    loads = list(re.finditer(r"""\.src\s*=\s*["']\./arbitration_pending\.js[^"']*["']""", text))
+    assert loads, "the reader of the arbitration page must load its pending panel itself"
+    clean = _run(tree, IMPORT_GATE)
+    assert clean.returncode == 0, "a script a loaded module brings in is reached: " + clean.stderr
+    _edit(reader, loads[0].group(0), '.src = "./arbitration_elsewhere.js?v=probe"')
+    proc = _run(tree, IMPORT_GATE)
+    assert proc.returncode != 0, "a panel no loaded module brings in must be a dead file"
+    assert "custom_frontend/arbitration_pending.js is not loaded by index.html - dead file" in proc.stderr
+
+
+def test_manifest_a_mention_in_a_comment_is_not_a_load(tmp_path):
+    """Control: a dead file that a loaded module only mentions - in a comment, or in a
+    string that is not assigned to a `src` - stays a dead file. The reachability of the
+    test above must not grow into a name list."""
+    tree = _tree(tmp_path, (IMPORT_GATE,))
+    frontend = tree / "custom_frontend"
+    (frontend / "zz_mentioned_probe.js").write_text("window.ZZ=1;\n", encoding="utf-8")
+    reader = frontend / "arbitration_reader.js"
+    with reader.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write("\n/* loads './zz_mentioned_probe.js' and keeps its oldSrc = './zz_mentioned_probe.js' */\n")
+    proc = _run(tree, IMPORT_GATE)
+    assert proc.returncode != 0, "a mention must not make a dead file reachable"
+    assert "custom_frontend/zz_mentioned_probe.js" in proc.stderr and "dead file" in proc.stderr, proc.stderr

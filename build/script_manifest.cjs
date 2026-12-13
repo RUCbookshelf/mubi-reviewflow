@@ -163,11 +163,32 @@ const serviceWorkerSpecs=(html)=>{
   }
   return out;
 };
+/* A loaded module may bring in the next one itself at runtime: it creates a script element
+   and assigns its `src` a quoted relative specifier ("./name.js"; a query or a fragment may
+   follow). The reader of the arbitration page loads its pending panel this way. As with the
+   Service Worker this is a form of reachability and not a list of names: only scripts the
+   page loads itself are read, the assignment must be to a `src`, and the specifier must name
+   the file exactly. A file that is only mentioned in a comment or in another kind of string
+   is not reached. */
+const moduleScriptSpecs=(root,manifest)=>{
+  const out=new Set();
+  for(const file of manifest){
+    if(!/\.(?:js|mjs)$/.test(file))continue;
+    let source;
+    try{source=fs.readFileSync(path.join(root,'custom_frontend',file),'utf8');}
+    catch(_){continue;}
+    for(const match of source.matchAll(/\.src\s*=\s*["']\.\/([A-Za-z0-9_.-]+\.m?js)(?:[?#][^"'\s]*)?["']/g)){
+      out.add(path.posix.normalize(match[1]));
+    }
+  }
+  return out;
+};
 function assertNoUnloadedFrontendFiles(root,manifest){
   const dir=path.join(root,'custom_frontend');
   const list=manifest||loadScriptManifest(root);
   const html=fs.readFileSync(path.join(dir,'index.html'),'utf8');
   const swFiles=serviceWorkerSpecs(html);
+  const moduleFiles=moduleScriptSpecs(root,list);
   const problems=[];
   for(const file of fs.readdirSync(dir)){
     if(!/\.(?:js|mjs|css)$/.test(file))continue;
@@ -175,7 +196,7 @@ function assertNoUnloadedFrontendFiles(root,manifest){
     if(file.endsWith('.css')){
       if(!CSS_REFERENCE(html,file))
         problems.push('custom_frontend/'+file+' is not referenced by index.html - dead file (delete it or link it)');
-    }else if(!list.includes(file)&&!swFiles.includes(file)){
+    }else if(!list.includes(file)&&!swFiles.includes(file)&&!moduleFiles.has(file)){
       problems.push('custom_frontend/'+file+' is not loaded by index.html - dead file (delete it or load it)');
     }
   }
