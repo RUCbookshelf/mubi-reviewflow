@@ -35,6 +35,11 @@ The second test starts the instance with the switch really off
 (REVIEWFLOW_ARTICLE_TAGS=off) and runs the two checks the .cjs has for that:
 nothing of the tags in the page, not one request of them, and a decision
 saved as before.
+
+The third and the fourth test run test_218_article_tags_browser_arbitration.cjs
+against their own instance: the tags on the conflict adjudication page of a team
+task that two screeners tagged and voted on (what that .cjs says at its top),
+once with the switch on and once with the switch really off.
 """
 from __future__ import annotations
 
@@ -52,10 +57,14 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_article_tags_browser.cjs"
+#: The same tags on the conflict adjudication page, on a real team task.
+CJS_ARBITRATION = REPO / "build" / "tests" / "test_218_article_tags_browser_arbitration.cjs"
 SERVER_PORT = 19890
 READY_TIMEOUT = 90.0
 EXPECTED_CHECKS = 27
 EXPECTED_CHECKS_SWITCH_OFF = 2
+EXPECTED_CHECKS_ARBITRATION = 13
+EXPECTED_CHECKS_ARBITRATION_SWITCH_OFF = 1
 
 
 def _node_exe() -> str | None:
@@ -112,7 +121,8 @@ class ArticleTagsBrowserTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("REVIEWFLOW_PLAYWRIGHT") and os.environ.get("PLAYWRIGHT_BROWSERS_PATH"),
                          "playwright runtime not configured")
-    def _gate(self, expected_checks: int, server_env: dict | None = None, gate_env: dict | None = None) -> None:
+    def _gate(self, expected_checks: int, server_env: dict | None = None, gate_env: dict | None = None,
+              script: Path = CJS) -> None:
         node = _node_exe()
         if node is None:
             self.skipTest("node is not available")
@@ -134,7 +144,7 @@ class ArticleTagsBrowserTests(unittest.TestCase):
                    "REVIEWFLOW_TAGS_DATA": str(data_dir),
                    "REVIEWFLOW_TAGS_ARTIFACTS": str(artifacts),
                    **(gate_env or {})}
-            result = subprocess.run([node, str(CJS)], cwd=str(REPO), env=env,
+            result = subprocess.run([node, str(script)], cwd=str(REPO), env=env,
                                     capture_output=True, text=True, encoding="utf-8", errors="replace",
                                     timeout=600)
             output = (result.stdout or "") + (result.stderr or "")
@@ -154,6 +164,15 @@ class ArticleTagsBrowserTests(unittest.TestCase):
         """The switch really off on the server: the page has nothing of the tags."""
         self._gate(EXPECTED_CHECKS_SWITCH_OFF, server_env={"REVIEWFLOW_ARTICLE_TAGS": "off"},
                    gate_env={"REVIEWFLOW_TAGS_OFF": "1"})
+
+    def test_article_tags_browser_arbitration(self):
+        """The tags on the conflict adjudication page of a real team task."""
+        self._gate(EXPECTED_CHECKS_ARBITRATION, script=CJS_ARBITRATION)
+
+    def test_article_tags_browser_arbitration_server_switch_off(self):
+        """The switch really off: the adjudication page has nothing of the tags."""
+        self._gate(EXPECTED_CHECKS_ARBITRATION_SWITCH_OFF, server_env={"REVIEWFLOW_ARTICLE_TAGS": "off"},
+                   gate_env={"REVIEWFLOW_TAGS_OFF": "1"}, script=CJS_ARBITRATION)
 
 
 if __name__ == "__main__":

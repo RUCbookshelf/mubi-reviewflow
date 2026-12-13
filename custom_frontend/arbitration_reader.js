@@ -498,7 +498,9 @@
   function screenerLine(screener) {
     const words = [screener.name, decisionLabel(screener.decision)].filter(Boolean).join(' · ');
     const tags = window.RFArticleTags?.chips?.(screener.tags, screener.name) || null;
-    return tags ? el('li', {'data-rf-verbatim':'', class:'rf-arbitration-screener'}, literal('span', words), tags) : literal('li', words);
+    /* 每一行同一个样子（都带列表的圆点）：先这位筛选员的名字和决定，标签片跟在后面，放不下时折到下一行。 */
+    return el('li', {'data-rf-verbatim':''},
+      el('span', {class:'rf-arbitration-screener'}, literal('span', words), tags));
   }
   function renderReveal(session, item, card) {
     const reveal = session.reveal;

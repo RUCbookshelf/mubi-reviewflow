@@ -349,9 +349,14 @@
         }
         entries.forEach(({input}) => {input.value = '';});
         sections.forEach(({search}) => {search.value = '';});
+        /* What was counted for the tag groups belongs to the list that is left: it goes. */
+        for (const field of fields) if (isTag(field)) options[field] = [];
       }
+      /* The values of the tag groups are not worked out from the rows here: a list the server
+         filters gets them from the server, a list kept in memory counts them on its tags
+         (setTagFacets). Rows handed over again must not empty them. */
       const local = optionsByField(rows);
-      for (const field of fields) options[field] = local[field] || [];
+      for (const field of fields) if (!isTag(field)) options[field] = local[field] || [];
       redrawOptions();
     }
 

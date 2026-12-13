@@ -524,6 +524,19 @@ test('the tag group of the filter panel counts the rows of the list from memory,
   await view.pick(groups['标签 · 研究设计'], 'onlya', false);
   same(view.rowKeys(), ['Conflict two']);
   assert.equal(view.tagCalls().length, before, 'nothing was asked of the server for the counts');
+  await view.pick(groups['标签 · 用途'], 'background', false);
+  same(view.rowKeys(), ['Conflict one', 'Conflict two', 'Conflict three', 'Conflict four', 'Conflict five']);
+  await view.pick(groups['标签 · 用途'], 'key');
+  /* Another report is opened: the page hands the rows to the list again. The counts of the tag
+     groups are still there (they are counted on the tags of the rows, not worked out from the rows),
+     and so is what was picked. */
+  await view.openRow('Conflict four');
+  const again = await view.openConditions();
+  same(view.optionsOf(again['标签 · 用途']).map(option => [option.text, option.count, option.input.checked]),
+    [[MINE, '2', true], [MINE_TOO, '1', false], [SHARED, '0', false], ['未打标签', '3', false]], 'the counts stay');
+  assert.equal(again['标签 · 用途'].hidden, false, 'and the group is still on show');
+  same(view.rowKeys(), ['Conflict two', 'Conflict four'], 'the list is still narrowed by the tag');
+  await view.pick(again['标签 · 用途'], 'key', false);
 });
 
 test('rule 7: in a list narrowed by a tag, taking the tag off on the card makes the row leave, and the card stays', async () => {
@@ -584,7 +597,8 @@ test('before the conclusion no reveal is asked; after it each screener line carr
   const panel = document.getElementById('rf-arbitration-reveal');
   assert.ok(panel, 'the panel of the original decisions is on show');
   const lines = panel.querySelectorAll('li');
-  same(lines.map(line => line.children[0].textContent), [A + ' · 纳入', B + ' · 排除'], 'each screener with their decision');
+  same(lines.map(line => line.querySelector('.rf-arbitration-screener > span').textContent), [A + ' · 纳入', B + ' · 排除'],
+    'each screener with their decision, on a line of the list like before');
   same(lines[0].querySelector('.rf-screener-tags-lead').textContent, '标签:');
   same(lines[0].querySelectorAll('.chip').map(chip => chip.textContent), [ONLY_A, SHARED], 'the tags of the first screener, on their line');
   assert.equal(lines[0].querySelectorAll('.chip')[0].getAttribute('aria-label'), A + ' · 标签 · 研究设计: ' + ONLY_A,
