@@ -112,6 +112,7 @@ def _session_teardown() -> None:
                   file=sys.stderr)
         except BaseException:
             pass
+    _compaction_env_restore()
 
 
 atexit.register(_session_teardown)
@@ -167,6 +168,10 @@ def pytest_configure(config):  # noqa: ANN001
         _REPO_ROOT = str(Path(__file__).resolve().parents[2])
         if _REPO_ROOT not in sys.path:
             sys.path.insert(0, _REPO_ROOT)
+        # 测试套件里「打开任务时整理任务库」默认关着（custom_backend.library_compaction）：
+        # 整理作业会在测试建的库上真的动手，和用例的断言、临时目录的清理抢时间。
+        # 专门测它的用例自己打开。入口值记下来，收尾时放回去。
+        _compaction_off()
         import custom_backend.main as _backend_main  # noqa: E402, F401
 
         # 冻结硬门（SafetyR2 P1 + R5 C1）：规范路径相等**且**同一目录身份
@@ -176,8 +181,32 @@ def pytest_configure(config):  # noqa: ANN001
     except BaseException:
         # A：初始化失败 → abort（两键无条件先恢复/自有根统一 B 语义删/拒删
         # 留 pending/握手回滚；全部非抛出）→ 原样重抛原始异常。
+        _compaction_env_restore()
         _bare_env.abort_session()
         raise
+
+
+#: 「打开任务时整理任务库」那个开关的环境变量（coscreen.runtime_switches）。
+_COMPACTION_ENV = "REVIEWFLOW_COMPACT_LIBRARY_ON_OPEN"
+_compaction_entry: str | None = None
+
+
+def _compaction_off() -> None:
+    """测试会话里让它默认关着（外面已经设了的照外面的）；入口值见 _compaction_env_restore。"""
+    global _compaction_entry
+    _compaction_entry = os.environ.get(_COMPACTION_ENV)
+    os.environ.setdefault(_COMPACTION_ENV, "off")
+
+
+def _compaction_env_restore() -> None:
+    """把那个环境变量放回 pytest 启动时的样子（没设就删掉）。收尾通道里调，绝不上抛。"""
+    try:
+        if _compaction_entry is None:
+            os.environ.pop(_COMPACTION_ENV, None)
+        else:
+            os.environ[_COMPACTION_ENV] = _compaction_entry
+    except OSError:
+        pass
 
 
 #: COBOOKSHELF_* 基线（会话建立后拍）：模块/用例边界恢复的目标。

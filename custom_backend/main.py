@@ -5048,6 +5048,10 @@ def delete_task(
         # 等不到就按在途写操作的规矩回 409（任务原样保留）。
         if not import_jobs.stand_aside(info.dir, TaskLockMiddleware.READ_DRAIN_TIMEOUT):
             raise _bad("任务有操作进行中（后台导入正在写入），请等待后再删除。", 409)
+        # 任务库整理（custom_backend.library_compaction）：它动的是任务库，不占中间件的
+        # 写计数。先请它在块与块之间停下来（排队里的当场停），停不下来同样回 409。
+        if not library_compaction_jobs.stand_aside(info.dir, TaskLockMiddleware.READ_DRAIN_TIMEOUT):
+            raise _bad("任务有操作进行中（任务库正在后台整理），请等待后再删除。", 409)
         inflight = TaskLockMiddleware.inflight(info.task_id)
         if inflight > 1:
             raise _bad(f"任务有操作进行中（{inflight - 1} 个写请求未完成），请等待后再删除。", 409)
@@ -5110,6 +5114,7 @@ def delete_task(
         # 目录已经挪走：这个任务没做完的后台导入如实标成「已中断」（只记在内存里，
         # 不再往那个目录写任何东西）。
         import_jobs.forget_task(info.dir)
+        library_compaction_jobs.forget_task(info.dir)
     finally:
         TaskLockMiddleware._end_delete(info.task_id)
         _ranking_files_resume(info)
@@ -5849,6 +5854,9 @@ def download_import_file(
 @app.get("/api/tasks/{task_id}/progress")
 def progress(task_id: str, screener: str | None = None, user: dict = Depends(require_user)) -> dict:
     info = _task_or_404(task_id)
+    # 有人在看这个任务：任务库整理的管理员据此认「打开任务」（第一次、隔了一阵又来），
+    # 在后台检查这间库要不要压缩；开关关着时这一行什么都不做。
+    library_compaction_jobs.note_task_used(info, user)
     db = _screener_db(info, screener or user["username"])
     # 团队任务（读本人工作区）：三段读数与工作队列、保存门同一资格口径——按
     # 当前成员的工作角色、允许来源和实际决定计数，成员加入前已封存的报告同样
@@ -10906,10 +10914,19 @@ register_import_job_routes(app, require_user, jobs=import_jobs, runtime=app.stat
     receive_upload=_store_upload, parse_stored=_parse_stored_upload, task_or_404=_task_or_404,
     progress_path=_import_progress_path)
 
-# 任务库整理（压缩作业）的管理员：手动触发 + 读进度（custom_backend.library_compaction）。
+# 任务库整理（压缩作业）的管理员：手动触发 + 读进度（custom_backend.library_compaction），
+# 另外接在三处——打开任务（上面的进度接口）、导入（review_imports_api）、删除任务（上面）。
 from custom_backend.library_compaction import LibraryCompactionJobs, register_library_compaction_routes
 
-library_compaction_jobs = LibraryCompactionJobs()
+
+def _background_import_unfinished(task_dir) -> bool:
+    """这个任务有没有后台导入没做完：任务库整理据此和导入错开。"""
+    return import_jobs.unfinished_for(task_dir)
+
+
+library_compaction_jobs = LibraryCompactionJobs(busy_check=_background_import_unfinished)
+#: 导入运行时（review_imports_api）从这里找到它。
+app.state.library_compaction_jobs = library_compaction_jobs
 register_library_compaction_routes(app, require_user, jobs=library_compaction_jobs,
     task_or_404=_task_or_404, require_task_owner=_require_task_owner,
     task_visible_to=_task_visible_to)

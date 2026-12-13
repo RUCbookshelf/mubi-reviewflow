@@ -13,8 +13,12 @@
 
 拷贝用 SQLite 自己的备份接口（``sqlite3.Connection.backup``，在只读连接上调），不直接
 拷文件：原库可能带着还没合并回去的 ``-wal`` 文件，直接拷文件会漏掉最后一段已提交的内容。
-全程不联网、不起线程、不改原库的一个字节。结果字典里的键都是整数、字符串、布尔和
-``None``，能直接存成 JSON 记进作业记录。
+留原件这件事全程不联网、不起线程、不改原库的一个字节。结果字典里的键都是整数、字符串、
+布尔和 ``None``，能直接存成 JSON 记进作业记录。
+
+文件末尾另有三样「记账」用的小函数（:func:`kept_note`、:func:`note`、:func:`forget_note`）：
+原件留下来了、用户压缩成功以后又打开过这个任务，各往任务库自己的 ``meta`` 键值表里记一行，
+「什么时候自动删原件」据此决定。它们是本模块里唯一会往库里写的地方，只在那两步各写一行。
 """
 
 from __future__ import annotations
@@ -25,6 +29,8 @@ import shutil
 import sqlite3
 import time
 from pathlib import Path
+
+from coscreen import meta_notes
 
 #: 原件的固定后缀：和原库同一个目录，名字是 ``<原库文件名>.pre-compaction``。
 _SUFFIX = ".pre-compaction"
@@ -216,3 +222,30 @@ def remove_backup(db_path) -> bool:
     except FileNotFoundError:
         return False
     return True
+
+
+# ---------------------------------------------------------------------------
+# 原件的记账：压缩成功以后原件留到什么时候
+# ---------------------------------------------------------------------------
+#: 记在任务库自己的 ``meta`` 键值表里（``coscreen/db.py`` 建表），一个键一行值：
+#: ``kept`` = 压缩成功、原件留着；``opened`` = 压缩成功以后用户已经正常打开过一次
+#: 这个任务。表不在（很老、还没被这一版打开过的库）就记不下——那样原件照留，
+#: 不自动删。
+BACKUP_KEPT = "kept"
+BACKUP_OPENED = "opened"
+_NOTE_KEY = "source_record_backup"
+
+
+def kept_note(db_path) -> str | None:
+    """原件的记账（``kept`` / ``opened``）；没记过、表不在、库读不了都回 ``None``。"""
+    return meta_notes.read_notes(db_path, _NOTE_KEY)[_NOTE_KEY]
+
+
+def note(db_path, value: str) -> bool:
+    """记一笔（``kept`` 或 ``opened``）。表不在、写不进去都回 ``False``，不抛错。"""
+    return meta_notes.write_notes(db_path, {_NOTE_KEY: value})
+
+
+def forget_note(db_path) -> None:
+    """把记账那一行删掉（原件删掉以后）。删不成也不抛错。"""
+    meta_notes.write_notes(db_path, {_NOTE_KEY: None})

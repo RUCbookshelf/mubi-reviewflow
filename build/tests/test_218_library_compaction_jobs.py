@@ -61,7 +61,7 @@ from coscreen import review_imports as store  # noqa: E402
 from coscreen import review_workflow as workflow  # noqa: E402
 from coscreen import runtime_switches  # noqa: E402
 from coscreen import source_record_compaction  # noqa: E402
-from coscreen.source_record_backup import backup_path  # noqa: E402
+from coscreen.source_record_backup import backup_path, kept_note  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend import library_compaction  # noqa: E402
 from custom_backend import main as main_mod  # noqa: E402
@@ -126,6 +126,13 @@ def wait_done(jobs: LibraryCompactionJobs, task_dir, timeout: float = 60.0) -> d
     return status
 
 
+def switch_on(test_case) -> None:
+    """测试套件里这个开关默认是关的（conftest）；这个文件专门测整理作业，逐条打开。"""
+    patcher = mock.patch.object(runtime_switches, "COMPACT_LIBRARY_ON_OPEN", True)
+    patcher.start()
+    test_case.addCleanup(patcher.stop)
+
+
 class JobBase(unittest.TestCase):
     """每条测试各用各的临时目录和管理员（互不串台）。"""
 
@@ -134,6 +141,7 @@ class JobBase(unittest.TestCase):
         self.addCleanup(self._tmp.cleanup)
         self.task_dir = Path(self._tmp.name) / "task"
         self.jobs = LibraryCompactionJobs(compact_chunk_size=7)
+        switch_on(self)
 
     def fresh_manager(self, **kwargs) -> LibraryCompactionJobs:
         return LibraryCompactionJobs(compact_chunk_size=7, **kwargs)
@@ -354,6 +362,14 @@ class StandAsideTests(JobBase):
         self.assertIsNotNone(done)
         status = wait_done(self.jobs, self.task_dir)
         self.assertEqual(status["state"], "done")
+        # 管理员比压缩本体多做的事只有记账：原件留着（什么时候删）、整理到哪一刻、
+        # 清不掉的还剩几条。库里其余的内容和一口气做完的逐表逐行相同。
+        self.assertEqual(kept_note(db), "kept")
+        with closing(sqlite3.connect(db)) as conn:
+            conn.execute("DELETE FROM meta WHERE key IN (?,?,?)",
+                         (library_compaction._THROUGH_KEY, library_compaction._RESIDUE_KEY,
+                          "source_record_backup"))
+            conn.commit()
         self.assertEqual(dump_all(one_pass), dump_all(db))
 
     def test_forget_task_marks_a_running_job_interrupted(self):
@@ -594,6 +610,7 @@ class HttpTests(unittest.TestCase):
         return cls.users[name]
 
     def setUp(self):
+        switch_on(self)
         self.jobs = main_mod.library_compaction_jobs
         self.owner = self._user("own-" + uuid.uuid4().hex[:6])
         created = self.client.post("/api/tasks",

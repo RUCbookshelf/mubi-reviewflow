@@ -629,6 +629,17 @@ class ImportJobs:
                        and record.get("history_id") == history_id
                        for record in self._jobs.values())
 
+    def unfinished_for(self, task_dir: os.PathLike | str) -> bool:
+        """这个任务有没有后台导入没做完（排队里或在做）。只看内存里记着的，不读文件。
+
+        压缩作业用它错开（``custom_backend.library_compaction``）：导入在做，作业先不出队。
+        """
+        wanted = os.path.normcase(str(task_dir))
+        with self._lock:
+            return any(record["status"] in UNFINISHED
+                       and os.path.normcase(str(record.get("_task_dir"))) == wanted
+                       for record in self._jobs.values())
+
     def forget_task(self, task_dir: Path) -> None:
         """任务目录挪走了：这个任务没做完的后台导入标成「已中断」，记在内存里的不要了。
 

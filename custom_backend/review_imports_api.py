@@ -54,6 +54,11 @@ _MOVED_ON = ("import_catalogue_changed", "workflow_version_conflict")
 #: 重算过的那次导入：导入历史的那一行和导入报告里都带上这个，如实说明。
 RECHECKED = dict(import_history.MATCHED_AGAIN)
 
+#: 导入开始前等「正在做的任务库整理」最多多久（custom_backend.library_compaction）：
+#: 同步导入在请求里等，所以短，等不完回 409；后台导入在后台线程里等，可以久一点。
+SYNC_COMPACTION_WAIT_SECONDS = 5.0
+BACKGROUND_COMPACTION_WAIT_SECONDS = 600.0
+
 
 def _moved_on(exc: BaseException) -> bool:
     return (isinstance(exc, HTTPException) and exc.status_code == 409
@@ -165,6 +170,19 @@ class ImportRuntime:
     def workflow(self):
         return self.app.state.review_workflow
 
+    def _compaction_jobs(self):
+        """任务库整理的管理员（``custom_backend.library_compaction``，``main.py`` 挂在
+        应用上）。没挂就没有这道闸门。"""
+        return getattr(getattr(self.app, "state", None), "library_compaction_jobs", None)
+
+    def _task_info(self, task_id: str, user: dict):
+        """这个任务的信息（目录、任务号）。任务已经不在了（或者查不了）就是 ``None``：
+        导入自己走到查任务那一步会按原来的错报出去。"""
+        try:
+            return self.workflow.context(task_id, user).info
+        except Exception:  # noqa: BLE001
+            return None
+
     def authorize(self, task_id, user, screener):
         with self.workflow.write_guard(task_id, user, 'screen') as ctx:
             if screener and screener != ctx.owner['owner_username']:
@@ -204,21 +222,34 @@ class ImportRuntime:
         search_run_id = search_run_id or None
         hold_for_replacement = bool(hold_for_replacement)
         # Synchronous worker authorization: never hold a threading.RLock across await.
-        await asyncio.to_thread(self.authorize, task_id, user, screener)
+        ctx = await asyncio.to_thread(self.authorize, task_id, user, screener)
         tmpdir = Path(tempfile.mkdtemp(prefix='reviewflow_import_'))
+        imported = False
+        gated = False
         try:
+            jobs = self._compaction_jobs()
+            if jobs is not None:
+                # 导入和任务库整理不同时动一间库：正在做的整理等它做完（等不完 409），
+                # 整个导入期间排队里的整理不出队。会等，所以放线程里。
+                await asyncio.to_thread(jobs.begin_import, task_id,
+                                        SYNC_COMPACTION_WAIT_SECONDS)
+                gated = True
             self.progress(job_id, task_id, user['user_id'], 'parse', 2)
             parsed = []
             for i, upload in enumerate(files):
                 name, articles, path = await self.parse_upload(upload, tmpdir, i)
                 parsed.append(self._parsed(name, articles, path, source_ids[i]))
                 self.progress(job_id, task_id, user['user_id'], 'parse', min(9, 2 + 7 * (i + 1) // len(files)))
-            return await asyncio.to_thread(self.complete, job_id, task_id, user, parsed, batch, screener,
-                                           search_run_id, hold_for_replacement)
+            result = await asyncio.to_thread(self.complete, job_id, task_id, user, parsed, batch, screener,
+                                             search_run_id, hold_for_replacement)
+            imported = True
+            return result
         except Exception as exc:
             self.progress(job_id, task_id, user['user_id'], 'error', 100, error=str(exc))
             raise
         finally:
+            if gated:
+                jobs.end_import(ctx.info, user, imported)
             shutil.rmtree(tmpdir, ignore_errors=True)
 
     def complete(self, job_id, task_id, user, parsed, batch, screener, search_run_id=None,
@@ -263,18 +294,30 @@ class ImportRuntime:
         """后台做法的后一半，在后台线程里做：解析收下来的文件，然后走和同步一样的
         查重、写库（:meth:`complete`）。写库前发现文献目录在比对期间变了，按最新的
         库重算一遍再写，只重来一次。"""
+        jobs = self._compaction_jobs()
+        info = self._task_info(task_id, user) if jobs is not None else None
+        gated = imported = False
         try:
+            if info is not None:
+                # 和同步导入同一个闸门（见 upload）：这里在后台线程里，等得久一点。
+                jobs.begin_import(task_id, BACKGROUND_COMPACTION_WAIT_SECONDS)
+                gated = True
             parsed = []
             for i, item in enumerate(received):
                 parsed.append(self._parsed(item['name'], parse_stored(item['name'], item['path']),
                                            item['path'], item['source_id']))
                 self.progress(job_id, task_id, user['user_id'], 'parse', min(9, 2 + 7 * (i + 1) // len(received)))
-            return self.complete(job_id, task_id, user, parsed, batch, screener, search_run_id,
-                                 hold_for_replacement,
-                                 run=lambda *args: self.rechecked(*args, before_retry=before_retry))
+            result = self.complete(job_id, task_id, user, parsed, batch, screener, search_run_id,
+                                   hold_for_replacement,
+                                   run=lambda *args: self.rechecked(*args, before_retry=before_retry))
+            imported = True
+            return result
         except Exception as exc:
             self.progress(job_id, task_id, user['user_id'], 'error', 100, error=str(exc))
             raise
+        finally:
+            if gated:
+                jobs.end_import(info, user, imported)
 
     def rechecked(self, task_id, user, files, batch, job_id, screener, search_run_id=None,
                   hold_for_replacement=False, *, before_retry=None) -> dict:
