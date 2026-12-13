@@ -1,4 +1,4 @@
-"""The arbitrator saves their own article tags from the full-text arbitration page (2.1.8).
+"""The arbitrator saves their own article tags from the conflict adjudication page (2.1.8).
 
 Real routes of a real team task (built the way test_218_article_tags_arbitration_reveal.py
 builds them), with the ARTICLE_TAGS switch on:
