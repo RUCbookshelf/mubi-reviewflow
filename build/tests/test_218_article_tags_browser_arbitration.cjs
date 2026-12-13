@@ -34,10 +34,14 @@
  *  8) the other conflicts stay blind after that conclusion;
  *  9) after the archive: a report in effect has no box on its card, the line under its title
  *     shows the arbitrator's tags; the tags on the page are the arbitrator's own;
- * 10) 800 and 390 pixels wide: nothing runs out of the page sideways;
- * 11) the Arabic interface: the block from right to left, the panel with the tags, no script error;
- * 12) a server whose /api/runtime does not report the switch: nothing of the tags, nothing asked;
- * 13) no uncaught page error.
+ * 10) 800 and 390 pixels wide: the block is on the card, the list (a panel of its own there) shows
+ *     the tags of a row on one line, the search finds the report by that tag, and nothing runs out
+ *     of the page sideways;
+ * 11) the same widths after the conclusion: the panel of the original decisions carries the tags
+ *     of the screeners, and the tag groups of the filter panel count the tags of the arbitrator only;
+ * 12) the Arabic interface: the block from right to left, the panel with the tags, no script error;
+ * 13) a server whose /api/runtime does not report the switch: nothing of the tags, nothing asked;
+ * 14) no uncaught page error.
  *
  * Playwright 1.64 does not await async predicates in waitForFunction; every wait below polls
  * page.evaluate explicitly. Nothing is clicked while the page is busy with a write.
@@ -493,8 +497,8 @@ async function finish(browser) {
       await shot(page, 'arb-tags-1280');
     });
 
-    await check('800 and 390 pixels wide: the block is on the card and nothing runs out of the page sideways', async () => {
-      for (const [width, height, name] of [[800, 900, 'arb-tags-800'], [390, 844, 'arb-tags-390']]) {
+    await check('800 and 390 pixels wide: the block is on the card, the list shows the tags of a row on one line, the search finds the report by that tag, nothing runs out of the page sideways', async () => {
+      for (const [width, height, name] of [[800, 900, '800'], [390, 844, '390']]) {
         await page.setViewportSize({ width, height });
         await page.waitForTimeout(900);
         await blockShown(page);
@@ -503,17 +507,35 @@ async function finish(browser) {
         note('the page at ' + width, wide);
         assert.ok(wide.page <= wide.width, 'the page does not scroll sideways');
         assert.ok(wide.block > 60, 'the block is on the card');
-        await shot(page, name);
+        await shot(page, 'arb-tags-' + name);
+        /* Below 1000 pixels the list is a panel of its own, closed to begin with and opened by its
+           button; it opens with a movement, so it is measured and taken once it has come to rest. */
+        const toggle = page.locator('#arbitrationQueueToggle');
+        if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
+        await waitFor(page, () => {
+          const dock = document.querySelector('#rf-reading-list-arbitration').closest('.rf-reading-dock');
+          return !dock.hidden && !dock.classList.contains('is-moving')
+            && document.querySelector('#rf-reading-list-arbitration').getBoundingClientRect().height > 150;
+        }, 'the list is open and at rest');
+        await page.waitForTimeout(400);
+        const row = page.locator(LIST + ' .rf-reading-record', { hasText: CONFLICTS[1] }).first();
+        await row.scrollIntoViewIfNeeded();
+        const line = await row.evaluate(node => {
+          const box = one => { const rect = one.getBoundingClientRect(); return { top: Math.round(rect.top), bottom: Math.round(rect.bottom), left: Math.round(rect.left), right: Math.round(rect.right) }; };
+          return { tags: box(node.querySelector('.rf-reading-record-tags')), chips: [...node.querySelectorAll('.rf-tag')].map(box),
+            width: innerWidth, page: document.documentElement.scrollWidth };
+        });
+        note('the line of tags on the row of the tagged report at ' + width, line);
+        assert.ok(line.page <= line.width, 'the page does not scroll sideways with the list open');
+        const heightOf = box => box.bottom - box.top;
+        assert.ok(heightOf(line.tags) >= 14 && heightOf(line.tags) <= 26, 'one line of tags, not wrapped');
+        assert.ok(line.chips.length === TAGS_OF_MINE[CONFLICTS[1]].length
+          && line.chips.every(box => heightOf(box) >= 14 && box.left >= 0 && box.right <= line.width), 'the chips are drawn, each inside the page');
+        await shot(page, 'arb-tags-' + name + '-list');
+        assert.deepEqual(await search(page, KEY), [CONFLICTS[1]], 'the search by the name of a tag finds its report at ' + width);
+        await shot(page, 'arb-tags-' + name + '-search');
+        await search(page, '');
       }
-      /* On the narrow page the list is a panel of its own: its rows carry the tags on one line. */
-      const toggle = page.locator('#arbitrationQueueToggle');
-      if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
-      await waitFor(page, () => document.querySelectorAll('#rf-reading-list-arbitration .rf-reading-record-tags').length === 1,
-        'the row of the list shows its tags');
-      const line = await page.locator('#rf-reading-list-arbitration .rf-reading-record-tags').first().evaluate(node => Math.round(node.getBoundingClientRect().height));
-      note('the line of tags on a row at 390', line);
-      assert.ok(line <= 24, 'one line, not wrapped');
-      await shot(page, 'arb-tags-390-list');
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.waitForTimeout(600);
     });
@@ -567,6 +589,7 @@ async function finish(browser) {
 
     await check('the quick search finds a report by a tag of the arbitrator and never by a tag only a screener put on', async () => {
       assert.deepEqual(await search(page, KEY), [CONFLICTS[1]], 'the tag of the arbitrator finds its report');
+      await shot(page, 'arb-tags-search-1280');
       for (const name of [RCT, COHORT, REVIEW, HIDDEN]) {
         assert.deepEqual(await search(page, name), [], `a tag only a screener put on finds nothing: ${name}`);
       }
@@ -656,6 +679,54 @@ async function finish(browser) {
       assert.deepEqual(seen.boxes.filter(box => box.on), [], 'no box ticked');
       assert.deepEqual(await search(page, COHORT), [], 'the search does not find the tag a screener put on it');
       await search(page, '');
+    });
+
+    await check('800 and 390 pixels wide after the conclusion: the panel of the original decisions carries the tags of the screeners, the tag groups of the filter panel count the tags of the arbitrator only, nothing runs out of the page sideways', async () => {
+      await openRow(page, CONFLICTS[0]);
+      for (const [width, height, name] of [[800, 900, '800'], [390, 844, '390']]) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(900);
+        /* The filter panel lies over the card at these widths: closed first, so that the panel
+           of the original decisions is seen whole. */
+        if (await page.locator(PANEL).isVisible()) await page.locator('#arbitrationConditionsToggle').click();
+        await page.locator(PANEL).waitFor({ state: 'hidden', timeout: 8000 });
+        const seen = await read(page);
+        assert.ok(seen.reveal, 'the panel of the original decisions is on show at ' + width);
+        assert.deepEqual(seen.lines.map(line => line.tags), [TAGS_OF_A[CONFLICTS[0]], TAGS_OF_B[CONFLICTS[0]]], 'each screener line carries that screener tags');
+        assert.deepEqual(seen.lines[1].off, [false, true], 'the tag out of use is the grey one');
+        assert.ok(seen.page <= seen.width, 'the page does not scroll sideways');
+        const chips = await page.locator('#rf-arbitration-reveal .chip').evaluateAll(nodes => nodes.map(node => {
+          const rect = node.getBoundingClientRect();
+          return { height: Math.round(rect.height), left: Math.round(rect.left), right: Math.round(rect.right) };
+        }));
+        note('the chips of the panel at ' + width, chips);
+        assert.ok(chips.length === 4 && chips.every(chip => chip.height >= 14 && chip.left >= 0 && chip.right <= width), 'every chip is drawn inside the page');
+        await page.evaluate(() => document.querySelector('#rf-arbitration-reveal').scrollIntoView({ block: 'center' }));
+        await page.waitForTimeout(300);
+        await shot(page, 'arb-tags-reveal-' + name);
+        const use = await optionsOf(await tagSection(page, USE));
+        note('the counts of the group ' + USE + ' at ' + width, use);
+        assert.deepEqual(use.map(([text]) => text), [KEY, BACKGROUND, FULLTEXT, '未打标签'], 'the group names the tags in use and the reports without one');
+        assert.deepEqual(use.map(([, number]) => number), ['1', '1', '0', String(CONFLICTS.length - 1)], 'the counts are the arbitrator own');
+        const design = await optionsOf(await tagSection(page, DESIGN));
+        note('the counts of the group ' + DESIGN + ' at ' + width, design);
+        assert.deepEqual(design.map(([text]) => text), [RCT, COHORT, REVIEW, '未打标签'], 'no tag out of use, nothing else');
+        assert.deepEqual(design.map(([, number]) => number), ['0', '0', '0', String(CONFLICTS.length)], 'the tags only the screeners used are counted 0');
+        const panel = await page.locator(PANEL).evaluate(node => {
+          const rect = node.getBoundingClientRect();
+          return { left: Math.round(rect.left), right: Math.round(rect.right), page: document.documentElement.scrollWidth, width: innerWidth };
+        });
+        note('the filter panel at ' + width, panel);
+        assert.ok(panel.left >= 0 && panel.right <= width && panel.page <= panel.width, 'the filter panel is inside the page');
+        await page.locator(PANEL + ' details', { has: page.locator('summary', { hasText: '标签 · ' + USE }) }).first().scrollIntoViewIfNeeded();
+        await page.waitForTimeout(300);
+        await shot(page, 'arb-tags-filter-' + name);
+        /* The panel lies over the page at these widths: closed again before the next one. */
+        if (await page.locator(PANEL).isVisible()) await page.locator('#arbitrationConditionsToggle').click();
+        await page.locator(PANEL).waitFor({ state: 'hidden', timeout: 8000 });
+      }
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.waitForTimeout(600);
     });
 
     await check('the Arabic interface: the block from right to left, the panel with the tags, no script error', async () => {
