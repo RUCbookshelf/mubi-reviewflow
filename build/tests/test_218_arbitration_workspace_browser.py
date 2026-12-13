@@ -47,7 +47,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_arbitration_workspace_browser.cjs"
 SERVER_PORT = 19900
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 19
+EXPECTED_CHECKS = 20
 
 
 def _node_exe() -> str | None:
