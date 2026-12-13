@@ -5490,7 +5490,9 @@ class ApiError extends Error {
 }
 
 async function api(path, opts = {}) {
-  const isWrite = (opts.method || 'GET').toUpperCase() !== 'GET';
+  /* opts.readOnly：这一次只读，用 POST 只是因为键太多放不进地址（读列表各行的标签）。它不是保存：
+     不计入 apiPendingWrites（离开守卫不会把它当成「正在保存」），也不交给移动端的写入观察。 */
+  const isWrite = !opts.readOnly && (opts.method || 'GET').toUpperCase() !== 'GET';
   if (isWrite) apiPendingWrites++;
   // Optional mobile presentation observer; it never changes requests or results.
   const mobileWrite = isWrite ? window.RFMobileMotion?.beginWrite(path, opts) : null;

@@ -429,7 +429,8 @@
     for (const [page, bucket] of jobs) {
       const reports = [...bucket];
       try {
-        const result = await api(tagsPath() + '/marks/keyed', {method: 'POST',
+        /* readOnly：这是一次只读（用 POST 只是因为键放不进地址），页面不把它算成「正在保存」。 */
+        const result = await api(tagsPath() + '/marks/keyed', {method: 'POST', readOnly: true,
           body: {zotero_keys: reports.slice(0, 200).map(article => article.zotero_key)}});
         for (const article of reports) {
           article.articleTags = describe(result.marks?.[article.zotero_key] || []);

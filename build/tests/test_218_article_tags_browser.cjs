@@ -24,7 +24,9 @@
  *    of it, the owner does), 800 and 390 pixels wide;
  *  - the export page has the option "export the tags", off every time; the trace page lists the
  *    tag records;
- *  - switching to a task without tag groups and back.
+ *  - switching to a task without tag groups and back;
+ *  - while the answer about the tags of the rows is on its way, the page is not "saving": a report of the
+ *    list can be opened and the leave guard lets it pass.
  *
  * With REVIEWFLOW_TAGS_OFF=1 in the environment the instance was started with the switch off
  * (REVIEWFLOW_ARTICLE_TAGS=off): only the two checks of that case run.
@@ -1182,6 +1184,50 @@ async function main() {
     await blockShown(page);
     assert.equal(await page.locator('#scrBody .rf-tags-group').count(), groupsBefore, 'the block is the one of the first task again');
     assert.deepEqual(page.pageErrors, [], 'no script error');
+  });
+
+  /* The moment the page opens, the list asks for the tags of its rows; that read goes as a POST (its keys do not
+     fit in the address). While its answer is on its way nothing is being saved: a click on a report of the list
+     opens it and the leave guard lets it pass. (Before: the read counted as a save on its way, the click did
+     nothing and the page said "Wait for the current save or upload to finish.") */
+  await check('while the answer about the tags of the rows is on its way, a report can be opened and the guard lets it pass', async () => {
+    const slow = await open(browser, token);
+    page_ = slow;
+    let release = () => {};
+    const held = new Promise(resolve => { release = resolve; });
+    let asked = 0;
+    /* The answer about the tags of the rows is held back for as long as this check lasts. */
+    await slow.route('**/article-tags/marks/keyed', async route => {
+      asked += 1;
+      await held;
+      await route.continue().catch(() => {});
+    });
+    try {
+      await enter(slow, task);
+      for (let attempt = 0; attempt < 100 && asked < 1; attempt += 1) await slow.waitForTimeout(100);
+      assert.ok(asked >= 1, 'the list asked for the tags of its rows');
+      const found = await slow.evaluate(async () => {
+        const other = S.articles.find(article => article.zotero_key !== S.articles[S.scrIdx]?.zotero_key);
+        const guard = await WorkflowControls.guard();
+        const opened = other ? await openReadingArticle('screen', other.zotero_key) : null;
+        return { savesOnTheirWay: apiPendingWrites, guard, opened, asked: other ? other.zotero_key : null,
+          shown: S.articles[S.scrIdx]?.zotero_key,
+          said: [...document.querySelectorAll('#toasts .toast')].map(node => node.textContent).slice(-3) };
+      });
+      note('while the answer about the tags of the rows is held back', found);
+      assert.equal(found.savesOnTheirWay, 0, 'the read of the tags is not a save on its way');
+      assert.equal(found.guard, true, 'the leave guard lets it pass');
+      assert.equal(found.opened, true, 'the report of the list is opened');
+      assert.equal(found.shown, found.asked, 'and it is the one on show');
+      assert.deepEqual(found.said.filter(text => text.includes('请等待当前保存或上传完成')), [], 'nothing asks to wait for a save');
+      assert.deepEqual(slow.pageErrors, [], 'no script error');
+      await release();
+      await waitFor(slow, () => (document.querySelectorAll('#rf-reading-list-screen .rf-reading-record-tags').length > 0),
+        'the rows show their tags once the answer came');
+    } finally {
+      release();
+      await slow.context().close();
+    }
   });
 
   await finish(browser);

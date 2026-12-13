@@ -290,7 +290,8 @@ async function openPage({switch: on = true, groups = GROUPS(), refuse = () => fa
     /* Words come back as their key: what a sentence is is plain to see. */
     T: (key, ...args) => args.length ? key.replace(/\{(\d)\}/g, (_, index) => args[+index] ?? '') : key,
     api: async (url, init = {}) => {
-      calls.push({url, method: (init.method || 'GET').toUpperCase(), body: init.body});
+      /* readOnly is written down only where it was set: the other requests are compared as they are. */
+      calls.push({url, method: (init.method || 'GET').toUpperCase(), body: init.body, ...(init.readOnly === true ? {readOnly: true} : {})});
       return answer(url, init);
     },
     RFReadingWorkspace: {
@@ -643,6 +644,11 @@ test('the plain list reads the tags of its rows in one request and keeps them', 
   const reads = () => view.calls.filter(call => call.url.endsWith('/article-tags/marks/keyed'));
   assert.equal(reads().length, 1, 'one request for the whole page');
   same(reads()[0].body, {zotero_keys: ['K2', 'K3', 'K4']});
+  /* The read of the rows goes as a POST only because the keys do not fit in the address: it says so
+     (readOnly), so that the page does not count it as a save that is on its way. */
+  assert.equal(reads()[0].method, 'POST');
+  assert.equal(reads()[0].readOnly, true, 'the read of the tags of the rows is marked as a read');
+  assert.equal(view.calls.filter(call => call.readOnly).length, 1, 'no other request of the tags is marked so');
   const lines = () => rows.map(row => row.querySelector('.rf-reading-record-tags')?.children.map(child => child.textContent) || null);
   same(lines(), [['重点', '背景', '方法参考', '+1'], ['重点'], null]);
   /* Drawn again: nothing is asked a second time. */

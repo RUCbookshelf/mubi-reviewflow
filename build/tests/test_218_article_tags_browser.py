@@ -25,8 +25,11 @@ added, renamed, stopped and enabled again, a group renamed and moved, what the
 server refuses, a member of a team task against the owner, 800 and 390
 pixels), the option "export the tags" of the export page, the two tag records
 of the trace page, 800 and 390 pixels, the Arabic interface, a server that
-does not report the switch, leaving the page, and switching to a task without
-tag groups and back.
+does not report the switch, leaving the page, switching to a task without
+tag groups and back, and that the read of the tags of the rows (a POST
+because its keys do not fit in the address) does not count as a save on its
+way: while its answer is held back a report of the list can be opened and
+the leave guard lets it pass.
 
 The second test starts the instance with the switch really off
 (REVIEWFLOW_ARTICLE_TAGS=off) and runs the two checks the .cjs has for that:
@@ -51,7 +54,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_article_tags_browser.cjs"
 SERVER_PORT = 19890
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 26
+EXPECTED_CHECKS = 27
 EXPECTED_CHECKS_SWITCH_OFF = 2
 
 
