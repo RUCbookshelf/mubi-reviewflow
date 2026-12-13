@@ -431,10 +431,25 @@ const SERVER_ERROR_TEXTS = ['服务暂时无法完成请求', 'Service temporari
     installLibrary(memberFile, memberHealthy);
     const { DatabaseSync } = require('node:sqlite');
     const holder = new DatabaseSync(memberFile);
-    holder.exec('PRAGMA locking_mode=EXCLUSIVE');
-    holder.exec('BEGIN EXCLUSIVE');
-    /* The read makes the exclusive lock bite the way the API tests hold it. */
-    holder.exec('SELECT COUNT(*) FROM decisions');
+    /* The exclusive lock has to win against connections the server still keeps
+       open for this member: take it with a short backoff instead of failing the
+       whole gate when a leftover read lets go a moment later. */
+    let held = false;
+    for (let attempt = 0; attempt < 20 && !held; attempt++) {
+      try {
+        holder.exec('PRAGMA locking_mode=EXCLUSIVE');
+        holder.exec('BEGIN EXCLUSIVE');
+        /* The read makes the exclusive lock bite the way the API tests hold it. */
+        holder.exec('SELECT COUNT(*) FROM decisions');
+        held = true;
+      } catch (err) {
+        if (!String(err.message).includes('database is locked')) {
+          throw err;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+    }
+    assert.ok(held, 'could not take the exclusive lock on the member library');
     try {
       const base = '/api/tasks/' + encodeURIComponent(taskId);
       const seen = await readFromPage(memberPage, base + '/work-queue/screen?view=counts');
