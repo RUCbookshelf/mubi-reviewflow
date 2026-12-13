@@ -170,15 +170,22 @@ class Main503Round2Tests(unittest.TestCase):
         with self.assertRaises(sqlite3.DatabaseError):
             self.main_mod._sqlite_tables_present(owner_db)
         # 绿侧：真实 HTTP team-progress（属主 can_manage -> _ensure_owner_
-        # team_storage 就绪检查）如实 typed 503，details 携带异常族。
-        resp = self.client.get(
-            f"/api/tasks/{info.task_id}/team-progress", headers=self._auth())
-        self.assertEqual(resp.status_code, 503, resp.text)
-        body = resp.json()["detail"]
+        # team_storage 就绪检查）如实 typed 503。开关关着是原来那句「工作库没准备好」，
+        # details 携带异常族；开关开着、属主库是坏文件时照实说「文件坏了，恢复原来的
+        # 库文件」——谁来问都一样（整改定的）。
+        with mock.patch.object(self.main_mod.runtime_switches, "UNREADABLE_LIBRARIES_ANSWERED", False):
+            before = self.client.get(
+                f"/api/tasks/{info.task_id}/team-progress", headers=self._auth())
+        self.assertEqual(before.status_code, 503, before.text)
+        body = before.json()["detail"]
         self.assertEqual(body["error_code"], "team_owner_storage_unprepared")
         self.assertEqual(body["message_key"], "team.owner_storage_unprepared")
         self.assertIn("readiness check failed", body["details"])
         self.assertIn("DatabaseError", body["details"])
+        resp = self.client.get(
+            f"/api/tasks/{info.task_id}/team-progress", headers=self._auth())
+        self.assertEqual(resp.status_code, 503, resp.text)
+        self.assertEqual(resp.json()["detail"]["error_code"], "screening_library_unreadable")
 
     # ------------------------------------------------------------------
     # 站 5：_register_fresh_team_protocol（属主库连接）

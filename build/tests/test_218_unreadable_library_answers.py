@@ -463,14 +463,14 @@ class UnreadableLibraryTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(done.stdout.split(), ["False", "False"], done.stdout)
 
-    def test_desktop_mode_and_personal_tasks_answer_as_before(self):
+    def test_desktop_mode_answers_as_before_and_personal_tasks_tell_a_damaged_library(self):
         # 桌面模式：团队进度接口不开放，和原来一样。
         task_id = self.team_of_three("desktop")
         with self._mode("desktop"):
             answered = self.progress(self.owner, task_id)
         self.assertEqual(answered.status_code, 404, answered.text[:200])
 
-        # 不是团队任务：没有标记，开关开和关回答相同。
+        # 不是团队任务：库是好的时候没有标记，开关开和关回答相同。
         personal = self.new_task("personal")
         self.assertEqual(self.open(self.owner, personal).status_code, 200)
         healthy = self.progress(self.owner, personal).content
@@ -479,10 +479,16 @@ class UnreadableLibraryTests(unittest.TestCase):
             self.assertEqual(self.progress(self.owner, personal).content, healthy)
         original = self.replace_library(personal, self.owner, PLAIN_TEXT)
         try:
+            # 库文件是普通文字（坏了）：开关关着回原来那句「工作库没准备好」；开关开着照实说
+            # 「文件坏了，恢复原来的库文件」——和个人任务的库是 0 字节时同一个道理（整改时定的：
+            # 库坏了对谁都照实说）。两句都不是服务器错误。
             with switched_off():
                 before = self.progress(self.owner, personal)
-            self.assertEqual(self.progress(self.owner, personal).content, before.content)
-            self.assertNotEqual(before.status_code, 500, before.text[:200])
+            self.assertEqual(before.status_code, 503, before.text[:200])
+            self.assertEqual(before.json()["detail"]["error_code"], "team_owner_storage_unprepared")
+            told = self.progress(self.owner, personal)
+            self.assertEqual(told.status_code, 503, told.text[:200])
+            self.assertEqual(told.json()["detail"]["error_code"], "screening_library_unreadable")
         finally:
             install_library(self.library_of(personal, self.owner), original)
         self.assertEqual(self.progress(self.owner, personal).content, healthy)
