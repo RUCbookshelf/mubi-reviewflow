@@ -44,6 +44,7 @@ from custom_backend.main import app  # noqa: E402
 from coscreen import import_history  # noqa: E402
 from coscreen import review_corrections as corrections  # noqa: E402
 from coscreen import review_imports as store  # noqa: E402
+from coscreen import runtime_switches  # noqa: E402
 from coscreen import tasks as tasks_mod  # noqa: E402
 from custom_backend.security import login_limiter, rate_limit_key  # noqa: E402
 
@@ -430,14 +431,19 @@ class FailDRegression(Helpers, unittest.TestCase):
         self.make_staged(base, task)
         archived_key = self.article_keys(task)[0]
         self._break_archive_table(task)
-        for path in self.ACTIVE_VIEWS:
-            response = self.client.get(base + path, headers=self.headers)
-            self.assertEqual(response.status_code, 503, (path, response.text))
-            self.assertNotIn(archived_key, response.text, path)
-            detail = response.json()["detail"]
-            if isinstance(detail, dict):
-                self.assertEqual(detail.get("error_code"), "storage_unavailable",
-                                 (path, detail))
+        # 「读不出来的库也照常回答」这个开关开着时，读筛选员库出错的视图回的是全站统一的那句
+        # 「可能正被占用」（原因代码 screening_library_busy）；其余视图、以及开关关着时，
+        # 照旧是 storage_unavailable。两种情况都是 503，都不带归档的那一篇。
+        for switched_on, codes in ((True, {"storage_unavailable", "screening_library_busy"}),
+                                   (False, {"storage_unavailable"})):
+            with mock.patch.object(runtime_switches, "UNREADABLE_LIBRARIES_ANSWERED", switched_on):
+                for path in self.ACTIVE_VIEWS:
+                    response = self.client.get(base + path, headers=self.headers)
+                    self.assertEqual(response.status_code, 503, (switched_on, path, response.text))
+                    self.assertNotIn(archived_key, response.text, path)
+                    detail = response.json()["detail"]
+                    if isinstance(detail, dict):
+                        self.assertIn(detail.get("error_code"), codes, (switched_on, path, detail))
 
     def test_archive_read_failure_returns_503(self):
         """调用点译码：函数级注入仍保持 503（存储级用例见上两条）。"""
