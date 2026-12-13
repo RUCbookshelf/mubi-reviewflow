@@ -780,6 +780,7 @@
     stage.addEventListener('change', () => {
       session.stage = stage.value;
       mergeStage.value = stage.value;   /* 重进页面回到这一阶段（位置记忆按阶段记）。 */
+      rememberStage(session.stage);     /* 整页刷新以后也回到这一阶段。 */
       session.data = null;
       session.finalized = null;
       session.byPeer = null;
@@ -802,7 +803,22 @@
     }
     const data = session.data;
     if (!data) {
+      /* 会话还不在手（刚打开、刚换了阶段、正在重新打开）：列表、状态计数、位置徽标
+         一起空下来，不留上一阶段的内容——否则那些旧行点下去只会说「记录不可用」。
+         取不到的时候，列表里那一句就是右边那一句。 */
+      syncWorkspace();
+      const position = document.getElementById('rf-arbitration-position');
+      if (position) { position.hidden = true; position.textContent = '—'; }
+      /* 会话没到手，状态三个取值不带数（「全部 · 0」读起来像「没有条目」）。 */
+      const filters = document.getElementById('rf-reading-list-arbitration')?.querySelector('.rf-reading-filters');
+      for (const option of filters?.querySelectorAll('option') || []) {
+        option.textContent = option.textContent.replace(/ · 0$/, '');
+      }
       if (session.busy) body.append(node('p', '正在载入当前保存的工作…', {role:'status'}));
+      else if (session.error) {
+        const empty = document.getElementById('rf-reading-list-arbitration')?.querySelector('.rf-reading-empty');
+        if (empty) empty.textContent = session.error.status === 403 ? T('这个任务里你不是裁决员。') : errorText(session.error);
+      }
       return;
     }
     /* 会话在手：挂上（第一次）并刷新左侧列表——列表、徽标、进度都跟着这一份走。 */
@@ -874,6 +890,21 @@
     footer.hidden = true;
   }
 
+  /* 整页刷新以后回到上次停的那个阶段：按用户 + 任务记在本机（位置记忆的同一套口径）。
+     没记过，或记的不是这一页给的两个阶段之一，就从初筛裁决开始。 */
+  const STAGE_MEMORY = 'rf.conflict-stage.v1:';
+  const stageScope = () => S.user?.user_id && S.task?.task_id
+    ? STAGE_MEMORY + JSON.stringify([S.user.user_id, S.user.username, S.task.task_id]) : '';
+  const rememberedStage = () => {
+    try {
+      const stage = localStorage.getItem(stageScope());
+      return stage === 'stage1' || stage === 'stage2' ? stage : '';
+    } catch (_) { return ''; }
+  };
+  const rememberStage = stage => {
+    try { if (stageScope()) localStorage.setItem(stageScope(), stage); } catch (_) { /* 记不下也不碍事 */ }
+  };
+
   function syncPage() {
     if (view && !isCurrent(view)) dispose();
     if (S.page !== 'arbitration' || view) return;
@@ -885,10 +916,13 @@
       if (!body.firstChild) body.append(node('p', '正在载入当前保存的工作…', {role:'status'}));
       return;
     }
+    const stage = rememberedStage() || mergeStage.value;
+    mergeStage.value = stage;
+    rememberStage(stage);
     const taskPath = taskApi();
     const session = view = {controller:new AbortController(), taskPath,
       path:taskPath + '/screening-arbitrations/session', taskId:S.task.task_id,
-      stage:mergeStage.value, userId:S.user.user_id, busy:false, reason:'',
+      stage, userId:S.user.user_id, busy:false, reason:'',
       reasonRequest:0, reasons:null, canManage:false, navigate:null, expanded:true};
     heading.focus({preventScroll:true});
     loadReasons(session);

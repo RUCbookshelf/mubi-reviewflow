@@ -171,8 +171,12 @@ let document = null;
 async function openPage({
   data = SESSION_ONE(), stage2 = SESSION_TWO(), store = new Map(),
   userId = 7, username = '裁决员', taskId = 'task-9', reasonEntries = [],
+  /* The answer for the second stage may wait (while it loads) or fail. */
+  holdStage2 = false, failStage2 = '',
 } = {}) {
   const apiCalls = [];
+  let releaseStage = () => {};
+  const stageGate = new Promise(resolve => { releaseStage = resolve; });
   const answers = (url, init = {}) => {
     if (url.includes('/reason-library')) return {entries: reasonEntries.map(text => ({text})), can_manage: true};
     if (url.includes('/screening-arbitrations/session/item') && init.method === 'POST') {
@@ -189,7 +193,10 @@ async function openPage({
       return {zotero_key: key, decision: 'include', reason: '', decided_at: '2026-12-13',
         screeners: [{name: SCREENER_A, decision: 'include'}, {name: SCREENER_B, decision: 'exclude'}]};
     }
-    if (url.includes('stage=stage2')) return stage2;
+    if (url.includes('stage=stage2')) {
+      if (failStage2) throw new Error(failStage2);
+      return holdStage2 ? stageGate.then(() => stage2) : stage2;
+    }
     return data;
   };
   const body = node('body');
@@ -281,11 +288,14 @@ async function openPage({
   const wholePageText = () => body.textContent;
   await flush();
   return {page, S, apiCalls, store, body, card, cardTitle, rows, rowTitles, stageSelect,
-    pressKey, wholePageText, flush, listeners: documentListeners, lastEvent: () => lastEvent};
+    pressKey, wholePageText, flush, listeners: documentListeners, lastEvent: () => lastEvent,
+    releaseStage};
 }
 
 const scopeKey = (userId, username, taskId, stage) =>
   'rf.conflict-view.v1:' + JSON.stringify([userId, username, taskId, stage]);
+const stageKey = (userId, username, taskId) =>
+  'rf.conflict-stage.v1:' + JSON.stringify([userId, username, taskId]);
 
 /* ------------------------------------------------------------------ */
 
@@ -381,4 +391,67 @@ test('before a conclusion the keyboard path carries nothing of the screeners', a
   for (const secret of [SCREENER_A, SCREENER_B, '只有筛选员看得见的理由', '只有筛选员打过的标签']) {
     assert.ok(!text.includes(secret), `the page leaks screener content: ${secret}`);
   }
+});
+
+/* ---------- switching the stage: nothing of the old stage stays while the new one loads ---------- */
+
+const positionBadge = view => view.body.querySelector('#rf-arbitration-position');
+const listSentence = view => under(view.body, '.rf-reading-empty')[0]?.textContent || '';
+const countOptions = view => under(under(view.body, '.rf-reading-filters')[0], 'option').map(option => option.textContent);
+
+test('while the new stage is loading, the list, its counts and the position badge let go of the old stage', async () => {
+  const view = await openPage({holdStage2: true});
+  assert.equal(view.rows().length, 3, 'the first stage lists its references');
+  assert.equal(positionBadge(view).textContent, '第 1 / 3', 'the position badge speaks of the first stage');
+  const select = view.stageSelect();
+  select.value = 'stage2';
+  select.dispatchEvent({type: 'change'});
+  await flush();
+  assert.equal(view.rows().length, 0, 'the rows of the old stage are gone while the new one loads');
+  assert.equal(listSentence(view), '正在载入文献队列…', 'the list says that it is loading');
+  assert.equal(positionBadge(view).hidden, true, 'the position badge of the old stage is gone');
+  assert.ok(countOptions(view).every(text => !/ · \d+$/.test(text)),
+    'the counts of the old stage are gone: ' + countOptions(view).join(' | '));
+  assert.equal(view.card() || null, null, 'no card of the old stage is left');
+  view.releaseStage();
+  await flush();
+  assert.equal(view.rows().length, 2, 'the rows of the new stage arrive');
+  assert.equal(positionBadge(view).textContent, '第 1 / 2', 'the position badge follows the new stage');
+  assert.ok(countOptions(view)[0].endsWith(' · 2'), 'the counts follow too: ' + countOptions(view)[0]);
+});
+
+test('when the new stage cannot be fetched, the list says what the card says', async () => {
+  const view = await openPage({failStage2: '无法连接服务器，请稍后再试。'});
+  const select = view.stageSelect();
+  select.value = 'stage2';
+  select.dispatchEvent({type: 'change'});
+  await flush();
+  assert.equal(view.rows().length, 0, 'the rows of the old stage are gone');
+  assert.equal(view.card() || null, null, 'no card of the old stage is left');
+  const alert = under(view.body, '.mp-error')[0];
+  assert.equal(alert.textContent, '无法连接服务器，请稍后再试。', 'the card names the failure');
+  assert.equal(listSentence(view), alert.textContent, 'the list names the same failure');
+  assert.equal(positionBadge(view).hidden, true, 'the position badge is gone');
+  /* The way back is the same for both. */
+  assert.ok(under(view.body, 'button').some(button => button.textContent === '重新载入裁决会话'),
+    'the page offers to load the session again');
+});
+
+test('a fresh page opens at the stage it was left on, remembered per user and task', async () => {
+  const store = new Map();
+  const first = await openPage({store});
+  const select = first.stageSelect();
+  select.value = 'stage2';
+  select.dispatchEvent({type: 'change'});
+  await flush();
+  assert.equal(first.cardTitle(), 'Full conflict one', 'the second stage is open');
+  assert.equal(store.get(stageKey(7, '裁决员', 'task-9')), 'stage2', 'the stage is written down per user + task');
+  /* A fresh page: the same user, the same task. */
+  const again = await openPage({store});
+  assert.equal(again.body.querySelector('#mergeStage').value, 'stage2', 'the page starts on the remembered stage');
+  assert.equal(again.cardTitle(), 'Full conflict one', 'it opens at the second stage');
+  const other = await openPage({store, userId: 8, username: '另一位'});
+  assert.equal(other.cardTitle(), 'Conflict one', 'another user on the same task starts at the first stage');
+  const elsewhere = await openPage({store, taskId: 'task-10'});
+  assert.equal(elsewhere.cardTitle(), 'Conflict one', 'the same user on another task starts at the first stage');
 });
