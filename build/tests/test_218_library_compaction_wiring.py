@@ -179,6 +179,23 @@ class MetaNoteTests(unittest.TestCase):
         self.assertFalse(meta_notes.write_notes(self.db, {"a": "1"}))
         self.assertFalse(self.task_dir.exists(), "没有库就不去建库、也不建目录")
 
+    def test_a_library_that_is_not_there_yet_is_not_created(self):
+        # 上一条的目录也不在，建不出文件可以是因为目录不在；目录在、库不在时
+        # 才钉得住「记一笔也不建库」本身。
+        self.task_dir.mkdir(parents=True)
+        self.assertFalse(meta_notes.write_notes(self.db, {"a": "1"}))
+        self.assertEqual([path.name for path in self.task_dir.iterdir()], [],
+                         "目录里没有多出任何文件")
+
+    def test_the_note_writer_does_not_create_the_library_even_when_the_file_vanishes_first(self):
+        # 查「文件在不在」和真正打开之间，文件刚好没了（比如任务正被删除）：打开的
+        # 方式本身也不许建库。上一条钉的是先查那一步，这一条钉的是打开那一步。
+        self.task_dir.mkdir(parents=True)
+        with mock.patch.object(Path, "is_file", return_value=True):
+            self.assertFalse(meta_notes.write_notes(self.db, {"a": "1"}))
+        self.assertEqual([path.name for path in self.task_dir.iterdir()], [],
+                         "目录里没有多出任何文件")
+
     def test_write_read_and_delete(self):
         make_empty_library(self.db)
         self.assertTrue(meta_notes.write_notes(self.db, {"a": "1", "b": 2}))
