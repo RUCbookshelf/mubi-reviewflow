@@ -8,6 +8,28 @@ from typing import Callable, Any
 
 from fastapi import Depends, HTTPException
 from coscreen import coding_evidence, review_workflow as store, task_collaboration
+from coscreen import tasks as tasks_mod
+from custom_backend import library_unreadable
+
+
+def _owner_library_refusal(runtime, task_id: str):
+    """属主库文件此刻读不出来（空文件、坏文件、缺表）时那句 503；否则 ``None``。
+
+    只查文件状态、不打开属主库：供异常翻译用——读属主库的路径先撞上错误，
+    这里再确认坏的是属主库，才把「可能正被占用」换成「文件坏了」。"""
+    try:
+        info = runtime.task_lookup(task_id)
+    except Exception:
+        return None
+    collab = task_collaboration.shared_store_path(info.dir)
+    try:
+        owner = task_collaboration.get_owner(collab, task_id=info.task_id)
+    except Exception:
+        return None
+    if owner is None:
+        return None
+    owner_db = info.dir / f"{tasks_mod.slugify_screener(owner["owner_username"])}.db"
+    return library_unreadable.own_library_refusal(owner_db)
 
 # Bound by integration to the RF-RY-03 read service; never call an HTTP route.
 FulltextAggregate = Callable[[str, dict, str | None], dict[str, Any]]
@@ -64,7 +86,15 @@ def _team_stage_count(runtime, ctx, user, stage):
 
 def build_workspace_overview(runtime, task_id: str, user: dict,
                              fulltext_aggregate: FulltextAggregate | None = None, account_lookup=None) -> dict:
-    ctx = runtime.readonly_context(task_id, user)
+    try:
+        ctx = runtime.readonly_context(task_id, user)
+    except HTTPException as exc:
+        # 属主库读不出来时（context 里先撞上）照实说「文件坏了，恢复原库」——
+        # 谁来问都一样，不再把成员挡在「可能正被占用」那句上。
+        refusal = _owner_library_refusal(runtime, task_id)
+        if refusal is not None:
+            raise refusal from exc
+        raise
     try:
         settings = store.settings(ctx.owner_db)
         role = (task_collaboration.resolve_business_role(ctx.collaboration_db,
@@ -170,6 +200,11 @@ def build_workspace_overview(runtime, task_id: str, user: dict,
                 "as_of": datetime.now(timezone.utc).isoformat(), "items": items,
                 "team_progress": team_progress}
     except (sqlite3.DatabaseError, OSError) as exc:
+        # 属主库读不出来时照实说「文件坏了，恢复原库」——谁来问都一样，
+        # 不再把成员也挡在「可能正被占用」那句上。
+        refusal = library_unreadable.own_library_refusal(ctx.owner_db)
+        if refusal is not None:
+            raise refusal from exc
         raise runtime._screener_library_503() from exc
 
 

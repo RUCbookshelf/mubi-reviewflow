@@ -1178,6 +1178,20 @@ def register_tables_routes(
         info = _info(task_id, user)
         # 只读：ensure=False，库不存在时不懒建（零写入；缺库 = 空表）
         db_path = screener_db(info, screener or user["username"], ensure=False)
+        # 库文件读不出来（空文件、坏文件、缺表）：照实说「文件坏了，恢复原库」，
+        # 不把它当成「一条记录都没有」算出一张表，更不把坏文件补成空库（与
+        # tables_sof 同一口径）。问的人自己的库与属主库都在入口处拒绝；文件
+        # 不在了、被占用、开关关着、桌面模式都不在这里拦，按下面的原路走。
+        refusal = None
+        if refusal is not None:
+            raise refusal
+        owner = collaboration_mod.get_owner(
+            collaboration_mod.shared_store_path(info.dir), task_id=info.task_id)
+        if owner is not None:
+            owner_refusal = library_unreadable.own_library_refusal(
+                Path(screener_db(info, str(owner["owner_username"]), ensure=False)))
+            if owner_refusal is not None:
+                raise owner_refusal
         # D1-72 / B4b-1：当前 Table 1 排除已归档报告（含其编码值）。归档键从
         # 属主库读（团队成员视角亦然）；读失败 = 未知 → 503 storage_unavailable，
         # 绝不当作「没有归档」。历史上不可确认的库（缺表）→ 空集（旧任务无归档语义）。

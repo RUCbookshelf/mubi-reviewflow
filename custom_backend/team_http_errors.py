@@ -78,11 +78,18 @@ SCREENER_LIBRARY_BUSY_MESSAGE_KEY = "screening_library_busy"
 
 def screener_library_busy_http():
     """「筛选员决策库暂时无法读取（可能正被其他操作占用），请稍后重试。」那句
-    503 的唯一出口：所有回这句的地方都经过这里，``detail`` 一律是
-    ``{error_code, message, message_key, retryable}``，那句话逐字不变（页面
-    按句命中的旧取词路径照常），不在调用点各写一遍字典。"""
+    503 的唯一出口：所有回这句的地方都经过这里。
+
+    开关 ``UNREADABLE_LIBRARIES_ANSWERED``（含总开关）开着时 ``detail`` 一律是
+    ``{error_code, message, message_key, retryable}``，那句话逐字不变（页面按句
+    命中的旧取词路径照常），不在调用点各写一遍字典；开关关着时回到起点的那份
+    纯文字信封（那个模式承诺和改动前逐字相同）。"""
     from fastapi import HTTPException
 
+    from custom_backend import library_unreadable
+
+    if not library_unreadable.switched_on():
+        return HTTPException(503, SCREENER_LIBRARY_UNAVAILABLE_MESSAGE)
     return HTTPException(503, {
         "error_code": SCREENER_LIBRARY_BUSY_CODE,
         "message": SCREENER_LIBRARY_UNAVAILABLE_MESSAGE,

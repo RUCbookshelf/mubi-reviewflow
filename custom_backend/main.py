@@ -4443,14 +4443,19 @@ def _unreadable_owner_library(info, store, owner, own_db, exc=None):
     return library_unreadable.unreadable_http()
 
 
-def _saying_own_library_unreadable(step, info, store, owner, own_db, *, own: bool):
-    """跑 ``step``；它因为负责人自己的库文件读不出来而报 503 时，换成「文件坏了」那句。
-    ``own`` 是不是负责人本人在问；别人问的时候原样上报。"""
+def _saying_own_library_unreadable(step, info, store, owner, owner_db, *, own: bool):
+    """跑 ``step``；它因为属主库读不出来而报 503（或读错误）时，换成「文件坏了」那句。
+
+    谁来问都一样：坏的是属主库，成员也照实听到「文件坏了，恢复原来的库文件」，
+    不再听到「可能正被占用」。``owner_db`` 是属主库的路径（负责人问时与问的人
+    自己的库是同一份）。"""
+    del own
     try:
         return step()
-    except HTTPException as exc:
-        refusal = (_unreadable_owner_library(info, store, owner, own_db, exc)
-                   if own and exc.status_code == 503 else None)
+    except (HTTPException, sqlite3.DatabaseError) as exc:
+        if isinstance(exc, HTTPException) and exc.status_code != 503:
+            raise
+        refusal = library_unreadable.own_library_refusal(Path(owner_db))
         if refusal is None:
             raise
         raise refusal from exc
@@ -4486,44 +4491,54 @@ def team_progress(task_id: str, user: dict = Depends(require_user)) -> dict:
     from custom_backend.team_progress import list_team_progress
     can_manage = owner["owner_user_id"] == user["user_id"]
     own_db = info.dir / f"{tasks_mod.slugify_screener(user["username"])}.db"
+    # 属主库的路径：负责人问时就是 own_db；成员问时按属主用户名定位（修复：
+    # 属主库读不出来时谁来问都照实说「文件坏了」，不再把成员挡在「可能正被
+    # 占用」那句上）。
+    owner_db = (own_db if can_manage
+                else info.dir / f"{tasks_mod.slugify_screener(owner["owner_username"])}.db")
     if can_manage:
         # 负责人自己的库文件读不出来（空文件、坏文件）：照实说「文件坏了，恢复原来的库文件」，
         # 不给一份看上去「这个人一条记录都没有」的进度，也不往坏文件里补表。空文件要赶在
         # 下面各步之前认出来（它们会把它当成新库补齐表）。
-        unreadable_own = _unreadable_owner_library(info, store, owner, own_db)
+        unreadable_own = _unreadable_owner_library(info, store, owner, owner_db)
         if unreadable_own is not None:
             raise unreadable_own
         # 包 A（方案 A）：属主首次团队读触发的自动准备（幂等、无写窗无任务
         # 锁——读路径天然锁外；失败如实 typed 503）。非属主读保持纯读。
         _saying_own_library_unreadable(
             lambda: _ensure_owner_team_storage(info, user),
-            info, store, owner, own_db, own=True)
-    # 冻结裁定（问题①）：只读仲裁会话汇总随行输出（member.arbitration.*；
-    # 缺会话/缺映射 = 两阶段零值；绝不带队列条目/votes/筛选员姓名）。
-    # IRL-1 T1-F/D1-72：team-progress 与单人 /progress 同口径——属主库归档
-    # 键读失败按 D1-32 译成本端点既有的 503 storage_unavailable 信封（成员
-    # 视角与属主视角都按属主库归档键排除，口径一致）。
-    from coscreen import review_corrections as _corrections
-    team = _saying_own_library_unreadable(
-        lambda: _task_is_team(info), info, store, owner, own_db, own=can_manage)
-    # 团队任务：成员三段读数与工作队列、/progress 同一资格口径（全队工作域一次
-    # 读取，各成员按工作角色与本人决定计数；成员加入前已封存的报告同样计入）。
-    # 按键通道不可用时 queue_domains 为 None，沿用按成员库计数的既有读数。
-    _queue_domains = None
-    if team:
-        from custom_backend.team_progress import queue_stage_domains
-        _queue_domains = queue_stage_domains(app.state.review_workflow, info.task_id, user)
-    try:
-        members = list_team_progress(info.task_id, list(user_ids), DATA_DIR,
-                                     owner_db=_coding_owner_db(info),
-                                     collaboration_store=store,
-                                     arbitration_user_ids=user_ids, arbitration_in_workflow=team,
-                                     queue_domains=_queue_domains, answer_unreadable=team)
-    except (_corrections.ArchiveUnavailable,
-            collaboration_mod.OwnerUnavailableError) as exc:
-        raise HTTPException(503, {"error_code": "storage_unavailable",
-                                  "message_key": "import_review.storage_unavailable",
-                                  "params": {}, "retryable": True}) from exc
+            info, store, owner, owner_db, own=True)
+
+    def read_team_tail():
+        # 冻结裁定（问题①）：只读仲裁会话汇总随行输出（member.arbitration.*；
+        # 缺会话/缺映射 = 两阶段零值；绝不带队列条目/votes/筛选员姓名）。
+        # IRL-1 T1-F/D1-72：team-progress 与单人 /progress 同口径——属主库归档
+        # 键读失败按 D1-32 译成本端点既有的 503 storage_unavailable 信封（成员
+        # 视角与属主视角都按属主库归档键排除，口径一致）。
+        from coscreen import review_corrections as _corrections
+        team = _task_is_team(info)
+        # 团队任务：成员三段读数与工作队列、/progress 同一资格口径（全队工作域一次
+        # 读取，各成员按工作角色与本人决定计数；成员加入前已封存的报告同样计入）。
+        # 按键通道不可用时 queue_domains 为 None，沿用按成员库计数的既有读数。
+        _queue_domains = None
+        if team:
+            from custom_backend.team_progress import queue_stage_domains
+            _queue_domains = queue_stage_domains(app.state.review_workflow, info.task_id, user)
+        try:
+            members = list_team_progress(info.task_id, list(user_ids), DATA_DIR,
+                                         owner_db=_coding_owner_db(info),
+                                         collaboration_store=store,
+                                         arbitration_user_ids=user_ids, arbitration_in_workflow=team,
+                                         queue_domains=_queue_domains, answer_unreadable=team)
+        except (_corrections.ArchiveUnavailable,
+                collaboration_mod.OwnerUnavailableError) as exc:
+            raise HTTPException(503, {"error_code": "storage_unavailable",
+                                      "message_key": "import_review.storage_unavailable",
+                                      "params": {}, "retryable": True}) from exc
+        return team, members
+
+    team, members = _saying_own_library_unreadable(
+        read_team_tail, info, store, owner, owner_db, own=can_manage)
     grants = collaboration_mod.list_role_grants(store, actor_user_id=owner['owner_user_id'], task_id=info.task_id)
     # R2：属主读取前完成一次性回填（升级前 reconciler -> 开），再批量取开关；
     # 非 reconciler（含属主）恒为 True，不受该开关约束。回填只在属主请求时
@@ -11687,6 +11702,19 @@ def grade_export(task_id: str,
 
     info = _task_or_404(task_id)
     db = _screener_db(info, user["username"])
+    # 属主库（团队任务里成员视角的关系来源固定读它）读不出来时照实说「文件坏
+    # 了，恢复原库」，不让它落成服务器错误；问的人自己的库由 _screener_db 按
+    # 同一句话拒绝。
+    refusal = library_unreadable.own_library_refusal(Path(db))
+    if refusal is not None:
+        raise refusal
+    owner = collaboration_mod.get_owner(
+        collaboration_mod.shared_store_path(info.dir), task_id=info.task_id)
+    if owner is not None:
+        owner_refusal = library_unreadable.own_library_refusal(
+            Path(_screener_db(info, str(owner["owner_username"]), ensure=False)))
+        if owner_refusal is not None:
+            raise owner_refusal
     relations = _guard_relations(info, db)
     columns = ("comparison", "outcome", "timepoint", "outcome_type",
                *_GRADE_DOWNGRADE_COLUMNS,

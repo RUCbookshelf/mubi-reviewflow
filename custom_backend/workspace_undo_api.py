@@ -18,8 +18,25 @@ from contextlib import closing
 from coscreen.research_trace import TraceContext
 from coscreen.team_history_guard import TeamHistoryReadOnlyError
 from custom_backend.team_history_read import adjudicated_history_by_stage
+from custom_backend.library_unreadable import damaged, member_answer_on, unreadable_http
+from custom_backend.team_http_errors import screener_library_busy_http
 
 Stage = Literal["screen", "fulltext", "coding"]
+
+
+def _read_status(read):
+    """撤销状态的只读 SQLite 查询：库文件读不出来时不再落 500。
+
+    认得出是文件坏了（普通文字、损坏、缺表）就照实说「文件坏了，恢复原库」；
+    认不出的（被占用等）回「可能正被占用」。开关关着时维持起点的做法（500）。"""
+    try:
+        return read()
+    except sqlite3.DatabaseError as exc:
+        if not member_answer_on():
+            raise
+        if damaged(exc):
+            raise unreadable_http() from exc
+        raise screener_library_busy_http() from exc
 
 
 class UndoIn(BaseModel):
@@ -443,7 +460,7 @@ def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, 
         if workspace.actor_db.resolve() != db.resolve():
             raise HTTPException(403, 'Undo is limited to your own workspace.')
         context = TraceContext(task_id=info.task_id, actor_id=user["user_id"])
-        latest = workspace_undo.latest(db, context, stage)
+        latest = _read_status(lambda: workspace_undo.latest(db, context, stage))
         if latest is not None:
             protected = adjudicated_history_by_stage(workspace, (stage,)).get(stage, ())
             if latest['zotero_key'] in protected:
@@ -454,7 +471,8 @@ def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, 
             # R6-U5/#23：只读守卫预检——与 POST restore 的 snapshot_matches 拒绝
             # 同口径，下游工作已变更（必然 409 "downstream work has changed"）
             # 的条目不再标为可撤销。
-            available = workspace_undo.guard_matches(db, context, stage, latest['entry_id'])
+            available = _read_status(
+                lambda: workspace_undo.guard_matches(db, context, stage, latest['entry_id']))
         if latest is not None and not available:
             # R6-U5/#25：文件缺失/守卫失配的条目置空 latest，前端撤销按钮禁用，
             # 409 后 refresh 即停止循环点击。
