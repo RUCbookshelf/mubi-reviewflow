@@ -44,10 +44,27 @@
      老服务器只有一句原来的话（409、没有 error_code）。两种都按引导显示，不当报错。 */
   const isPauseRefusal = error => error.errorCode === 'arbitration_screening_not_paused' ||
     (error.status === 409 && !error.errorCode);
-  /* 已生效的标记只在打开与归档的返回值里带；单条裁决的返回值不带，沿用上一次的。 */
-  const rememberFinalized = (session, data) => {
-    if (data.workflow)
-      session.finalized = new Set(data.items.filter(item => item.finalized).map(item => item.zotero_key));
+  /* 已生效的标记只在打开与归档的返回值里带；单条裁决的返回值不带，沿用上一次的。
+     settled 为真：这份回答不是这一页自己写出来的（重新打开、回头问）。里面新
+     出现的「已生效」有两种来路——自己归档过、一直在等的那几条这回签上了；别的
+     只能是另一位裁决员让它生效的。后一种记下来，列表里那一行换一句话。
+     回来的是这样记下的条数。 */
+  const rememberFinalized = (session, data, settled = false) => {
+    if (!data.workflow) return 0;
+    const before = session.finalized;
+    const waiting = new Set(Object.keys(session.data?.workflow?.pending || {}));
+    let marked = 0;
+    if (settled && before) {
+      if (!session.byPeer) session.byPeer = new Set();
+      for (const item of data.items) {
+        if (item.finalized === true && !before.has(item.zotero_key) && !waiting.has(item.zotero_key)) {
+          session.byPeer.add(item.zotero_key);
+          marked += 1;
+        }
+      }
+    }
+    session.finalized = new Set(data.items.filter(item => item.finalized).map(item => item.zotero_key));
+    return marked;
   };
   const isFinalized = (session, item) =>
     item.finalized === true || !!session.finalized?.has(item.zotero_key);
@@ -55,6 +72,10 @@
   window.RFArbitrationReader = {
     available,
     canEnter,
+    /* 回头问一次（页面开着时看出了变化、回到标签页，走的都是它）。 */
+    refresh() { return view ? refresh(view) : Promise.resolve(false); },
+    /* 看一眼团队进度：变了才回头问。 */
+    look() { return view ? watch(view) : Promise.resolve(false); },
     sync() {
       const ready = available();
       launch.hidden = !ready;
@@ -98,7 +119,9 @@
     }
   }
 
+  /* 这一页写过几回：回头问的那份回答到手时，中间写过就作废（手里的是新的）。 */
   function request(session, suffix, options = {}) {
+    if ((options.method || '').toUpperCase() === 'POST') session.writes = (session.writes || 0) + 1;
     return api(session.path + suffix, {...options, signal:session.controller.signal});
   }
 
@@ -109,20 +132,141 @@
     if (isCurrent(session) && reveal.zotero_key === session.key) session.reveal = reveal;
   }
 
-  async function load(session, key = null) {
+  /* 新的一份回答到手以后停在哪儿：问的那一条，不然第一条待裁决，不然第一条。
+     「已生效」的标记也在这里跟着换；回来的是这回记成「他人生效」的条数。 */
+  const place = (session, data, wanted) => {
+    const marked = rememberFinalized(session, data, true);
+    session.data = data;
+    session.key = data.items.find(item => item.zotero_key === wanted)?.zotero_key ||
+      data.items.find(item => item.status === 'pending')?.zotero_key || data.items[0]?.zotero_key || null;
+    return marked;
+  };
+  /* 正在输入的理由：表单开着就是在输入。 */
+  const draft = session => ({key: session.key, status: currentItem(session)?.status,
+    open: !!(session.excluding || session.editing), excluding: session.excluding, editing: session.editing,
+    reason: session.reason});
+  /* 重载以后草稿去哪儿。那一条还在、状态没变、还能裁：表单和字原样回去。
+     不能裁了（它自己被别人生效了，或者不在列表里了）：字亮在页面上，可以复制
+     了用在别处——不悄悄丢掉。 */
+  function settle(session, held) {
+    if (!held || !held.open) return false;
+    const item = currentItem(session);
+    if (item && item.zotero_key === held.key && item.status === held.status && session.data.status === 'open'
+        && !isFinalized(session, item)) {
+      session.excluding = held.excluding;
+      session.editing = held.editing;
+      session.reason = held.reason;
+      return true;
+    }
+    if (held.reason.trim()) session.kept = {key: held.key, text: held.reason};
+    return false;
+  }
+
+  /* held：这一下是服务器拒了「别人生效了」之后的重新打开，带着正在输入的草稿。 */
+  async function load(session, key = null, held = null) {
     session.reveal = null;
     clearPdf(session);
     const data = await request(session, '?' + paramsFor(session.stage));
     if (!isCurrent(session)) return;
-    session.data = data;
-    rememberFinalized(session, data);
-    session.key = data.items.find(item => item.zotero_key === key)?.zotero_key ||
-      data.items.find(item => item.status === 'pending')?.zotero_key || data.items[0]?.zotero_key || null;
+    /* 正在输入的那一条还问得到：停回它上面，不跳到别的文献去。 */
+    place(session, data, held?.open ? held.key : key);
     session.editing = false;
     session.excluding = false;
     session.reason = '';
     await readReveal(session);
+    settle(session, held);
   }
+
+  /* 正在看的那一条没变（还在，状态一样，是不是已生效也一样）。 */
+  const sameSpot = (before, after) => !!after && before.status === after.status
+    && !!before.finalized === !!after.finalized;
+  const announce = marked => {
+    if (marked) toast(T('他人让 {0} 条裁决生效了，列表已更新。', marked), 'info');
+  };
+
+  /* 重新打开会话而不打断输入（什么时候打开由下面的 watch 和回到标签页决定）：
+     回答和手里的一样就什么都不动；有变化时列表、计数、页脚跟着换，正在看的那
+     一条没变就不重画卡片——输入框、光标、输入法里的字都不受影响。打不开不出声
+     （下一次操作照常会报）。 */
+  async function refresh(session) {
+    if (!isCurrent(session) || session.busy || session.asking || !session.data) return false;
+    const writes = session.writes;
+    session.asking = true;
+    let data;
+    try {
+      data = await request(session, '?' + paramsFor(session.stage));
+    } catch (error) {
+      return false;
+    } finally {
+      session.asking = false;
+    }
+    /* 问的这段时间里这一页自己写过东西，或者正写着：手里的是新的，这份作废。 */
+    if (!isCurrent(session) || writes !== session.writes || session.busy) return false;
+    if (JSON.stringify(data) === JSON.stringify(session.data)) return false;
+    const was = currentItem(session);
+    const stays = !!was && data.status === session.data.status
+      && sameSpot(was, data.items.find(item => item.zotero_key === was.zotero_key));
+    if (stays) {
+      announce(place(session, data, was.zotero_key));
+      render(session, true);
+      return true;
+    }
+    /* 正在看的那一条变了（没了、生效了、票面变了）：和重新打开落在同一处。 */
+    const held = draft(session);
+    session.reveal = null;
+    clearPdf(session);
+    announce(place(session, data, held.key));
+    session.editing = false;
+    session.excluding = false;
+    session.reason = '';
+    settle(session, held);
+    render(session);
+    await readReveal(session);
+    if (isCurrent(session) && session.reveal) render(session);
+    return true;
+  }
+
+  /* 别人让某条生效时服务器不通知这一页（生效不走投票那条通知）。会话本身不拿来
+     轮询：团队任务里每打开一次会话，服务器都把记住的团队进度作废，下一回从头
+     算。所以看团队进度——团队面板本来每 15 秒问一次的那个只读回答，里面有每位
+     裁决员每个阶段的小结：别人归档了，他那一行就变。变了才重新打开会话。 */
+  const footprint = answer => JSON.stringify((Array.isArray(answer?.members) ? answer.members : [])
+    .map(member => [member.username, member.arbitration]));
+  /* first：页面刚打开时的那一次只记下起点，不比。 */
+  async function watch(session, first = false) {
+    if (!isCurrent(session) || session.asking || (!first && (session.busy || !session.data))) return false;
+    const writes = session.writes;
+    session.asking = true;
+    let answer;
+    try {
+      answer = await api(session.taskPath + '/team-progress', {signal:session.controller.signal});
+    } catch (error) {
+      return false;
+    } finally {
+      session.asking = false;
+    }
+    if (!isCurrent(session) || writes !== session.writes || session.busy) return false;
+    const seen = footprint(answer);
+    const known = session.seen;
+    session.seen = seen;
+    return known !== undefined && known !== seen ? refresh(session) : false;
+  }
+
+  /* 多久看一次：和团队面板同一个节奏。标签页在后台时不看。 */
+  const ASK_EVERY = 15000;
+  let asking = null;
+  function askAgain(session) {
+    if (asking || document.visibilityState !== 'visible') return;
+    void watch(session, true).catch(() => {});
+    asking = setInterval(() => {
+      if (!isCurrent(session)) { stopAsking(); return; }
+      void watch(session).catch(() => {});
+    }, ASK_EVERY);
+  }
+  const stopAsking = () => {
+    if (asking) clearInterval(asking);
+    asking = null;
+  };
 
   function selectItem(session, key) {
     return run(session, async () => {
@@ -153,9 +297,10 @@
       try {
         result = await request(session, '/item', {method:'POST', body});
       } catch (error) {
-        /* 条目在裁决期间被别的裁决员生效：重新载入后它已不在自己的队列里。 */
+        /* 条目在裁决期间被别的裁决员生效：重新载入。正在输入的理由跟着回来——
+           这一条还能裁就原样留着；不能了（多半是它自己被生效了）字亮在页面上。 */
         if (error.errorCode !== 'arbitration_item_finalized') throw error;
-        await load(session);
+        await load(session, null, draft(session));
         session.error = error;
         return;
       }
@@ -417,7 +562,7 @@
         }
       } catch (error) {
         if (!RELOAD_ON_FINISH.has(error.errorCode)) throw error;
-        await load(session);
+        await load(session, null, draft(session));
         session.error = error;
       }
     });
@@ -444,14 +589,19 @@
   }
 
   /* ---- 左侧文献列表（和初筛页同一套工作区）：列表问这个来源要一切。
-     行上的状态只有本人自己的四种（先判后示：做出结论之前，列表里没有两位
+     行上的状态只有本人自己的（先判后示：做出结论之前，列表里没有两位
      筛选员的任何选择、理由、笔记、标签）；数据是裁决会话一次给回的全部
-     条目，全在页面内存里：不走队列接口、不分页，所以不开服务器的列表。 ---- */
+     条目，全在页面内存里：不走队列接口、不分页，所以不开服务器的列表。
+     第五种说法只给页面开着时被另一位裁决员生效的那几条：打开页面时已经
+     生效的分不出来是谁生效的，照旧说「已生效」。 ---- */
   const ARBITRATION_STATUS_LABELS = {
-    pending: '待裁决', include: '已裁决·纳入', exclude: '已裁决·排除', finalized: '已生效', decided: '已裁决'};
+    pending: '待裁决', include: '已裁决·纳入', exclude: '已裁决·排除', finalized: '已生效', decided: '已裁决',
+    peer: '已由他人生效'};
   let workspaceMounted = false;
   const itemState = (session, item) => {
-    if (item.finalized === true || !!session.finalized?.has(item.zotero_key)) return 'finalized';
+    if (item.finalized === true || !!session.finalized?.has(item.zotero_key)) {
+      return session.byPeer?.has(item.zotero_key) ? 'peer' : 'finalized';
+    }
     if (item.status === 'decided') {
       return item.decision === 'include' || item.decision === 'exclude' ? item.decision : 'completed';
     }
@@ -535,13 +685,29 @@
     return note;
   }
 
-  function render(session) {
+  /* 重载没能放回去的那段理由：它那一条已由他人生效，字亮在这里，可以复制。 */
+  function renderKept(session) {
+    const note = el('section', {id: 'rf-arbitration-kept', 'data-rf-key': session.kept.key});
+    note.append(node('p', '你正在输入的理由还在这里，可以复制：', {class:'hint', role:'status'}),
+      literal('p', session.kept.text, {class:'rf-arbitration-kept-draft'}));
+    note.append(button('知道了', () => { session.kept = null; render(session); }, session.busy));
+    return note;
+  }
+
+  /* keepCard：回头问回来、正在看的那一条没变——卡片原样不动（有人正在里面
+     输入），只换它外面的：列表、计数、页脚。 */
+  function render(session, keepCard = false) {
     heading.textContent = T('冲突裁决');
-    body.replaceChildren();
+    if (!keepCard) body.replaceChildren();
     body.setAttribute('aria-busy', String(session.busy));
     footer.replaceChildren();
     footer.hidden = true;
     session.navigate = null;
+    /* 卡片不动的时候，工具条和页脚要重画：焦点如果在它们里面的一个控件上，
+       画完回到同一个控件上（「暂未生效」面板里则是同一条文献的那颗按钮）。 */
+    const active = keepCard ? document.activeElement : null;
+    const rowKey = active?.closest?.('.rf-arbitration-pending-row')?.dataset.rfKey || '';
+    const again = active && active.id && (toolbar.contains(active) || footer.contains(active)) ? active.id : '';
     const stage = el('select', {class:'input', id:'rf-arbitration-stage', 'aria-label':T('筛选阶段'),
       disabled:session.busy ? '' : null},
       node('option', '初筛裁决', {value:'stage1'}), node('option', '复筛裁决', {value:'stage2'}));
@@ -549,6 +715,8 @@
     stage.addEventListener('change', () => {
       session.stage = stage.value;
       session.data = null;
+      session.finalized = null;
+      session.byPeer = null;
       session.reasons = null;
       session.canManage = false;
       session.expanded = true;
@@ -557,11 +725,14 @@
     });
     toolbar.replaceChildren(stage);
     toolbar.hidden = false;
-    if (session.error) {
-      if (isPauseRefusal(session.error)) body.append(renderPauseGuide(session, session.error));
-      else if (session.error.status === 403) body.append(renderNotArbiterNote(session));
-      else body.append(literal('p', errorText(session.error), {role:'alert', class:'mp-error'}),
-        button('重新载入裁决会话', () => run(session, () => load(session, session.key))));
+    if (!keepCard) {
+      if (session.error) {
+        if (isPauseRefusal(session.error)) body.append(renderPauseGuide(session, session.error));
+        else if (session.error.status === 403) body.append(renderNotArbiterNote(session));
+        else body.append(literal('p', errorText(session.error), {role:'alert', class:'mp-error'}),
+          button('重新载入裁决会话', () => run(session, () => load(session, session.key))));
+      }
+      if (session.kept) body.append(renderKept(session));
     }
     const data = session.data;
     if (!data) {
@@ -594,8 +765,8 @@
         button('上一页', () => session.navigate(-1), session.busy || index === 0),
         literal('span', (index + 1) + ' / ' + total),
         button('下一页', () => session.navigate(1), session.busy || index + 1 === total)));
-      body.append(renderItem(session, item));
-    } else {
+      if (!keepCard) body.append(renderItem(session, item));
+    } else if (!keepCard) {
       body.append(node('p', '当前阶段没有待裁决的分歧。', {class:'hint', role:'status'}));
     }
     if (data.status === 'completed') {
@@ -616,9 +787,13 @@
     const pendingHint = notSealed && !opened && RFServerMessage('team.arbitration_seal_pending', {n:notSealed});
     if (pendingHint) footer.append(literal('p', pendingHint, {class:'hint', role:'status'}));
     footer.hidden = false;
+    if (rowKey) footer.querySelector(`.rf-arbitration-pending-row[data-rf-key="${rowKey}"] button`)
+      ?.focus({preventScroll:true});
+    else if (again && !toolbar.contains(active)) document.getElementById(again)?.focus({preventScroll:true});
   }
 
   function dispose() {
+    stopAsking();
     if (view) {
       view.controller.abort();
       clearPdf(view);
@@ -651,6 +826,7 @@
       reasonRequest:0, reasons:null, canManage:false, navigate:null, expanded:true};
     heading.focus({preventScroll:true});
     loadReasons(session);
+    askAgain(session);
     void run(session, () => load(session));
   }
 
@@ -686,6 +862,12 @@
       window.RFArbitrationReader.sync();
     });
   }
+  /* 回到这个标签页：别人这时候多半已经动过，马上问一回。 */
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible' || !view || !isCurrent(view)) return;
+    askAgain(view);
+    void refresh(view).catch(() => {});
+  });
   document.addEventListener('reviewflow:language-changed', () => {
     if (view && isCurrent(view)) render(view);
     else if (S.page === 'arbitration' && canEnter()) {
