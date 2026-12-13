@@ -504,6 +504,57 @@
     card.append(panel);
   }
 
+  /* ---- 研究设计徽章：和初筛页是同一个开关（本机偏好，默认关）、同一个样式类、
+     同一句悬停提示——徽章上的字出自初筛页那段脚本里的同一个函数。分类是服务器
+     对整个任务的文献目录给的：一次会话只问一回，换阶段不再问；开关关着不问、
+     不画。问不到（服务器忙、旧服务器）就没有徽章，不出声，也不留占位。 ---- */
+  const DESIGN_PREFERENCE = 'rf_screen_design_detection';
+  const designWanted = () => {
+    try { return localStorage.getItem(DESIGN_PREFERENCE) === 'true'; } catch (_) { return false; }
+  };
+  const designOf = (session, item) => {
+    const found = item && session.designItems ? session.designItems[item.zotero_key] : null;
+    return found && typeof found === 'object' ? found : null;
+  };
+  function askDesigns(session) {
+    if (session.designItems || session.designAsk) return;
+    session.designAsk = api(taskApi() + '/study-designs', {signal:session.controller.signal})
+      .then(data => data?.available !== false && data?.truncated !== true && data?.items && typeof data.items === 'object'
+        ? data.items : {}, () => ({}))
+      .then(items => {
+        session.designAsk = null;
+        if (!isCurrent(session)) return;
+        session.designItems = items;
+        /* 分类比卡片晚到：补到正在看的那一张上，卡片不重画（里面可能有人在输入）。 */
+        mountDesign(session);
+      });
+  }
+  /* 徽章放在作者一行、年份期刊那些小标签的前面。开关关着或这一篇没有被认出
+     设计，就不放；已经放了的摘掉。 */
+  function mountDesign(session, card = document.getElementById('rf-arbitration-card')) {
+    const meta = card ? card.querySelector('.scr-meta') : null;
+    if (!meta) return;
+    const item = currentItem(session);
+    const found = designWanted() && session.designItems && item ? designOf(session, item) : null;
+    const made = found && window.RFDesignDetectionPreview ? RFDesignDetectionPreview.badge(found) : null;
+    const shown = meta.querySelector('.rfl-design-badge');
+    if (!made) { shown?.remove(); return; }
+    const first = meta.querySelector('.chip');
+    if (shown) { shown.before(made); shown.remove(); }
+    else if (first) first.before(made);
+    else meta.append(made);
+  }
+  /* 别的窗口里（比如初筛页）把开关拨了：这一张卡跟着出现或摘掉徽章。 */
+  window.addEventListener?.('storage', event => {
+    if (event.key !== DESIGN_PREFERENCE || !view) return;
+    if (designWanted()) askDesigns(view);
+    else mountDesign(view);
+  });
+  /* 新导入的文献还没有分类：下一次画卡片时再问一回。 */
+  document.addEventListener('reviewflow:import-completed', () => {
+    if (view) view.designItems = null;
+  });
+
   function renderItem(session, item) {
     /* 和初筛页同一张卡：撤稿警示槽、作者行、研究设计徽章都来自文献本身；
        关键词高亮、摘要批注、个人笔记按用户+任务+条目记在本机。 */
@@ -517,10 +568,10 @@
     const head = [
       screenTitle(item, undefined, 'rf-arbitration-full-title'),
       window.RFRetraction?.badgeSlot(item.zotero_key) || null,
-      meta.length ? el('div', {class:'hint scr-meta rf-reader-meta'}, meta) : null,
-      window.StudyDesignBadge ? StudyDesignBadge.badge(item) : null
+      meta.length ? el('div', {class:'hint scr-meta rf-reader-meta'}, meta) : null
     ].filter(part => part !== null && part !== undefined);
     const card = el('article', {class:'card rf-reader-card', id:'rf-arbitration-card'}, ...head);
+    if (designWanted()) { askDesigns(session); mountDesign(session, card); }
     if (item.abstract) {
       const abstract = literal('p', item.abstract, {
         id:'rf-arbitration-abstract',

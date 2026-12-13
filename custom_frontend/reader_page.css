@@ -54,6 +54,34 @@
   max-width: 100%;
 }
 
+/* The study-design badge is the screening page's badge: the same class and the same
+   words. Its rules there belong to the screening page and pin it to the corner of
+   the meta block; on this card the year and journal tags sit at that corner, so the
+   badge lines up in front of them. */
+#rf-arbitration-card .rfl-design-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font: 600 11px/1.4 var(--font-body);
+  color: var(--primary-dark);
+  background: var(--primary-light);
+  white-space: nowrap;
+  cursor: help;
+}
+
+#rf-arbitration-card .rfl-design-badge[data-design="qual"] {
+  color: color-mix(in srgb, var(--ink) 85%, #a98cce);
+  background: color-mix(in srgb, var(--surface) 85%, #a98cce);
+}
+
+#rf-arbitration-card .rfl-design-badge[data-design="review"] {
+  color: var(--primary);
+  background: var(--surface);
+}
+
 #appMain .rf-reader-card .scr-title {
   font-size: calc(var(--fs-view) * 1.45);
   line-height: 1.35;

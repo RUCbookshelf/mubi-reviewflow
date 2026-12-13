@@ -78,6 +78,28 @@
       const reading = q('.rfl-reading>.rfl-group-body'); (reading || host).append(control);
     }
   }
+  /* The words of one badge: the short family name, the hover text and the accessible
+     name. This page and the adjudication page share them, so the badge cannot
+     read differently from one page to the other. */
+  function dress(made, item, family) {
+    made.dataset.design = family;
+    made.title = translate('本地关键词规则判定为「{0}」（命中：{1}）。仅供参考，请人工核对。',translate(designNames[item.label]),item.matched_keyword || '—');
+    made.setAttribute('aria-label',translate('研究设计（本地规则）') + ': ' + translate(designNames[item.label]));
+    const label = names[family][lang()==='zh-CN'?0:1];
+    /* Only a changed text touches the node: the observer below asks for another
+       pass for every text node that is replaced. */
+    if (made.textContent !== label) made.textContent = label;
+    return made;
+  }
+  /* A fresh badge of one classified reference, or null when the rules recognized
+     no design. The page that asks for it places it on its own card. */
+  function badge(item) {
+    const family = item?.recognized === true && families[item.label];
+    if (!family) return null;
+    const made = document.createElement('span');
+    made.className = 'rfl-design-badge';
+    return dress(made, item, family);
+  }
   function render(item) {
     const meta = q('#scrBody .scr-meta');
     const family = item?.recognized === true && families[item.label];
@@ -85,11 +107,7 @@
     if (!active || !meta || !family) { badge?.remove(); return; }
     if (!badge) { badge = document.createElement('span'); badge.className = 'rfl-design-badge'; meta.append(badge); }
     if (badge.parentNode !== meta) meta.append(badge);
-    const label = names[family][lang()==='zh-CN'?0:1];
-    if (badge.textContent !== label) badge.textContent = label;
-    badge.dataset.design = family;
-    badge.title = translate('本地关键词规则判定为「{0}」（命中：{1}）。仅供参考，请人工核对。',translate(designNames[item.label]),item.matched_keyword || '—');
-    badge.setAttribute('aria-label',translate('研究设计（本地规则）') + ': ' + translate(designNames[item.label]));
+    dress(badge, item, family);
   }
   function sync() {
     frame = 0; observer.disconnect();
@@ -114,7 +132,7 @@
   for (const event of ['reviewflow:language-changed','reviewflow:workspace-changed','reviewflow:workspace-modules-ready','reviewflow:layout-preview-mode']) document.addEventListener(event,schedule);
   window.addEventListener('resize',schedule);
   window.addEventListener('storage',event => { if (event.key === preference) { active = event.newValue === 'true'; invalidate(); } });
-  window.RFDesignDetectionPreview = Object.freeze({get active() { return active; }});
+  window.RFDesignDetectionPreview = Object.freeze({get active() { return active; }, badge});
   sync();
 })();
 

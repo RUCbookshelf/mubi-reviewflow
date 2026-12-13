@@ -12,8 +12,10 @@
  * The page scripts run on a small fake page: reading_filters.js, the workspace
  * part of reading_workspace.js and arbitration_reader.js come from the files,
  * abstract_annotations.js is loaded for real (its storage is the thing under
- * test), the highlight / retraction / design-badge modules are stubbed at
- * their seams, and the session request is answered from memory.
+ * test), the study-design part of the screening page's layout script is loaded
+ * for real too (the badge of this card comes from it), the highlight and
+ * retraction modules are stubbed at their seams, and the session request is
+ * answered from memory.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -27,6 +29,12 @@ const filters = read('reading_filters.js');
 const workspaceFile = read('reading_workspace.js');
 const reader = read('arbitration_reader.js');
 const annotations = read('abstract_annotations.js');
+/* Only the study-design part of the screening page's layout script: it ends where
+   the layout comparison of that page begins. */
+const LAYOUT_COMPARE = '/* Preview only. Real screen + pilot DOM, original controls and handlers.';
+const layoutFile = read('workflow-layout.js');
+assert.ok(layoutFile.includes(LAYOUT_COMPARE), 'workflow-layout.js lost the marker of its second part');
+const designScript = layoutFile.slice(0, layoutFile.indexOf(LAYOUT_COMPARE));
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const flush = async () => { for (let i = 0; i < 8; i += 1) await settle(); };
 
@@ -160,13 +168,27 @@ const workspaceScript = workspaceFile.slice(0, workspaceFile.indexOf(SCREENING_P
 
 /* ---------- one arbitration page with the workspace on it ---------- */
 let document = null;
+const DESIGN_SWITCH = 'rf_screen_design_detection';
 async function openPage({
   data = SESSION_ONE(), store = new Map(), userId = 7, username = '裁决员', taskId = 'task-9',
-  retractionFindings = {}, designFor = () => null, page: shownPage = 'arbitration',
+  retractionFindings = {}, page: shownPage = 'arbitration',
+  /* What the server knows about the study designs of the task (null: it cannot
+     classify), whether the local switch is on, and whether the answer waits or
+     never comes. */
+  designs = null, designOn = false, holdDesigns = false, designFails = false,
 } = {}) {
   const apiCalls = [];
-  const cardPieces = {slots: [], badges: [], highlights: [], annotations: []};
+  const cardPieces = {slots: [], highlights: [], annotations: []};
+  if (designOn) store.set(DESIGN_SWITCH, 'true');
+  let releaseDesigns = () => {};
+  const designsGate = new Promise(resolve => { releaseDesigns = resolve; });
+  const designAnswer = () => designs && typeof designs === 'object'
+    ? {available: true, truncated: false, items: designs} : {available: false, truncated: false, items: {}};
   const answers = (url, init = {}) => {
+    if (url.endsWith('/study-designs')) {
+      if (designFails) throw new Error('the server is busy');
+      return holdDesigns ? designsGate.then(designAnswer) : designAnswer();
+    }
     if (url.includes('/reason-library')) return {entries: []};
     if (url.includes('/screening-arbitrations/session/item') && init.method === 'POST') {
       const body2 = init.body;
@@ -195,6 +217,8 @@ async function openPage({
       el('div', {class: 'rf-reading-main'}, el('div', {id: 'rf-arbitration-body'}))),
     el('footer', {class: 'rf-reader-footer', id: 'rf-arbitration-footer', hidden: ''})));
   body.append(el('button', {id: 'mergeSession', type: 'button', hidden: ''}));
+  /* The study-design script of the screening page starts only when that page is in the document. */
+  body.append(el('section', {'data-p': 'screen', class: 'page', id: 'screen-of-the-fake-page', hidden: ''}));
   body.append(el('select', {id: 'mergeStage'},
     el('option', {value: 'stage1', text: '文献初筛'}), el('option', {value: 'stage2', text: '文献复筛'})));
   const S = {task: {task_id: taskId}, user: {user_id: userId, username}, page: shownPage};
@@ -238,7 +262,8 @@ async function openPage({
     localStorage: {getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)),
       removeItem: key => store.delete(key)},
     sessionStorage: {getItem: () => null, setItem() {}, removeItem() {}},
-    addEventListener() {},
+    /* What the page listens for on the window is kept, so that a test can send it. */
+    addEventListener(type, handler) { (windowListeners[type] ||= []).push(handler); },
     S, runtimeMode: 'server', mergeBusy: false,
     WorkflowControls: {settings: () => ({task_kind: 'team'}), registerDraft: () => {}, error: () => {}},
     taskApi: () => '/api/tasks/' + taskId,
@@ -253,10 +278,9 @@ async function openPage({
     AbortController: class { constructor() { this.signal = {}; } abort() {} },
     URL: {revokeObjectURL() {}, createObjectURL: () => 'blob:x'},
     URLSearchParams,
-    /* The three card modules stand in for their real selves at the seams: the
-       retraction slot fills when a finding is recorded, the design badge
-       renders when a classification is handed over, the highlight marks the
-       abstract box it was given. */
+    /* The retraction slot fills when a finding is recorded and the highlight marks
+       the abstract box it was given; the design badge is the real one (the study-design
+       part of workflow-layout.js runs on this page, see designScript). */
     RFRetraction: {badgeSlot: key => {
       const slot = el('span', {class: 'rf-retraction-slot', hidden: ''});
       slot.dataset.retractionKey = key;
@@ -267,11 +291,6 @@ async function openPage({
         slot.hidden = false;
       }
       return slot;
-    }},
-    StudyDesignBadge: {badge: article => {
-      cardPieces.badges.push(article.zotero_key);
-      const node2 = designFor(article);
-      return node2 ? el('span', {'data-rf-sd-badge': article.zotero_key}, node2) : null;
     }},
     RFKeywordHighlight: {show: (article, nodes) => {
       if (!article || !nodes.abstract || !nodes.title) return;   /* the real module's own guard */
@@ -302,10 +321,12 @@ async function openPage({
     $: selector => document.getElementById(selector.slice(1)),
   };
   page.window = page;
+  const windowListeners = {};
   vm.createContext(page);
   vm.runInContext(filters, page, {filename: 'reading_filters.js'});
   vm.runInContext(workspaceScript, page, {filename: 'reading_workspace.js'});
   vm.runInContext(annotations, page, {filename: 'abstract_annotations.js'});
+  vm.runInContext(designScript, page, {filename: 'workflow-layout.js (study design part)'});
   vm.runInContext(reader, page, {filename: 'arbitration_reader.js'});
   page.window.RFArbitrationReader.sync();
   const card = () => under(body, '#rf-arbitration-card')[0];
@@ -325,7 +346,9 @@ async function openPage({
   const wholePageText = () => body.textContent;
   await flush();
   return {page, S, apiCalls, cardPieces, store, body, card, rows, authorsRow, abstractBox,
-    noteDialog, openNoteDialog, wholePageText};
+    noteDialog, openNoteDialog, wholePageText, releaseDesigns,
+    /* The window of another page tells this one that a local preference changed. */
+    fireStorage: (key, newValue) => { for (const handler of windowListeners.storage || []) handler({key, newValue}); }};
 }
 
 /* ------------------------------------------------------------------ */
@@ -333,12 +356,13 @@ async function openPage({
 test('the card carries the screening pieces, and each appears only with its data', async () => {
   const view = await openPage({
     retractionFindings: {K1: {type: 'retraction'}},
-    designFor: article => article.title.includes('Trial') ? el('span', {text: 'RCT'}) : null,
+    designOn: true,
+    designs: {K1: {label: 'rct', recognized: true, matched_keyword: 'trial'}},
   });
   const card = view.card();
   /* The authors row shows the verbatim authors, the retraction slot sits next
      to the title with its badge once a finding is recorded, and the design
-     badge renders the handed-over classification. */
+     badge renders the classification the server gave. */
   const authors = view.authorsRow();
   assert.ok(authors, 'the authors row is on the card');
   assert.equal(authors.textContent, 'Ada; Alan');
@@ -346,17 +370,16 @@ test('the card carries the screening pieces, and each appears only with its data
   assert.ok(slot, 'the retraction slot is on the card');
   assert.equal(slot.hidden, false, 'the slot shows the recorded warning');
   assert.ok(under(slot, '.rf-retraction-badge')[0], 'the warning badge itself is rendered');
-  assert.ok(under(card, '[data-rf-sd-badge]')[0], 'the design badge renders the classification');
+  assert.ok(under(card, '.rfl-design-badge')[0], 'the design badge renders the classification');
   /* The pieces the card was given are the ones the stubs received. */
   assert.deepEqual(view.cardPieces.slots.map(slot2 => slot2.dataset.retractionKey), ['K1']);
-  assert.deepEqual(view.cardPieces.badges, ['K1']);
   /* Without data the pieces stay out of sight. */
   await view.rows()[2].dispatchEvent({type: 'click'});
   await flush();
   assert.equal(view.authorsRow(), null, 'no authors row without authors');
   const slotWithout = under(view.card(), '.rf-retraction-slot')[0];
   assert.ok(slotWithout && slotWithout.hidden, 'no warning badge without a recorded finding');
-  assert.equal(under(view.card(), '[data-rf-sd-badge]')[0] || null, null, 'no design badge without a classification');
+  assert.equal(under(view.card(), '.rfl-design-badge')[0] || null, null, 'no design badge without a classification');
 });
 
 test('the keyword highlight works on the abstract box only', async () => {
@@ -419,7 +442,8 @@ test('the personal note is stored per user, task and article on this machine', a
 test('before a conclusion the card pieces carry nothing of the screeners', async () => {
   const view = await openPage({
     retractionFindings: {K1: {type: 'retraction'}},
-    designFor: () => el('span', {text: 'RCT'}),
+    designOn: true,
+    designs: {K1: {label: 'rct', recognized: true, matched_keyword: 'trial'}},
   });
   const text = view.wholePageText();
   for (const secret of [SCREENER_A, SCREENER_B, SCREENER_REASON, SCREENER_TAG]) {
@@ -431,4 +455,92 @@ test('before a conclusion the card pieces carry nothing of the screeners', async
   for (const piece of view.cardPieces.annotations) {
     assert.equal(piece.key, 'K1', 'the annotations were asked for the article on show');
   }
+});
+
+/* ---------- the study-design badge: the screening page's badge behind the screening page's switch ---------- */
+
+const TRIAL = {label: 'rct', recognized: true, matched_keyword: 'randomized controlled trial'};
+const HOVER_TEXT = '本地关键词规则判定为「随机对照试验」（命中：randomized controlled trial）。仅供参考，请人工核对。';
+const badgeOf = view => under(view.card(), '.rfl-design-badge')[0] || null;
+const titleOf = view => under(view.card(), '.scr-title-text')[0];
+const designAsks = view => view.apiCalls.filter(call => call.url.endsWith('/study-designs'));
+
+test('while the switch is off there is no badge, and the page does not ask about study designs at all', async () => {
+  const view = await openPage({designs: {K1: TRIAL}});
+  assert.equal(badgeOf(view), null, 'no badge while the switch is off');
+  assert.deepEqual(designAsks(view), [], 'nothing is asked about study designs while the switch is off');
+});
+
+test('with the switch on and a classification the card carries the screening page badge in the authors row', async () => {
+  const view = await openPage({designOn: true, designs: {K1: TRIAL}});
+  const badge = badgeOf(view);
+  assert.ok(badge, 'the badge is on the card');
+  assert.ok(badge.classList.contains('rfl-design-badge'), 'the badge wears the class of the screening page');
+  assert.equal(badge.dataset.design, 'quan', 'the badge names the family of the design');
+  assert.equal(badge.textContent, '量 (Quan-)', 'the badge says what it says on the screening page');
+  assert.equal(badge.title, HOVER_TEXT, 'the hover text is the sentence of the screening page');
+  assert.equal(badge.getAttribute('aria-label'), '研究设计（本地规则）: 随机对照试验',
+    'the badge is named for assistive technology');
+  const meta = under(view.card(), '.rf-reader-meta')[0];
+  assert.deepEqual(meta.children.map(child => child.className),
+    ['scr-authors', 'rfl-design-badge', 'chip scr-journal', 'chip scr-year', 'chip scr-type', 'chip'],
+    'the badge stands in the authors row, in front of the year and journal tags');
+  assert.equal(designAsks(view).length, 1, 'the designs are asked for once');
+});
+
+test('with the switch on but no classification of the reference on show there is no badge and no placeholder', async () => {
+  const view = await openPage({designOn: true, designs: {K2: {label: 'other', recognized: false}}});
+  assert.equal(badgeOf(view), null, 'a reference the rules did not classify gets no badge');
+  await view.rows()[1].dispatchEvent({type: 'click'});
+  await flush();
+  assert.equal(view.authorsRow().textContent, 'Grace', 'the card moved to the second reference');
+  assert.equal(badgeOf(view), null, 'a reference classified as unrecognized gets no badge either');
+  assert.equal(under(view.card(), '[data-rf-sd-badge]')[0] || null, null, 'no placeholder is left on the card');
+  assert.equal(designAsks(view).length, 1, 'moving between references does not ask again');
+});
+
+test('a server that cannot classify, or does not answer, leaves the card without a badge and says nothing', async () => {
+  const unavailable = await openPage({designOn: true});
+  assert.equal(badgeOf(unavailable), null, 'no badge when the server says it cannot classify');
+  const failing = await openPage({designOn: true, designFails: true});
+  await flush();
+  assert.equal(badgeOf(failing), null, 'no badge when the request fails');
+  assert.equal(under(failing.body, '.mp-error')[0] || null, null, 'a failed request is not an error on the page');
+});
+
+test('a classification that arrives after the card joins the card on show without drawing the card again', async () => {
+  const view = await openPage({designOn: true, designs: {K1: TRIAL}, holdDesigns: true});
+  await flush();
+  assert.equal(badgeOf(view), null, 'the card is shown before the classification is there');
+  /* Someone opens the reason form of this reference and starts typing. */
+  under(view.card(), 'button').find(button => button.textContent === '3 排除').dispatchEvent({type: 'click'});
+  await flush();
+  const select = document.getElementById('rf-arbitration-reason');
+  select.value = '__custom__';
+  select.dispatchEvent({type: 'change'});
+  const field = document.getElementById('rf-arbitration-custom');
+  field.value = '样本太小';
+  field.dispatchEvent({type: 'input'});
+  const title = titleOf(view);
+  view.releaseDesigns();
+  await flush();
+  assert.ok(badgeOf(view), 'the badge joined the card on show');
+  assert.equal(titleOf(view), title, 'the card was not drawn again');
+  assert.equal(document.getElementById('rf-arbitration-custom'), field, 'the field being typed in is the same one');
+  assert.equal(field.value, '样本太小', 'the text being typed is still there');
+});
+
+test('the switch turned in another window adds or removes the badge without drawing the card again', async () => {
+  const view = await openPage({designs: {K1: TRIAL}});
+  const title = titleOf(view);
+  view.store.set(DESIGN_SWITCH, 'true');
+  view.fireStorage(DESIGN_SWITCH, 'true');
+  await flush();
+  assert.ok(badgeOf(view), 'the badge appears once the switch is on');
+  assert.equal(titleOf(view), title, 'the card was not drawn again');
+  view.store.set(DESIGN_SWITCH, 'false');
+  view.fireStorage(DESIGN_SWITCH, 'false');
+  await flush();
+  assert.equal(badgeOf(view), null, 'the badge leaves once the switch is off');
+  assert.equal(titleOf(view), title, 'the card was not drawn again either');
 });
