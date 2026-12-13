@@ -266,6 +266,34 @@ class SourceRecordsStoredBack(unittest.TestCase):
             self.assertEqual("Corrected abstract of the first report. " * 5,
                              article_field_in_txn(conn, self.k1, "abstract"))
 
+    def test_accepting_incoming_metadata_stores_copies_back(self):
+        """采纳外来题录改文献行之前，先存回引用这一行的记录的两份副本。"""
+        db = self.writable()
+        with closing(workflow.connect(db)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            affected = [self.roles["own_article_two"]]
+            golden = imports.record_copies(conn, affected)
+            blank(conn, affected)
+            imports.decide_metadata(conn, "b2", self.roles["decision_incoming"],
+                                    "accept_incoming", "u1")
+            assert_columns_come_back(self, conn, self.roles, golden, affected)
+            self.assertEqual(SECOND_ABSTRACT,
+                             article_field_in_txn(conn, _article(2).zotero_key, "abstract"))
+
+    def test_picking_incoming_fields_stores_copies_back(self):
+        """只挑几个字段采纳也一样：改文献行之前先存回。"""
+        db = self.writable()
+        with closing(workflow.connect(db)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            affected = [self.roles["own_article_two"]]
+            golden = imports.record_copies(conn, affected)
+            blank(conn, affected)
+            imports.decide_metadata(conn, "b2", self.roles["decision_incoming"],
+                                    "field_picks", "u1", picks={"abstract": "incoming"})
+            assert_columns_come_back(self, conn, self.roles, golden, affected)
+            self.assertEqual(SECOND_ABSTRACT,
+                             article_field_in_txn(conn, _article(2).zotero_key, "abstract"))
+
     def test_keeper_fill_on_active_article_stores_copies_back(self):
         """给已入任务的文献补空之前，先存回引用它的记录的两份副本。"""
         db = self.writable()

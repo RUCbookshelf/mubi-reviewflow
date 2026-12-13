@@ -1239,6 +1239,13 @@ def _write_articles(conn: sqlite3.Connection, key: str, meta: dict) -> None:
         [meta.get(field) for field in METADATA_FIELDS] + [key])
 
 
+def _write_articles_keeping_copies(conn: sqlite3.Connection, key: str, meta: dict) -> None:
+    """改文献行题录之前，先把引用它的记录的两份副本按改之前的值存回空白列。"""
+    from coscreen import source_record_storeback
+    source_record_storeback.store_back_article_copies(conn, [key])
+    _write_articles(conn, key, meta)
+
+
 def _log_field_merge(conn, *, batch_id, candidate_id, keeper_kind, keeper_ref, field,
                      before_value, after_value, source_record_id, decision_source,
                      applied, conflict, ai_suggestion_id, actor) -> None:
@@ -1650,7 +1657,7 @@ def decide_metadata(conn: sqlite3.Connection, batch_id: str, rid: str, action: s
                         {_identity_doi(value or ''): occupied_by} if occupied_by else {}))
                     continue
             written[field] = value
-        _write_articles(conn, key, written)
+        _write_articles_keeping_copies(conn, key, written)
         _publish_metadata_acceptance(conn, key, rid, written)
     elif action == 'field_picks':
         if metadata(current) != metadata(json.loads(row['before_json'])):
@@ -1674,7 +1681,7 @@ def decide_metadata(conn: sqlite3.Connection, batch_id: str, rid: str, action: s
                         {_identity_doi(value or ''): occupied_by} if occupied_by else {}))
                     continue
             written[field] = value
-        _write_articles(conn, key, written)
+        _write_articles_keeping_copies(conn, key, written)
         _publish_metadata_acceptance(conn, key, rid, written)
     else:
         written = current
