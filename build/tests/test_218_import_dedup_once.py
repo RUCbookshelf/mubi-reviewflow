@@ -878,21 +878,19 @@ class MatchingLayerCases(MatchingBase):
 
     @once
     def test_a_title_is_normalized_once_inside_the_scope(self) -> None:
-        calls = []
-        real = dedup_mod.unicodedata.normalize
-
-        def counted(form, text):
-            calls.append(text)
-            return real(form, text)
-        with mock.patch.object(dedup_mod.unicodedata, "normalize", new=counted):
-            with dedup_mod.titles_normalized_once():
-                first = dedup_mod.normalize_title_candidate("Effect: of Exercise!")
-                second = dedup_mod.normalize_title_candidate("Effect: of Exercise!")
-                self.assertEqual(first, second)
-                self.assertEqual(len(calls), 1)
-            third = dedup_mod.normalize_title_candidate("Effect: of Exercise!")
+        # 纯 ASCII 题名走快速路径后 NFKC 不再被调用（结果逐字相同），
+        # 所以盯的是备忘条数而不是某次规范化调用。
+        with dedup_mod.titles_normalized_once():
+            first = dedup_mod.normalize_title_candidate("Effect: of Exercise!")
+            memo = dedup_mod._title_memo.titles
+            self.assertEqual(len(memo), 1, "the first call normalizes and remembers")
+            second = dedup_mod.normalize_title_candidate("Effect: of Exercise!")
+            self.assertEqual(first, second)
+            self.assertEqual(len(memo), 1, "the second call reuses the remembered key")
+            self.assertEqual(list(memo.values()), [first])
+        third = dedup_mod.normalize_title_candidate("Effect: of Exercise!")
         self.assertEqual(third, first)
-        self.assertEqual(len(calls), 2, "outside the scope nothing is remembered")
+        self.assertIsNone(dedup_mod._title_memo.titles, "outside the scope nothing is remembered")
 
     @once
     def test_two_scopes_nested_share_one_memo(self) -> None:
