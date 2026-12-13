@@ -382,8 +382,10 @@ test('a workspace without the page: nothing of the arbitration page reads the sc
   assert.equal(typeof source.query, 'undefined', 'the page has no server list to ask');
   assert.equal(source.token(), null, 'the page needs no token for its list');
   assert.equal(source.scope(), '', 'the list settings are not remembered yet');
+  /* The fifth word (made effective by someone else while the page was open) came with
+     the peer suite; the narrowing still holds the own three views. */
   assert.deepEqual({...source.statusLabels}, {pending: '待裁决', include: '已裁决·纳入',
-    exclude: '已裁决·排除', finalized: '已生效', decided: '已裁决'});
+    exclude: '已裁决·排除', finalized: '已生效', decided: '已裁决', peer: '已由他人生效'});
   assert.deepEqual([...source.statusOptions], ['all', 'pending', 'decided'],
     'the status narrowing holds the own three views');
   assert.equal(source.ranked(), false, 'the conflicts keep their import order (judge first, show later)');

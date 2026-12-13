@@ -123,8 +123,9 @@ NODE_TEST_FILES = (
     "build/tests/test_218_arbitration_workspace_save.test.cjs",
     "build/tests/test_218_arbitration_workspace_card.test.cjs",
     "build/tests/test_218_arbitration_workspace_pending.test.cjs",
+    "build/tests/test_218_arbitration_workspace_peer.test.cjs",
     "build/tests/frontend_unreadable_library.test.cjs",
-)
+  )
 
 PY_VALIDATORS = (
     "build/validate_import_review.py",
