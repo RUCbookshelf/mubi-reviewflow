@@ -96,7 +96,8 @@ def apply_bulk(conn, batch: str, actions: list[dict], actor: str) -> dict:
     # 与载荷下发共用同一函数（bulk_eligibility）——单一事实源。
     for action in actions:
         if action['kind'] == 'candidate':
-            candidate = present_candidates(conn, [store.candidate_row(conn, batch, action['id'])])[0]
+            candidate = present_candidates(conn, [store.candidate_row(conn, batch, action['id'])],
+                                           batch_id=batch)[0]
             ok, reason = bulk_eligibility(candidate)
             if not ok:
                 raise store.MergeError(
@@ -150,5 +151,7 @@ def review_updates(conn, batch: str, actions: list[dict]) -> dict:
     projection = review_projection(conn, batch)
     records = [present_record(conn, r, projection['classification'][r['id']])
                for r in projection['all'] if r['id'] in record_ids]
-    return {'records': records, 'candidates': present_candidates(conn, [c for c in candidates if c['id'] in candidate_ids]),
+    return {'records': records,
+            'candidates': present_candidates(conn, [c for c in candidates if c['id'] in candidate_ids],
+                                              batch_id=batch),
             'review_counts': projection['review_counts']}

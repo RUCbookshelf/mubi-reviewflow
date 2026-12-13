@@ -672,7 +672,8 @@ def _resolve_keeper(conn: sqlite3.Connection, members: list[dict],
     else:
         # 延迟导入：与候选载荷同一份建议保留者实现（单一事实源）。
         from custom_backend.import_review_presentation import suggested_keeper
-        suggestion = suggested_keeper(members)
+        suggestion = suggested_keeper(
+            members, store.import_order(conn, [member["ref_id"] for member in records]))
         source = "suggested"
         if suggestion.get("keeper_key"):
             keeper = {"keeper_key": suggestion["keeper_key"], "keeper_record_id": None,

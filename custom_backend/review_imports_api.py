@@ -1023,7 +1023,7 @@ def register_review_import_routes(app, require_user, **dependencies):
                     selected=[c for c in selected if (c['status'] in ('pending','undecided'))==(view=='attention')]
                 total=len(selected)
                 from custom_backend.import_review_presentation import present_candidates
-                rows=present_candidates(conn,selected[offset:offset+limit])
+                rows=present_candidates(conn,selected[offset:offset+limit],batch_id=batch_id)
                 return {'candidates':rows, 'total':total, 'next_offset':offset+limit if offset+limit<total else None}
         except sqlite3.DatabaseError as exc:
             raise _storage_unavailable(exc) from exc

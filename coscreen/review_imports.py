@@ -607,6 +607,48 @@ def add_candidate(conn: sqlite3.Connection, refs: set[tuple[str, str]], kind: st
     return cid
 
 
+_FILE_ORDER_IN_BATCH = ('SELECT record_id,MIN(file_index) FROM workflow_import_members '
+                        'WHERE batch_id=? AND record_id IN (SELECT value FROM json_each(?)) '
+                        'GROUP BY record_id')
+
+
+def import_order(conn: sqlite3.Connection, record_ids, *, batch_id: str | None = None) -> dict:
+    """这几条记录在导入里的先后：``{记录编号: 最早出现在第几个文件}``，不在成员表里的没有这一项。
+
+    记录的创建时刻精度约 10 毫秒，同一批导入的记录经常并列；并列时要按「第几个文件、
+    文件里的行号」排，才不会落到随机的记录编号上（同一份输入每次得到同一个结果）。
+    成员表按「批次、记录、文件」建的主键：知道批次时只查那一个批次，不知道时一个批次
+    一个批次地查（都走主键）——点名的记录不多，这样最省。
+    """
+    ids = list(dict.fromkeys(record_ids))
+    if not ids:
+        return {}
+    listed = json.dumps(ids)
+    if batch_id is not None:
+        return dict(conn.execute(_FILE_ORDER_IN_BATCH, (batch_id, listed)).fetchall())
+    order = {}
+    owners = [row[0] for row in conn.execute('SELECT id FROM workflow_import_batches')]
+    for owner in owners:
+        for record_id, file_index in conn.execute(_FILE_ORDER_IN_BATCH, (owner, listed)):
+            if record_id not in order or file_index < order[record_id]:
+                order[record_id] = file_index
+    return order
+
+
+def _keep_the_first_imported(conn: sqlite3.Connection, firsts: dict, tied: dict) -> None:
+    """创建时刻并列的几条里，``firsts`` 只认先导入的那条。
+
+    ``firsts`` 是「同一个键只认排在最前那条」的表（DOI → 记录、暂存键 → 记录），按记录
+    编号排时并列的那几条谁在最前是随机的。``tied`` 是循环里记下的并列：``{键: [记录…]}``。
+    """
+    if not tied:
+        return
+    file_order = import_order(conn, [record['id'] for records in tied.values() for record in records])
+    for name, records in tied.items():
+        firsts[name] = min(records, key=lambda record: (
+            file_order.get(record['id'], -1), record['row_index']))
+
+
 def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, history_id: str,
             owner_id: str, import_type: str, protected: bool, title_groups, progress_callback,
             search_run_id: str | None = None, hold_for_replacement: bool = False,
@@ -652,12 +694,20 @@ def prepare(conn: sqlite3.Connection, files: list[dict], *, batch_id: str, histo
         "ORDER BY created_at,id")]
     _fill_blank_payloads(conn, pending)
     pending_keys, pending_dois, by_staged_key = {}, {}, {}
+    # 创建时刻并列的同键 / 同 DOI 记录记下来：循环完了只认先导入的那条。
+    tied_keys, tied_dois = {}, {}
     for r in pending:
         pending_keys.setdefault(r['incoming_key'], []).append(r)
-        by_staged_key.setdefault(r['staged_key'], r)
+        first = by_staged_key.setdefault(r['staged_key'], r)
+        if first is not r and first['created_at'] == r['created_at']:
+            tied_keys.setdefault(r['staged_key'], [first]).append(r)
         doi = _norm_doi(json.loads(r['article_json']).get('doi'))
         if doi and not is_journal_pattern_doi(doi):
-            pending_dois.setdefault(doi, r)
+            first = pending_dois.setdefault(doi, r)
+            if first is not r and first['created_at'] == r['created_at']:
+                tied_dois.setdefault(doi, [first]).append(r)
+    _keep_the_first_imported(conn, by_staged_key, tied_keys)
+    _keep_the_first_imported(conn, pending_dois, tied_dois)
     new_ids, conflicts, incoming_articles = [], [], []
     awaiting_ids: list[str] = []
     #: 按题录内容判定的同报告 peers：库内活动代表 + 既有暂存代表 + 本批先前行。
@@ -1418,6 +1468,7 @@ def _candidate_merged_members(conn: sqlite3.Connection, members: list[dict],
         if row is not None:
             rows[ref_id] = row
     copies = record_copies(conn, list(rows)) if rows else {}
+    file_order = import_order(conn, list(rows))
     merged = []
     for member in members:
         if member['ref_type'] != 'record' or member['ref_id'] == keeper_record_id:
@@ -1427,8 +1478,8 @@ def _candidate_merged_members(conn: sqlite3.Connection, members: list[dict],
             continue
         merged.append({'record_id': member['ref_id'],
                        'article': copies[member['ref_id']]['article_json'],
-                       '_order': (str(row[0] or ''), int(row[1] or 0),
-                                  member['ref_id'])})
+                       '_order': (str(row[0] or ''), file_order.get(member['ref_id'], -1),
+                                  int(row[1] or 0), member['ref_id'])})
     merged.sort(key=lambda item: item['_order'])
     for item in merged:
         item.pop('_order', None)
