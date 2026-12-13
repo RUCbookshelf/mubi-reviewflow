@@ -31,7 +31,9 @@ class MembershipNoticeTests(unittest.TestCase):
         source = (REPO_ROOT / "custom_backend" / "main.py").read_text(encoding="utf-8")
         calls = [line.strip() for line in source.splitlines()
                  if "notify_tasks_changed(" in line and not line.startswith("from ")]
-        self.assertEqual(len(calls), 6, calls)
+        # 四处：邀请成员的两条分支（新成员、已在名单上的人）、撤销角色的两条分支（收回角色、
+        # 移出任务）。原来另有两处在没人调用的「授予角色」接口里，那个接口这一版删掉了。
+        self.assertEqual(len(calls), 4, calls)
         for call in calls:
             self.assertRegex(call, r'^notify_tasks_changed\([^)]+, "(invited|revoked)", '
                                      r'info\.display_name, info\.task_id\)$', call)
