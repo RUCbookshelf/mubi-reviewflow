@@ -228,6 +228,14 @@
       if (article.zotero_key === active) activeIndex = matches.length;
       matches.push(row);
     }
+    /* A list the page keeps in memory: the report on show no longer meets the tag conditions (its
+       tag was taken off on the card). The list says so, as the server says it of a filtered list;
+       the card stays where it is. */
+    if (!remote && view.conditions.tagsActive?.()) {
+      const filtered = T('workspace.report_filtered');
+      if (active && !matches.some(row => row.article.zotero_key === active)) view.notice.textContent = filtered;
+      else if (view.notice.textContent === filtered) view.notice.textContent = '';
+    }
     /* A page whose states can also mean "settled" (the conflict page) counts one
        option for everything of the current scope that is no longer waiting. */
     if ('decided' in counts) counts.decided = counts.all - counts.pending;
@@ -371,6 +379,14 @@
     if (view.ready && view.source.showing() && wantsQuery(view)) {
       view.queryTimer = setTimeout(() => queryList(view,{anchor:currentKey(view)}),delay);
     }
+  }
+
+  /* A list the page keeps in memory works out what the server counts for a list it filters: the
+     tag groups of the panel, each tag with the rows of this list that carry it. Nothing is asked. */
+  function countTags(view) {
+    if (view.source.features.serverList || !view.conditions.setTagFacets) return;
+    const counted = window.RFArticleTags?.counted?.(view.rows.map(({article}) => article));
+    if (counted) view.conditions.setTagFacets(counted);
   }
 
   function labelToggle(view) {
@@ -864,6 +880,9 @@
        panel can count its groups from what the source gave. */
     if (scopeChanged || !source.features.serverList)
       view.conditions.setRows(source.features.serverList ? [] : view.rows, scope, view.preferences?.conditions);
+    /* A list the page keeps in memory reads the tags of all its rows at once (the reader's own):
+       the rows show them, and the tag groups of the panel count them. */
+    if (!source.features.serverList) window.RFArticleTags?.listTags?.(view.stage, view.rows.map(({article}) => article));
     if (scopeChanged) setOpen(view,preferredDock(view));
     if (source.showing() && currentKey(view) && currentKey(view)!==view.preferences?.key) {
       saveView(view,{key:currentKey(view)});
@@ -960,7 +979,7 @@
       if(!view)return;
       for (const {article} of view.rows) if (article.zotero_key===key) article.articleTags=tags;
       if (!view.ready || !view.source.showing()) return;
-      if (!wantsQuery(view)) { drawList(view); return; }
+      if (!wantsQuery(view)) { if (!view.source.features.serverList) countTags(view); drawList(view); return; }
       if (!view.result) return;
       if (view.conditions.tagsActive?.()) queryList(view,{anchor:key});
       else {
@@ -969,10 +988,19 @@
       }
     },
     /* The tag groups of the task changed (they are managed on a page of their own): a list the
-       server filters asks again, so the counts of the tags follow. */
+       server filters asks again, so the counts of the tags follow; a list kept in memory counts
+       its rows again. */
     tagsRedefined(stage){
       const view=views.get(stage);
-      if(view?.ready && view.source.showing() && wantsQuery(view)) queryList(view,{anchor:currentKey(view)});
+      if(!view?.ready || !view.source.showing()) return;
+      if (wantsQuery(view)) queryList(view,{anchor:currentKey(view)});
+      else if (!view.source.features.serverList) { countTags(view); drawList(view); }
+    },
+    /* The tags of the rows of a list the page keeps in memory were read: the rows show them, and
+       the tag groups of the panel count them. */
+    tagsListed(stage){
+      const view=views.get(stage);
+      if(view?.ready && view.source.showing() && !view.source.features.serverList) { countTags(view); drawList(view); }
     },
     /* 画下一篇卡片的那一会儿，页面把卡片上的按钮全置灰（renderScreen）。笔记按钮是同一个元素每张卡接着用的，
        新卡片画好了要把它恢复成能点的：不然从第二张卡起它一直是灰的。 */

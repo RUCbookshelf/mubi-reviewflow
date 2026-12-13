@@ -481,9 +481,11 @@ class TestPlanStability:
         # 56 since the article tags page script suite joined it;
         # 57 since the conflict page other-arbitrator suite joined it;
         # 58 since the task library tidying page script suite joined it;
-        # 59 since the settled-report refusal page script suite joined it.
-        assert len(set(node_suites)) == len(node_suites) == 59
+        # 59 since the settled-report refusal page script suite joined it;
+        # 60 since the article tags of the conflict page suite joined it.
+        assert len(set(node_suites)) == len(node_suites) == 60
         assert "build/tests/test_218_article_tags_page.test.cjs" in node_suites
+        assert "build/tests/test_218_article_tags_arbitration_page.test.cjs" in node_suites
         assert "build/tests/test_218_library_compaction_page.test.cjs" in node_suites
         assert "build/tests/test_218_settled_refusal_page.test.cjs" in node_suites
         assert "build/tests/test_218_arbitration_small_page.test.cjs" in node_suites

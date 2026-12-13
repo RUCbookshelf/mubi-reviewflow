@@ -3,18 +3,28 @@
    标签组全任务共用，标记每人一份、只看得到自己的。筛选面板里的「标签」组在 reading_filters.js。
 
    什么时候什么都不出现：服务器的开关关着（进入应用时从 /api/runtime 读一次）、任务里没有
-   还在用的标签组、或者定义读不到。其余代码都在本文件里；页面和阅读工作区各留一行挂钩。 */
+   还在用的标签组、或者定义读不到。其余代码都在本文件里；页面和阅读工作区各留一行挂钩。
+
+   三个页面：初筛、复筛、冲突裁决。裁决页上的标签是裁决员自己的那一份，和两位筛选员的无关：
+     标签区挂在裁决卡的摘要下面（已经生效的条目没有勾选框，只有题名下那一行）；
+     列表的条目全在页面内存里，所以每一行的标签一次读回（listTags），「标签」组的数量也
+     从这些行里数出来（counted），搜索只看这些标签名——筛选员的标签只在结论以后、由
+     「原筛选决定」面板拿出来显示（chips）。 */
 (() => {
   'use strict';
-  const pages = ['screen', 'fulltext'];
+  const pages = ['screen', 'fulltext', 'arbitration'];
   const rowLimit = 3;
   const definitionsAfter = 60000;
+  /* 裁决页存标签时报给服务器的阶段：标签跟着文献走，和裁决的是哪一步无关。 */
+  const stageOf = page => page === 'arbitration' ? 'screen' : page;
   let switchedOn = false;
   let definitions = null;            // {scope, groups}
   let definitionsFlight = null;
   const blocks = new Map();          // page → the tag block on the reading card of that page
   const rowOf = new WeakMap();       // report → its row in the list
   const unread = new Map();          // page → reports whose tags are not read yet
+  const listed = new Map();          // page → every report of a list kept in the page's memory
+  const listing = new Map();         // page → the read of those tags that is on its way
   let unreadTimer = 0;
   let lastChange = null;             // {page, key, undo}: what "undo" sends back
   const tagsPath = () => taskApi() + '/article-tags';
@@ -69,8 +79,13 @@
   const named = tag => tag.group_name + ': ' + tag.name + (isOn(tag) ? '' : '（' + T('已停用') + '）');
 
   /* ---- The reading card ---- */
-  const hostOf = page => page === 'screen' ? document.querySelector('#scrBody .scr-decisions')
-    : document.querySelector('section[data-p="fulltext"] .ft-decide');
+  /* Where the block sits. On the two cards with an abstract (the screening card, the arbitration
+     card) it goes under the abstract, before the row that follows it; on the full-text page above
+     the decision row. META: the cards that have a line of picked tags under their title. */
+  const HOST = {screen: '#scrBody .scr-decisions', fulltext: 'section[data-p="fulltext"] .ft-decide',
+    arbitration: '#rf-arbitration-card .rf-arbitration-card-actions'};
+  const META = {screen: '#scrBody .scr-meta', arbitration: '#rf-arbitration-card .scr-meta'};
+  const hostOf = page => HOST[page] ? document.querySelector(HOST[page]) : null;
 
   function block(page) {
     let state = blocks.get(page);
@@ -214,7 +229,7 @@
       if (state.node.isConnected && !state.node.hidden) {
         sync(state);
         if (!state.failed && !state.groups.children.length) state.node.remove();
-      } else if (rowsOf(state).length && hostOf(state.page)?.isConnected) showCard(state.page, state.article);
+      } else if (rowsOf(state).length && hostOf(state.page)?.isConnected) showCard(state.page, state.article, {readOnly: state.readOnly});
     }
     panelEntries();
   }
@@ -231,26 +246,30 @@
   function hide(state) {
     state.node.hidden = true;
     state.node.removeAttribute('aria-busy');
-    const picked = document.querySelector('#scrBody .rf-tags-picked');
-    if (picked) picked.hidden = true;
+    const meta = META[state.page] && document.querySelector(META[state.page]);
+    const picked = meta?.nextElementSibling;
+    if (picked?.classList.contains('rf-tags-picked')) picked.hidden = true;
   }
 
   /* What the page asks for when it draws a report: the block under the abstract (or above the
-     decision row of the full-text page) with this report's tags. */
-  async function showCard(page, article) {
+     decision row of the full-text page) with this report's tags. ``readOnly``: a report the reader
+     may no longer change (its arbitration is in effect) gets no block with boxes, only the line
+     of its tags under the title. */
+  async function showCard(page, article, {readOnly = false} = {}) {
     if (!pages.includes(page)) return;
     const state = block(page), host = hostOf(page);
-    if (!host) { state.node.remove(); return; }
+    state.node.remove();
+    if (!host) return;
     const ticket = ++state.ticket, key = article?.zotero_key || '';
-    Object.assign(state, {key, article, marks: new Set(), failed: false});
+    Object.assign(state, {key, article, marks: new Set(), failed: false, readOnly});
     state.status.hidden = true;
     state.status.textContent = '';
     hide(state);
     /* Off, or no report on show: nothing of the tags is in the page. */
-    if (!switchedOn || !key) { state.node.remove(); return; }
+    if (!switchedOn || !key) return;
     const place = () => {
       if (ticket !== state.ticket || !host.isConnected) return false;
-      if (page === 'screen') host.before(state.node); else host.prepend(state.node);
+      if (!readOnly) { if (page === 'fulltext') host.prepend(state.node); else host.before(state.node); }
       return true;
     };
     if (!await definitionsFor() || !place()) return;
@@ -260,7 +279,7 @@
     let marks;
     try { marks = (await api(tagsPath() + '/marks/' + encodeURIComponent(key))).tags; }
     catch (error) {
-      if (!place()) return;
+      if (readOnly || !place()) return;
       build(state);
       state.failed = true;
       state.status.textContent = error.message;
@@ -270,6 +289,7 @@
     }
     if (!place()) return;
     state.marks = new Set((Array.isArray(marks) ? marks : []).map(tag => tag.tag_id));
+    if (readOnly) { panelEntries(); paintPicked(state); return; }
     /* A task without anything to tick has no block, unless this report still carries a mark. */
     if (!rowsOf(state).length) { state.node.remove(); return; }
     build(state);
@@ -324,7 +344,7 @@
     for (const id of remove) state.marks.delete(id);
     for (const id of add) state.marks.add(id);
     state.status.hidden = true;
-    send(state, state.key, {stage: state.page, add, remove}, {rollback: () => {
+    send(state, state.key, {stage: stageOf(state.page), add, remove}, {rollback: () => {
       for (const id of add) state.marks.delete(id);
       for (const id of remove) state.marks.add(id);
     }});
@@ -345,11 +365,12 @@
     window.RFReadingWorkspace?.tagsChanged?.(state.page, key, tags);
   }
 
-  /* The picked tags under the title of the title/abstract card; a chip opens the filter panel. */
+  /* The picked tags under the title of the title/abstract card and of the arbitration card; a chip
+     opens the filter panel. The arbitration card shows the line without the block while the report
+     can no longer be changed. */
   function paintPicked(state) {
-    if (state.page !== 'screen' || state.node.hidden) return;
-    const meta = document.querySelector('#scrBody .scr-meta');
-    if (!meta) return;
+    const meta = META[state.page] ? document.querySelector(META[state.page]) : null;
+    if (!meta || (state.node.hidden && !state.readOnly)) return;
     let line = meta.nextElementSibling;
     if (!line?.classList.contains('rf-tags-picked')) {
       line = el('div', {class: 'rf-tags-picked', 'data-rf-verbatim': ''});
@@ -360,10 +381,27 @@
       const chip = el('button', {type: 'button', class: 'chip rf-tags-chip' + (isOn(tag) ? '' : ' is-off'),
         title: named(tag), 'aria-label': named(tag)});
       chip.append(el('span', {text: tag.name}));
-      chip.addEventListener('click', () => window.RFReadingWorkspace?.openFilters?.('screen'));
+      chip.addEventListener('click', () => window.RFReadingWorkspace?.openFilters?.(state.page));
       return chip;
     }));
     line.hidden = !tags.length;
+  }
+
+  /* ---- The chips of the tags somebody else tagged ---- */
+  /* What a screener tagged, for the panel of the original screening decisions of the conflict page:
+     the chips of the title line, not buttons, with a word in front that says whose they are. Only
+     the page hands them over, and only once the arbitrator has concluded on the report; this file
+     reads the tags of nobody but the reader. */
+  function chips(tags, whose) {
+    const list = Array.isArray(tags) ? tags : [];
+    if (!list.length) return null;
+    const line = el('span', {class: 'rf-screener-tags', 'data-rf-verbatim': ''});
+    line.append(el('span', {class: 'rf-screener-tags-lead', text: T('标签') + ':'}));
+    for (const tag of describe(list)) {
+      line.append(el('span', {class: 'chip rf-tags-chip' + (isOn(tag) ? '' : ' is-off'), title: named(tag),
+        'aria-label': [whose, T('标签'), named(tag)].filter(Boolean).join(' · '), text: tag.name}));
+    }
+    return line;
   }
 
   /* ---- The option of the export page ---- */
@@ -395,17 +433,71 @@
 
   /* ---- The rows of the list ----
      A list the server filtered carries the tags on its rows. The plain list does not, so the tags
-     of its rows are read in one request and kept for the report until the queue is loaded again. */
+     of its rows are read in one request and kept for the report until the queue is loaded again.
+     A list the page keeps in memory (the conflict page) has its rows read as a whole (listTags). */
   function rowTags(item, article, page) {
     if (!switchedOn || !article) return;
     rowOf.set(article, item);
     const tags = Array.isArray(article.tags) ? article.tags : article.articleTags;
     if (tags) return drawRow(item, tags);
+    /* Its list reads the tags of all its rows at once; the row is drawn again when they are in. */
+    if (listed.has(page)) return;
     let bucket = unread.get(page);
     if (!bucket) unread.set(page, bucket = new Set());
     bucket.add(article);
     clearTimeout(unreadTimer);
     unreadTimer = setTimeout(readUnread, 0);
+  }
+
+  /* The tags of every row of a list the page keeps in memory: the reader's own, read at once (200
+     reports to a request) and kept on the report. Asked again only for reports whose tags are not
+     read yet. Once an answer is in, the list is told: its rows show the tags, and the counts of the
+     tag groups of the filter panel are worked out from them. Never answers a tag of anybody else. */
+  async function listTags(page, articles) {
+    listed.set(page, articles);
+    /* The same list asked for again while its read is on its way: that read answers both. */
+    const flight = listing.get(page);
+    if (flight?.articles === articles) return flight.promise;
+    const own = {articles, promise: null};
+    own.promise = readList(page, articles)
+      .finally(() => { if (listing.get(page) === own) listing.delete(page); });
+    listing.set(page, own);
+    return own.promise;
+  }
+
+  async function readList(page, articles) {
+    if (!switchedOn) return;
+    const pending = articles.filter(article => article.zotero_key && !Array.isArray(article.articleTags));
+    if (!pending.length) return;
+    if (!await definitionsFor()) return;
+    for (let at = 0; at < pending.length; at += 200) {
+      const part = pending.slice(at, at + 200);
+      try {
+        /* readOnly：只读（用 POST 只是因为键放不进地址），页面不把它算成「正在保存」。 */
+        const result = await api(tagsPath() + '/marks/keyed', {method: 'POST', readOnly: true,
+          body: {zotero_keys: part.map(article => article.zotero_key)}});
+        /* Another list took the place of this one while the server answered: that one reads for itself. */
+        if (listed.get(page) !== articles) return;
+        for (const article of part) article.articleTags = describe(result.marks?.[article.zotero_key] || []);
+      } catch (_) { /* The rows show no tags this time; the next draw asks again. */ }
+    }
+    if (listed.get(page) === articles) window.RFReadingWorkspace?.tagsListed?.(page);
+  }
+
+  /* What the server counts for a list it filters, counted here on the rows of a list the page keeps
+     in memory: for every group in use how many rows carry each of its tags in use, and how many
+     carry none of them (a mark on a tag out of use counts for no column). null while the tags of a
+     row are not read, or the switch is off: the panel is left as it is. */
+  function counted(articles) {
+    const rows = articles.map(article => article.articleTags);
+    if (!switchedOn || definitions?.scope !== scopeNow() || rows.some(tags => !Array.isArray(tags))) return null;
+    return (definitions.groups || []).filter(group => group.active).map(group => {
+      const inUse = new Map(group.tags.filter(tag => tag.active).map(tag => [tag.tag_id, tag.name]));
+      const marks = rows.map(tags => new Set(tags.map(tag => tag.tag_id).filter(id => inUse.has(id))));
+      return {group_id: group.group_id, name: group.name, selection: group.selection,
+        tags: [...inUse].map(([tag_id, name]) => ({tag_id, name, count: marks.filter(set => set.has(tag_id)).length})),
+        untagged: marks.filter(set => !set.size).length};
+    });
   }
 
   function drawRow(item, tags) {
@@ -459,7 +551,7 @@
       exportOption();
     },
     isOn: () => switchedOn,
-    showCard, rowTags, exportQuery,
+    showCard, rowTags, exportQuery, listTags, counted, chips,
     /* The tags the task still has, group by group; null when this page does not know them (the
        switch is off, they could not be read, or another task is open). The filter panel drops a
        remembered condition whose tag or group is out of use before it asks the server. */
@@ -483,6 +575,10 @@
       const fresh = await definitionsFor();
       if (!fresh) return false;
       follow();
+      /* The rows of a list kept in memory keep what they were described as: say them again. */
+      for (const articles of listed.values()) {
+        for (const article of articles) if (Array.isArray(article.articleTags)) article.articleTags = describe(article.articleTags);
+      }
       for (const page of pages) window.RFReadingWorkspace?.tagsRedefined?.(page);
       return true;
     },

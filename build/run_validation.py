@@ -127,6 +127,7 @@ NODE_TEST_FILES = (
     "build/tests/test_218_arbitration_workspace_peer.test.cjs",
     "build/tests/frontend_unreadable_library.test.cjs",
     "build/tests/test_218_article_tags_page.test.cjs",
+    "build/tests/test_218_article_tags_arbitration_page.test.cjs",
     "build/tests/test_218_library_compaction_page.test.cjs",
     "build/tests/test_218_settled_refusal_page.test.cjs",
   )

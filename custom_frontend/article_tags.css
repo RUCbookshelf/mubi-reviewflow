@@ -30,6 +30,14 @@
 .rf-tags-picked .chip{margin:0;padding:1px 10px;border:0;font:inherit;font-size:.78rem;line-height:1.5;cursor:pointer}
 .rf-tags-picked .chip:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
 .rf-tags-picked .chip.is-off{background:var(--border);color:var(--muted)}
+/* 「原筛选决定」里每位筛选员自己打的标签：和题名下那一行同款的标签片（不是按钮），跟在这位筛选员
+   的名字和决定后面，前面一个词说明这些是标签。 */
+.rf-arbitration-screener{display:flex;flex-wrap:wrap;align-items:center;gap:2px 4px}
+.rf-arbitration-screener+.rf-screener-tags{margin-inline-start:8px}
+.rf-screener-tags{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px}
+.rf-screener-tags-lead{font-size:.78rem;color:var(--muted)}
+.rf-screener-tags .chip{margin:0;padding:1px 10px;font:inherit;line-height:1.5}
+.rf-screener-tags .chip.is-off{background:var(--border);color:var(--muted)}
 /* 列表每一行的标签：一行放得下几个放几个，多的收进 +n，不换行。 */
 .rf-reading-record-tags{display:flex;gap:4px;margin-top:3px;overflow:hidden;white-space:nowrap}
 .rf-tag{flex:none;max-width:9em;overflow:hidden;text-overflow:ellipsis;padding:0 7px;border-radius:999px;background:var(--primary-light);color:var(--primary-dark);font-size:10.5px;line-height:1.6}

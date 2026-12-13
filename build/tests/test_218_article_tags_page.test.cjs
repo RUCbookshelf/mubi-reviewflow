@@ -958,7 +958,8 @@ test('a new group is asked for with its name and how many a record may carry; an
     'with its first tag the group is on the card at once, without a reload and without waiting a minute');
   assert.equal(view.block().querySelectorAll('.rf-tags-group')[2].querySelector('input').type, 'radio', 'a group with one choice has radio boxes');
   same(view.workspace.filter(item => item[0] === 'tagsRedefined').map(item => item[1]),
-    ['screen', 'fulltext', 'screen', 'fulltext'], 'after each change the lists are asked again, so the counts of the tags follow');
+    ['screen', 'fulltext', 'arbitration', 'screen', 'fulltext', 'arbitration'],
+    'after each change the lists of the three pages are asked again, so the counts of the tags follow');
   name.value = '语言'; several.value = 'multiple'; exportName.value = 'lang';
   await submit(form);
   same(writes(view).at(-1).body, {name: '语言', selection: 'multiple', export_name: 'lang'});

@@ -54,11 +54,27 @@
       (filter === 'decided' && state !== 'pending');
   }
 
+  /* The tags a row of a list the page keeps in memory carries (the conflict page): the reader's
+     own, read with the list. null while they are not read yet. */
+  const tagsOf = row => Array.isArray(row.article?.articleTags) ? row.article.articleTags : null;
+
   function matches(row, chosen, term = '') {
     const hasText = value => row.fields.some(field => field.includes(value));
-    if (term && !hasText(normalize(term))) return false;
+    const tags = tagsOf(row);
+    /* The quick search also finds a report by the name of a tag the reader put on it. */
+    if (term && !hasText(normalize(term)) && !(tags || []).some(tag => normalize(tag.name).includes(normalize(term)))) return false;
     if (chosen.contains.size && ![...chosen.contains.keys()].some(hasText)) return false;
     if ([...chosen.omits.keys()].some(hasText)) return false;
+    /* A tag group of a list the page keeps in memory narrows its rows here: within the group "or"
+       (a picked tag, or the reports without a tag of the group that is in use), from group to group
+       "and", as the server narrows a list it filters. */
+    for (const [field, picked] of Object.entries(chosen)) {
+      if (!isTag(field) || !picked?.size) continue;
+      const own = (tags || []).filter(tag => tag.group_id === field.slice(4));
+      if (own.some(tag => picked.has(tag.tag_id))) continue;
+      if (picked.has(noTags) && !own.some(tag => tag.active !== false && tag.group_active !== false)) continue;
+      return false;
+    }
     return filterFields.every(field => {
       const picked = chosen[field];
       /* A group the page does not carry narrows nothing. */

@@ -492,14 +492,21 @@
     const pad = number => String(number).padStart(2, '0');
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
   }
+  /* 「原筛选决定」里每位筛选员自己打的标签（规则 6：裁决员做出结论以后才看得到）。数据只来自
+     服务器这份 reveal 里每位筛选员的 tags；一位筛选员一条标签都没打时，那一行不多占地方。
+     样式是题名下那一行同款的标签片（article_tags.js 的 chips），前面一个词说明这是谁的。 */
+  function screenerLine(screener) {
+    const words = [screener.name, decisionLabel(screener.decision)].filter(Boolean).join(' · ');
+    const tags = window.RFArticleTags?.chips?.(screener.tags, screener.name) || null;
+    return tags ? el('li', {'data-rf-verbatim':'', class:'rf-arbitration-screener'}, literal('span', words), tags) : literal('li', words);
+  }
   function renderReveal(session, item, card) {
     const reveal = session.reveal;
     if (item.status !== 'decided' || reveal?.zotero_key !== item.zotero_key || session.editing) return;
     const panel = el('section', {id:'rf-arbitration-reveal'},
       node('h3', '原筛选决定'),
       literal('p', [decisionLabel(reveal.decision), reveal.reason, clockText(reveal.decided_at)].filter(Boolean).join(' · ')),
-      el('ul', {}, (reveal.screeners || []).map(screener =>
-        literal('li', [screener.name, decisionLabel(screener.decision)].filter(Boolean).join(' · ')))));
+      el('ul', {}, (reveal.screeners || []).map(screener => screenerLine(screener))));
     if (isFinalized(session, item)) {
       /* 团队任务里已在流程里生效的裁决不能改判：原位置换成一句说明。 */
       panel.append(literal('p', RFServerMessage('team.arbitration_item_finalized'), {class:'hint', role:'status'}));
@@ -857,7 +864,12 @@
         button('上一页', () => session.navigate(-1), session.busy || index === 0),
         literal('span', (index + 1) + ' / ' + total),
         button('下一页', () => session.navigate(1), session.busy || index + 1 === total)));
-      if (!keepCard) body.append(renderItem(session, item));
+      if (!keepCard) {
+        body.append(renderItem(session, item));
+        /* 标签区是裁决员自己的那一份（和初筛页同一个标签区）：摘要下面、决定行上面，卡片进了
+           页面以后才挂。已经生效的条目只读——没有勾选框，题名下那一行照常显示裁决员已有的标签。 */
+        window.RFArticleTags?.showCard('arbitration', item, {readOnly: isFinalized(session, item)});
+      }
     } else if (!keepCard) {
       body.append(node('p', '当前阶段没有待裁决的分歧。', {class:'hint', role:'status'}));
     }
