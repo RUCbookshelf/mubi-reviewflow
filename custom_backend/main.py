@@ -2142,7 +2142,11 @@ def runtime() -> dict:
             # The page reads this once as well: may it show the article tags (the block on the
             # reading card, the tags on the list rows and in the filter panel)? Off, unreadable
             # or an older server: the page shows nothing of the tags.
-            "article_tags": runtime_switches.ARTICLE_TAGS}
+            "article_tags": runtime_switches.ARTICLE_TAGS,
+            # The page reads this once as well: may it show the task library tidying (the block in
+            # the task settings, the line under a refused import)? Off, unreadable or an older
+            # server: the page shows nothing of it and asks nothing of it.
+            "library_compaction": runtime_switches.COMPACT_LIBRARY_ON_OPEN}
 
 
 _desktop_restart_callback = None
