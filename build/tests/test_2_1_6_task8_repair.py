@@ -477,8 +477,10 @@ class TestPlanStability:
         # 52 since the conflict page in-place save suite joined it;
         # 53 since the conflict page completed reading card suite joined it;
         # 54 since the conflict page not-yet-in-effect panel suite joined it;
-        # 55 since the conflict page position memory and keyboard suite joined it.
-        assert len(set(node_suites)) == len(node_suites) == 55
+        # 55 since the conflict page position memory and keyboard suite joined it;
+        # 56 since the article tags page script suite joined it.
+        assert len(set(node_suites)) == len(node_suites) == 56
+        assert "build/tests/test_218_article_tags_page.test.cjs" in node_suites
         assert "build/tests/test_218_arbitration_small_page.test.cjs" in node_suites
         assert "build/tests/test_218_arbitration_workspace_list.test.cjs" in node_suites
         assert "build/tests/test_218_arbitration_workspace_filter.test.cjs" in node_suites
