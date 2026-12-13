@@ -496,6 +496,47 @@ test('the sentence of a read-only card says the stage when everything at this st
   assert.equal(reason('stage_completed_read_only'), '该阶段已完成并封存，判定为只读，不能再修改。');
 });
 
+/* W.decorateStage of the shared controls script (cut out of workflow_controls.js): the words on the
+   tools line of a read-only card. The words come back as their key, so that it is plain to see
+   which sentence was asked of the dictionary. */
+function noticeOf(reason) {
+  const asked = [], notice = node('p');
+  const context = {
+    S: {articles: [{zotero_key: 'A'}], ftQueue: [], cbQueue: [], scrIdx: 0}, settings: {stages: {}},
+    items: {screen: {key: 'A', writable: false, reason, policy_version: 1}}, console,
+    document: {createTextNode: text => { const item = node('#text'); item.textContent = text; return item; }},
+    $: () => null,
+    T: key => key,
+  };
+  context.window = context;
+  context.tools = () => ({querySelector: selector => selector === '.wf-readonly' ? notice : null});
+  context.n = (tag, text) => { asked.push(text); return el(tag, {text}); };
+  context.W = {reason: value => value === 'stage_completed_read_only' ? '这篇文献的判定已经定下来了，不能再修改。' : 'REASON ' + value,
+    decorateReasons() {}};
+  vm.createContext(context);
+  vm.runInContext(between('  W.decorateStage=stage=>{', '  W.canSave=', controlsSource), context);
+  context.W.decorateStage('screen');
+  return {text: notice.textContent, asked};
+}
+
+test('the words on a read-only card of a settled report are the reason alone: no lead in front of it', () => {
+  const {text, asked} = noticeOf('stage_completed_read_only');
+  assert.equal(text, '这篇文献的判定已经定下来了，不能再修改。');
+  assert.ok(!asked.includes('只读：当前策略或来源范围不允许保存。'), 'the lead is not asked: "the policy does not allow saving" is not what happened');
+});
+
+test('the words on a read-only card for any other reason keep the lead, and the lead is asked of the dictionary', () => {
+  const {text, asked} = noticeOf('stage_paused');
+  assert.equal(text, '只读：当前策略或来源范围不允许保存。 REASON stage_paused');
+  assert.ok(asked.includes('只读：当前策略或来源范围不允许保存。'), 'the lead goes by its Chinese sentence, which every language has');
+  assert.ok(!asked.some(words => /^Read-only: current policy/.test(words)),
+    'the English sentence is not handed over as a key: on a page that is not Chinese it stayed English');
+  /* The sentence is in the dictionary of the ten languages, and now in the Arabic one as well. */
+  for (const name of ['workflow_locale.js', 'arabic_locale.js']) {
+    assert.ok(read(name).includes('只读：当前策略或来源范围不允许保存。'), name + ' has the lead');
+  }
+});
+
 /* ---------- the card of a settled report follows the queue ---------- */
 
 /* W.item of the shared controls script (cut out of workflow_controls.js): what the card of a report is
@@ -613,5 +654,9 @@ test('the page script hands the readOnly mark only to the read of the tags of th
   if (at < 0) return assert.fail('the read of the tags of the rows is not found');
   const call = tags.slice(at, tags.indexOf('});', at));
   assert.match(call, /method: 'POST', readOnly: true/, 'the read of the tags of the rows carries the mark');
-  assert.equal((tags.match(/readOnly: true/g) || []).length, 1, 'no other request of the tags carries it');
+  /* Two reads of the tags of the rows now: the rows a list drew, and the whole of a list the page
+     keeps in memory (the conflict page). Both carry the mark, and nothing else does. */
+  const reads = [...tags.matchAll(/tagsPath\(\) \+ '\/marks\/keyed', \{method: 'POST', readOnly: true/g)];
+  assert.equal(reads.length, 2, 'both reads of the tags of the rows carry the mark');
+  assert.equal((tags.match(/readOnly: true/g) || []).length, 2, 'no other request of the tags carries it');
 });

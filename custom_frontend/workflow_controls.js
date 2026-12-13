@@ -734,7 +734,8 @@
     for(const id of ids){const b=$('#'+id);if(b)b.disabled=!writable;}
     const skip = stage === 'screen' ? $('#btnSkip') : stage === 'fulltext' ? $('#ftSkip') : null;
     if (skip && (item?.saved || S.screeningEnabled === false)) skip.disabled = true;
-    const notice=tools(stage).querySelector('.wf-readonly');notice.replaceChildren();if(item && item.key===key&&!item.writable)notice.append(n('span','Read-only: current policy or source scope does not allow saving.'),document.createTextNode(' '),n('span',W.reason(item.reason,stage)));
+    /* 「已定下来 / 这一步已完成」时只说原因那一句：那时「策略或来源范围不允许保存」这半句并不对。别的原因照旧带前导话（前导话走词典）。 */
+    const notice=tools(stage).querySelector('.wf-readonly');notice.replaceChildren();if(item && item.key===key&&!item.writable)notice.append(...(item.reason==='stage_completed_read_only'?[]:[n('span','只读：当前策略或来源范围不允许保存。'),document.createTextNode(' ')]),n('span',W.reason(item.reason,stage)));
     if(stage!=='coding')W.decorateReasons(stage);
   };
   W.canSave=(stage,decision)=>{
