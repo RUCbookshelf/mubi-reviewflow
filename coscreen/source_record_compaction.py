@@ -33,6 +33,7 @@ import time
 from pathlib import Path
 
 from coscreen import review_imports as imports
+from coscreen import source_record_format
 
 #: 一块里要的行：本行的几列连文献行的十二列，连接条件和入口的
 #: ``_ALL_COPY_ROWS`` 一字不差（记录自己有文献行就取自己那一行，没有才取
@@ -159,6 +160,8 @@ def compact_source_records(db_path, *, chunk_size: int = 2000, disk_free=None,
                 if not rows:
                     conn.execute("COMMIT")
                     break
+                cleared_before = (result["cleared_article_json"],
+                                  result["cleared_original_json"])
                 for row in rows:
                     rid = row["id"]
                     if record_gate is not None:
@@ -180,6 +183,13 @@ def compact_source_records(db_path, *, chunk_size: int = 2000, disk_free=None,
                         ids = result["unbuildable_ids"].setdefault(reason, [])
                         if len(ids) < _ID_LIMIT:
                             ids.append(rid)
+                if (result["cleared_article_json"],
+                    result["cleared_original_json"]) != cleared_before:
+                    # 这一块真的清空了至少一列：这间库从此有不存副本的已激活
+                    # 记录，在同一事务里把格式标记抬上去（只升不降）。一块都
+                    # 没清（对不上/建不出来的原样留着）就不标记，块回滚时
+                    # 标记也一起回滚。
+                    source_record_format.mark_new_format(conn)
                 conn.execute("COMMIT")
             except BaseException:
                 # 这一整块一条都不留：前面几条已执行的清空一起回滚，已提交的块不动。

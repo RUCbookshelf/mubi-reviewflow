@@ -97,6 +97,7 @@ from coscreen import fulltext as fulltext_mod
 from coscreen import review_package_exports as package_exports
 from coscreen import review_report_links as report_links_mod
 from coscreen import sof_judgments as sof_judgments_mod
+from coscreen import source_record_format
 from coscreen import task_collaboration
 from coscreen import tasks as tasks_mod
 from coscreen.fulltext_archive import archive_filename
@@ -129,7 +130,14 @@ PACKAGE_SCHEMA = "reviewflow.task-package/1"
 #: 实测），故清单 ``min_reader`` 大于本常量的包必须在写入任何内容之前
 #: 结构化拒绝（409 ``package_requires_newer_reader``）。旧包（清单无该
 #: 字段）缺省按 1 照常接受。
-PACKAGE_READER_VERSION = 2
+#: 3 = 额外能读取「来源记录不存副本」的库（已激活记录的
+#: ``article_json``/``original_json`` 是空串，读取时按文献行现建，
+#: 见 ``coscreen.source_record_format``）：老版本（2 及以前）打开这样的库，
+#: 导入比对、导入复核页、更正命令取数、PRISMA 分来源明细导出四个功能
+#: 会在空串上失败，所以来源记录新格式的库导出的包 ``min_reader`` 是 3，
+#: 老版本要在写任何内容之前拒收。与 ``source_record_format.MIN_READER``
+#: 相等（有测试钉住两边一致）。
+PACKAGE_READER_VERSION = 3
 
 PACKAGE_SCHEMA_V2 = "reviewflow.task-package/2"
 PACKAGE_SCHEMA_V3 = "reviewflow.task-package/3"
@@ -1065,14 +1073,16 @@ def _sqlite_master_has_table(conn: sqlite3.Connection, name: str) -> bool:
         (name,)).fetchone() is not None
 
 
-def _db_member_version(snapshot: Path) -> tuple[str, list[int] | None]:
-    """对筛选员库快照**只读**判定布局与迁移版本（B4-P）。
+def _db_member_version(snapshot: Path) -> tuple[str, list[int] | None, int | None]:
+    """对筛选员库快照**只读**判定布局、迁移版本与来源记录格式标记（B4-P）。
 
-    返回 ``(review_reports_layout, workflow_migrations)``。表不存在按
-    ``absent``（:func:`coscreen.review_report_links.layout` 对缺表回
+    返回 ``(review_reports_layout, workflow_migrations, format_min_reader)``。
+    表不存在按 ``absent``（:func:`coscreen.review_report_links.layout` 对缺表回
     ``single``，这里按清单口径区分）；无版本表的库迁移版本如实给
-    ``None``（未知，不编 0）。全程 ``mode=ro`` 连接，不触发任何写入
-    或惰性升级。
+    ``None``（未知，不编 0）。``format_min_reader`` 是来源记录格式标记
+    （``source_record_format.stored_min_reader``：``meta`` 表不在、键不在、
+    值不是整数都按没有标记给 ``None``，绝不让导出失败）。全程 ``mode=ro``
+    连接，不触发任何写入或惰性升级。
     """
     with closing(_open_read_only(snapshot)) as conn:
         has_reports = _sqlite_master_has_table(conn, "review_reports")
@@ -1088,7 +1098,8 @@ def _db_member_version(snapshot: Path) -> tuple[str, list[int] | None]:
                 versions = None
         else:
             versions = None
-    return layout, versions
+        format_min_reader = source_record_format.stored_min_reader(conn)
+    return layout, versions, format_min_reader
 
 
 def _package_owner_slug(info: Any) -> str | None:
@@ -1153,10 +1164,15 @@ def _package_originals_state(info: Any, snapshots: Mapping[str, Path]
 def _package_version_fields(info: Any, collected: Mapping[str, Any]) -> dict[str, Any]:
     """清单附加字段（B4-P，裁定 D1-12）：数据版本、逐库布局与冻结快照集合。
 
-    ``data_version``/``min_reader``：包内任一筛选员库成员（``db/*.db``）
-    的 ``review_reports`` 为复合布局 → 2，否则 1。判据全部对收集阶段
-    的**快照**只读打开，绝不触发写入或升级；预览/清点与整包导出走同一
-    函数，保证两边逐字段一致。
+    ``data_version``：包内任一筛选员库成员（``db/*.db``）的 ``review_reports``
+    为复合布局 → 2，否则 1。它表示筛选报告表的布局，与来源记录的格式无关，
+    这里一个字不改。``min_reader``：取 ``max(data_version, 各成员的来源记录
+    格式标记)``——任一成员的库里有不存副本的已激活记录（
+    ``source_record_format`` 的标记）就抬到 3，老版本读取器（2 及以前）
+    导入这样的包会按它已有的逻辑在写任何内容之前拒收；没有标记的库
+    ``min_reader`` 等于 ``data_version``，清单和以前一字不差。判据全部对
+    收集阶段的**快照**只读打开，绝不触发写入或升级；预览/清点与整包导出
+    走同一函数，保证两边逐字段一致。
 
     ``snapshot_ids``（B4b-1）：导出时任务里**已冻结**的 PRISMA 快照，按模式
     分组（``{mode: [snapshot_id, …]}``，无快照 → 空字典）。只读收集阶段的
@@ -1168,11 +1184,12 @@ def _package_version_fields(info: Any, collected: Mapping[str, Any]) -> dict[str
                  if str(source["arcname"]).startswith("db/")}
     schema_versions: list[dict[str, Any]] = []
     data_version = 1
+    format_min_reader = 0
     owner_slug = _package_owner_slug(info)
     snapshot_ids: dict[str, list[str]] = {}
     for arcname in sorted(snapshots):
         try:
-            layout, versions = _db_member_version(snapshots[arcname])
+            layout, versions, member_format = _db_member_version(snapshots[arcname])
         except sqlite3.DatabaseError as exc:
             raise TaskPackageError("storage_unavailable", status=503) from exc
         schema_versions.append({
@@ -1182,6 +1199,8 @@ def _package_version_fields(info: Any, collected: Mapping[str, Any]) -> dict[str
         })
         if layout == "composite":
             data_version = 2
+        if member_format is not None:
+            format_min_reader = max(format_min_reader, member_format)
         if owner_slug is not None and arcname == f"db/{owner_slug}.db":
             try:
                 snapshot_ids = package_exports.frozen_snapshot_ids(
@@ -1194,7 +1213,7 @@ def _package_version_fields(info: Any, collected: Mapping[str, Any]) -> dict[str
         raise TaskPackageError("storage_unavailable", status=503) from exc
     return {
         "data_version": data_version,
-        "min_reader": data_version,
+        "min_reader": max(data_version, format_min_reader),
         "schema_versions": schema_versions,
         "originals_state": originals_state,
         "snapshot_ids": snapshot_ids,

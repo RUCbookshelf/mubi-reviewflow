@@ -20,6 +20,7 @@ from pathlib import Path
 
 from coscreen import db as articles_db, review_workflow as workflow
 from coscreen import runtime_switches
+from coscreen import source_record_format
 from coscreen.dedup import (
     _identity_doi, _key_merge_confirmed, _norm_doi, _norm_title, find_duplicates,
     is_journal_pattern_doi,
@@ -1091,6 +1092,9 @@ def blank_activated_copies(conn: sqlite3.Connection, record_ids) -> None:
     在服务端日志里记一行（只有记录编号，不含文献内容）——这样「现建和存着的
     不一样」的记录在新导入里出现时不会悄悄丢数据。核对路上的解析失败一律按
     对不上处理，本函数不往外抛错。开关关着什么都不做，行为和从前一字不差。
+    真的清空了至少一条之后，在同一个事务里把这间库的来源记录格式标记抬到
+    ``source_record_format.MIN_READER``（任务包导出时据此抬 ``min_reader``；
+    只升不降，标记一旦写下不因开关回退而擦掉）。
     """
     if not runtime_switches.ACTIVATED_COPIES_NOT_STORED:
         return
@@ -1099,6 +1103,7 @@ def blank_activated_copies(conn: sqlite3.Connection, record_ids) -> None:
         return
     cursor = conn.cursor()
     cursor.row_factory = sqlite3.Row
+    blanked_any = False
     for row in cursor.execute(_LISTED_COPY_ROWS, (dumps(wanted),)):
         if not row['article_json'] and not row['original_json']:
             continue
@@ -1114,10 +1119,13 @@ def blank_activated_copies(conn: sqlite3.Connection, record_ids) -> None:
                 blank = False
         if blank:
             conn.execute(_BLANK_BOTH_COPIES, (row['id'],))
+            blanked_any = True
         else:
             _LOGGER.warning(
                 'Source record %s keeps its stored payload copies: they could not '
                 'be verified field by field against its article row.', row['id'])
+    if blanked_any:
+        source_record_format.mark_new_format(conn)
 
 
 def _held_batches_for_records(conn: sqlite3.Connection, record_ids) -> list[str]:
