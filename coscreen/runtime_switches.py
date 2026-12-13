@@ -174,3 +174,12 @@ ACTIVATED_COPIES_NOT_STORED = _switch("ACTIVATED_COPIES_NOT_STORED")
 #: 管理员：custom_backend.library_compaction）。关掉：排不了任何整理作业，
 #: 两个接口都回 409 library_compaction_disabled；已经排上的照常做完。
 COMPACT_LIBRARY_ON_OPEN = _switch("COMPACT_LIBRARY_ON_OPEN")
+#: 重开已经完成（冻结返回）的裁决会话，而且那一回补签一条也没签（返回的报告
+#: 完全为空：没有刚生效的、没有待处理的，也没出错），就是一次纯读，不算写入：
+#: 冻结的路不碰会话行，按写入失效的记住结果（全队工作域，
+#: custom_backend.team_progress）不必为这次打开重算，团队进度的下一次读取也就
+#: 不必握着任务的锁整个重算（custom_backend.arbitration_session_api）。还在
+#: 进行中的会话照旧算一次写入——打开本身会刷新会话行（团队进度显示它的
+#: 状态和 updated_at），那样的写入不能不记。关掉：冻结的重开照旧算一次写入，
+#: 进度在下次读取时整个重算。
+ARBITRATION_FROZEN_OPEN_UNTOUCHED = _switch("ARBITRATION_FROZEN_OPEN_UNTOUCHED")

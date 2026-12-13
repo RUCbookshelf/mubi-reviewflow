@@ -242,6 +242,19 @@ def register_arbitration_session_routes(
                         decided=session_mod.decided_items(
                             store, task_id=info.task_id, stage=stage,
                             arbitrator_id=user["user_id"]))
+                    report = payload["workflow"]
+                    if (runtime_switches.ARBITRATION_FROZEN_OPEN_UNTOUCHED
+                            and payload.get("status") == "completed"
+                            and not report["sealed"] and not report["pending"]
+                            and report["error"] is None
+                            and report["unavailable"] is None):
+                        # 冻结返回的已完成会话，补签又一条也没签（连待处理的
+                        # 都没有，也没出错）：这次打开什么都没碰（会话行没动，
+                        # 团队进度能看见的状态、条数、updated_at 都没变），
+                        # 是一次纯读，不算写入，记住的全队工作域不必为它重算。
+                        # 还在进行中的会话照旧算写入：打开本身会刷新会话行，
+                        # 那是团队进度要显示的东西。
+                        task_writes.note_untouched()
                 _mark_finalized(payload,
                                 set(sealed) | set(payload["workflow"]["sealed"]))
         except HTTPException:
