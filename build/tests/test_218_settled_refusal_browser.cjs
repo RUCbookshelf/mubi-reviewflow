@@ -56,6 +56,7 @@ const RIS = TITLES.map((title, index) => [
   `DO  - 10.9999/settled-refusal.${index + 1}`, 'PY  - 2024', `AB  - ${ABSTRACT} ${index + 1}`, 'ER  - ', ''].join('\n')).join('\n');
 const REPORTS = 6;
 const LIST = '#rf-reading-list-screen';
+const FULLTEXT_LIST = '#rf-reading-list-fulltext';
 /* The two sentences of a settled report (the words of the Chinese interface). */
 const REPORT_SAID = '这篇文献的判定已经定下来了，不能再修改。';
 const STAGE_SAID = '该阶段已完成并封存，判定为只读，不能再修改。';
@@ -86,14 +87,14 @@ function note(name, value) {
   console.log('NOTE', name, JSON.stringify(value));
 }
 
-async function http(route, { method = 'GET', token, body } = {}) {
-  const headers = {};
-  if (token) headers.Authorization = 'Bearer ' + token;
-  if (method !== 'GET') headers['X-Request-ID'] = crypto.randomUUID();
+async function http(route, { method = 'GET', token, body, headers = {} } = {}) {
+  const allHeaders = { ...headers };
+  if (token) allHeaders.Authorization = 'Bearer ' + token;
+  if (method !== 'GET') allHeaders['X-Request-ID'] = crypto.randomUUID();
   let payload;
   if (body instanceof FormData) payload = body;
-  else if (body !== undefined) { headers['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
-  const response = await fetch(SERVER + route, { method, headers, body: payload });
+  else if (body !== undefined) { allHeaders['Content-Type'] = 'application/json'; payload = JSON.stringify(body); }
+  const response = await fetch(SERVER + route, { method, headers: allHeaders, body: payload });
   const text = await response.text();
   let data;
   try { data = JSON.parse(text); } catch { data = text; }
@@ -153,6 +154,33 @@ async function vote(who, base, key, decision = 'include') {
 /* Others agree on the reports: they are settled. */
 async function settle(voters, base, keys) {
   for (const key of keys) for (const who of voters) await vote(who, base, key);
+}
+/* One full-text vote of one member on one report, the way the page sends it
+   (the policy version comes from the workflow settings). */
+async function voteFt(who, base, key, decision = 'include') {
+  const settings = await must(base + '/workflow-settings', { token: who.token });
+  const answer = await http(base + '/stage2/decisions', { method: 'POST', token: who.token, body: {
+    zotero_key: key, decision, reason: decision === 'exclude' ? 'Not relevant' : '',
+    notes: '', tags: null, expected_policy_version: settings.version } });
+  assert.equal(answer.status, 200, `${who.username} on ${key} (full text): ${answer.text.slice(0, 300)}`);
+}
+/* Others agree on the reports at the full-text stage: they are settled. */
+async function settleFt(voters, base, keys) {
+  for (const key of keys) for (const who of voters) await voteFt(who, base, key);
+}
+/* The owner marks the full texts as retrieved, so the reports reach the full-text queue. */
+async function retrieve(owner, base, keys) {
+  for (const key of keys) {
+    const preview = await must(base + '/review-corrections/preview', { method: 'POST', token: owner.token,
+      body: { kind: 'set_retrieval', scope: { report_id: key },
+        options: { status: 'retrieved', attempt_date: null, evidence: 'synthetic' } } });
+    if (!preview.can_commit) {
+      throw new Error(`the retrieval change of ${key} cannot be committed: ${JSON.stringify(preview).slice(0, 200)}`);
+    }
+    await must(base + '/review-corrections/commit', { method: 'POST', token: owner.token,
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+      body: { preview_id: preview.preview_id, context_version: preview.context_version } });
+  }
 }
 const mayScreen = (owner, task, member, enabled) => must(`${task.base}/collaboration/members/${member.id}/screening`,
   { method: 'PUT', token: owner.token, body: { screening_enabled: enabled } });
@@ -245,6 +273,68 @@ async function includeAndWait(page) {
 /* The page has heard all it will hear: its events channel is closed (the notices of the server do not
    reach it, as when they come late). */
 const hearNoMore = page => page.evaluate(() => { closeEvents(); });
+/* Every click waits for the page to be idle: nothing pending, nothing saving, no queue refresh. */
+const pageIdle = page => waitFor(page, () => {
+  const writes = typeof apiPendingWrites === 'undefined' ? 0 : apiPendingWrites;
+  const saving = typeof screenSaving === 'undefined' ? false : !!screenSaving;
+  const refreshing = !!(window.WorkflowControls && window.WorkflowControls.refreshing
+    && window.WorkflowControls.refreshing());
+  return writes === 0 && !saving && !refreshing;
+}, 'the page is idle', { timeout: 15000 });
+/* The page is in the app: pick the task and go to its full-text page. */
+async function enterFulltext(page, taskId) {
+  await page.goto(SERVER + '/#workspace/home');
+  await page.waitForFunction(() => typeof S !== 'undefined' && typeof loadTasks === 'function', null, { timeout: 25000 });
+  await waitFor(page, () => !!S.user && Array.isArray(S.tasks), 'the session is loaded');
+  await page.evaluate(async id => {
+    for (let attempt = 0; attempt < 3 && !(S.tasks || []).some(item => item.task_id === id); attempt += 1) await loadTasks();
+    await pickTask(id, { silent: true });
+  }, taskId);
+  await page.waitForFunction(id => typeof S !== 'undefined' && !!S.task && S.task.task_id === id, taskId, { timeout: 25000 });
+  await page.waitForTimeout(600);
+  await page.evaluate(() => go('fulltext'));
+  await waitFor(page, () => {
+    const node = document.querySelector('section.page[data-p="fulltext"]');
+    return !!(node && node.classList.contains('on'));
+  }, 'the full-text page is shown');
+  await waitFor(page, id => S.page === 'fulltext' && S.fulltextLoadedTask === id && Array.isArray(S.ftQueue)
+    && S.ftQueue.length > 0, 'the full-text queue is loaded', { timeout: 25000, arg: taskId });
+  await page.waitForTimeout(600);
+}
+/* What the full-text page shows and remembers of one report (runs in the page). */
+function shownFt(key) {
+  const report = S.ftQueue.find(article => article.zotero_key === key);
+  return {
+    report: report ? {completed: report.completed, writable: report.writable, reason: report.reason} : null,
+    shown: curFt()?.zotero_key || null,
+    docTitle: (document.getElementById('ftDocTitle') || {}).textContent || '',
+    includeDisabled: document.getElementById('ftInc') ? document.getElementById('ftInc').disabled : null,
+    toasts: [...document.querySelectorAll('#toasts .toast')].map(node => node.textContent),
+    notice: (document.querySelector('section[data-p="fulltext"] .wf-readonly') || {}).textContent || '',
+    completedRows: document.querySelectorAll('#rf-reading-list-fulltext .rf-reading-record[data-status="completed"]').length,
+    saveNotice: !!document.getElementById('rfSaveQueueNotice'),
+    listed: document.querySelectorAll('#rf-reading-list-fulltext .rf-reading-record').length,
+    scrollWidth: document.documentElement.scrollWidth, width: innerWidth,
+  };
+}
+/* Click "Include" on the full-text page and wait for the answer of the server. */
+async function includeAndWaitFt(page) {
+  const waiting = page.waitForResponse(response => response.request().method() === 'POST'
+    && response.url().includes('/stage2/decisions') && !response.url().includes('/batch'), { timeout: 20000 });
+  await page.locator('#ftInc').click();
+  const answer = await waiting;
+  let detail = null;
+  try { detail = (await answer.json()).detail; } catch (_) { /* not a structured answer */ }
+  return { status: answer.status(), detail };
+}
+/* The rows of the full-text list live in a toggleable panel; open it once. */
+const openFtList = async page => {
+  const expanded = await page.evaluate(() => document.getElementById('ftQueueToggle')
+    ?.getAttribute('aria-expanded') === 'true');
+  if (!expanded) await page.locator('#ftQueueToggle').click();
+  await waitFor(page, () => document.querySelectorAll('#rf-reading-list-fulltext .rf-reading-record').length > 0,
+    'the full-text list shows its rows');
+};
 
 async function finish(browser) {
   await browser.close();
@@ -448,6 +538,205 @@ async function main() {
       assert.equal((saved.decisions || []).length, count, who.username + ': only the votes made through the API');
     }
     const queue = await must(task.base + '/work-queue/screen?order=import', { token: member.token });
+    assert.equal(queue.pending, 0, 'nothing is left for the member at this step');
+    assert.ok(queue.queue.every(item => item.completed === true && item.writable === false && item.reason === REFUSAL));
+  });
+
+  /* ===== 4. the full-text page: the same refusal, one step later =====
+     A second task holds the same six reports. They all pass the title stage (two votes each) and their
+     full texts are marked as retrieved, so the member's full-text queue holds all six. The scene mirrors
+     the title/abstract one: the member may not screen yet, opens a report from the list, the others
+     settle it at the full-text stage, the owner lets the member screen, the page still shows the report
+     as one that can be decided. The full-text page keeps no "being edited" key of its own: the open
+     report is the one the page shows (curFt), and "the page moved on" is the check in its place. */
+  const ftTask = await newTeamTask(owner, member, other);
+  /* Marking the full texts as retrieved is a reconciler action (the owner takes that role in this task),
+     and a team task takes it only while every stage is paused: pause, mark, write the settings back as
+     they were. The title stage is then settled with two votes each, and the full-text queue is full. */
+  await must(ftTask.base + '/collaboration/business-role/' + owner.id,
+    { method: 'PUT', token: owner.token, body: { business_role: 'reconciler' } });
+  await mayScreen(owner, ftTask, owner, true);
+  const [ftFirst, ftSecond, ftThird, ...ftTail] = ftTask.keys;
+  const titleOfFt = key => ftTask.titles[key];
+  const ftSettings = await must(ftTask.base + '/workflow-settings', { token: owner.token });
+  const ftOriginal = JSON.parse(JSON.stringify(ftSettings.stages));
+  const ftPaused = JSON.parse(JSON.stringify(ftOriginal));
+  for (const stage of ['screen', 'fulltext', 'coding']) ftPaused[stage].mode = 'paused';
+  await must(ftTask.base + '/workflow-settings', { method: 'PUT', token: owner.token,
+    body: { expected_version: ftSettings.version, stages: ftPaused } });
+  await retrieve(owner, ftTask.base, ftTask.keys);
+  const ftFresh = await must(ftTask.base + '/workflow-settings', { token: owner.token });
+  await must(ftTask.base + '/workflow-settings', { method: 'PUT', token: owner.token,
+    body: { expected_version: ftFresh.version, stages: ftOriginal } });
+  await settle([owner, other], ftTask.base, ftTask.keys);
+  const ftQueue = await must(ftTask.base + '/work-queue/fulltext?order=import', { token: member.token });
+  assert.equal(ftQueue.pending, REPORTS, 'the member has the whole queue for the full-text stage');
+  const rowTextFt = key => new RegExp([titleOfFt(key), key].map(text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'));
+  const rowFtOf = (page, key) => page.locator(FULLTEXT_LIST + ' .rf-reading-record', { hasText: rowTextFt(key) }).first();
+  const openFtFromList = async (page, key) => {
+    await pageIdle(page);
+    await rowFtOf(page, key).click();
+    await waitFor(page, title => (document.getElementById('ftDocTitle')?.textContent || '') === title,
+      'the report is on show on the full-text page', { arg: titleOfFt(key) });
+    await pageIdle(page);
+    await page.waitForTimeout(400);
+  };
+
+  const ftPage = await open(browser, member.token);
+  page_ = ftPage;
+  await enterFulltext(ftPage, ftTask.taskId);
+  await waitFor(ftPage, () => S.screeningEnabled === false, 'the member may not screen yet');
+  await openFtList(ftPage);
+  await openFtFromList(ftPage, ftFirst);
+  let ftFound = await ftPage.evaluate(shownFt, ftFirst);
+  note('the member who may not screen yet opened a full-text report', ftFound);
+  assert.equal(ftFound.shown, ftFirst, 'the page shows the opened report');
+  assert.equal(ftFound.includeDisabled, false, 'the page shows the report as one that can be decided');
+  /* The two screeners settle it at the full-text stage meanwhile; then the owner lets the member screen.
+     The page gets its time to hear of it; its events channel is cut afterwards, as when the notice comes
+     late. */
+  await settleFt([owner, other], ftTask.base, [ftFirst]);
+  await mayScreen(owner, ftTask, member, true);
+  await ftPage.waitForTimeout(4000);
+  ftFound = await ftPage.evaluate(shownFt, ftFirst);
+  note('after the owner let the member screen (full text)',
+    { ...ftFound, screening: await ftPage.evaluate(() => S.screeningEnabled) });
+  if (ftFound.shown !== ftFirst || ftFound.includeDisabled !== false) {
+    throw new Error('the page learned that the report was settled; see the notes');
+  }
+  await hearNoMore(ftPage);
+  await pageIdle(ftPage);
+
+  await check('a full-text decision on a report that was settled meanwhile is refused; only the refusal is said, about this report; the report is read-only and the page moved on; 1280 pixels wide',
+    async () => {
+      page_ = ftPage;
+      const answer = await includeAndWaitFt(ftPage);
+      assert.equal(answer.status, 409, 'the server refuses the decision');
+      assert.equal(answer.detail?.code, REFUSAL, JSON.stringify(answer.detail));
+      assert.equal(answer.detail?.message_key, 'team.reference_settled_read_only',
+        'the server speaks of the report: others are left at this step');
+      assert.deepEqual(answer.detail?.item_keys, [ftFirst]);
+      await waitFor(ftPage, key => S.ftQueue.find(article => article.zotero_key === key)?.completed === true,
+        'the page takes the report as settled', { timeout: 10000, arg: ftFirst });
+      ftFound = await ftPage.evaluate(shownFt, ftFirst);
+      note('after the refusal on the full-text page (1280)', ftFound);
+      await ftPage.waitForTimeout(450);            // the toast finishes sliding in
+      await shot(ftPage, 'refusal-fulltext-1280');
+      assert.deepEqual(ftFound.report, SETTLED, 'the report is as the queue brings a settled one');
+      assert.notEqual(ftFound.shown, ftFirst, 'the page moved on to the next report');
+      assert.equal(ftFound.docTitle !== titleOfFt(ftFirst), true, 'no card of the settled report is drawn');
+      assert.equal(ftFound.includeDisabled, false, 'the next report can be decided');
+      assert.equal(ftFound.saveNotice, false, 'nothing is left as "not saved"');
+      assert.deepEqual(ftFound.toasts, [REPORT_SAID], 'one sentence: the refusal, about this report');
+      assert.equal(ftFound.completedRows, 1, 'the list shows the report as completed');
+      assert.deepEqual(ftPage.pageErrors, [], 'no script error');
+    });
+
+  await check('the card of the settled report on the full-text page, opened from the list, is read-only and says so; 800 and 390 pixels wide', async () => {
+    page_ = ftPage;
+    await openFtList(ftPage);
+    await openFtFromList(ftPage, ftFirst);
+    await waitFor(ftPage, () => document.getElementById('ftInc')?.disabled === true,
+      'the card of the settled report is read-only');
+    const card = await ftPage.evaluate(shownFt, ftFirst);
+    note('the settled report opened from the full-text list (1280)', card);
+    assert.equal(card.includeDisabled, true, 'its buttons cannot be clicked');
+    assert.ok(card.notice.includes(REPORT_SAID), 'the card says that this report is settled: ' + card.notice);
+    assert.ok(!card.notice.includes('stage_completed_read_only'), 'the reason is said in words, not as its code: ' + card.notice);
+    await shot(ftPage, 'read-only-fulltext-1280');
+    for (const [width, name] of [[800, 'read-only-fulltext-800'], [390, 'read-only-fulltext-390']]) {
+      await ftPage.setViewportSize({ width, height: 900 });
+      await ftPage.waitForTimeout(500);
+      const shape = await ftPage.evaluate(shownFt, ftFirst);
+      assert.equal(shape.docTitle, titleOfFt(ftFirst), width + ': the card is still on show');
+      assert.equal(shape.includeDisabled, true, width + ': still read-only');
+      assert.ok(shape.scrollWidth <= shape.width, width + ': the page does not scroll sideways');
+      await shot(ftPage, name);
+    }
+    await ftPage.context().close();
+  });
+
+  /* ===== 5. the Arabic interface on the full-text page ===== */
+  await check('the Arabic interface on the full-text page: the refusal is said in Arabic', async () => {
+    const arabic = await open(browser, member.token, { language: 'ar' });
+    page_ = arabic;
+    await enterFulltext(arabic, ftTask.taskId);
+    await hearNoMore(arabic);
+    await waitFor(arabic, key => curFt()?.zotero_key === key, 'the next report is on show',
+      { timeout: 10000, arg: ftSecond });
+    await pageIdle(arabic);
+    const said = await arabic.evaluate(sentence => window.RFArabic?.get(sentence), REPORT_SAID);
+    assert.ok(said && !/[A-Za-z]/.test(said), 'the Arabic words of the sentence: ' + said);
+    await mayScreen(owner, ftTask, member, false);
+    await settleFt([owner, other], ftTask.base, [ftSecond]);
+    await mayScreen(owner, ftTask, member, true);
+    const before = await arabic.evaluate(shownFt, ftSecond);
+    note('before the click (full text, Arabic)', before);
+    assert.equal(before.shown, ftSecond, 'the report is on show');
+    assert.equal(before.includeDisabled, false, 'the page shows the report as one that can be decided');
+    const answer = await includeAndWaitFt(arabic);
+    assert.equal(answer.status, 409);
+    assert.equal(answer.detail?.message_key, 'team.reference_settled_read_only');
+    await waitFor(arabic, key => S.ftQueue.find(article => article.zotero_key === key)?.completed === true,
+      'the page takes the report as settled', { timeout: 10000, arg: ftSecond });
+    const after = await arabic.evaluate(shownFt, ftSecond);
+    note('after the refusal (full text, Arabic, 1280)', after);
+    await arabic.waitForTimeout(450);            // the toast finishes sliding in
+    await shot(arabic, 'refusal-fulltext-ar-1280');
+    assert.deepEqual(after.report, SETTLED);
+    assert.equal(after.toasts.length, 1, 'one sentence only');
+    assert.equal(after.toasts[0], said, 'the refusal is said in Arabic');
+    assert.deepEqual(arabic.pageErrors, [], 'no script error on the Arabic interface');
+    await arabic.context().close();
+  });
+
+  /* ===== 6. everything at the full-text step is settled: the refusal speaks of the step =====
+     With the member off screening the two others settle all the reports but the last one; the member's
+     page loads then and shows that one. The others settle it too, the member is let back, and clicks. */
+  await mayScreen(owner, ftTask, member, false);
+  await settleFt([owner, other], ftTask.base, ftTail);
+  const ftLate = await open(browser, member.token);
+  await enterFulltext(ftLate, ftTask.taskId);
+  await hearNoMore(ftLate);
+  await waitFor(ftLate, key => curFt()?.zotero_key === key, 'the last report is on show',
+    { timeout: 10000, arg: ftThird });
+  await settleFt([owner, other], ftTask.base, [ftThird]);
+  await mayScreen(owner, ftTask, member, true);
+
+  await check('when everything at the full-text step is settled the refusal speaks of the step, and the page shows the step as done', async () => {
+    page_ = ftLate;
+    const found = await ftLate.evaluate(shownFt, ftThird);
+    note('before the click, everything else is settled (full text, 1280)', found);
+    assert.equal(found.shown, ftThird, 'the report is on show');
+    assert.equal(found.includeDisabled, false, 'the page shows the report as one that can be decided');
+    const answer = await includeAndWaitFt(ftLate);
+    assert.equal(answer.status, 409);
+    assert.equal(answer.detail?.code, REFUSAL);
+    assert.equal(answer.detail?.message_key, 'team.stage_completed_read_only', 'the server speaks of the step: nothing is left');
+    await waitFor(ftLate, () => S.ftQueue.every(article => article.completed === true),
+      'the page takes the whole full-text step as settled', { timeout: 10000 });
+    const after = await ftLate.evaluate(shownFt, ftThird);
+    note('after the refusal, the whole full-text step is settled (1280)', after);
+    await ftLate.waitForTimeout(450);            // the toast finishes sliding in
+    await shot(ftLate, 'stage-done-fulltext-1280');
+    assert.deepEqual(after.report, SETTLED);
+    /* The empty full-text card keeps its buttons (disabled) instead of going away, and the click's own
+       "the queue is complete" toast stays next to the refusal: the refusal toast of the click is taken
+       back, the completion toast of the optimistic local marking is not (a product quirk, see the report). */
+    assert.equal(after.includeDisabled, true, 'the empty card cannot be clicked');
+    assert.deepEqual(after.toasts, ['🎉 复筛队列全部完成', STAGE_SAID],
+      'the refusal is said; the completion toast of the click stays beside it');
+    assert.equal(after.saveNotice, false);
+    assert.deepEqual(ftLate.pageErrors, [], 'no script error');
+    await ftLate.context().close();
+  });
+
+  await check('nothing of the refused full-text decisions is on the server', async () => {
+    for (const [who, count] of [[member, 0], [owner, REPORTS], [other, REPORTS]]) {
+      const saved = await must(ftTask.base + '/stage2/decisions', { token: who.token });
+      assert.equal((saved.decisions || []).length, count, who.username + ': only the votes made through the API');
+    }
+    const queue = await must(ftTask.base + '/work-queue/fulltext?order=import', { token: member.token });
     assert.equal(queue.pending, 0, 'nothing is left for the member at this step');
     assert.ok(queue.queue.every(item => item.completed === true && item.writable === false && item.reason === REFUSAL));
   });

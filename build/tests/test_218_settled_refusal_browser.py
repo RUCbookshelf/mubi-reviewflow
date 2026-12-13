@@ -47,7 +47,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_settled_refusal_browser.cjs"
 SERVER_PORT = 19895
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 6
+EXPECTED_CHECKS = 11
 
 sys.path.insert(0, str(REPO))
 
