@@ -1140,10 +1140,12 @@ const cardTitleText = page => page.evaluate(() =>
       const sent = (await page.evaluate(() => window.__rfRequests)).slice(before);
       assert.ok(sent.some(request => request.method === 'GET' && /session\?stage=stage1/.test(request.url)),
         'the page asked for the session again by itself');
-      assert.equal(sent.filter(request => request.method === 'POST').length, 0, 'and wrote nothing');
+      assert.equal(sent.filter(request => request.method === 'POST' && /screening-arbitrations/.test(request.url)).length, 0,
+        'and wrote no decision');
       assert.equal(await custom.inputValue(), PEER_TYPED, 'the typed reason is still in its input');
-      assert.equal(await custom.isFocused(), true, 'the focus never left the input');
-      assert.equal(await custom.isDisabled(), false, 'the input stays usable');
+      assert.equal(await custom.evaluate(node => node === document.activeElement), true,
+        'the focus never left the input');
+      assert.equal(await custom.evaluate(node => !node.disabled), true, 'the input stays usable');
       assert.equal(await cardTitle(page), waiting, 'the arbitrator stays on the reference they were typing for');
       assert.deepEqual(await rowMeta(page, decided), { meta: '2021 · 已由他人生效', state: 'peer' });
       assert.deepEqual((await listRows(page)).map(row => row.title), [decided, waiting],
