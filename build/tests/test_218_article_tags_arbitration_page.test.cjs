@@ -421,7 +421,7 @@ async function openPage({switch: on = true, groups = GROUPS(), data = SESSION(),
   /* Wait until the tags of every row are read and the list is drawn with them. */
   await (async () => { for (let round = 0; round < 40 && !calls.some(call => call.url.endsWith('/marks/keyed')); round += 1) await settle(); })();
   await flush();
-  return {page, S, calls, data, body, rows, rowKeys, rowTags, card, block, boxIn, picked, shape, openConditions, optionsOf, pick,
+  return {page, S, calls, data, groups, body, rows, rowKeys, rowTags, card, block, boxIn, picked, shape, openConditions, optionsOf, pick,
     searchInput, notice, wholePageText, openRow, tick, tagCalls, revealCalls, puts, decideButton, press,
     title: () => card()?.querySelector('.scr-title-text')?.textContent || card()?.querySelector('.scr-title')?.textContent || ''};
 }
@@ -537,6 +537,44 @@ test('the tag group of the filter panel counts the rows of the list from memory,
   assert.equal(again['标签 · 用途'].hidden, false, 'and the group is still on show');
   same(view.rowKeys(), ['Conflict two', 'Conflict four'], 'the list is still narrowed by the tag');
   await view.pick(again['标签 · 用途'], 'key', false);
+});
+
+test('a remembered tag condition is back with the page and narrows the list at once; a tag out of use since leaves it without a word', async () => {
+  const view = await openPage();
+  const every = ['Conflict one', 'Conflict two', 'Conflict three', 'Conflict four', 'Conflict five'];
+  const groups = await view.openConditions();
+  await view.pick(groups['标签 · 用途'], 'key');
+  await view.pick(groups['标签 · 用途'], 'shared');
+  same(view.rowKeys(), ['Conflict two', 'Conflict four'], 'the tag the arbitrator carries, or another one of the group');
+  /* That other tag is stopped meanwhile (another window); the page reads the groups again. */
+  view.groups[1].tags.find(tag => tag.tag_id === 'shared').active = false;
+  assert.equal(await view.page.RFArticleTags.refresh(), true);
+  /* Another stage of the adjudication: nothing is picked there. */
+  const stage = document.getElementById('rf-arbitration-stage');
+  stage.value = 'stage2';
+  stage.dispatchEvent({type: 'change'});
+  await flush();
+  same(view.rowKeys(), every, 'the other stage starts without conditions');
+  /* Back to the first stage: what was picked is remembered for it. */
+  stage.value = 'stage1';
+  stage.dispatchEvent({type: 'change'});
+  await flush();
+  same(view.rowKeys(), ['Conflict two', 'Conflict four'], 'the condition is back with the page, and the list is narrowed by it');
+  const back = await view.openConditions();
+  same(view.optionsOf(back['标签 · 用途']).map(option => [option.text, option.input.checked]),
+    [[MINE, true], [MINE_TOO, false], ['未打标签', false]], 'the tag in use is still picked; the one out of use left with its pick');
+  assert.equal(back['标签 · 用途'].hidden, false);
+  assert.equal(view.calls.filter(call => call.url.endsWith('/article-tags/definitions')).length, 2, 'the groups were read again once');
+  /* The tag that is picked now goes out of use as well: its pick leaves, and nothing narrows the list. */
+  await view.pick(back['标签 · 用途'], 'key', false);
+  await view.pick(back['标签 · 用途'], 'background');
+  same(view.rowKeys(), ['Conflict two']);
+  view.groups[1].tags.find(tag => tag.tag_id === 'background').active = false;
+  assert.equal(await view.page.RFArticleTags.refresh(), true);
+  same(view.rowKeys(), every, 'no condition is left that the task still has');
+  const last = await view.openConditions();
+  same(view.optionsOf(last['标签 · 用途']).map(option => [option.text, option.input.checked]), [[MINE, false], ['未打标签', false]],
+    'the tag that went out of use is not a value any more, and nothing is picked in the group');
 });
 
 test('rule 7: in a list narrowed by a tag, taking the tag off on the card makes the row leave, and the card stays', async () => {
