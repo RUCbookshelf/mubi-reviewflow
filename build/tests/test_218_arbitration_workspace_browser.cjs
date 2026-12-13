@@ -52,6 +52,11 @@
  *  - the reference being typed on is the one the other arbitrator made
  *    effective: the save is refused, the page reloads and the typed reason
  *    is shown on the page instead of being dropped (screenshot);
+ *  - the study-design badge of the screening page on the adjudication card:
+ *    nothing while its local switch is off (and nothing asked), the badge in
+ *    the authors row with the words and the hover text of the screening page
+ *    once the switch is turned on in another window, gone again when it is
+ *    turned off (screenshots);
  *  - no uncaught page error.
  */
 const fs = require('node:fs');
@@ -1205,6 +1210,50 @@ const cardTitleText = page => page.evaluate(() =>
       await shot(page, 'arbws-peer-refused');
       await page.getByRole('button', { name: '知道了', exact: true }).click();
       await waitFor(page, () => !document.querySelector('#rf-arbitration-kept'), 'the note goes away');
+      await page.context().close();
+    });
+
+    /* ---------- the study-design badge of the screening page on the adjudication card ---------- */
+    await check('the study-design badge of the screening page shows on the adjudication card only while its switch is on', async () => {
+      const designAsks = async page => (await page.evaluate(() => window.__rfRequests))
+        .filter(request => request.url.includes('/study-designs')).length;
+      const turnSwitch = async (page, on) => {
+        /* The switch is a local preference: another window of the same browser turns it. */
+        const other = await page.context().newPage();
+        await other.goto(SERVER + '/reader_page.css');
+        await other.evaluate(value => localStorage.setItem('rf_screen_design_detection', value), String(on));
+        await other.close();
+      };
+      /* Off, which is the default: nothing on the card, and the page does not ask. */
+      const page = await openArbitration(browser);
+      await page.locator('.rf-reading-records .rf-reading-record').filter({ hasText: 'Workspace Study 24' }).first().click();
+      await waitFor(page, () => (document.querySelector('#rf-arbitration-card .scr-title-text')?.textContent || '') === 'Workspace Study 24',
+        'the reference whose abstract reads like a randomized trial is on show');
+      assert.equal(await page.locator('#rf-arbitration-card .rfl-design-badge').count(), 0, 'no badge while the switch is off');
+      assert.equal(await designAsks(page), 0, 'nothing is asked about study designs while the switch is off');
+      await shot(page, 'arbws-design-off');
+      await turnSwitch(page, true);
+      await waitFor(page, () => !!document.querySelector('#rf-arbitration-card .rfl-design-badge'),
+        'the badge joins the card once the switch is on', { timeout: 20000 });
+      const design = await page.evaluate(() => {
+        const node = document.querySelector('#rf-arbitration-card .rfl-design-badge');
+        const firstTag = node.closest('.rf-reader-meta').querySelector('.chip');
+        return { text: node.textContent, design: node.getAttribute('data-design'), title: node.title,
+          aria: node.getAttribute('aria-label'),
+          inFrontOfTheTags: !!firstTag && !!(node.compareDocumentPosition(firstTag) & Node.DOCUMENT_POSITION_FOLLOWING) };
+      });
+      assert.equal(design.text, '综 (Review)', 'the badge says what the screening page says for a systematic review');
+      assert.equal(design.design, 'review', 'the badge names the family of the design the server gave');
+      assert.equal(design.title, '本地关键词规则判定为「系统综述」（命中：systematic review）。仅供参考，请人工核对。',
+        'the hover text is the sentence of the screening page');
+      assert.equal(design.aria, '研究设计（本地规则）: 系统综述', 'the badge is named for assistive technology');
+      assert.equal(design.inFrontOfTheTags, true, 'the badge stands in the authors row in front of the year and journal tags');
+      assert.equal(await designAsks(page), 1, 'the designs were asked for once');
+      assert.equal(await cardTitleText(page), 'Workspace Study 24', 'the card on show stayed the card on show');
+      await shot(page, 'arbws-design-on');
+      await turnSwitch(page, false);
+      await waitFor(page, () => !document.querySelector('#rf-arbitration-card .rfl-design-badge'), 'the badge leaves once the switch is off');
+      assert.equal(await cardTitleText(page), 'Workspace Study 24', 'the card on show stayed the card on show');
       await page.context().close();
     });
 
