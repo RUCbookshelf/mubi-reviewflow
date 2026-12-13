@@ -162,6 +162,17 @@ body[data-workspace="arbitration"] > .footer {
   flex: none;
 }
 
+/* The card scrolls in a box that keeps room for its scrollbar. The row above it keeps
+   the same room, so the two end at the same edge on every window. The row hides its
+   overflow for that; the small padding keeps the focus ring of its first and last
+   control whole. */
+#rf-arbitration-reader .rf-reading-main > .rf-reader-bar {
+  overflow: hidden;
+  scrollbar-gutter: stable;
+  padding: 3px;
+  margin: -3px -3px 9px;
+}
+
 /* The footer of this page can grow: the count of what has not taken effect yet
    and the panel it opens. The workspace always keeps the stage row and a few
    lines of the card; the footer takes the rest of the room and its panel
@@ -169,6 +180,12 @@ body[data-workspace="arbitration"] > .footer {
    the part of it that gives way (the row above keeps its size). */
 #rf-arbitration-reader .rf-reading-workspace {
   min-height: clamp(150px, 22dvh, 230px);
+}
+
+/* While that panel is open the card keeps only its top: on a short window the
+   references of the panel get the room instead of the stage row and one line. */
+#rf-arbitration-reader:has(> .rf-reader-footer > .rf-arbitration-pending) .rf-reading-workspace {
+  min-height: 104px;
 }
 
 #rf-arbitration-reader > .rf-reader-footer:has(> .rf-arbitration-pending) {
