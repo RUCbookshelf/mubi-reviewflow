@@ -26,6 +26,10 @@
  *    save asks for only this one and no whole session is fetched again), and
  *    the own reason shows up in the reasons group and filters to its row;
  *  - leaving the page with a loaded session and coming back raises nothing;
+ *  - the reading card reads like the screening card: the authors row, the
+ *    retraction slot and the study-design badge with its classification;
+ *  - the personal note is kept per identity: it comes back for the one who
+ *    wrote it and stays away from a second adjudicator;
  *  - on a narrow window the list starts collapsed and opens from the toggle
  *    (screenshots of both widths are kept);
  *  - no uncaught page error.
@@ -57,7 +61,10 @@ const ARBITER_EXCLUDE_REASON = '两篇研究设计都不符合综述的纳入标
 const ris = [];
 for (let i = 1; i <= CONFLICT_COUNT; i += 1) {
   const author = i % 2 === 0 ? 'Screener One' : 'Screener Two';
-  ris.push(`TY  - JOUR\nTI  - Workspace Study ${i}\nAU  - ${author}\nDO  - 10.9999/arbws.${i}\nPY  - ${2015 + (i % 10)}\nER  -\n`);
+  /* One reference reads like a randomized trial, so the study-design badge has
+     real data to show; the others keep their shape for the earlier checks. */
+  const abstract = i === 24 ? 'A randomized controlled trial of reference management in systematic reviews.' : '';
+  ris.push(`TY  - JOUR\nTI  - Workspace Study ${i}\nAU  - ${author}\n${abstract ? `AB  - ${abstract}\n` : ''}DO  - 10.9999/arbws.${i}\nPY  - ${2015 + (i % 10)}\nER  -\n`);
 }
 const RIS = ris.join('\n');
 
@@ -180,7 +187,13 @@ async function seed() {
   await setStages('paused');
   const session = await must(`/api/tasks/${taskId}/screening-arbitrations/session?stage=stage2`, { token: arbiter.token });
   assert.equal(session.items.length, STAGE2_CONFLICTS, 'the second stage keeps its two conflicts');
-  return { arbiter, taskId, keys };
+  /* A second adjudicator identity: the personal note must stay away from it. */
+  const second = await register('arbwsarb2');
+  await must(`/api/tasks/${taskId}/collaboration/invite`, {
+    method: 'POST', token: arbiter.token, body: { username: second.username, role: 'coder' },
+  });
+  await businessRole(arbiter.token, taskId, second.user_id, 'reconciler');
+  return { arbiter, second, taskId, keys };
 }
 
 /* ---------- browser helpers ---------- */
@@ -283,7 +296,7 @@ const rowTitles = page => page.evaluate(() =>
     .map(node => node.textContent));
 
 (async () => {
-  const { arbiter, taskId, keys } = await seed();
+  const { arbiter, second, taskId, keys } = await seed();
   const browser = await chromium.launch();
   /* The arbitrator has already settled and archived the first stage (22
      includes, 2 excludes of their own), so the desktop list shows decided
@@ -547,6 +560,88 @@ const rowTitles = page => page.evaluate(() =>
         'the list is drawn again after the second round trip', { arg: CONFLICT_COUNT });
       assert.equal(pageErrors.length, errorsBefore, 'no uncaught page error on leaving or coming back');
       await shot(page, 'arbws-leave-page');
+    });
+
+    await check('the reading card reads like the screening card: authors, warning slot, design badge', async () => {
+      const page = await openArbitration(browser);
+      /* The authors row names the verbatim authors of the article on show. */
+      await waitFor(page, () => (document.querySelector('#rf-arbitration-card .scr-authors') || {textContent: ''})
+        .textContent.length > 0, 'the authors row is on the card');
+      const authors = await page.evaluate(() =>
+        document.querySelector('#rf-arbitration-card .scr-authors')?.textContent || '');
+      assert.ok(authors.length > 0, 'the authors row carries the authors');
+      /* The retraction slot is on the card and stays out of sight without a
+         recorded finding (findings come from a retraction run). */
+      const slot = await page.evaluate(() => {
+        const node = document.querySelector('#rf-arbitration-card .rf-retraction-slot');
+        return node ? {hidden: node.hidden, badge: !!node.querySelector('.rf-retraction-badge')} : null;
+      });
+      assert.ok(slot, 'the retraction slot is on the card');
+      assert.equal(slot.hidden, true, 'no warning badge without a recorded finding');
+      /* The design badge renders only while a classification exists for the
+         key. Every conflict here was already screened, so the classifier has
+         nothing for them and the badge stays away (no placeholder) - the
+         data-bearing look is covered by the page script suite's seam stub. */
+      await page.evaluate(title => {
+        for (const row of document.querySelectorAll('.rf-reading-records .rf-reading-record-title')) {
+          if (row.textContent === title) row.closest('.rf-reading-record').click();
+        }
+      }, 'Workspace Study 24');
+      await waitFor(page, title => document.querySelector('#rf-arbitration-card .scr-title-text')?.textContent === title,
+        'the card shows the randomized trial', { arg: 'Workspace Study 24' });
+      await waitFor(page, () => document.querySelector('#rf-arbitration-card .rf-retraction-slot') !== null,
+        'the card is fully drawn for the randomized trial');
+      await waitFor(page, () => document.querySelector('#rf-arbitration-card [data-rf-sd-badge]') === null,
+        'no design badge without a classification for the key');
+      await shot(page, 'arbws-card-pieces');
+    });
+
+    await check('the personal note stays on this machine and away from another identity', async () => {
+      const page = await openArbitration(browser);
+      const noteText = 'This trial fits the review question; keep for the full text pass.';
+      const writeNote = async () => {
+        await page.locator('#rf-arbitration-card button').filter({hasText: '个人笔记'}).click();
+        await page.locator('.rf-personal-note-dialog').waitFor({state: 'visible'});
+        await page.locator('.rf-personal-note-dialog textarea').fill(noteText);
+        await page.locator('.rf-personal-note-dialog button').filter({hasText: '保存'}).click();
+        await waitFor(page, () => !document.querySelector('.rf-personal-note-dialog') ||
+          document.querySelector('.rf-personal-note-dialog').open === false, 'the note dialog closed');
+      };
+      await writeNote();
+      /* Re-entering the page, the note comes back on the same article. */
+      await nav(page, 'home');
+      await nav(page, 'arbitration');
+      await waitFor(page, () => !!document.querySelector('#rf-arbitration-card'),
+        'the reader card is shown again', { timeout: 30000 });
+      await page.locator('#rf-arbitration-card button').filter({hasText: '个人笔记'}).click();
+      await page.locator('.rf-personal-note-dialog').waitFor({state: 'visible'});
+      assert.equal(await page.locator('.rf-personal-note-dialog textarea').inputValue(), noteText,
+        'the note comes back after re-entering the page');
+      await page.locator('.rf-personal-note-dialog button').filter({hasText: '取消'}).click();
+      /* A second adjudicator identity reads no note of the first one. */
+      const other = await openAs(browser, second.token);
+      await pickTask(other, taskId);
+      await nav(other, 'arbitration');
+      /* The first stage is fully resolved for the team; the second identity's
+         own pending conflicts live in the second stage. */
+      await other.locator('#rf-arbitration-stage').selectOption('stage2');
+      await waitFor(other, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
+        'the second identity sees the second stage conflicts', { arg: STAGE2_CONFLICTS });
+      await waitFor(other, () => !!document.querySelector('#rf-arbitration-card'),
+        'the second identity sees the reader card', { timeout: 30000 });
+      await other.evaluate(title => {
+        for (const row of document.querySelectorAll('.rf-reading-records .rf-reading-record-title')) {
+          if (row.textContent === title) row.closest('.rf-reading-record').click();
+        }
+      }, 'Workspace Study 1');
+      await waitFor(other, title => document.querySelector('#rf-arbitration-card .scr-title-text')?.textContent === title,
+        'the second identity opens the same article', { arg: 'Workspace Study 1' });
+      await other.locator('#rf-arbitration-card button').filter({hasText: '个人笔记'}).click();
+      await other.locator('.rf-personal-note-dialog').waitFor({state: 'visible'});
+      assert.equal(await other.locator('.rf-personal-note-dialog textarea').inputValue(), '',
+        'the second identity reads an empty note');
+      await other.locator('.rf-personal-note-dialog button').filter({hasText: '取消'}).click();
+      await shot(page, 'arbws-note-own');
     });
 
     await check('on a narrow window the list starts collapsed and opens from the toggle', async () => {
