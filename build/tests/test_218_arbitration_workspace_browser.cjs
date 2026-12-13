@@ -32,6 +32,16 @@
  *    wrote it and stays away from a second adjudicator;
  *  - on a narrow window the list starts collapsed and opens from the toggle
  *    (screenshots of both widths are kept);
+ *  - the count of archived adjudications that have not taken effect yet opens
+ *    into a panel of the references grouped by reason, each group saying what
+ *    to do: on a task where a third screener never voted (the server's own
+ *    reason), on a task whose roster keeps one screener (the workflow is not
+ *    ready), and — with the answers the server gives for changed screening
+ *    votes and for a failed sealing replayed over the real answer, since no
+ *    gate can wait for those moments — every reason at once and the way back
+ *    to the reference whose votes changed; the panel speaks English and
+ *    Arabic from right to left on a wide, a medium and a narrow window, and
+ *    nothing in it runs past an edge (screenshots are kept);
  *  - no uncaught page error.
  */
 const fs = require('node:fs');
@@ -67,6 +77,19 @@ for (let i = 1; i <= CONFLICT_COUNT; i += 1) {
   ris.push(`TY  - JOUR\nTI  - Workspace Study ${i}\nAU  - ${author}\n${abstract ? `AB  - ${abstract}\n` : ''}DO  - 10.9999/arbws.${i}\nPY  - ${2015 + (i % 10)}\nER  -\n`);
 }
 const RIS = ris.join('\n');
+
+/* A second task for the count of what has not taken effect yet: six references
+   with titles of very different lengths (one long English one, one Chinese). */
+const PENDING_COUNT = 6;
+const PENDING_TITLES = [
+  'Short title one',
+  'Workspace pending two',
+  '一项用中文写题名的合成文献，用来看行在窄屏上怎么折行，题名再长一些，长到一行放不下',
+  'A deliberately long title of a synthetic reference used to check that a row of the not-yet-in-effect panel wraps on a narrow screen instead of running past the edge of the page, with enough words to take several lines at the width of a telephone',
+  'Workspace pending five',
+  'Workspace pending six'];
+const PENDING_RIS = PENDING_TITLES.map((title, index) =>
+  `TY  - JOUR\nTI  - ${title}\nAU  - Pending Author ${index + 1}\nDO  - 10.9999/arbws.p${index + 1}\nPY  - ${2016 + (index % 4)}\nER  -\n`).join('\n');
 
 const results = [];
 async function check(name, fn) {
@@ -117,6 +140,103 @@ async function decideAll(token, taskId, keys, route, decision, reason) {
       method: 'POST', token, body: { zotero_key: key, decision, reason: reason || '', notes: '' },
     });
   }
+}
+/* Waits until the imported references are all listed, and gives their keys in order. */
+async function articleKeys(token, taskId, count) {
+  let keys = [];
+  const deadline = Date.now() + 40000;
+  while (Date.now() < deadline) {
+    const listing = await must(`/api/tasks/${taskId}/articles`, { token });
+    keys = (listing.articles || []).map(item => item.zotero_key).sort();
+    if (keys.length >= count) break;
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  assert.equal(keys.length, count, 'the task must hold the synthetic references');
+  return keys;
+}
+async function importReferences(token, taskId, content, name) {
+  const form = new FormData();
+  form.append('file', new Blob([content], { type: 'text/plain' }), name);
+  await must(`/api/tasks/${taskId}/import`, { method: 'POST', token, body: form });
+}
+async function stageModes(token, taskId, mode) {
+  const settings = await must(`/api/tasks/${taskId}/workflow-settings`, { token });
+  for (const stage of Object.keys(settings.stages)) settings.stages[stage].mode = mode;
+  await must(`/api/tasks/${taskId}/workflow-settings`, { method: 'PUT', token,
+    body: { expected_version: settings.version, stages: settings.stages, evidence_required_field_ids: [] } });
+}
+async function inviteCoders(token, taskId, accounts) {
+  for (const account of accounts) {
+    await must(`/api/tasks/${taskId}/collaboration/invite`, {
+      method: 'POST', token, body: { username: account.username, role: 'coder' },
+    });
+    await businessRole(token, taskId, account.user_id, 'coder');
+  }
+}
+/* The arbitrator decides every reference of the first stage one way and archives. */
+async function adjudicateAll(token, taskId, keys, decision) {
+  await must(`/api/tasks/${taskId}/screening-arbitrations/session?stage=stage1`, { token });
+  for (const key of keys) {
+    await must(`/api/tasks/${taskId}/screening-arbitrations/session/item`, {
+      method: 'POST', token, body: { stage: 'stage1', zotero_key: key, decision },
+    });
+  }
+  return must(`/api/tasks/${taskId}/screening-arbitrations/session/finish`, {
+    method: 'POST', token, body: { stage: 'stage1' },
+  });
+}
+const titlesAndYears = items => Object.fromEntries(items.map(item => [item.zotero_key, item.title]));
+const yearsOf = items => Object.fromEntries(items.map(item => [item.zotero_key, item.year]));
+
+/* ---------- seed of the second task: every reference waits for a screener ----------
+   The three screening members are accounts the first task already made (the
+   server lets one address register five accounts a minute); their business
+   roles are set per task. */
+async function seedPending(arbiter, {first, second, third}) {
+  const task = await must('/api/tasks', { method: 'POST', token: arbiter.token, body: { name: 'arbws-pending-gate' } });
+  const taskId = task.task_id;
+  await importReferences(arbiter.token, taskId, PENDING_RIS, 'arbws-pending.ris');
+  const keys = await articleKeys(arbiter.token, taskId, PENDING_COUNT);
+  await businessRole(arbiter.token, taskId, arbiter.user_id, 'reconciler');
+  await inviteCoders(arbiter.token, taskId, [first, second, third]);
+  /* First includes everything, second excludes everything: every reference is a
+     conflict. The third is on the roster and never screens, so every archived
+     adjudication waits for them. */
+  await decideAll(first.token, taskId, keys, '/decisions', 'include');
+  await decideAll(second.token, taskId, keys, '/decisions', 'exclude', EXCLUDE_REASON);
+  await stageModes(arbiter.token, taskId, 'paused');
+  const archived = await adjudicateAll(arbiter.token, taskId, keys, 'include');
+  assert.equal(archived.status, 'completed', 'the archive is not blocked');
+  assert.deepEqual(archived.workflow.sealed, [], 'nothing took effect');
+  assert.deepEqual(archived.workflow.pending, Object.fromEntries(keys.map(key => [key, 'pending_screening'])),
+    'every reference waits for the third screener');
+  const waiting = archived.items.map(item => item.zotero_key);
+  return { taskId, keys, waiting, titles: titlesAndYears(archived.items), years: yearsOf(archived.items) };
+}
+
+/* ---------- seed of the third task: the roster keeps one screener ---------- */
+async function seedNotReady(arbiter, {first, second}) {
+  const content = ['Roster reference one', 'Roster reference two'].map((title, index) =>
+    `TY  - JOUR\nTI  - ${title}\nAU  - Roster Author\nDO  - 10.9999/arbws.r${index + 1}\nPY  - 2019\nER  -\n`).join('\n');
+  const task = await must('/api/tasks', { method: 'POST', token: arbiter.token, body: { name: 'arbws-not-ready-gate' } });
+  const taskId = task.task_id;
+  await importReferences(arbiter.token, taskId, content, 'arbws-not-ready.ris');
+  const keys = await articleKeys(arbiter.token, taskId, 2);
+  await businessRole(arbiter.token, taskId, arbiter.user_id, 'reconciler');
+  await inviteCoders(arbiter.token, taskId, [first, second]);
+  await decideAll(first.token, taskId, keys, '/decisions', 'include');
+  await decideAll(second.token, taskId, keys, '/decisions', 'exclude', EXCLUDE_REASON);
+  /* The second screener becomes an adjudicator: one screening member is left on
+     the roster, so nothing of this stage can take effect. */
+  await businessRole(arbiter.token, taskId, second.user_id, 'reconciler');
+  await stageModes(arbiter.token, taskId, 'paused');
+  const archived = await adjudicateAll(arbiter.token, taskId, keys, 'include');
+  assert.equal(archived.status, 'completed', 'the archive is not blocked');
+  assert.equal(archived.workflow.unavailable, 'team_arbitration_roster_unavailable',
+    'the reason is the roster: ' + JSON.stringify(archived.workflow));
+  assert.deepEqual(Object.keys(archived.workflow.pending).sort(), keys, 'every archived reference waits');
+  return { taskId, keys, waiting: archived.items.map(item => item.zotero_key),
+    titles: titlesAndYears(archived.items), years: yearsOf(archived.items) };
 }
 
 /* ---------- seed: team task, two screeners, dozens of conflicts, all paused ---------- */
@@ -193,7 +313,7 @@ async function seed() {
     method: 'POST', token: arbiter.token, body: { username: second.username, role: 'coder' },
   });
   await businessRole(arbiter.token, taskId, second.user_id, 'reconciler');
-  return { arbiter, second, taskId, keys };
+  return { arbiter, screenerA, screenerB, second, taskId, keys };
 }
 
 /* ---------- browser helpers ---------- */
@@ -295,8 +415,67 @@ const rowTitles = page => page.evaluate(() =>
   Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record-title'))
     .map(node => node.textContent));
 
+/* ---------- the panel of what has not taken effect yet ---------- */
+const pendingControl = page => page.locator('#rf-arbitration-pending-toggle');
+const pendingPanel = page => page.locator('#rf-arbitration-pending');
+const panelGroups = page => page.evaluate(() =>
+  Array.from(document.querySelectorAll('#rf-arbitration-pending [data-reason]')).map(section => ({
+    reason: section.getAttribute('data-reason'),
+    heading: section.querySelector('h3 span')?.textContent || '',
+    count: section.querySelector('h3 .chip')?.textContent || '',
+    advice: section.querySelector('.rf-arbitration-pending-advice')?.textContent || '',
+    rows: Array.from(section.querySelectorAll('.rf-arbitration-pending-row')).map(row => ({
+      title: row.querySelector('.rf-arbitration-pending-title')?.textContent || '',
+      meta: row.querySelector('.rf-arbitration-pending-meta')?.textContent || '',
+      button: row.querySelector('button')?.textContent || null,
+    })),
+  })));
+const focusedId = page => page.evaluate(() =>
+  (document.activeElement && (document.activeElement.id || document.activeElement.className)) || '');
+/* Nothing of the control and the panel runs past the edge of the window or of
+   its own box sideways, no text in it is cut off (the panel itself scrolls),
+   and the footer stays inside the page above the bottom navigation. */
+const panelFits = page => page.evaluate(() => {
+  const names = ['#rf-arbitration-pending-toggle', '#rf-arbitration-pending',
+    '#rf-arbitration-pending .rf-arbitration-pending-reason',
+    '#rf-arbitration-pending .rf-arbitration-pending-advice',
+    '#rf-arbitration-pending .rf-arbitration-pending-row',
+    '#rf-arbitration-pending .rf-arbitration-pending-title',
+    '#rf-arbitration-pending .rf-arbitration-pending-row .btn'];
+  const problems = [];
+  for (const name of names) {
+    for (const node of document.querySelectorAll(name)) {
+      const box = node.getBoundingClientRect();
+      if (box.width === 0) continue;
+      if (box.right > window.innerWidth + 0.5 || box.left < -0.5) problems.push(`${name} runs past the window`);
+      if (node.scrollWidth > node.clientWidth + 1)
+        problems.push(`${name} overflows sideways (${node.scrollWidth} > ${node.clientWidth})`);
+      if (name !== '#rf-arbitration-pending' && node.scrollHeight > node.clientHeight + 1)
+        problems.push(`${name} is cut off (${node.scrollHeight} > ${node.clientHeight})`);
+    }
+  }
+  const section = document.getElementById('rf-arbitration-reader').getBoundingClientRect();
+  const footer = document.getElementById('rf-arbitration-footer').getBoundingClientRect();
+  if (footer.bottom > section.bottom + 0.5) problems.push(`the footer runs past the page (${footer.bottom} > ${section.bottom})`);
+  const control = document.getElementById('rf-arbitration-pending-toggle').getBoundingClientRect();
+  if (control.height < 32) problems.push(`the control is too small to touch on (${control.height})`);
+  const navigation = document.querySelector('.rfma-bottom-nav');
+  if (navigation && control.bottom > navigation.getBoundingClientRect().top + 0.5)
+    problems.push('the control sits under the bottom navigation');
+  return problems;
+});
+const cardTitleText = page => page.evaluate(() =>
+  document.querySelector('#rf-arbitration-card .scr-title-text')?.textContent || '');
+
 (async () => {
-  const { arbiter, second, taskId, keys } = await seed();
+  const { arbiter, screenerA, screenerB, second, taskId, keys } = await seed();
+  /* Two more tasks of the same arbitrator for the not-yet-in-effect panel: one
+     where a third screener never voted, one whose roster keeps one screener. */
+  const pending = await seedPending(arbiter, { first: screenerA, second: screenerB, third: second });
+  let notReady = null;
+  let notReadyError = '';
+  try { notReady = await seedNotReady(arbiter, { first: screenerA, second: screenerB }); }
+  catch (error) { notReadyError = String(error.message || error); }
   const browser = await chromium.launch();
   /* The arbitrator has already settled and archived the first stage (22
      includes, 2 excludes of their own), so the desktop list shows decided
@@ -664,6 +843,183 @@ const rowTitles = page => page.evaluate(() =>
       assert.equal(await page.locator('#arbitrationQueueToggle').isVisible(), true);
       assert.equal(await page.locator('#arbitrationConditionsToggle').isVisible(), true);
       assert.equal(await page.locator('#rf-arbitration-position').isVisible(), true);
+    });
+
+    /* ----- the count of what has not taken effect yet opens into a panel ----- */
+    const openPending = async (options, taskId = pending.taskId) => {
+      const page = await openAs(browser, arbiter.token, options);
+      await pickTask(page, taskId);
+      await nav(page, 'arbitration');
+      await pendingControl(page).waitFor({ state: 'visible', timeout: 30000 });
+      return page;
+    };
+
+    await check('references a screener has not voted on yet: the footer count opens into a panel grouped by reason', async () => {
+      const page = await openPending();
+      const control = pendingControl(page);
+      assert.equal(await control.getAttribute('aria-expanded'), 'false', 'the panel starts closed');
+      assert.equal(await pendingPanel(page).count(), 0, 'nothing of a panel is on the page');
+      const label = await control.innerText();
+      assert.ok(label.includes(`有 ${PENDING_COUNT} 条已归档的仲裁暂未在流程里生效`),
+        'the control keeps the sentence of the count: ' + label);
+      await control.click();
+      await pendingPanel(page).waitFor({ state: 'visible' });
+      assert.equal(await control.getAttribute('aria-expanded'), 'true');
+      assert.equal(await control.getAttribute('aria-controls'), 'rf-arbitration-pending');
+      const groups = await panelGroups(page);
+      assert.deepEqual(groups.map(group => [group.reason, group.heading, group.count, group.advice]), [
+        ['pending_screening', '有筛选员还没投', String(PENDING_COUNT), '等筛选员都投过这篇，重新打开本页时会自动生效。']],
+        'the reason is named by the page and says what to do');
+      assert.deepEqual(groups[0].rows, pending.waiting.map(key => ({
+        title: pending.titles[key], meta: `${pending.years[key]} · 已裁决·纳入`, button: null })),
+        'every waiting reference is one row: its title, its year and the arbitrator own conclusion');
+      const panelText = await pendingPanel(page).innerText();
+      for (const secret of [screenerA.username, screenerB.username, second.username, EXCLUDE_REASON]) {
+        assert.equal(panelText.includes(secret), false, `nothing of the screeners is in the panel: ${secret}`);
+      }
+      assert.equal(panelText.includes('pending_screening'), false, 'the reason code is never shown');
+      assert.deepEqual(await panelFits(page), [], 'nothing runs past an edge');
+      assert.equal(await focusedId(page), 'rf-arbitration-pending', 'the focus moved into the panel');
+      await shot(page, 'arbws-pending-zh-desktop');
+      /* Escape closes the panel and the focus comes back to the control. */
+      await page.keyboard.press('Escape');
+      await waitFor(page, () => !document.querySelector('#rf-arbitration-pending'), 'the panel closed');
+      assert.equal(await control.getAttribute('aria-expanded'), 'false');
+      assert.equal(await focusedId(page), 'rf-arbitration-pending-toggle', 'the focus came back to the control');
+      /* The control opens it again; from the control, Enter closes it and the
+         focus stays on the control. */
+      await control.click();
+      await pendingPanel(page).waitFor({ state: 'visible' });
+      await control.focus();
+      await page.keyboard.press('Enter');
+      await waitFor(page, () => !document.querySelector('#rf-arbitration-pending'), 'the panel closed again');
+      assert.equal(await focusedId(page), 'rf-arbitration-pending-toggle');
+      await page.context().close();
+    });
+
+    await check('a roster without two screeners: the panel names the workflow as not ready and says who acts', async () => {
+      assert.ok(notReady, 'the task of one screening member could not be built: ' + notReadyError);
+      const page = await openPending(undefined, notReady.taskId);
+      await pendingControl(page).click();
+      await pendingPanel(page).waitFor({ state: 'visible' });
+      const groups = await panelGroups(page);
+      assert.deepEqual(groups.map(group => [group.reason, group.heading, group.count, group.advice]), [
+        ['unavailable', '流程这边没准备好', '2', '请任务负责人检查团队设置；之后重新打开本页会自动重试。']]);
+      assert.deepEqual(groups[0].rows.map(row => row.title), notReady.waiting.map(key => notReady.titles[key]));
+      assert.deepEqual(await panelFits(page), []);
+      await page.context().close();
+    });
+
+    await check('every reason at once, and the reference whose screening votes changed goes back to the queue from the panel', async () => {
+      const page = await openAs(browser, arbiter.token);
+      /* The server reports changed screening votes only when they change while
+         the session is being sealed — a moment no gate can wait for — and a
+         sealing failure needs a failing store. Their answers, the ones the
+         server tests pin, are replayed here over the real answer of this task;
+         two references keep the real reason. The page itself runs unchanged. */
+      /* …replayed… The reference whose votes changed is the fourth of the
+         list, so that "landing on it" cannot be confused with "landing on the
+         first one waiting" (the first of the list is back in the queue too). */
+      const [first, , chinese, changed, fifth, sixth] = pending.waiting;
+      const four = { [changed]: 'votes_changed', [first]: 'pending_screening', [fifth]: 'pending_screening',
+        [chinese]: 'unavailable', [sixth]: 'not_sealed' };
+      const groupsOf = pendingMap => Object.entries(pendingMap)
+        .map(([zotero_key, reason]) => ({ reason, code: null, keys: [zotero_key] }));
+      let reopened = false;
+      await page.route(/\/screening-arbitrations\/session\?/, async route => {
+        const response = await route.fetch();
+        const data = await response.json();
+        if (Array.isArray(data.items) && data.workflow) {
+          if (!reopened) {
+            data.workflow = { sealed: [], pending: four, error: null, unavailable: 'task_not_registered',
+              pending_groups: groupsOf(four) };
+          } else {
+            /* The server puts the reference whose votes changed back into the
+               queue; the first of the list waits there as well. */
+            const { [changed]: _back, [first]: _new, ...stillWaiting } = four;
+            data.status = 'open';
+            data.snapshot_id = null;
+            data.items = data.items.map(item => [changed, first].includes(item.zotero_key)
+              ? { ...item, status: 'pending' } : item);
+            data.workflow = { sealed: [], pending: stillWaiting, error: null,
+              unavailable: 'task_not_registered', pending_groups: groupsOf(stillWaiting) };
+          }
+        }
+        await route.fulfill({ response, body: JSON.stringify(data) });
+      });
+      await pickTask(page, pending.taskId);
+      await nav(page, 'arbitration');
+      await pendingControl(page).waitFor({ state: 'visible', timeout: 30000 });
+      assert.ok((await pendingControl(page).innerText()).includes('有 5 条'), 'the count is the five waiting references');
+      await pendingControl(page).click();
+      await pendingPanel(page).waitFor({ state: 'visible' });
+      const groups = await panelGroups(page);
+      assert.deepEqual(groups.map(group => [group.reason, group.heading, group.count]), [
+        ['votes_changed', '筛选意见变了，请重新裁决', '1'],
+        ['pending_screening', '有筛选员还没投', '2'],
+        ['unavailable', '流程这边没准备好', '1'],
+        ['not_sealed', '这次没签上', '1']], 'four groups in the order of who acts: the arbitrator first');
+      assert.deepEqual(groups[0].rows, [{ title: pending.titles[changed], button: '重新裁决', meta: `${pending.years[changed]} · 已裁决·纳入` }],
+        'the reference whose votes changed carries the way back to it');
+      assert.equal(await pendingPanel(page).locator('button').count(), 1, 'no other group holds a button');
+      assert.deepEqual(groups.slice(1).map(group => group.advice), [
+        '等筛选员都投过这篇，重新打开本页时会自动生效。', '请任务负责人检查团队设置；之后重新打开本页会自动重试。',
+        '重新打开本页会自动重试；如果一直出现，请任务负责人检查团队设置。'], 'every other group says who does what');
+      await shot(page, 'arbws-pending-four-reasons');
+      /* The keyboard reaches the way back from the panel, and Escape still closes it. */
+      assert.equal(await focusedId(page), 'rf-arbitration-pending');
+      await page.keyboard.press('Tab');
+      await waitFor(page, () => document.activeElement?.textContent === '重新裁决', 'Tab reaches the way back');
+      await page.keyboard.press('Escape');
+      await waitFor(page, () => !document.querySelector('#rf-arbitration-pending'), 'the panel closed from its row');
+      assert.equal(await focusedId(page), 'rf-arbitration-pending-toggle');
+      /* The way back: the session is opened again from the server and the page
+         lands on that reference, which waits again. */
+      const before = (await page.evaluate(() => window.__rfRequests)).length;
+      await pendingControl(page).click();
+      await pendingPanel(page).waitFor({ state: 'visible' });
+      reopened = true;
+      await pendingPanel(page).locator('button').click();
+      await waitFor(page, title => document.querySelector('#rf-arbitration-card .scr-title-text')?.textContent === title
+        && !!document.querySelector('#rf-arbitration-include'), 'the page lands on the reference, waiting again',
+        { arg: pending.titles[changed] });
+      assert.equal(await pendingPanel(page).count(), 0, 'the panel closed');
+      assert.ok((await pendingControl(page).innerText()).includes('有 3 条'), 'the count follows the reopened session');
+      assert.equal((await badge(page)).text, '第 4 / 6', 'the page landed on that reference, not on the first one waiting');
+      const sent = (await page.evaluate(() => window.__rfRequests)).slice(before);
+      assert.ok(sent.some(request => request.method === 'GET' && /session\?stage=stage1/.test(request.url)),
+        'the session was opened again from the server');
+      assert.equal(await focusedId(page), 'rf-arbitration-title', 'the focus is not lost after the jump');
+      await page.context().close();
+    });
+
+    await check('the panel speaks English and Arabic from right to left, on a wide, a medium and a narrow window', async () => {
+      const long = PENDING_TITLES[3];
+      const chinese = PENDING_TITLES[2];
+      const looks = [
+        { name: 'en', language: 'en', viewport: { width: 1440, height: 1000 }, direction: 'ltr',
+          heading: 'A screener has not voted yet',
+          advice: 'Once every screener has voted on this reference, it takes effect automatically when this page is reopened.' },
+        { name: 'ar', language: 'ar', viewport: { width: 1440, height: 1000 }, direction: 'rtl',
+          heading: 'لم يصوّت أحد أعضاء الفرز بعد' },
+        { name: 'medium', language: 'en', viewport: { width: 800, height: 900 }, direction: 'ltr',
+          heading: 'A screener has not voted yet' },
+        { name: 'narrow', language: 'en', viewport: { width: 390, height: 844 }, direction: 'ltr',
+          heading: 'A screener has not voted yet' }];
+      for (const look of looks) {
+        const page = await openPending({ viewport: look.viewport });
+        await page.evaluate(language => RFLang.set(language), look.language);
+        await pendingControl(page).click();
+        await waitFor(page, heading =>
+          (document.querySelector('#rf-arbitration-pending [data-reason] h3 span')?.textContent || '') === heading,
+          `the panel speaks ${look.name}`, { arg: look.heading });
+        assert.equal(await page.evaluate(() => document.documentElement.dir), look.direction, look.name);
+        const rows = (await panelGroups(page))[0].rows.map(row => row.title);
+        assert.ok(rows.includes(long) && rows.includes(chinese), 'the long and the Chinese titles are whole in the panel: ' + look.name);
+        assert.deepEqual(await panelFits(page), [], `nothing runs past an edge (${look.name})`);
+        await shot(page, `arbws-pending-${look.name}`);
+        await page.context().close();
+      }
     });
 
     await check('no uncaught page error', async () => {

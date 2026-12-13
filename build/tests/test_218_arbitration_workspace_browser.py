@@ -21,9 +21,13 @@ three views with their counts and moves the list; a DOI search finds its one
 reference; the condition groups combine any value within a group with all
 groups together, each value counted, and clearing brings the whole session
 back, while the full-text stage gains the availability group; on a narrow
-window the list starts collapsed and opens from the toggle; screenshots are
-kept; no uncaught page error; and before the arbitrator decides, nothing of
-the two screeners is on the page.
+window the list starts collapsed and opens from the toggle; the count of
+archived adjudications that have not taken effect yet opens into a panel of
+the references grouped by reason, each group saying what to do, with the way
+back to the reference whose screening votes changed; the panel speaks English
+and Arabic from right to left on a wide, a medium and a narrow window without
+running past an edge; screenshots are kept; no uncaught page error; and
+before the arbitrator decides, nothing of the two screeners is on the page.
 """
 from __future__ import annotations
 
@@ -43,7 +47,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_arbitration_workspace_browser.cjs"
 SERVER_PORT = 19900
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 15
+EXPECTED_CHECKS = 19
 
 
 def _node_exe() -> str | None:
