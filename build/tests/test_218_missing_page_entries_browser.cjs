@@ -456,7 +456,8 @@ const panelState = page => page.evaluate(() => {
     await waitFor(renamePage, () => document.querySelectorAll('#dimBody tr').length === 1
       && document.querySelector('#dimBody tr td b')?.textContent === '人口', 'the new dimension row');
     const buttons = await renamePage.locator('#dimBody tr td:last-child button').allTextContents();
-    assert.deepEqual(buttons, ['改名', '删除']);
+    /* rename comes first, then the description editor, then delete */
+    assert.deepEqual(buttons, ['改名', '描述', '删除']);
     const dimensions = (await must(`/api/tasks/${dimensionTask}/coding/dimensions`, { token: owner.token })).dimensions;
     assert.equal(dimensions.length, 1);
     dimensionId = dimensions[0].id;
