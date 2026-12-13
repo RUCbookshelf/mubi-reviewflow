@@ -63,11 +63,11 @@ from fastapi import Body, Depends, HTTPException
 from coscreen import runtime_switches
 
 __all__ = ["article_tag_export_layout", "attach_article_tags_to_rows",
-           "attach_tags_from_remembered", "definitions_snapshot", "marks_digest",
-           "marks_snapshot", "parse_tag_conditions", "prepare_article_tag_storage",
-           "read_mark_tag_ids", "read_marks_of_screener", "register_article_tag_routes",
-           "tag_counts_block", "tag_filter_error", "tag_filter_matches",
-           "validate_tag_conditions"]
+           "attach_tags_from_remembered", "definitions_snapshot", "keys_matching_tag_name",
+           "marks_digest", "marks_snapshot", "parse_tag_conditions",
+           "prepare_article_tag_storage", "read_mark_tag_ids", "read_marks_of_screener",
+           "register_article_tag_routes", "tag_counts_block", "tag_filter_error",
+           "tag_filter_matches", "validate_tag_conditions"]
 
 #: 一个任务最多这么多标签组，每组最多这么多标签。
 MAX_GROUPS = 20
@@ -418,6 +418,33 @@ def validate_tag_conditions(conditions, definitions: list[dict]) -> list[list]:
         active_ids = sorted(tag["tag_id"] for tag in group["tags"] if tag["active"])
         checked.append([group_id, sorted(tag_ids), untagged, active_ids])
     return checked
+
+
+def keys_matching_tag_name(text: str, definitions: list[dict],
+                           marks_by_key: dict | None) -> set:
+    """名字里含这段文字的标签、打在哪些文献上：``{文献键, …}``。
+
+    搜索框的「或」里靠标签名命中的一边用：一条文献只要打着某个名字含这段
+    文字的标签就算搜得到。只比标签的显示名，不比组的名字；停用的标签只要
+    还打着就搜得到（列表行上它们也还显示着，只是灰的）。文字和名字都按
+    :func:`coscreen.review_workflow.normalized` 规范化——和建标签时写进
+    ``normalized_name`` 的是同一款，也是搜索字段的那一款，不是第三种。
+
+    ``definitions`` 和 ``marks_by_key`` 由调用方给（两条列表做法各自已经拿在
+    手里：老路读好的那份、记住的那份里存着的那份），这里不再读库。定义或
+    标记是空（没建过组、开关关着）时返回空集合，调用方当没有这一边。
+    """
+    from coscreen.review_workflow import normalized
+
+    term = normalized(text or "")
+    if not term or not definitions or not marks_by_key:
+        return set()
+    wanted = {tag["tag_id"] for group in definitions for tag in group["tags"]
+              if term in normalized(tag["name"])}
+    if not wanted:
+        return set()
+    return {key for key, tag_ids in marks_by_key.items()
+            if wanted.intersection(tag_ids)}
 
 
 def tag_filter_matches(conditions, marks_by_key: dict | None):

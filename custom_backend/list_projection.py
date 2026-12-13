@@ -452,6 +452,19 @@ def _searches(fields, text: str, positive, negative) -> bool:
     return True
 
 
+def _tag_name_hits(found: _Projection, text: str):
+    """名字里含这段文字的标签打在哪些文献上（份里存着的定义和标记，不再读库）。
+
+    没建过标签组、全文工作清单（份里不存标记）、或没输文字：None——搜索照
+    原来的样子只比文献字段，一根手指都不多动。有这一边时搜索是
+    「字段含这段文字 或 标签名含这段文字」，并进原来的搜索结果。
+    """
+    if not text or found.marks is None or not found.definitions:
+        return None
+    from custom_backend.article_tags_api import keys_matching_tag_name
+    return keys_matching_tag_name(text, found.definitions, found.marks)
+
+
 def _matched(found: _Projection, view, filters, text, positive, negative, ranked_keys,
              keep_by_tags=None) -> list:
     with _LOCK:
@@ -464,8 +477,11 @@ def _matched(found: _Projection, view, filters, text, positive, negative, ranked
         positions = range(len(rows)) if keep is None else sorted(keep)
         if text or positive or negative:
             search = found.search
+            hits = _tag_name_hits(found, text)
             matched = [rows[position] for position in positions
-                       if _searches(search[position], text, positive, negative)]
+                       if _searches(search[position], text, positive, negative)
+                       or (hits is not None and rows[position]['key'] in hits
+                           and _searches(search[position], '', positive, negative))]
         else:
             matched = [rows[position] for position in positions]
         if keep_by_tags is not None:

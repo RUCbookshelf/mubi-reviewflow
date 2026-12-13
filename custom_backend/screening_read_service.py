@@ -354,11 +354,17 @@ def filter_work_queue(runtime, task_id, user, stage, *, source_id=None,
                             raise article_tags_api.tag_filter_error("body")
                     else:
                         validated = None
+                    # 搜索的「或」里靠标签名的一边：定义和本人标记上面已经一次读出
+                    # （分面计数、行贴标签共用），这里只算名字命中的编号和文献键，
+                    # 不再读库。没建过组、开关关着、全文工作清单、标签段读不出来、
+                    # 或没输文字：不算，行为和改动前逐字相同。
+                    text_tag_keys = (article_tags_api.keys_matching_tag_name(
+                        text, tag_view[0], tag_view[2]) if text and tag_view is not None else None)
                     result = paginate_projection(rows, scope_identity=[ctx.info.task_id, user['user_id'], stage, source_id, order, worklist],
                         policy_version=state['version'], positive=positive, negative=negative, filters=filters,
                         page_size=page_size, cursor=cursor, anchor_key=anchor_key, facet_query=facet_query,
                         text=text, ranked_keys=ranked_keys, tag_conditions=validated,
-                        tag_marks=tag_view[2] if validated else None)
+                        tag_marks=tag_view[2] if validated else None, text_tag_keys=text_tag_keys)
                     result['order_basis'] = ('client_rank_then_queue' if ranked_keys else
                                              'persisted_random_then_import' if order == 'random' else 'import')
                     if not worklist:

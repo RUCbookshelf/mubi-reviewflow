@@ -49,7 +49,7 @@ def _offset(cursor, signature, total):
 def paginate_projection(rows, *, scope_identity, policy_version, positive=None,
                         negative=None, filters=None, page_size=60,
                         cursor=None, anchor_key=None, facet_query=None, text='', ranked_keys=(),
-                        tag_conditions=None, tag_marks=None):
+                        tag_conditions=None, tag_marks=None, text_tag_keys=None):
     if not isinstance(page_size, int) or isinstance(page_size, bool) or not 1 <= page_size <= 100:
         raise ValueError('page_size must be between 1 and 100')
     if cursor and anchor_key:
@@ -77,8 +77,19 @@ def paginate_projection(rows, *, scope_identity, policy_version, positive=None,
         # 标签条件和别的筛选条件并列再取「且」；不带的请求一根手指都不多动。
         from custom_backend.article_tags_api import tag_filter_matches
         keep_by_tags = tag_filter_matches(tag_conditions, tag_marks)
-    matched = [row for row in rows if matches(row, positive=positive, negative=negative, filters=filters, text=text)
-               and (keep_by_tags is None or keep_by_tags(row['key']))]
+    if text_tag_keys is None:
+        matched = [row for row in rows if matches(row, positive=positive, negative=negative, filters=filters, text=text)
+                   and (keep_by_tags is None or keep_by_tags(row['key']))]
+    else:
+        # 搜索的「或」里加了标签名这一边：字段含这段文字，或者打着某个名字含
+        # 这段文字的标签（text_tag_keys 由调用方从定义和本人标记算好，这里不再
+        # 读库）。筛选条件、positive / negative 仍旧各管各的：标签命中的行还得
+        # 过得了它们；contains / omits 不比标签名。
+        matched = [row for row in rows
+                   if (matches(row, positive=positive, negative=negative, filters=filters, text=text)
+                       or row['key'] in text_tag_keys)
+                   and (keep_by_tags is None or keep_by_tags(row['key']))
+                   and matches(row, positive=positive, negative=negative, filters=filters, text='')]
     if ranked_keys:
         ranks = {key: rank for rank, key in enumerate(ranked_keys)}
         matched.sort(key=lambda row: ranks.get(row['key'], len(ranked_keys)))
