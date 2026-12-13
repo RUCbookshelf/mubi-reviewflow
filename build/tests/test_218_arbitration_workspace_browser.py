@@ -90,7 +90,6 @@ def _spawn(port: int, data_dir: Path):
            "REVIEWFLOW_MODE": "server", "PYTHONDONTWRITEBYTECODE": "1"}
     launch = (
         "import sys; sys.path.insert(0, %r)\n"
-        "import faulthandler; faulthandler.dump_traceback_later(300, repeat=True)\n"
         "import uvicorn\n"
         "from build.launcher import build_app\n"
         "uvicorn.run(build_app(), host='127.0.0.1', port=%d, log_level='warning')\n"
