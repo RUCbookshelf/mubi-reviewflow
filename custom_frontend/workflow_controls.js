@@ -850,6 +850,8 @@
     const changed=pendingPolicyRefresh;
     if(draft&&!policyChanged)draft.version=result.version;
     settings=result;
+    /* 任务库整理那一块只给负责人看：每次读回设置都告诉它一声（library_compaction.js）。 */
+    window.RFLibraryCompaction?.policy?.();
     window.RFArbitrationReader?.sync();
     void loadBinaryReset();
     for(const [stage,ids] of [['screen',['btnInc','btnExc','btnSkip']],['fulltext',['ftInc','ftExc','ftSkip']]])if(result.stages[stage].mode==='paused')for(const id of ids){const control=$('#'+id);if(control)control.disabled=true;}

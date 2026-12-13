@@ -1,0 +1,31 @@
+/* 任务库整理在页面上的两处（library_compaction.js）：任务设置里的那一块、导入被整理挡住时
+   导入页上的那两行。颜色、圆角、按钮都用设置页现有的；这里只有转圈、进度条和「刚做完」
+   那一下高亮。 */
+.rf-libcomp{display:grid;gap:8px;min-width:0}
+.rf-libcomp .team-heading h4{margin:0}
+.rf-libcomp-start{margin-inline-start:auto;flex:none}
+.rf-libcomp-about{margin:0;line-height:1.55}
+.rf-libcomp-live{display:grid;gap:8px;min-width:0}
+.rf-libcomp-status{display:grid;gap:4px;margin:0;line-height:1.55}
+.rf-libcomp-line{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+.rf-libcomp-status[data-tone="busy"] .rf-libcomp-line{color:var(--primary);font-weight:600}
+.rf-libcomp-status[data-tone="danger"] .rf-libcomp-line{color:var(--danger)}
+.rf-libcomp-spinner{flex:none;width:14px;height:14px;border-radius:50%;border:2px solid var(--border);
+  border-top-color:var(--primary);animation:rf-libcomp-spin .8s linear infinite}
+.rf-libcomp-track{height:10px;overflow:hidden;border-radius:99px;background:var(--border)}
+.rf-libcomp-fill{display:block;width:0;height:100%;border-radius:inherit;background:var(--accent);
+  transition:width .2s ease}
+/* 这一页看着它做完：状态行亮一下，看得出是刚做完的。 */
+.rf-libcomp.is-fresh .rf-libcomp-status{animation:rf-libcomp-fresh 1.8s ease-out}
+.rf-libcomp-import{display:grid;gap:10px;min-width:0;margin-top:14px;padding:12px 14px;border:1px solid var(--border);
+  border-radius:10px;background:var(--surface)}
+.rf-libcomp-import p{margin:0;line-height:1.55;overflow-wrap:anywhere}
+.rf-libcomp-import-said{font-weight:600}
+.rf-libcomp-import.is-over .rf-libcomp-import-progress{color:var(--primary);font-weight:600}
+@keyframes rf-libcomp-spin{to{transform:rotate(360deg)}}
+@keyframes rf-libcomp-fresh{0%{background:color-mix(in srgb,var(--primary) 16%,transparent)}100%{background:transparent}}
+@media (prefers-reduced-motion:reduce){
+  .rf-libcomp-spinner{animation:none;border-top-color:var(--primary)}
+  .rf-libcomp.is-fresh .rf-libcomp-status{animation:none}
+  .rf-libcomp-fill{transition:none}
+}

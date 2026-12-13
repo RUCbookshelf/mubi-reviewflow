@@ -773,6 +773,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 <link rel="stylesheet" href="./workflow-layout.css?v=reason-search-padding">
 <link rel="stylesheet" href="./reading_workspace.css?v=20261207-not-retrieved-rows">
 <link rel="stylesheet" href="./article_tags.css?v=20261213-tags-r2-locked">
+<link rel="stylesheet" href="./library_compaction.css?v=20261214-library-compaction-page">
 <link rel="stylesheet" href="./evidence-layout.css?v=20261127-shared-reason">
 <link rel="stylesheet" href="./keyword-layout.css?v=20261127-selection">
 <link rel="stylesheet" href="./home-layout.css?v=20261113-ui-approved2">
@@ -5385,9 +5386,9 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261213-arbws8-note-arabic"></script>
+<script src="./arabic_locale.js?v=20261214-library-compaction-arabic"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
-<script src="./interface_locale.js?v=20261213-arbws8-count-sentence"></script>
+<script src="./interface_locale.js?v=20261214-library-compaction-words"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261206-review-records-download"></script>
@@ -7337,7 +7338,7 @@ async function realImport(files, {holdForReplacement = false} = {}) {
         : T('已取消等待导入结果。已上传的文件可能仍在服务器处理，稍后可在导入批次列表查看。'), 'warn');
     } else if (e && e.importInterrupted) {
       toast(e.message, 'warn');
-    } else {
+    } else if (!(window.RFLibraryCompaction?.importRefused?.(e))) {
       toast(e.status === 0 ? e.message : T('导入失败：') + e.message, 'warn');
     }
   } finally {
@@ -12088,6 +12089,8 @@ async function enterApp() {
     decisionBatchSubmit = runtime.decision_batch_submit === true;
     /* 文献标签的开关也是只在这里读一次：关着、读不到、或者服务器还是老的，页面上就不出现标签。 */
     globalThis.RFArticleTags?.setSwitch(runtime.article_tags === true);
+    /* 任务库整理的开关也是只在这里读一次：关着、读不到、或者服务器还是老的，页面上就不出现整理，也不问它。 */
+    globalThis.RFLibraryCompaction?.setSwitch(runtime.library_compaction === true);
   } catch (_) { runtimeMode = 'desktop'; restartSupported = false; saveInBackground = false; decisionBatchSubmit = false; }
   $('#rf-restart-button').hidden = !restartSupported;
   /* 先问一次导入提醒（所有任务页上方那一小块）：不等任务列表、进度、团队那些读完。 */
@@ -12330,7 +12333,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./import_review.css?v=20261127-selection">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_locale.js?v=20261126-shared-history-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_help_locale.js?v=20261121-dictionary"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_workspace.js?v=20261212-import-unsent-files"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_workspace.js?v=20261214-library-compaction-import"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_loading.js?v=2.1.4-r4"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_refined_locale.js?v=20261205-duplicate-review-outcomes"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_updates.js?v=20261126-irl-corrections-r2"></script>
@@ -12399,6 +12402,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261213-tags-r2-wait"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags.js?v=20261213-tags-r2-card"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags_manage.js?v=20261213-tags-r2-manage"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./library_compaction.js?v=20261214-library-compaction-page"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./personal_catalog_ui.js?v=localized"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress.js?v=20261212-cursor-refetch"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./study_design_badge.js?v=20261121-dictionary"></script>
