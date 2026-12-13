@@ -190,6 +190,7 @@
      （下一次操作照常会报）。 */
   async function refresh(session) {
     if (!isCurrent(session) || session.busy || session.asking || !session.data) return false;
+    session.asked = Date.now();
     const writes = session.writes;
     session.asking = true;
     let data;
@@ -232,7 +233,7 @@
      裁决员每个阶段的小结：别人归档了，他那一行就变。变了才重新打开会话。 */
   const footprint = answer => JSON.stringify((Array.isArray(answer?.members) ? answer.members : [])
     .map(member => [member.username, member.arbitration]));
-  /* first：页面刚打开时的那一次只记下起点，不比。 */
+    /* first：页面刚打开时的那一次只记下起点，不比（它和第一份会话同时在路上）。 */
   async function watch(session, first = false) {
     if (!isCurrent(session) || session.asking || (!first && (session.busy || !session.data))) return false;
     const writes = session.writes;
@@ -245,14 +246,15 @@
     } finally {
       session.asking = false;
     }
-    if (!isCurrent(session) || writes !== session.writes || session.busy) return false;
+    if (!isCurrent(session) || (!first && (writes !== session.writes || session.busy))) return false;
     const seen = footprint(answer);
     const known = session.seen;
     session.seen = seen;
     return known !== undefined && known !== seen ? refresh(session) : false;
   }
 
-  /* 多久看一次：和团队面板同一个节奏。标签页在后台时不看。 */
+  /* 多久看一次：和团队面板同一个节奏。标签页在后台、或者窗口没有焦点时不看
+     （人不在，看了也白看）；人回来的时候马上问一回，见下面。 */
   const ASK_EVERY = 15000;
   let asking = null;
   function askAgain(session) {
@@ -260,6 +262,7 @@
     void watch(session, true).catch(() => {});
     asking = setInterval(() => {
       if (!isCurrent(session)) { stopAsking(); return; }
+      if (document.hasFocus && !document.hasFocus()) return;
       void watch(session).catch(() => {});
     }, ASK_EVERY);
   }
@@ -862,12 +865,17 @@
       window.RFArbitrationReader.sync();
     });
   }
-  /* 回到这个标签页：别人这时候多半已经动过，马上问一回。 */
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible' || !view || !isCurrent(view)) return;
-    askAgain(view);
-    void refresh(view).catch(() => {});
-  });
+  /* 人回到这个标签页或这个窗口：别人这时候多半已经动过，马上问一回；刚问过
+     （十秒内）不重复问。 */
+  function cameBack() {
+    const session = view;
+    if (!session || !isCurrent(session) || document.visibilityState !== 'visible') return;
+    askAgain(session);
+    if (Date.now() - (session.asked || 0) < 10000) return;
+    void refresh(session).catch(() => {});
+  }
+  document.addEventListener('visibilitychange', cameBack);
+  window.addEventListener?.('focus', cameBack);
   document.addEventListener('reviewflow:language-changed', () => {
     if (view && isCurrent(view)) render(view);
     else if (S.page === 'arbitration' && canEnter()) {

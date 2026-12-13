@@ -395,6 +395,20 @@ body[data-workspace="arbitration"] > .footer {
   }
 }
 
+/* The reason a reload could not put back stays on the page word for word, set
+   apart so that it reads as text to copy. */
+#rf-arbitration-kept .rf-arbitration-kept-draft {
+  margin: 4px 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--primary);
+  border-radius: 8px;
+  background: var(--surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 /* The not-yet-in-effect control keeps a touch-sized target, and its panel leaves
    the reading card its share of a small screen. On a narrow window the
    workspace takes the room the footer leaves (it does not keep a fixed height). */
