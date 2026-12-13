@@ -586,7 +586,7 @@ test('rule 7: in a list narrowed by a tag, taking the tag off on the card makes 
   assert.equal(view.title(), 'Conflict two');
   assert.equal(view.notice(), '');
   await view.tick(view.boxIn(MINE_TOO), false);
-  same(plain(view.puts().at(-1).body), {stage: 'screen', add: [], remove: ['background']},
+  same(plain(view.puts().at(-1).body), {stage: 'arbitration', add: [], remove: ['background']},
     'the change is sent under the stage the server knows for marks');
   same(view.rowKeys(), [], 'the row left the list narrowed by the tag');
   assert.equal(view.title(), 'Conflict two', 'the card did not move to another report');

@@ -80,8 +80,9 @@ MAX_CHANGES = 200
 MAX_ID_CHARS = 300
 #: 组的多选 / 单选。
 SELECTIONS = ("multiple", "single")
-#: 保存决定的门认这两个阶段；打标签时请求说明自己在哪一页。
-STAGES = ("screen", "fulltext")
+#: 保存决定的门认前两个阶段；打标签时请求说明自己在哪一页：裁决页报
+#: ``arbitration``（裁决员个人的一份标记，守卫按裁决资格走，见 put_marks）。
+STAGES = ("screen", "fulltext", "arbitration")
 #: 导出 0/1 列的列名前缀（后接组的导出名和标签的显示名），以及最后一列
 #: （合并写法）的列名。
 TAG_EXPORT_COLUMN_PREFIX = "标签_"
@@ -477,12 +478,16 @@ def register_article_tag_routes(
     task_or_404: Callable[[str], Any],
     workflow_runtime: Any = None,
     trace_context: Callable[..., Any] | None = None,
+    arbitration_store: Callable[..., Any] | None = None,
 ) -> None:
     """在 ``app`` 上注册文献标签的接口（``main.py`` 注册区一行调用）。
 
     ``workflow_runtime`` 不传时从 ``app.state.review_workflow`` 取（和评价接口一样）。
     ``trace_context`` 是宿主的轨迹上下文构造器（``(info, user) -> TraceContext | None``）；
     不传时在这里就地构造。
+    ``arbitration_store`` 是裁决业务写的协作库授权（宿主的裁决会话打开/保存裁决前
+    走的那一道：团队按单一有效业务角色 ``consensus:write`` 收口，拒绝话术同一句）；
+    裁决页保存标签用它认资格，不传时该阶段回「不可用」。
     """
     from coscreen import review_workflow as store
 
@@ -1008,6 +1013,98 @@ def register_article_tag_routes(
     # =========================================================================
     # 标记：写（走和保存决定同一道门）
     # =========================================================================
+    def _save_marks(runtime, ctx, user, stage, key, add_ids, remove_ids):
+        """写进这个人自己的库；研究轨迹照常记 article_tag_added / article_tag_removed
+        （阶段名照调用方报的来；裁决页是 ``arbitration``）。
+        """
+        try:
+            definitions = _read_definitions(ctx.owner_db)
+            by_id = {tag["tag_id"]: (group, tag) for group in definitions
+                     for tag in group["tags"]}
+            # 只能打有效的标签：不存在的、停用的、所在的组停用的一律拒绝，什么都不改。
+            unavailable = [tag_id for tag_id in add_ids
+                           if tag_id not in by_id or not by_id[tag_id][1]["active"]
+                           or not by_id[tag_id][0]["active"]]
+            if unavailable:
+                raise _error("article_tags_tag_unavailable", "article_tags.tag_unavailable",
+                             params={"tag_ids": unavailable},
+                             message="有标签现在不能新打：它可能已经停用，或者不属于这个任务。")
+            single: dict[str, list[str]] = {}
+            for tag_id in add_ids:
+                group = by_id[tag_id][0]
+                if group["selection"] == "single":
+                    single.setdefault(group["group_id"], []).append(tag_id)
+            if any(len(members) > 1 for members in single.values()):
+                raise _error("article_tags_single_conflict", "article_tags.single_conflict",
+                             params={"tag_ids": sorted(tag_id for members in single.values()
+                                                       for tag_id in members[:2])},
+                             message="单选的标签组一次只能打一个标签。")
+            prepare_article_tag_storage(ctx.actor_db)
+            trace = _trace(ctx.info, user)
+            with closing(store.connect(ctx.actor_db)) as conn, conn:
+                if trace is not None:
+                    from coscreen.research_trace import begin_capture_transaction
+
+                    begin_capture_transaction(conn, trace, stage)
+                current = [row[0] for row in conn.execute(
+                    "SELECT tag_id FROM article_tag_marks WHERE zotero_key=? ORDER BY rowid",
+                    (key,))]
+                current_set, remove_set = set(current), set(remove_ids)
+                added = [tag_id for tag_id in add_ids if tag_id not in current_set]
+                # 单选的组：打上新标签，同一组里原来打的自动去掉。
+                automatic = {other for tag_id in added
+                             if by_id[tag_id][0]["selection"] == "single"
+                             for other in current
+                             if other != tag_id and other in by_id
+                             and by_id[other][0]["group_id"] == by_id[tag_id][0]["group_id"]}
+                removed = [tag_id for tag_id in current
+                           if tag_id in automatic or tag_id in remove_set]
+                changes: list[dict] = []
+                now = _now()
+
+                def describe(tag_id: str) -> dict:
+                    group, tag = by_id.get(tag_id, ({"group_id": None, "name": None,
+                                                      "active": False}, {"name": None}))
+                    return {"tag_id": tag_id, "group_id": group["group_id"],
+                            "group_name": group["name"], "name": tag["name"],
+                            "active": tag["active"]}
+
+                for tag_id in removed:
+                    described = describe(tag_id)
+                    conn.execute(
+                        "DELETE FROM article_tag_marks WHERE zotero_key=? AND tag_id=?",
+                        (key, tag_id))
+                    if trace is not None:
+                        from coscreen.research_trace import capture_event
+
+                        capture_event(conn, trace, stage=stage, action="article_tag_removed",
+                                      subject_id=key, before=described, after=None)
+                    changes.append({**described, "action": "removed",
+                                    "automatic": tag_id not in remove_set})
+                for tag_id in added:
+                    described = describe(tag_id)
+                    conn.execute("INSERT INTO article_tag_marks VALUES(?,?,?,?)",
+                                 (key, tag_id, now, now))
+                    if trace is not None:
+                        from coscreen.research_trace import capture_event
+
+                        capture_event(conn, trace, stage=stage, action="article_tag_added",
+                                      subject_id=key, before=None, after=described)
+                    changes.append({**described, "action": "added", "automatic": False})
+        except (sqlite3.Error, OSError) as exc:
+            raise _storage_error(exc)
+        after = [tag_id for tag_id in current if tag_id not in automatic and tag_id not in remove_set] + added
+        known = {tag_id: {k: v for k, v in describe(tag_id).items() if k != "tag_id"}
+                 for tag_id in current + added}
+        return {"available": True, "article_key": key, "stage": stage, "saved": True,
+                "before": {"tag_ids": current}, "after": {"tag_ids": after},
+                "changes": changes,
+                # 撤销刚才的修改：把这一段原样放进下一次请求的 add / remove。
+                "undo": {"stage": stage, "add": removed, "remove": added},
+                "tags": known}
+
+
+
     @app.put("/api/tasks/{task_id}/article-tags/marks/{zotero_key}")
     def article_tag_put_marks(task_id: str, zotero_key: str, body: Any = Body(...),
                               user: dict = Depends(require_user)) -> dict:
@@ -1026,92 +1123,23 @@ def register_article_tag_routes(
                          message="同一个标签不能既打上又去掉。")
         runtime = _runtime()
         _require_in_team_domain(runtime, task_id, user, key)
+        if stage == "arbitration":
+            # 裁决页标签：裁决员个人的一份标记，和筛选决定无关。资格走裁决会话
+            # 同一道门（团队按单一有效业务角色 consensus:write 收口；拒绝话术
+            # 同一句），不看「允许参与筛选」、不看筛选阶段是不是暂停；个人任务
+            # 里这个阶段值还是按不认识处理（400）。文献的可写范围在外层那条
+            # ``_require_in_team_domain``（和现在一样）。
+            if not runtime.is_team(task_id):
+                raise _error("article_tags_body_invalid", "article_tags.body_invalid",
+                             params={"field": "stage"})
+            if arbitration_store is None:
+                raise _error("article_tags_unavailable", "article_tags.unavailable",
+                             status=503, message="文献标签暂时不可用，请稍后重试。")
+            arbitration_store(task_id, user)
+            with runtime.write_guard(task_id, user, "arbitration", key) as ctx:
+                return _save_marks(runtime, ctx, user, stage, key, add_ids, remove_ids)
         with runtime.write_guard(task_id, user, stage, key) as ctx:
-            try:
-                definitions = _read_definitions(ctx.owner_db)
-                by_id = {tag["tag_id"]: (group, tag) for group in definitions
-                         for tag in group["tags"]}
-                # 只能打有效的标签：不存在的、停用的、所在的组停用的一律拒绝，什么都不改。
-                unavailable = [tag_id for tag_id in add_ids
-                               if tag_id not in by_id or not by_id[tag_id][1]["active"]
-                               or not by_id[tag_id][0]["active"]]
-                if unavailable:
-                    raise _error("article_tags_tag_unavailable", "article_tags.tag_unavailable",
-                                 params={"tag_ids": unavailable},
-                                 message="有标签现在不能新打：它可能已经停用，或者不属于这个任务。")
-                single: dict[str, list[str]] = {}
-                for tag_id in add_ids:
-                    group = by_id[tag_id][0]
-                    if group["selection"] == "single":
-                        single.setdefault(group["group_id"], []).append(tag_id)
-                if any(len(members) > 1 for members in single.values()):
-                    raise _error("article_tags_single_conflict", "article_tags.single_conflict",
-                                 params={"tag_ids": sorted(tag_id for members in single.values()
-                                                           for tag_id in members[:2])},
-                                 message="单选的标签组一次只能打一个标签。")
-                prepare_article_tag_storage(ctx.actor_db)
-                trace = _trace(ctx.info, user)
-                with closing(store.connect(ctx.actor_db)) as conn, conn:
-                    if trace is not None:
-                        from coscreen.research_trace import begin_capture_transaction
-
-                        begin_capture_transaction(conn, trace, stage)
-                    current = [row[0] for row in conn.execute(
-                        "SELECT tag_id FROM article_tag_marks WHERE zotero_key=? ORDER BY rowid",
-                        (key,))]
-                    current_set, remove_set = set(current), set(remove_ids)
-                    added = [tag_id for tag_id in add_ids if tag_id not in current_set]
-                    # 单选的组：打上新标签，同一组里原来打的自动去掉。
-                    automatic = {other for tag_id in added
-                                 if by_id[tag_id][0]["selection"] == "single"
-                                 for other in current
-                                 if other != tag_id and other in by_id
-                                 and by_id[other][0]["group_id"] == by_id[tag_id][0]["group_id"]}
-                    removed = [tag_id for tag_id in current
-                               if tag_id in automatic or tag_id in remove_set]
-                    changes: list[dict] = []
-                    now = _now()
-
-                    def describe(tag_id: str) -> dict:
-                        group, tag = by_id.get(tag_id, ({"group_id": None, "name": None,
-                                                          "active": False}, {"name": None}))
-                        return {"tag_id": tag_id, "group_id": group["group_id"],
-                                "group_name": group["name"], "name": tag["name"],
-                                "active": tag["active"]}
-
-                    for tag_id in removed:
-                        described = describe(tag_id)
-                        conn.execute(
-                            "DELETE FROM article_tag_marks WHERE zotero_key=? AND tag_id=?",
-                            (key, tag_id))
-                        if trace is not None:
-                            from coscreen.research_trace import capture_event
-
-                            capture_event(conn, trace, stage=stage, action="article_tag_removed",
-                                          subject_id=key, before=described, after=None)
-                        changes.append({**described, "action": "removed",
-                                        "automatic": tag_id not in remove_set})
-                    for tag_id in added:
-                        described = describe(tag_id)
-                        conn.execute("INSERT INTO article_tag_marks VALUES(?,?,?,?)",
-                                     (key, tag_id, now, now))
-                        if trace is not None:
-                            from coscreen.research_trace import capture_event
-
-                            capture_event(conn, trace, stage=stage, action="article_tag_added",
-                                          subject_id=key, before=None, after=described)
-                        changes.append({**described, "action": "added", "automatic": False})
-            except (sqlite3.Error, OSError) as exc:
-                raise _storage_error(exc)
-            after = [tag_id for tag_id in current if tag_id not in automatic and tag_id not in remove_set] + added
-            known = {tag_id: {k: v for k, v in describe(tag_id).items() if k != "tag_id"}
-                     for tag_id in current + added}
-            return {"available": True, "article_key": key, "stage": stage, "saved": True,
-                    "before": {"tag_ids": current}, "after": {"tag_ids": after},
-                    "changes": changes,
-                    # 撤销刚才的修改：把这一段原样放进下一次请求的 add / remove。
-                    "undo": {"stage": stage, "add": removed, "remove": added},
-                    "tags": known}
+            return _save_marks(runtime, ctx, user, stage, key, add_ids, remove_ids)
 
 
 def read_mark_tag_ids(db_path: str | Path, keys: list[str]) -> dict[str, list[str]]:

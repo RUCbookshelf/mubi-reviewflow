@@ -1438,7 +1438,10 @@ class WorkflowRuntime:
     @contextmanager
     def write_guard(self, task_id: str, user: dict, stage: str, key: str | None = None,
                     expected_version: int | None = None, *, canonical_only: bool = False):
-        if stage not in store.STAGES:
+        # ``arbitration``（裁决页的文章标签）不走保存决定的那道门：资格由调用方
+        # 用裁决会话的同一道门先认（_arbitration_store），这里不查筛选参与、
+        # 不查阶段暂停；个人任务没有这个阶段值（400）。其余阶段原样。
+        if stage not in store.STAGES and stage != "arbitration":
             raise HTTPException(400, "Unknown workflow stage.")
         # R6-C3/#22：任务锁键统一规范 task_id（尾点别名与规范 id 互斥），
         # 与撤销/保存路径持同一把锁。
@@ -1470,6 +1473,18 @@ class WorkflowRuntime:
                         raise self._team_role_http(exc) from exc
                 elif canonical_only and (stage != 'coding' or not self.can_submit_coding(ctx)):
                     raise HTTPException(403, "Task coding submission access denied.")
+                if stage == "arbitration":
+                    # 只保团队：写窗里的锁、目录核对、这个人的库照旧；任务只读
+                    # 照旧（degraded 时同一形状的 409）。个人任务没有这个阶段值。
+                    if ctx.task_kind != "team":
+                        raise HTTPException(400, "Unknown workflow stage.")
+                    if ctx.info.degraded:
+                        raise HTTPException(409, {"code": "task_read_only",
+                                                  "version": state["version"],
+                                                  "workflow_settings": self.settings(ctx)})
+                    self.sync_catalog(ctx)
+                    yield ctx
+                    return
                 if stage in ('screen', 'fulltext') and ctx.owner is not None:
                     # fix-r1 R5：筛选职责检查移入**实际保存保护窗口**（本
                     # canonical task 锁内）——与角色切换/参与开关/撤销（同持

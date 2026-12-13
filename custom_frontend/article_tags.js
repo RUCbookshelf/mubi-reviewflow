@@ -15,8 +15,9 @@
   const pages = ['screen', 'fulltext', 'arbitration'];
   const rowLimit = 3;
   const definitionsAfter = 60000;
-  /* 裁决页存标签时报给服务器的阶段：标签跟着文献走，和裁决的是哪一步无关。 */
-  const stageOf = page => page === 'arbitration' ? 'screen' : page;
+  /* 裁决页存标签时报给服务器的阶段：``arbitration``（裁决员个人的一份标记，
+     服务器按裁决资格放行）；初筛、复筛照旧报 screen / fulltext。 */
+  const stageOf = page => page;
   let switchedOn = false;
   let definitions = null;            // {scope, groups}
   let definitionsFlight = null;
