@@ -251,11 +251,15 @@ class SnapshotPlannerTests(unittest.TestCase):
             {"rater_id": CODER_TWO, "store": sqlite3.connect(self.coder_two_db),
              "dimension_mapping": self.mapping_two, "mapping_issues": self.issues_two},
         ]
+        # The borrowed connections are closed here: one left to the garbage collector keeps the
+        # consensus file open, and the class folder cannot be removed while it is.
+        consensus_conn = sqlite3.connect(self.consensus_db)
         try:
             second_result = coding_consensus.plan_personal_coding_snapshot(
                 list(ITEM_KEYS), raters_conn, coding_evidence.field_rows(self.owner_db),
-                consensus_store=sqlite3.connect(self.consensus_db))
+                consensus_store=consensus_conn)
         finally:
+            consensus_conn.close()
             for entry in raters_conn:
                 entry["store"].close()
         second = json.dumps(second_result, sort_keys=True, ensure_ascii=False)
