@@ -317,6 +317,7 @@ async function openPage({data = OPEN(), stage2 = null, visible, library = null, 
   const S = {task: {task_id: 'task-9'}, user: {user_id: 7, username: '裁决员'}, page: 'arbitration'};
   document = {
     activeElement: null, body, visibilityState: visible ? 'visible' : 'hidden',
+    hasFocus: () => state.focused !== false,
     createElement: node, createElementNS: (_, tag) => node(tag),
     getElementById: id => under(body, '#' + id)[0] || null,
     querySelector: selector => under(body, selector)[0] || null,
@@ -329,7 +330,7 @@ async function openPage({data = OPEN(), stage2 = null, visible, library = null, 
     localStorage: {getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, String(value)),
       removeItem: key => store.delete(key)},
     sessionStorage: {getItem: () => null, setItem() {}, removeItem() {}},
-    addEventListener() {},
+    addEventListener(type, handler) { (listeners[type] ||= []).push(handler); },
     S, runtimeMode: 'server', mergeBusy: false,
     WorkflowControls: {settings: () => ({task_kind: 'team'}), registerDraft: () => {}, error: () => {}},
     taskApi: () => '/api/tasks/task-9',
@@ -712,9 +713,35 @@ test('a tab in front looks at the team every fifteen seconds and reopens the ses
   assert.equal(view.sessionGets(), 4, 'coming back to the tab reopens the session at once');
   assert.deepEqual(view.rowTexts(), ['Conflict zero2018 · 已生效', 'Conflict one2020 · 已裁决·纳入']);
   assert.deepEqual(view.timers.map(timer => timer.every), [15000, 15000]);
+  for (const fire of view.listeners.visibilitychange || []) fire();
+  await flush();
+  assert.equal(view.sessionGets(), 4, 'coming back twice within ten seconds does not ask again');
   view.S.page = 'home';
   view.page.RFArbitrationReader.sync();
   assert.deepEqual(view.cleared, [1, 2]);
+});
+
+test('a window without focus is not looked at on the timer; the starting point was taken at the door, and focus coming back asks at once', async () => {
+  const view = await openPage({visible: true});
+  assert.equal(view.looks(), 1, 'the starting point is taken down once when the page opens');
+  /* The other arbitrator archives before the timer ever looked. */
+  view.state.team = teamOf(AFTER(), PEER_ARCHIVED);
+  view.state.stage1 = AFTER();
+  view.state.focused = false;
+  view.timers[0].fire();
+  await flush();
+  assert.equal(view.looks(), 1, 'no look while the window has no focus');
+  assert.equal(view.sessionGets(), 1);
+  view.state.focused = true;
+  view.timers[0].fire();
+  await flush();
+  assert.equal(view.looks(), 2);
+  assert.equal(view.sessionGets(), 2, 'the first look of the timer sees the change against the starting point');
+  assert.equal(view.rowTexts()[1], `Conflict one2020 · ${PEER_WORD}`);
+  view.state.stage1 = GONE();
+  for (const fire of view.listeners.focus || []) fire();
+  await flush();
+  assert.equal(view.sessionGets(), 2, 'focus coming back within ten seconds of the last question does not ask again');
 });
 
 test('a look that cannot be answered says nothing and reopens nothing', async () => {
