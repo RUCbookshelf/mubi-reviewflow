@@ -915,12 +915,13 @@ class TestVersionTokenBump(unittest.TestCase):
     # 2026-12-12：导入页再点一次只发新选的文件，改了 import_export_workspace.js，
     # 令牌 bump 到 20261212-import-unsent-files。
     # 2026-12-14：导入被任务库整理挡住时按钮先等整理做完，改了 import_export_workspace.js，
-    # 令牌 bump 到 20261214-library-compaction-import。
+    # 令牌 bump 到 20261214-library-compaction-import；同日导入页自己的按钮判断也遵守「等整理」，
+    # 令牌再 bump 到 20261214-library-compaction-import-hold。
     ASSETS = {
         "analysis_grade.js": "20261128-merge",
         "protocol_designer.js": "20261210-recoverable-tasks",
         "evidence_mapper.js": "20261128-merge",
-        "import_export_workspace.js": "20261214-library-compaction-import",
+        "import_export_workspace.js": "20261214-library-compaction-import-hold",
         "analysis_network_pscores.js": "20261030-r8fl5",
         "analysis_network_ranks.js": "20261030-r8fl5",
         "analysis_subgroup_random.js": "20261030-r8fl5",
