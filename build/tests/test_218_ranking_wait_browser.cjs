@@ -622,9 +622,11 @@ const cardState = page => page.evaluate(() => ({
          that the page was looked at during that moment. The moment itself is looked at when it is still there. */
       let frontStillThere = true;
       try {
-        await waitFor(clusterPage, () => S.al.orderComplete === false
-          && document.querySelector('.rf-screen-ranking')?.textContent.includes(clusterLine),
-        'the line says that only the front is ordered by topic', { timeout: 60000 });
+        /* The sentence goes in as an argument: a name of this file is not known inside the page, and a
+           condition that uses one fails on every look, so the wait would end with its timeout only. */
+        await waitFor(clusterPage, line => S.al.orderComplete === false
+          && document.querySelector('.rf-screen-ranking')?.textContent.includes(line),
+        'the line says that only the front is ordered by topic', { timeout: 60000, arg: clusterLine });
       } catch (error) {
         const saidSoFar = await clusterPage.evaluate(() => window.__rankingSaid);
         if (!saidSoFar.some(text => text.includes(clusterLine))) {
@@ -636,15 +638,15 @@ const cardState = page => page.evaluate(() => ({
         frontStillThere = false;
       }
       const said = await clusterPage.evaluate(() => window.__rankingSaid);
+      note('what the line above the card said, in order', said);
+      note('states of the order the page went through [waiting, only the front is in]',
+        await clusterPage.evaluate(() => window.__rankingStates));
+      note('was the moment with only the front of the order still there when the page was looked at', frontStillThere);
       // It starts as "updating". Once only the front is there the sentence about the rest comes up
       // next to those words, which stay; it does not go back to "updating" alone while the rest
       // still follows the import order.
       assert.equal(said[0], '排序更新中…', JSON.stringify(said));
       assert.ok(said.slice(1).every(text => text === '排序更新中… | ' + clusterLine), JSON.stringify(said));
-      note('what the line above the card said, in order', said);
-      note('states of the order the page went through [waiting, only the front is in]',
-        await clusterPage.evaluate(() => window.__rankingStates));
-      note('was the moment with only the front of the order still there when the page was looked at', frontStillThere);
       if (frontStillThere) {
         const state = await cardState(clusterPage);
         assert.equal(said[said.length - 1], '排序更新中… | ' + clusterLine, JSON.stringify(said));
