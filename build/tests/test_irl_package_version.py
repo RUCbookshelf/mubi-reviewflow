@@ -8,7 +8,9 @@
    ``INSERT … ON CONFLICT(zotero_key)`` 报错、``DELETE … WHERE zotero_key=?``
    删掉该报告在所有研究里的关联；升级备份文件不进包。
 3. 往返：导出（v2）→ 导入布局保持复合；旧清单（无两字段）→ 接受；
-   ``min_reader=3`` → 409 ``package_requires_newer_reader`` 且目标目录零写入。
+   ``min_reader=4`` → 409 ``package_requires_newer_reader`` 且目标目录零写入
+   （读取器升到 3 起，``min_reader=3`` 的包照常接受——那是「来源记录不存
+   副本」格式自己的门槛）。
 4. 字段不合法 → 结构化 4xx；trace 导入预览/提交入口对这类包也结构化拒绝
    （另两个调用点属 research_trace_export 的轨迹包校验器，任务包到不了，
    见阶段报告）。
@@ -19,8 +21,8 @@
 复审整改（D1-63/D1-64）：``workflow_migrations.version`` 非整数 → 该成员
 版本列表如实 null，导出/预览/导入全程不 500；有效最低读取器 =
 ``max(min_reader 缺省 1, data_version 缺省 1)``，不超过当前读取器版本即
-接受（dv=2 缺 min_reader → 接受、dv=3 缺 min_reader → 409）；
-``absent`` 布局补断言；零写入断言升级为 ``tasks_root`` 全树
+接受（读取器 3 起：dv=2/3 缺 min_reader → 接受、dv=4 缺 min_reader →
+409）；``absent`` 布局补断言；零写入断言升级为 ``tasks_root`` 全树
 ``(相对路径, mtime_ns)`` 快照比较。
 
 全部合成数据、隔离临时目录、真实 HTTP 端点与真实 SQLite 断言。
@@ -327,7 +329,7 @@ class CompositePackageTests(Base):
 
 
 # ---------------------------------------------------------------------------
-# 3. 往返 / 旧清单 / min_reader=3 零写入拒绝
+# 3. 往返 / 旧清单 / min_reader 高于读取器的零写入拒绝
 # ---------------------------------------------------------------------------
 
 class RoundtripAndGateTests(Base):
@@ -362,11 +364,20 @@ class RoundtripAndGateTests(Base):
         imported = self.import_package(old_style)
         self.assertEqual(imported.status_code, 200, imported.text)
 
-    def test_min_reader_three_rejected_before_any_write(self):
+    def test_min_reader_three_is_accepted(self):
+        """读取器升到 3：「来源记录不存副本」格式的门槛（min_reader=3）能导。"""
+        self.new_task()
+        payload = self.export_package()
+        marked = rezip(payload, lambda manifest: manifest.update({"min_reader": 3}))
+        imported = self.import_package(marked)
+        self.assertEqual(imported.status_code, 200, imported.text)
+        self.assertNotEqual(imported.json()["task_id"], self.task_id)
+
+    def test_min_reader_four_rejected_before_any_write(self):
         self.new_task()
         self.make_composite()
         payload = self.export_package()
-        too_new = rezip(payload, lambda manifest: manifest.update({"min_reader": 3}))
+        too_new = rezip(payload, lambda manifest: manifest.update({"min_reader": 4}))
         before = self.task_tree_snapshot()
 
         rejected = self.import_package(too_new)
@@ -374,7 +385,7 @@ class RoundtripAndGateTests(Base):
         detail = rejected.json()["detail"]
         self.assertEqual(detail["error_code"], "package_requires_newer_reader")
         self.assertEqual(detail["params"],
-                         {"min_reader": 3, "reader_version": 2})
+                         {"min_reader": 4, "reader_version": 3})
 
         preflight = self.client.post(
             "/api/tasks/import-package/preflight",
@@ -392,7 +403,7 @@ class RoundtripAndGateTests(Base):
         self.assertEqual(leftovers, [], "不得留下导入临时目录")
 
     def test_data_version_two_without_min_reader_is_accepted(self):
-        """D1-64（纯 max）：dv=2 缺 min_reader → 有效门槛 2 ≤ 读取器 2 → 接受。"""
+        """D1-64（纯 max）：dv=2 缺 min_reader → 有效门槛 2 ≤ 读取器 3 → 接受。"""
         self.new_task()
         self.make_composite(two_studies=True)
         payload = self.export_package()
@@ -409,14 +420,18 @@ class RoundtripAndGateTests(Base):
         self.assertEqual(pk_columns(new_db), ["study_id", "zotero_key"],
                          "复合布局必须原样保留")
 
-    def test_data_version_three_without_min_reader_is_rejected(self):
-        """D1-64（纯 max）：dv=3 缺 min_reader → 有效门槛 3 > 读取器 2 → 409。"""
+    def test_data_version_four_without_min_reader_is_rejected(self):
+        """D1-64（纯 max）：dv=4 缺 min_reader → 有效门槛 4 > 读取器 3 → 409。
+
+        （读取器还是 2 时这条钉的是 dv=3；升到 3 后 dv=3 缺 min_reader 的
+        有效门槛 3 ≤ 3，按同一句 max 语义照常接受，钉子随门槛抬到 4。）
+        """
         self.new_task()
         self.make_composite()
         payload = self.export_package()
 
         def bump_and_strip(manifest):
-            manifest["data_version"] = 3
+            manifest["data_version"] = 4
             manifest.pop("min_reader", None)
 
         sneaky = rezip(payload, bump_and_strip)
@@ -425,7 +440,7 @@ class RoundtripAndGateTests(Base):
         self.assertEqual(rejected.status_code, 409, rejected.text)
         detail = rejected.json()["detail"]
         self.assertEqual(detail["error_code"], "package_requires_newer_reader")
-        self.assertEqual(detail["params"], {"min_reader": 3, "reader_version": 2})
+        self.assertEqual(detail["params"], {"min_reader": 4, "reader_version": 3})
         self.assertEqual(self.task_tree_snapshot(), before,
                          "409 拒绝时目标目录零写入（全树快照）")
 
@@ -475,7 +490,7 @@ class InvalidVersionFieldTests(Base):
 
     def test_trace_import_endpoints_reject_structured(self):
         payload = self._prepare()
-        too_new = rezip(payload, lambda manifest: manifest.update({"min_reader": 3}))
+        too_new = rezip(payload, lambda manifest: manifest.update({"min_reader": 4}))
         for path, form in (
             (f"/api/tasks/{self.task_id}/trace/imports/preview", None),
             (f"/api/tasks/{self.task_id}/trace/imports/commit",

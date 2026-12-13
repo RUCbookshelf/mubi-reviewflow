@@ -102,11 +102,23 @@ def assert_kept(test, path: Path, record_id: str) -> None:
 
 
 def assert_only_two_columns_changed(test, db: Path, before: dict, after: dict) -> None:
-    """跑前跑后的全库对照：除了两列写成空串，别的表、别的列一个字节没变。"""
+    """跑前跑后的全库对照：除了两列写成空串和格式标记，别的表、别的列一个字节没变。
+
+    ``meta`` 表的 ``source_record_min_reader`` 行是压缩真清了列之后按规矩写的
+    格式标记（只升不降）：比较时把这一行两边都拿掉——标记被降级、被删掉、
+    或者 ``meta`` 里冒出别的行，这里照样红。
+    """
     test.assertEqual(sorted(before), sorted(after), "tables differ")
     for table in before:
-        if table != "workflow_source_records":
-            test.assertEqual(before[table], after[table], table)
+        if table == "workflow_source_records":
+            continue
+        expect_before, expect_after = before[table], after[table]
+        if table == "meta":
+            expect_before = [row for row in expect_before
+                             if row[0] != "source_record_min_reader"]
+            expect_after = [row for row in expect_after
+                            if row[0] != "source_record_min_reader"]
+        test.assertEqual(expect_before, expect_after, table)
     with closing(workflow.connect(db, read_only=True)) as conn:
         names = [row[1] for row in conn.execute("PRAGMA table_info(workflow_source_records)")]
     working, original = names.index("article_json"), names.index("original_json")

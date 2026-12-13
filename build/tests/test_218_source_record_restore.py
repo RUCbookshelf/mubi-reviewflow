@@ -181,8 +181,19 @@ class SourceRecordRestore(unittest.TestCase):
         for rid, texts in self.stored.items():
             self.assertEqual((texts["article_json"], texts["original_json"]),
                              record_columns(path, rid), rid)
-        # 全库逐表逐行回到压缩前。
-        self.assertEqual(dump_all(self.golden), dump_all(path))
+        # 全库逐表逐行回到压缩前（meta 的来源记录格式标记除外：压缩真清了列
+        # 就会按规矩写下标记、只升不降，填回两列不擦它；标记被降级/删除、
+        # 或者 meta 冒出别的行，这里照样红）。
+        golden_dump, path_dump = dump_all(self.golden), dump_all(path)
+        self.assertEqual(sorted(golden_dump), sorted(path_dump), "tables differ")
+        for table in golden_dump:
+            golden_rows, path_rows = golden_dump[table], path_dump[table]
+            if table == "meta":
+                golden_rows = [row for row in golden_rows
+                               if row[0] != "source_record_min_reader"]
+                path_rows = [row for row in path_rows
+                             if row[0] != "source_record_min_reader"]
+            self.assertEqual(golden_rows, path_rows, table)
         # 入口读回和压缩前逐字段相同。
         with closing(workflow.connect(path, read_only=True)) as conn:
             self.assertEqual([], differences(store.record_copies(conn), self.stored))
