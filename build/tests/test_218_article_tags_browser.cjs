@@ -659,6 +659,60 @@ async function main() {
     assert.deepEqual(page.pageErrors, [], 'no script error');
   });
 
+  /* What is on show of the tags in the whole page, shown or only left in the document (runs in the page). */
+  const onShow = () => {
+    const shown = selector => [...document.querySelectorAll(selector)].filter(node => node.getClientRects().length).length;
+    return { task: S.task?.task_id, blocks: document.querySelectorAll('.rf-tags').length, blocksShown: shown('.rf-tags'),
+      pickedShown: shown('#scrBody .rf-tags-picked'), pickedChips: document.querySelectorAll('#scrBody .rf-tags-picked .chip').length,
+      rowTags: document.querySelectorAll('#rf-reading-list-screen .rf-reading-record-tags').length };
+  };
+
+  await check('switching to a task without tag groups and back: the block follows the task', async () => {
+    page_ = page;
+    const groupsBefore = await page.locator('#scrBody .rf-tags-group').count();
+    assert.ok(groupsBefore >= 3, 'the first task has its groups');
+    const other = await newScreeningTask(token);
+    /* The page lets its reader change tasks once what it was still saving or refreshing is done
+       (the pages it just left); so ask until it did. */
+    let picked = null, attempts = 0;
+    const refused = [];
+    for (let attempt = 0; attempt < 15; attempt += 1) {
+      attempts = attempt + 1;
+      picked = await page.evaluate(async id => {
+        await loadTasks();
+        const done = await pickTask(id, { silent: true });
+        return { done, task: S.task?.task_id || null, found: (S.tasks || []).some(item => item.task_id === id),
+          said: [...document.querySelectorAll('[role="status"], [role="alert"]')].map(node => node.textContent.trim())
+            .filter(Boolean).slice(-3) };
+      }, other.taskId);
+      if (picked.task === other.taskId) break;
+      refused.push(picked.said);
+      await page.waitForTimeout(1000);
+    }
+    note('picking the task without tag groups', { attempts, refused, picked });
+    assert.equal(picked.task, other.taskId, 'the other task is picked');
+    assert.equal(picked.found, true);
+    await openStage(page, other, 'screen');
+    await page.waitForTimeout(1200);
+    const without = await page.evaluate(onShow);
+    note('a task without tag groups', without);
+    assert.equal(without.task, other.taskId, 'the other task is open');
+    assert.equal(without.blocksShown, 0, 'no block of the tags is on show');
+    assert.equal(without.pickedShown, 0, 'no picked tags under the title');
+    assert.equal(without.pickedChips, 0, 'no chip of the report of the other task is left under the title');
+    assert.equal(without.rowTags, 0, 'no tags on the rows');
+    await shot(page, 'tags-other-task-1280');
+    await page.evaluate(() => go('fulltext'));
+    await page.waitForTimeout(1200);
+    const fullText = await page.evaluate(onShow);
+    note('a task without tag groups, full-text page', fullText);
+    assert.equal(fullText.blocksShown, 0, 'the full-text page shows no block of the other task');
+    await openStage(page, task, 'screen');
+    await blockShown(page);
+    assert.equal(await page.locator('#scrBody .rf-tags-group').count(), groupsBefore, 'the block is the one of the first task again');
+    assert.deepEqual(page.pageErrors, [], 'no script error');
+  });
+
   await browser.close();
   const failed = results.filter(result => result.ok === false);
   console.log(JSON.stringify({ checks: results.filter(result => result.ok !== null).length, failed: failed.length }));

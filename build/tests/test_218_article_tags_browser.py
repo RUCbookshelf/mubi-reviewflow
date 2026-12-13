@@ -19,7 +19,8 @@ Covered (what the .cjs says at its top): the tag block on the title/abstract
 card and on the full-text page, ticking, a one-choice group, undo, a refused
 tick, the keyboard, the tag groups of the filter panel with counts, a report
 leaving a list narrowed by tags, many groups, 800 and 390 pixels, the Arabic
-interface, a server that does not report the switch, and leaving the page.
+interface, a server that does not report the switch, leaving the page, and
+switching to a task without tag groups and back.
 """
 from __future__ import annotations
 
@@ -39,7 +40,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_article_tags_browser.cjs"
 SERVER_PORT = 19890
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 15
+EXPECTED_CHECKS = 16
 
 
 def _node_exe() -> str | None:
