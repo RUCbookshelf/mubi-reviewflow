@@ -199,9 +199,16 @@ body[data-workspace="arbitration"] > .footer {
 #rf-arbitration-reader .rf-reader-progress {
   display: flex;
   flex: 1;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px 8px;
   min-width: min(270px, 100%);
+}
+
+/* The sentence of the progress goes under the bar when the two do not fit side by
+   side (a narrow window, a long language); it never runs past the edge of the page. */
+#rf-arbitration-reader .rf-reader-progress > span {
+  min-width: 0;
 }
 
 #rf-arbitration-reader progress {
@@ -235,6 +242,16 @@ body[data-workspace="arbitration"] > .footer {
 
 #rf-arbitration-abstract-toggle {
   margin-inline-end: 8px;
+}
+
+/* The button that opens the full text and its one-line note share a row. */
+.rf-arbitration-fulltext {
+  align-items: center;
+  margin-block: 2px 10px;
+}
+
+.rf-arbitration-fulltext .hint {
+  margin: 0;
 }
 
 #rf-arbitration-reveal {
@@ -330,6 +347,13 @@ body[data-workspace="arbitration"] > .footer {
 }
 
 .rf-arbitration-pending-reason {
+  /* While the references of a group scroll by, the reason and its count stay in view
+     (a short window, a long list). */
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 2px;
+  background: var(--surface);
   display: flex;
   align-items: center;
   gap: 8px;

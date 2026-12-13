@@ -483,12 +483,21 @@
     }
   }
 
+  /* 「原筛选决定」里的时间：本地的日期和时分。服务器给的是带毫秒的 UTC 串，原样显示
+     既难读，在从右到左的语言里还会被拆乱；认不出来的值照原样显示。 */
+  function clockText(value) {
+    if (!value) return '';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return String(value);
+    const pad = number => String(number).padStart(2, '0');
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  }
   function renderReveal(session, item, card) {
     const reveal = session.reveal;
     if (item.status !== 'decided' || reveal?.zotero_key !== item.zotero_key || session.editing) return;
     const panel = el('section', {id:'rf-arbitration-reveal'},
       node('h3', '原筛选决定'),
-      literal('p', [decisionLabel(reveal.decision), reveal.reason, reveal.decided_at].filter(Boolean).join(' · ')),
+      literal('p', [decisionLabel(reveal.decision), reveal.reason, clockText(reveal.decided_at)].filter(Boolean).join(' · ')),
       el('ul', {}, (reveal.screeners || []).map(screener =>
         literal('li', [screener.name, decisionLabel(screener.decision)].filter(Boolean).join(' · ')))));
     if (isFinalized(session, item)) {
@@ -600,8 +609,9 @@
         clearPdf(session);
         session.pdfUrl = URL.createObjectURL(new Blob([blob], {type:'application/pdf'}));
       }), session.busy || item.fulltext_available !== true);
-      card.append(showPdf);
-      if (item.fulltext_available !== true) card.append(node('p', '该文献尚未上传全文。', {class:'hint'}));
+      /* 全文按钮和它下面那句说明排成一行，不各占一行。 */
+      card.append(el('div', {class:'row rf-arbitration-fulltext'}, showPdf,
+        item.fulltext_available === true ? null : node('p', '该文献尚未上传全文。', {class:'hint'})));
       if (session.pdfUrl) card.append(el('div', {class:'pdfstage rf-arbitration-pdf'},
         el('iframe', {src:session.pdfUrl, title:T('打开裁决全文')})));
     }
