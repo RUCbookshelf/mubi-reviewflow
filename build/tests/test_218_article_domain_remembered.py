@@ -31,12 +31,13 @@ import importlib
 import json
 import os
 import shutil
+import sqlite3
 import sys
 import tempfile
 import threading
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -313,6 +314,49 @@ class RememberedCatalogTests(unittest.TestCase):
             self.assertIs(catalogue._DOMAINS.get(key), remembered)
         self.assertEqual(after, before)
         self.assertTrue(json.loads(listed.text)["articles"])
+
+    def member_catalog_revision(self):
+        """成员库里文献目录的修订号（直接读库，只用来取证）。"""
+        from coscreen import tasks as tasks_mod
+        member_db = self.team.library.with_name(
+            f"{tasks_mod.slugify_screener(self.team.member.username)}.db")
+        with closing(sqlite3.connect(member_db, timeout=15)) as conn:
+            return conn.execute("SELECT catalog_revision FROM workflow_state WHERE singleton=1").fetchone()[0]
+
+    def open_article_list_as_the_member(self):
+        listed = self.client.get(f"{self.team.base}/articles", headers=self.team.member.headers)
+        self.assertEqual(listed.status_code, 200, listed.text[:300])
+        return listed
+
+    def test_opening_the_article_list_does_not_rewrite_an_unchanged_owner_catalogue(self):
+        """决定列表带着目录修订号时：成员打开「全部文献」，属主的文献目录没变就不重写成员的库
+        （成员库的目录修订号不动，也不算一次写入）；属主的目录改了，成员下一次打开时同步进来，
+        修订号动这一次，再打开又不动。"""
+        with mock.patch.object(runtime_switches, "DECISIONS_VERSION", True):
+            self.open_article_list_as_the_member()
+            settled, done = self.member_catalog_revision(), task_writes.state_of(self.team.task_id).done
+            for _ in range(3):
+                listed = self.open_article_list_as_the_member()
+            self.assertTrue(json.loads(listed.text)["articles"])
+            self.assertEqual(self.member_catalog_revision(), settled)
+            self.assertEqual(task_writes.state_of(self.team.task_id).done, done)
+            # 属主库里的一条文献被改了：这里不经产品直接改库，值不变，目录的修订号也会加一。
+            common.edit(self.team.library,
+                        ("UPDATE articles SET url=url WHERE zotero_key=(SELECT zotero_key FROM articles LIMIT 1)", ()))
+            self.open_article_list_as_the_member()
+            changed = self.member_catalog_revision()
+            self.assertGreater(changed, settled)
+            self.assertEqual(task_writes.state_of(self.team.task_id).done, done + 1)
+            self.open_article_list_as_the_member()
+            self.assertEqual(self.member_catalog_revision(), changed)
+
+    def test_with_the_switch_off_opening_the_article_list_still_rewrites_the_catalogue(self):
+        """开关关着照原来的做法：成员每打开一次「全部文献」，属主的文献目录都重写进成员的库。"""
+        with mock.patch.object(runtime_switches, "DECISIONS_VERSION", False):
+            self.open_article_list_as_the_member()
+            before = self.member_catalog_revision()
+            self.open_article_list_as_the_member()
+            self.assertGreater(self.member_catalog_revision(), before)
 
     @needs_new_way
     def test_an_import_reads_the_catalogue_again(self):
