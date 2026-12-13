@@ -134,6 +134,28 @@ body[data-workspace="arbitration"] > .footer {
   flex: none;
 }
 
+/* The footer of this page can grow: the count of what has not taken effect yet
+   and the panel it opens. The workspace always keeps the stage row and a few
+   lines of the card; the footer takes the rest of the room and its panel
+   scrolls. While the panel is open the footer is a grid, so that the panel is
+   the part of it that gives way (the row above keeps its size). */
+#rf-arbitration-reader .rf-reading-workspace {
+  min-height: clamp(150px, 22dvh, 230px);
+}
+
+#rf-arbitration-reader > .rf-reader-footer:has(> .rf-arbitration-pending) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  flex: 0 1 auto;
+  min-height: 0;
+}
+
+/* The row above the control ends at the edge, as the footer's row always did. */
+#rf-arbitration-reader > .rf-reader-footer:has(> .rf-arbitration-pending) > :is(span, button, p):not(#rf-arbitration-pending-toggle) {
+  justify-self: end;
+}
+
 #rf-arbitration-body {
   flex: 1;
   min-height: 0;
@@ -198,6 +220,143 @@ body[data-workspace="arbitration"] > .footer {
   margin-block: 4px 10px;
 }
 
+/* The count of archived adjudications that have not taken effect yet is one
+   control (arbitration_pending.js): it keeps the server's sentence as its label
+   and opens the references grouped by reason underneath. */
+#rf-arbitration-pending-toggle {
+  display: inline-flex;
+  grid-column: 1 / -1;
+  justify-self: stretch;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: .78rem/1.5 var(--font-body);
+  text-align: start;
+  cursor: pointer;
+}
+
+#rf-arbitration-pending-toggle:hover {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+#rf-arbitration-pending-toggle[aria-expanded="true"] {
+  background: var(--primary-light);
+  border-color: var(--border);
+  color: var(--primary-dark);
+}
+
+#rf-arbitration-pending-toggle svg {
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#rf-arbitration-pending-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+
+#rf-arbitration-pending-toggle:focus-visible,
+.rf-arbitration-pending:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.rf-arbitration-pending {
+  grid-column: 1 / -1;
+  align-self: stretch;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  max-block-size: min(46dvh, 440px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 0 10px 4px;
+  border: 1px solid var(--border);
+  border-inline-start: 3px solid var(--primary);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.rf-arbitration-pending-group {
+  padding-block: 8px 4px;
+}
+
+.rf-arbitration-pending-group + .rf-arbitration-pending-group {
+  border-block-start: 1px solid var(--border);
+}
+
+.rf-arbitration-pending-reason {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: .92rem;
+  line-height: 1.4;
+}
+
+.rf-arbitration-pending-reason .chip {
+  flex: none;
+  margin: 0;
+}
+
+.rf-arbitration-pending-advice {
+  margin: 2px 0 4px;
+}
+
+.rf-arbitration-pending-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.rf-arbitration-pending-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 7px 0;
+}
+
+.rf-arbitration-pending-row + .rf-arbitration-pending-row {
+  border-block-start: 1px solid var(--border);
+}
+
+.rf-arbitration-pending-title {
+  flex: 1 1 160px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.rf-arbitration-pending-meta {
+  flex: 0 1 auto;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.rf-arbitration-pending-row .btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
 @media (max-width: 760px) {
   #rf-arbitration-reader .rf-arbitration-decisions .btn,
   #rf-arbitration-reader .rf-reader-footer .btn {
@@ -233,5 +392,24 @@ body[data-workspace="arbitration"] > .footer {
 
   body.rf-mobile-app-preview.rfma-keyboard[data-workspace="arbitration"] #appMain > .view {
     padding-block-end: 6px !important;
+  }
+}
+
+/* The not-yet-in-effect control keeps a touch-sized target, and its panel leaves
+   the reading card its share of a small screen. On a narrow window the
+   workspace takes the room the footer leaves (it does not keep a fixed height). */
+@media (max-width: 760px) {
+  #rf-arbitration-pending-toggle {
+    min-height: 44px;
+  }
+
+  .rf-arbitration-pending {
+    max-block-size: min(50dvh, 440px);
+    padding-inline: 8px 6px;
+  }
+
+  #rf-arbitration-reader .rf-reading-workspace {
+    flex: 1 1 0%;
+    min-height: clamp(140px, 18dvh, 190px);
   }
 }

@@ -372,8 +372,9 @@ class StaticGuardTests(unittest.TestCase):
         # 盲裁决改名、筛选没全暂停的引导页、团队面板括号、不是裁决员的说明四句之后，团队面板那一块塞尔维亚语列由乌克兰文改成塞尔维亚语，令牌上调并重新钉对。
         # 冲突裁决页接上阅读工作区列表的六句话之后，成员自己的库文件读不出来时的一句说明加入共享词典，令牌上调到 20261212-unreadable-library 并重新钉对。
         # 状态筛选的第三个取值（已裁决）加入共享词典，冲突页自己的两组条件（全文是否可用、仲裁理由）加入工作区词典，令牌上调到 20261212-arbws2-words 并重新钉对。
-        pinned_token = '20261212-arbws2-words'
-        pinned_sha256 = '93c70d57cb1c073d8b82e4c34d8057077a4978def1db9c88e774ffc5dd7c293c'
+        # 冲突裁决页页脚「暂未生效」点开的面板十句话（四种原因、每种该怎么办、重新裁决、已不在列表里）加入共享词典，令牌上调到 20261213-arbws7-pending-words 并重新钉对。
+        pinned_token = '20261213-arbws7-pending-words'
+        pinned_sha256 = 'cfc60c8b2e2d5b4752b9351e2f46562946d9bbd788855ae98778895b95420553'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')

@@ -604,9 +604,16 @@
     } else {
       footer.append(button('完成并归档仲裁', () => finish(session), session.busy || remaining > 0, true));
     }
-    /* 团队任务：归档过但还没在团队流程里生效的裁决（个人任务的返回值没有 workflow）。 */
+    /* 团队任务：归档过但还没在团队流程里生效的裁决（个人任务的返回值没有 workflow）。
+       这个数能点开——是哪些条、每条什么原因、该怎么办；面板在同目录的
+       arbitration_pending.js 里（本页载入），没载到时照旧只显示一句话。 */
     const notSealed = Object.keys(data.workflow?.pending || {}).length;
-    const pendingHint = notSealed && RFServerMessage('team.arbitration_seal_pending', {n:notSealed});
+    const opened = notSealed && window.RFArbitrationPending?.footer(footer, {
+      owner:session, stage:session.stage, data, count:notSealed, busy:session.busy,
+      redraw: () => render(session),
+      /* 筛选意见变了的那一条：重新打开会话（服务器把它放回待裁决），停在它上面。 */
+      jump: key => run(session, () => load(session, key))});
+    const pendingHint = notSealed && !opened && RFServerMessage('team.arbitration_seal_pending', {n:notSealed});
     if (pendingHint) footer.append(literal('p', pendingHint, {class:'hint', role:'status'}));
     footer.hidden = false;
   }
@@ -686,5 +693,16 @@
       syncPage();
     }
   });
+  /* 「暂未生效」的面板在同目录的 arbitration_pending.js 里，由这里载入：载到以前
+     （或者载不到时）页脚只显示一句话；载到时这一页正开着，就照新的画一次。 */
+  if (!window.RFArbitrationPending && document.createElement) {
+    try {
+      const panel = document.createElement('script');
+      panel.src = './arbitration_pending.js?v=20261213-arbws7-pending';
+      panel.async = true;
+      panel.onload = () => { if (view && isCurrent(view)) render(view); };
+      (document.head || document.documentElement).append(panel);
+    } catch (error) { /* 载不到：页脚照旧只显示一句话。 */ }
+  }
   window.RFArbitrationReader.sync();
 })();
