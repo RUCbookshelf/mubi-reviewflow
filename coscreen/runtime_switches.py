@@ -191,3 +191,8 @@ ARBITRATION_FROZEN_OPEN_UNTOUCHED = _switch("ARBITRATION_FROZEN_OPEN_UNTOUCHED")
 #: 字符过滤与 NFKC 折叠（这两步对 ASCII 恒等，coscreen.normalize.normalize_doi）。
 #: 结果与改动前逐字相同。关掉：全部回到改动之前的读法与算法。
 IMPORT_PREPARE_LEAN = _switch("IMPORT_PREPARE_LEAN")
+#: 编码核对台的页面：编码页工具条上的入口按钮和核对台对话框（custom_frontend.
+#: coding_review）。只管页面：关掉时没有入口按钮、核对台打不开，取数、核对、冻结的
+#: 接口本身照常能调。/api/runtime 的回答里报告这个开关（custom_backend.main.runtime）；
+#: 老服务器的回答里没有这一项时页面照显示。
+CODING_REVIEW_PAGE = _switch("CODING_REVIEW_PAGE")

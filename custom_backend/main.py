@@ -2146,7 +2146,11 @@ def runtime() -> dict:
             # The page reads this once as well: may it show the task library tidying (the block in
             # the task settings, the line under a refused import)? Off, unreadable or an older
             # server: the page shows nothing of it and asks nothing of it.
-            "library_compaction": runtime_switches.COMPACT_LIBRARY_ON_OPEN}
+            "library_compaction": runtime_switches.COMPACT_LIBRARY_ON_OPEN,
+            # The page reads this once as well: may it show the entry button of the coding review
+            # desk and open the desk? Off: no entry and the desk does not open. An answer without
+            # the item (an older server), or none that can be read: the page shows the entry.
+            "coding_review_page": runtime_switches.CODING_REVIEW_PAGE}
 
 
 _desktop_restart_callback = None
