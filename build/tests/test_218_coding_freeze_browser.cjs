@@ -1850,6 +1850,11 @@ function keysLine(selector) {
       assert.equal(differences.length, 1);
       assert.equal(differences[0][0], 'تغيّرت');
       assert.equal(differences[0][3], '←', 'from right to left the arrow points from the old value to the new one');
+      /* The reason is the user's own words: on a page read from right to left it keeps its own
+         direction, so a Latin sentence keeps its full stop on its right. */
+      const reason = arabic.locator(RECORDS + ' .rf-coding-review-diff tbody tr td').nth(5);
+      assert.equal(await reason.getAttribute('dir'), 'auto');
+      assert.equal(await reason.evaluate(node => getComputedStyle(node).direction), 'ltr');
       await shot(arabic, 'coding-review-33d-compare-arabic');
       await closeRecords(arabic);
       await closeDesk(arabic);

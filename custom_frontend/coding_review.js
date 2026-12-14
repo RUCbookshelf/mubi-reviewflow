@@ -104,6 +104,7 @@
     '.rf-coding-review-versions tbody+tbody tr:first-child td{border-top:2px solid var(--border)}',
     '.rf-coding-review-mark{display:inline-block;margin-inline-start:8px;padding:0 7px;border:1px solid var(--primary);border-radius:10px;font-size:.78rem;white-space:nowrap}',
     '.rf-coding-review-diff td{white-space:pre-wrap;overflow-wrap:anywhere}',
+    '.rf-coding-review-kind select{width:auto;min-width:160px}',
     '@media(max-width:700px){.rf-coding-review-versions th:last-child,.rf-coding-review-versions td:last-child{display:none}}',
     /* Narrower than 900px the desk fills the window. The page's own mobile rules give every modal
        dialog a margin and a width short of the window (body.rf-mobile-app-preview dialog:modal);
@@ -227,7 +228,7 @@
   const compareForm = el('div', {class: 'rf-coding-review-filters'}, compareBaseWrap, compareHeadWrap);
   const compareSummary = el('p');
   const compareKind = el('select', {class: 'input'});
-  const compareKindWrap = el('label', {class: 'rf-coding-review-filter'}, el('span'), compareKind);
+  const compareKindWrap = el('label', {class: 'rf-coding-review-filter rf-coding-review-kind'}, el('span'), compareKind);
   const compareNotice = el('p', {class: 'hint', role: 'note', hidden: ''});
   const compareTable = el('table', {class: 'rf-coding-review-table rf-coding-review-diff'});
   const compareGrid = el('div', {class: 'rf-coding-review-grid'}, compareTable);
@@ -1436,11 +1437,11 @@
         ? el('span', {class: 'rf-coding-review-mark', text: label('freeze_latest')})
         : el('span', {class: 'hint', text: label('freeze_superseded', group.latest.version)});
       const cells = [el('td', {}, button(label('freeze_n', row.version), () => openVersion(row.id), {class: 'rf-coding-review-name'}), ' ', mark),
-        el('td', {text: String(row.frozen_by_display ?? '')}),
+        el('td', {dir: 'auto', text: String(row.frozen_by_display ?? '')}),
         el('td', {text: moment(row.created_at)}),
         el('td', {text: label('freeze_cols', row.n_items, row.n_fields, row.n_records)}),
         el('td', {text: shortDigest(row.content_sha256), title: String(row.content_sha256 ?? '')})];
-      if (at === 0) cells.unshift(el('td', {text: group.name, rowspan: String(group.versions.length)}));
+      if (at === 0) cells.unshift(el('td', {dir: 'auto', text: group.name, rowspan: String(group.versions.length)}));
       return el('tr', {}, ...cells);
     })));
     recordsTable.replaceChildren(el('thead', {}, head), ...bodies);
@@ -1512,12 +1513,15 @@
     previousReport.disabled = reports.length < 2 || version.report === 0;
     nextReport.disabled = reports.length < 2 || version.report >= reports.length - 1;
     versionReportTitle.textContent = titleOf(report.item_key, version.titles);
+    /* The cells hold the users' own words (names, values, reasons): each is read in its own
+       direction, so a Latin sentence keeps its full stop on the right on a page read from right to
+       left. */
     versionTable.replaceChildren(
       el('thead', {}, el('tr', {}, el('th', {text: label('field_column')}), el('th', {text: label('value')}), el('th', {text: label('reason')}))),
       el('tbody', {}, ...report.records.map(record => el('tr', {},
-        el('td', {text: fieldName(record, version.names)}),
-        el('td', {text: valueText(record.value)}),
-        el('td', {text: String(record.rationale ?? '')})))));
+        el('td', {dir: 'auto', text: fieldName(record, version.names)}),
+        el('td', {dir: 'auto', text: valueText(record.value)}),
+        el('td', {dir: 'auto', text: String(record.rationale ?? '')})))));
     recordsStatus.textContent = '';
   }
 
@@ -1609,9 +1613,9 @@
     const arrow = document.documentElement?.dir === 'rtl' ? '←' : '→';
     compareTable.replaceChildren(el('tbody', {}, ...shown.map(cell => el('tr', {},
       el('td', {text: label('change.' + cell.change)}),
-      el('td', {text: titleOf(cell.item_key, titles) + ' · ' + (names.get(String(cell.field_key)) || String(cell.field_key ?? ''))}),
-      el('td', {text: sideValue(cell.base)}), el('td', {text: arrow}), el('td', {text: sideValue(cell.head)}),
-      el('td', {text: String(cell.head?.rationale ?? '')})))));
+      el('td', {dir: 'auto', text: titleOf(cell.item_key, titles) + ' · ' + (names.get(String(cell.field_key)) || String(cell.field_key ?? ''))}),
+      el('td', {dir: 'auto', text: sideValue(cell.base)}), el('td', {text: arrow}), el('td', {dir: 'auto', text: sideValue(cell.head)}),
+      el('td', {dir: 'auto', text: String(cell.head?.rationale ?? '')})))));
     recordsStatus.textContent = '';
   }
 
