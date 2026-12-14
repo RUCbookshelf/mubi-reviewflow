@@ -2201,6 +2201,8 @@ test('a list longer than a page is read to its last page before the versions are
   assert.equal(all(page.recordsTable, child => child.tag === 'span' && child.textContent === '最新').length, 60, 'one latest mark for each name');
   assert.equal(all(page.recordsTable, child => child.tag === 'span' && child.textContent === '已有第 2 版').length, 60, 'every other version names the one that superseded it');
   assert.equal(rowButton(groupsOf(page)[59].children[0]).textContent, '第 2 版', 'the last page is the last group');
+  assert.equal(groupsOf(page)[59].children[0].children[1].textContent, '第 2 版 最新', 'in that group too the newest is first and marked');
+  assert.equal(groupsOf(page)[59].children[1].children[0].textContent, '第 1 版 已有第 2 版', 'and the older one names the version that superseded it');
 });
 
 test('a task without frozen versions says so, and a list that cannot be read says why', async () => {
@@ -2276,6 +2278,7 @@ test('the owner who may only read opens the versions as well, and their words fo
   assert.equal(page.recordsTitle.textContent, 'Frozen version');
   assert.equal(page.versionHead.textContent, ['Draft · version 1', 'Frozen by Boss', momentOf(FIRST.created_at), '2 records · 3 fields · 4 cells', 'Checksum 111111…'].join(' · '));
   assert.deepEqual(texts(versionRows(page)[2]), ['Sample size (named “Sample” when frozen)', '120', 'Counted.']);
+  assert.deepEqual(texts(versionRows(page)[0]), ['Study design', 'Cohort', 'Both wrote the same.'], 'a field whose name did not change carries no bracket');
   assert.deepEqual(texts(headRow(page.versionTable)), ['Field', 'Final value', 'Reason']);
   assert.equal(page.compareButton.textContent, 'Compare with another version');
   assert.equal(page.versionPosition.textContent, 'Record 1 of 2');
