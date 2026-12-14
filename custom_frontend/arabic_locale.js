@@ -1968,6 +1968,7 @@
     'coding_review.analysis.hint': 'يُسجّل التجميد في هذا التحليل كدليل على أن الترميز كان نهائيًا آنذاك؛ ولا يغيّر نتيجة الحساب.',
     'coding_review.analysis.option': '{0} · الإصدار {1} · {2}',
     'coding_review.analysis.not_latest': 'يوجد إصدار أحدث {0} لهذا الاسم.',
+    'coding_review.open_desk': 'افتح مكتب مراجعة الترميز',
     'coding_review.adopt_all_title': 'اعتماد كل الخانات المتطابقة؟',
     'coding_review.freeze_n': 'الإصدار {0}',
     'coding_review.freeze_list_version': 'الإصدار',
