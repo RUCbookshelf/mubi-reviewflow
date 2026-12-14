@@ -11809,7 +11809,7 @@ $('#anEffectSave').addEventListener('click', () => anButtonWithProgress($('#anEf
     anUpdateSmdMethod();
     if (changed && S.task?.task_id === taskId) toast('Saved the previous effect inputs. Review the effect list before saving again.', 'warn');
 }));
-async function anRunSynthesis(saveRun = false) {
+async function anRunSynthesis(saveRun = false, codingFreezeId = null) {
   invalidateForest();
   document.dispatchEvent(new Event('reviewflow:analysis-synthesis-running'));
   const ticket = anSynthesisGeneration;
@@ -11823,6 +11823,7 @@ async function anRunSynthesis(saveRun = false) {
     let result;
     if (saveRun) {
       const runParameters = Object.fromEntries(q);
+      if (Number.isInteger(codingFreezeId) && codingFreezeId > 0) runParameters.coding_freeze_id = codingFreezeId;
       const run = await api(taskApi() + '/analysis/runs', {method:'POST', body:runParameters});
       result = {...run.result, run_id:run.run_id, run_parameters:runParameters};
     } else {
