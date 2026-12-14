@@ -50,7 +50,9 @@
  * The fourth part, first half: the keys of the whole queue come from the bare keys endpoint;
  * the taking reads the whole queue (two agreed cells of a report the coders differ on in a third
  * are taken); the search of the titles (a pause in the typing, one request, with the state,
- * nothing found, kept through a fetch, on a phone).
+ * nothing found, kept through a fetch, on a phone); the question and the freeze dialog in
+ * Arabic (right to left) and in French with nothing left in Chinese, and the line of the keys
+ * in Arabic at 1440 and on a phone.
  *
  * The accounts and the tasks are prepared through the API; everything under test goes through the
  * page.
@@ -1446,6 +1448,27 @@ async function onRun(browser) {
       assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
     });
 
+/* What a dialog says and in which direction: its text, what is left in Chinese in it, and the
+   direction it is laid out in. */
+function said(selector) {
+  const node = document.querySelector(selector);
+  const text = node.textContent;
+  return { text, chinese: (text.match(/[\u3400-\u9fff]/g) || []).join(''), direction: getComputedStyle(node).direction,
+    buttons: [...node.querySelectorAll('button')].map(button => button.textContent) };
+}
+/* What the line of the keys under the desk takes: how many lines (by the tops of its line
+   boxes) and whether it stays inside the desk. */
+function keysLine(selector) {
+  const node = document.querySelector(selector + ' .rf-coding-review-foot .hint');
+  const rect = node.getBoundingClientRect();
+  const desk = node.closest('dialog').getBoundingClientRect();
+  const range = document.createRange();
+  range.selectNodeContents(node);
+  const tops = new Set([...range.getClientRects()].map(box => Math.round(box.top / 4)));
+  return { lines: tops.size, height: Math.round(rect.height), left: Math.round(rect.left), right: Math.round(rect.right),
+    deskLeft: Math.round(desk.left), deskRight: Math.round(desk.right), width: Math.round(rect.width), text: node.textContent };
+}
+
     /* ---------- the fourth part, first half: the search of the titles, the two dialogs in Arabic and in French ---------- */
     await check('the search of the titles: it waits for a pause in the typing and asks once, counts what it found, goes with the state, says so when nothing is found, and stays through a fetch', async () => {
       page = await open(browser, owner.token);
@@ -1510,6 +1533,93 @@ async function onRun(browser) {
       await shot(page, 'coding-review-27c-search-kept-after-fetch-zh');
       await closeDesk(page);
       assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
+    });
+
+    await check('in Arabic, from right to left: the question and the freeze dialog speak Arabic with nothing left in Chinese, and the line of the keys stays inside the desk', async () => {
+      const arabic = await open(browser, owner.token, { language: 'ar' });
+      pages.push(arabic);
+      await codingPage(arabic, coded);
+      await openDesk(arabic);
+      assert.equal(await arabic.locator(DESK + ' #rf-coding-review-search').getAttribute('placeholder'), 'البحث في العناوين');
+      /* The cells the English check left alone are alike: the question can be asked. */
+      await arabic.locator(DESK + ' #rf-coding-review-adopt').click();
+      await arabic.locator(ASK + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+      const question = await arabic.evaluate(said, ASK);
+      note('the question in Arabic', question);
+      assert.equal(question.chinese, '', 'nothing left in Chinese in the question');
+      assert.equal(question.direction, 'rtl');
+      assert.equal(question.buttons.length, 2);
+      await shot(arabic, 'coding-review-28a-question-arabic');
+      await arabic.keyboard.press('Escape');
+      await gone(arabic, ASK, 'the question is closed');
+      const counted = await openFreeze(arabic);
+      const freeze = await arabic.evaluate(said, FREEZE);
+      note('the freeze dialog in Arabic', freeze);
+      assert.equal(freeze.chinese, '', 'nothing left in Chinese in the freeze dialog');
+      assert.equal(freeze.direction, 'rtl');
+      assert.ok(counted.startsWith('55 '), 'the counts are there: ' + counted);
+      await shot(arabic, 'coding-review-28b-freeze-arabic');
+      await arabic.keyboard.press('Escape');
+      await gone(arabic, FREEZE, 'the freeze dialog is closed');
+      const hint = await arabic.evaluate(keysLine, DESK);
+      note('the line of the keys in Arabic at 1440', hint);
+      assert.ok(hint.lines >= 1 && hint.lines <= 2, 'one line, or two: ' + hint.lines);
+      assert.ok(hint.left >= hint.deskLeft - 0.5 && hint.right <= hint.deskRight + 0.5, 'it stays inside the desk');
+      assert.equal((await arabic.evaluate(deskShown)).chinese, '', 'still nothing in Chinese in the desk');
+      await shot(arabic, 'coding-review-28c-desk-arabic');
+      await closeDesk(arabic);
+      assert.deepEqual(arabic.pageErrors, [], arabic.pageErrors.join('\n'));
+    });
+
+    await check('in French: the question and the freeze dialog speak French with nothing left in Chinese', async () => {
+      const french = await open(browser, owner.token, { language: 'fr' });
+      pages.push(french);
+      await codingPage(french, coded);
+      await openDesk(french);
+      assert.equal(await french.locator(DESK + ' #rf-coding-review-search').getAttribute('placeholder'), 'Chercher un titre');
+      await french.locator(DESK + ' #rf-coding-review-adopt').click();
+      await french.locator(ASK + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+      const question = await french.evaluate(said, ASK);
+      note('the question in French', question);
+      assert.equal(question.chinese, '', 'nothing left in Chinese in the question');
+      assert.ok(question.text.includes('« Tous les codeurs sont d’accord. »'), 'the reason is quoted in French');
+      await shot(french, 'coding-review-29a-question-french');
+      await french.keyboard.press('Escape');
+      await gone(french, ASK, 'the question is closed');
+      const counted = await openFreeze(french);
+      const freeze = await french.evaluate(said, FREEZE);
+      note('the freeze dialog in French', freeze);
+      assert.equal(freeze.chinese, '', 'nothing left in Chinese in the freeze dialog');
+      assert.ok(counted.startsWith('55 rapports × 3 champs = 165 cellules'), 'the counts are there: ' + counted);
+      await shot(french, 'coding-review-29b-freeze-french');
+      await french.keyboard.press('Escape');
+      await gone(french, FREEZE, 'the freeze dialog is closed');
+      assert.equal((await french.evaluate(deskShown)).chinese, '', 'still nothing in Chinese in the desk');
+      await closeDesk(french);
+      assert.deepEqual(french.pageErrors, [], french.pageErrors.join('\n'));
+    });
+
+    await check('on a phone in Arabic: the line of the keys wraps inside the desk and the search box is as wide as the window at most', async () => {
+      const phone = await open(browser, owner.token, { language: 'ar', width: 390, height: 844 });
+      pages.push(phone);
+      await codingPage(phone, coded);
+      await openDesk(phone);
+      const hint = await phone.evaluate(keysLine, DESK);
+      note('the line of the keys in Arabic on the phone', hint);
+      assert.ok(hint.lines >= 2 && hint.lines <= 6, 'a few lines, not a letter a line: ' + hint.lines);
+      assert.ok(hint.left >= hint.deskLeft - 0.5 && hint.right <= hint.deskRight + 0.5, 'it stays inside the desk');
+      const box = phone.locator(DESK + ' #rf-coding-review-search');
+      const place = await box.boundingBox();
+      assert.equal(await box.isVisible(), true);
+      assert.ok(place.x >= -0.5 && place.x + place.width <= 390.5, 'the search box is as wide as the window at most: ' + JSON.stringify(place));
+      await box.fill('report 3');
+      await waitFor(phone, ([selector, words]) => [...document.querySelectorAll(selector + ' .rf-coding-review-picker select option')].length > 0
+        && [...document.querySelectorAll(selector + ' .rf-coding-review-picker select option')].every(option => option.textContent.includes(words)),
+      'the picker holds what was found', { arg: [DESK, 'report 3'] });
+      assert.ok((await phone.locator(DESK + ' .rf-coding-review-picker .hint').textContent()).includes('11'), 'and counts it');
+      await shot(phone, 'coding-review-30-phone-arabic-search-390');
+      await closeDesk(phone);
+      assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
     });
 
     await check('no script error on the way, on every page that was opened', async () => {

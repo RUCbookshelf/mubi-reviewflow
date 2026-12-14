@@ -41,7 +41,9 @@ stays hidden is looked at on both widths. Then the fourth part, first half:
 the keys of the queue from the bare keys endpoint, the taking over the whole
 queue (agreed cells inside a report the coders differ on elsewhere), the
 search of the titles (pause in the typing, with the state, nothing found,
-kept through a fetch, on a phone).
+kept through a fetch, on a phone); the question and the freeze dialog in
+Arabic (right to left) and in French with nothing left in Chinese, and the
+line of the keys in Arabic at 1440 and on a phone.
 
 The second test starts the instance with the switch really off
 (REVIEWFLOW_CODING_REVIEW_PAGE=off) and runs the one check the .cjs has for
@@ -68,7 +70,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_coding_freeze_browser.cjs"
 SERVER_PORT = 19761
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 28
+EXPECTED_CHECKS = 30
 EXPECTED_CHECKS_SWITCH_OFF = 1
 
 
