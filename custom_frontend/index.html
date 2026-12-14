@@ -12135,6 +12135,9 @@ async function enterApp() {
     globalThis.RFArticleTags?.setSwitch(runtime.article_tags === true);
     /* 任务库整理的开关也是只在这里读一次：关着、读不到、或者服务器还是老的，页面上就不出现整理，也不问它。 */
     globalThis.RFLibraryCompaction?.setSwitch(runtime.library_compaction === true);
+    /* 编码核对台的开关也是只在这里读一次：关着时没有入口按钮、核对台打不开；
+       老服务器的回话里没有这一项、或者读不到时照显示。 */
+    globalThis.RFCodingReview?.setSwitch(runtime.coding_review_page !== false);
   } catch (_) { runtimeMode = 'desktop'; restartSupported = false; saveInBackground = false; decisionBatchSubmit = false; }
   $('#rf-restart-button').hidden = !restartSupported;
   /* 先问一次导入提醒（所有任务页上方那一小块）：不等任务列表、进度、团队那些读完。 */
@@ -12403,6 +12406,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./appraisal_workspace.js?v=20261212-appraisal-task-updated"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./coding_worklist.js?v=20261129-assignment"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./coding_review_locale.js?v=20261214-coding-review-dictionary"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./coding_review.js?v=20261214-coding-review-shell"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./table_wizards_polish_locale.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./table_wizards.js?v=20261112-ui-polish"></script>
 <!-- 衍生产品前端三件套（规格书 2026-09-30 §4.4/§5.5/§6.4；追加式接入，各自独立容错） -->
