@@ -19,6 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 fixture = tempfile.TemporaryDirectory(prefix="rf_coding_review_page_")
+unittest.addModuleCleanup(fixture.cleanup)
 os.environ["COBOOKSHELF_DATA_DIR"] = fixture.name
 os.environ["REVIEWFLOW_MODE"] = "server"
 
