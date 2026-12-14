@@ -1501,17 +1501,17 @@ function keysLine(selector) {
       assert.equal(await listCount(page), found);
       assert.deepEqual((await page.locator(LIST + ' > li').allTextContents()).filter(text => !text.includes('report 3')), [], 'every record shown holds the words');
       await shot(page, 'coding-review-27a-search-zh');
-      /* With the state: the state first, then the words. "report 2" also names a report the
-         coders differ on, so something is found under that state too. */
+      /* With the state: the state first, then the words. "report 1" also names the report the
+         coders differ on in one cell (the tenth), so something is found under that state too. */
       const filter = page.locator(DESK + ' .rf-coding-review-filters select').first();
       await filter.selectOption('disagreement');
-      await box.fill('report 2');
-      const both = (await must(coded.base + '/coding/review/cells?offset=0&limit=50&status=disagreement&q=' + encodeURIComponent('report 2'), { token: owner.token })).total;
+      await box.fill('report 1');
+      const both = (await must(coded.base + '/coding/review/cells?offset=0&limit=50&status=disagreement&q=' + encodeURIComponent('report 1'), { token: owner.token })).total;
       assert.ok(both >= 1, 'a report the coders differ on holds the words too: ' + both);
       await listRangeIs(page, SENTENCES.zh.range(1, both, both));
-      assert.ok(sentTo(page, '/coding/review/cells?').at(-1).path.endsWith('&status=disagreement&q=report+2'), 'the words follow the state: ' + sentTo(page, '/coding/review/cells?').at(-1).path);
+      assert.ok(sentTo(page, '/coding/review/cells?').at(-1).path.endsWith('&status=disagreement&q=report+1'), 'the words follow the state: ' + sentTo(page, '/coding/review/cells?').at(-1).path);
       await filter.selectOption('');
-      const some = await foundBy('report 2');
+      const some = await foundBy('report 1');
       assert.ok(some > both, 'without the state more reports hold the words');
       await listRangeIs(page, SENTENCES.zh.range(1, some, some));
       /* Nothing found. */
