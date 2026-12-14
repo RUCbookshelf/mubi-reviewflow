@@ -284,7 +284,7 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang 
     Object.assign(['第 {0}–{1} 条，共 {2} 条', '{0}–{1} of {2}'], {aliases: ['coding_worklist.range'], aliasOnly: true}),
   ]);
   const page = {
-    console, document, el, RFLang, URLSearchParams,
+    console, document, el, RFLang, URLSearchParams, setTimeout, clearTimeout,
     crypto: {randomUUID: () => { const id = 'req-' + (numbers.length + 1); numbers.push(id); return id; }},
     T: (key, ...args) => RFLang.t(key, ...args),
     S: {task: {task_id: 'T1'}, page: 'home', user: {user_id: 'u1'}},
@@ -365,6 +365,7 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang 
     adoptButton: bodyBox.children[0].children[2],
     statusFilter: bodyBox.children[1].children[0].children[1], sourceFilter: bodyBox.children[1].children[1].children[1],
     sourceWrap: bodyBox.children[1].children[1], pickerPane: bodyBox.children[2],
+    searchBox: bodyBox.children[1].children[2],
     picker: bodyBox.children[2].children[0], position: bodyBox.children[2].children[1].children[1],
     previousRecord: bodyBox.children[2].children[1].children[0], nextRecord: bodyBox.children[2].children[1].children[2],
     listPane, list: listPane.children[0], range: listPane.children[1].children[1],
@@ -1960,4 +1961,101 @@ test('when the task changes while a version is being written, both dialogs close
   assert.equal(page.sent('cells').length, reads, 'no list is read after the answer');
   assert.deepEqual(page.requests.filter(request => request.route !== 'access' && request.path.startsWith('/api/tasks/T2/')), []);
   assert.equal(page.freezeDialog.open, false);
+});
+
+/* ---------- the fourth part, first half: the search of the titles ---------- */
+
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+/* The server's answer to a page of the list with a search: the records of the desk whose title
+   holds the words, without regard to case; without words, all of them. */
+const searched = (request, path) => {
+  const words = (new URL('http://desk' + path).searchParams.get('q') || '').toLowerCase();
+  const items = DESK.items.filter(item => !words || item.title.toLowerCase().includes(words));
+  return {...PAGE_OF(items, items.length), limit: Number(new URL('http://desk' + path).searchParams.get('limit'))};
+};
+
+test('a search of the titles waits for a pause in the typing, then asks once with the words; the range counts what was found', async () => {
+  const page = await openDesk({cells: searched});
+  assert.equal(page.searchBox.attrs.placeholder, '搜索题名', 'the box says what it is for');
+  assert.equal(page.searchBox.attrs['aria-label'], '搜索题名', 'and says so to the screen readers');
+  await page.type(page.searchBox, 'Report K');
+  await page.type(page.searchBox, 'Report K2');
+  await pause(120);
+  assert.equal(page.sent('cells').length, 1, 'nothing is asked while the typing goes on');
+  await pause(320);
+  assert.deepEqual(page.sent('cells').map(request => request.path),
+    ['/api/tasks/T1/coding/review/cells?offset=0&limit=50', '/api/tasks/T1/coding/review/cells?offset=0&limit=50&q=Report+K2'],
+    'one request, after the pause, with the words');
+  assert.equal(page.range.textContent, '第 1–1 条，共 1 条', 'the range counts what was found');
+  assert.equal(page.list.children.length, 1);
+  assert.equal(page.detailHead.textContent, 'Report K2', 'the first of what was found is on screen');
+});
+
+test('the search goes with the state and the source, after them; words made of spaces only are no search', async () => {
+  const page = await openDesk({cells: searched});
+  await page.change(page.statusFilter, 'disagreement');
+  await page.change(page.sourceFilter, 'src-a');
+  await page.type(page.searchBox, '  report  ');
+  await pause(360);
+  assert.equal(page.sent('cells').at(-1).path, '/api/tasks/T1/coding/review/cells?offset=0&limit=50&status=disagreement&source_id=src-a&q=report',
+    'the words are trimmed of their spaces and follow the filters');
+  /* Turning a page of what was found asks with the words again. */
+  await page.type(page.searchBox, 'eport');
+  await pause(360);
+  assert.equal(page.sent('cells').at(-1).path, '/api/tasks/T1/coding/review/cells?offset=0&limit=50&status=disagreement&source_id=src-a&q=eport');
+  await page.type(page.searchBox, '   ');
+  await pause(360);
+  assert.equal(page.sent('cells').at(-1).path, '/api/tasks/T1/coding/review/cells?offset=0&limit=50&status=disagreement&source_id=src-a',
+    'spaces only: the list is asked for as before, without q');
+});
+
+test('nothing found says so under the filters and shows no pager; the box keeps its words when the desk is drawn again and when the fetch is done', async () => {
+  const page = await openDesk({cells: searched});
+  await page.type(page.searchBox, 'nothing like this');
+  await pause(360);
+  assert.equal(page.status.textContent, '当前筛选下没有文献。', 'not "no report reached the coding stage": the words are what filters here');
+  assert.equal(page.list.children.length, 0);
+  assert.equal(page.listPane.children[1].hidden, true, 'no pager row');
+  const box = page.searchBox;
+  await page.fire('reviewflow:language-changed');
+  assert.equal(page.searchBox, box, 'the box is not made again when the desk is drawn');
+  assert.equal(page.searchBox.value, 'nothing like this', 'and keeps its words');
+  await page.click(page.fetchButton);
+  assert.equal(page.sent('cells').at(-1).path, '/api/tasks/T1/coding/review/cells?offset=0&limit=50&q=nothing+like+this', 'the fetch reads the list as it is searched');
+  assert.equal(page.searchBox.value, 'nothing like this');
+  assert.equal(page.status.textContent, fetched(0, 0, 0));
+});
+
+test('a page that comes back after a newer one was asked for is dropped', async () => {
+  let release = null;
+  const page = await openDesk({cells: searched});
+  page.hold.cells = request => request.path.endsWith('q=old') ? new Promise(resolve => { release = resolve; }) : null;
+  await page.type(page.searchBox, 'old');
+  await pause(360);
+  assert.equal(page.sent('cells').length, 2, 'the first search is on its way');
+  await page.type(page.searchBox, 'Report K1');
+  await pause(360);
+  assert.equal(page.detailHead.textContent, 'Report K1', 'the newer search is on screen');
+  release();
+  await flush();
+  assert.equal(page.detailHead.textContent, 'Report K1', 'the older answer, of a search that found nothing, does not overwrite it');
+  assert.equal(page.list.children.length, 1);
+});
+
+test('a desk that opens again starts without a search, and a search that was still waiting is not asked for on a closed desk; Enter asks at once', async () => {
+  const page = await openDesk({cells: searched, lang: 1});
+  assert.equal(page.searchBox.attrs.placeholder, 'Search titles');
+  await page.type(page.searchBox, 'Report K2');
+  await page.click(page.close);
+  await pause(360);
+  assert.equal(page.sent('cells').length, 1, 'nothing is asked for a desk that is closed');
+  await page.click(page.entry);
+  assert.equal(page.searchBox.value, '', 'the box starts empty');
+  assert.equal(page.sent('cells').at(-1).path, '/api/tasks/T1/coding/review/cells?offset=0&limit=50', 'and the list is not searched');
+  await page.type(page.searchBox, 'Report K1');
+  page.searchBox.dispatchEvent({type: 'keydown', key: 'Enter', preventDefault() {}});
+  await flush();
+  assert.equal(page.sent('cells').at(-1).path, '/api/tasks/T1/coding/review/cells?offset=0&limit=50&q=Report+K1', 'Enter asks at once, without the pause');
+  await pause(360);
+  assert.equal(page.sent('cells').length, 3, 'and not once more when the pause is over');
 });

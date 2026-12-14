@@ -43,6 +43,7 @@
     && field.status !== 'revision_mismatch';
   const PAGE = 50;         /* records on a page of the list */
   const BATCH = 100;       /* records in one request of the fetch: one team write window */
+  const SEARCH_PAUSE = 300; /* milliseconds of pause in the typing before the titles are searched */
   const ADOPT_BATCH = 500; /* cells in one request of taking every agreed cell */
   const FREEZE_LIMIT = 10000; /* the most cells one frozen version holds */
   const NARROW = 900;      /* below this the desk fills the window and the list becomes a picker */
@@ -56,6 +57,8 @@
     '.rf-coding-review-coders{margin:0 0 8px;overflow-wrap:anywhere}',
     '.rf-coding-review-tools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 10px}',
     '.rf-coding-review-filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 0 12px}',
+    '.rf-coding-review-search{flex:1 1 180px;min-width:0}',
+    '.rf-coding-review-search .input{width:100%;box-sizing:border-box}',
     '.rf-coding-review-main{display:grid;grid-template-columns:minmax(220px,300px) minmax(0,1fr);gap:16px;align-items:start}',
     '.rf-coding-review-list{list-style:none;margin:0;padding:0;max-height:52vh;overflow:auto}',
     '.rf-coding-review-list button{display:block;width:100%;text-align:start;white-space:normal;margin:0 0 4px}',
@@ -120,7 +123,10 @@
   const sourceWord = el('span');
   const sourceWrap = el('label', {class: 'rf-coding-review-filter'}, sourceWord, sourceFilter);
   const statusWrap = el('label', {class: 'rf-coding-review-filter'}, statusWord, statusFilter);
-  const filters = el('div', {class: 'rf-coding-review-filters'}, statusWrap, sourceWrap);
+  /* The search of the titles, with the filters. The box is made once: what is typed in it stays
+     while the desk is drawn again. */
+  const searchBox = el('input', {type: 'search', id: 'rf-coding-review-search', class: 'input rf-coding-review-search', autocomplete: 'off'});
+  const filters = el('div', {class: 'rf-coding-review-filters'}, statusWrap, sourceWrap, searchBox);
   /* The list of the records (wide), the picker in its place (narrow). */
   const list = el('ul', {class: 'rf-coding-review-list'});
   const range = el('span', {class: 'hint'});
@@ -194,6 +200,10 @@
   let asking = 0;
   let opening = 0;
   let openedTask = null;
+  /* The search of the titles waits for a pause in the typing; a page that comes back after a
+     newer one was asked for is dropped. */
+  let searchTimer = null;
+  let readings = 0;
   let shown = null;
   /* How the desk is laid out now; the desk is drawn again only when the window changes it. */
   const layoutOf = width => width < CARDS ? 'cards' : width < NARROW ? 'picker' : 'list';
@@ -240,11 +250,14 @@
   const hasValue = value => value !== null && value !== undefined && value !== '' && !(Array.isArray(value) && value.length === 0);
   /* Two saved values are the same value when they read the same. */
   const sameValue = (one, other) => JSON.stringify(one ?? null) === JSON.stringify(other ?? null);
-  /* The address of a page of the list. ``base`` is the task's own address, fixed by the caller. */
-  const cellsPath = (base, offset, filter, source, limit = PAGE) => {
+  /* The address of a page of the list. ``base`` is the task's own address, fixed by the caller.
+     ``words`` is the search of the titles, when there is one: the server looks for them in every
+     title, without regard to case, after the state and the source. */
+  const cellsPath = (base, offset, filter, source, limit = PAGE, words = '') => {
     const params = new URLSearchParams({offset: String(offset), limit: String(limit)});
     if (filter) params.set('status', filter);
     if (source) params.set('source_id', source);
+    if (words) params.set('q', words);
     return base + '/coding/review/cells?' + params;
   };
   const freezesPath = base => base + '/coding/freezes?offset=0&limit=100';
@@ -253,8 +266,8 @@
      who may fetch), not that the team has no coder. */
   const emptyLines = (cells, verdict) => {
     const remembered = memory.get(openedTask);
-    /* Nothing in the queue is said once: there is no coder value to wait for then. */
-    if (cells.total === 0) return [label(shown.status || shown.source ? 'empty' : 'no_records')];
+    /* Nothing found is said once: there is no coder value to wait for then. */
+    if (cells.total === 0) return [label(shown.status || shown.source || shown.q ? 'empty' : 'no_records')];
     const lines = [];
     if ((cells.coders || []).length === 0) {
       lines.push(remembered?.fetchedAt || !writable(verdict) ? label('no_coders') : label('not_fetched'));
@@ -371,6 +384,9 @@
     sourceWrap.hidden = sources.length === 0;
     statusWord.textContent = T('coding_worklist.filter');
     sourceWord.textContent = label('source');
+    /* The words of the search are not written here: the box keeps what was typed. */
+    searchBox.setAttribute('placeholder', label('search'));
+    searchBox.setAttribute('aria-label', label('search'));
     fetchButton.textContent = label('snapshot');
   }
 
@@ -676,13 +692,17 @@
 
   /* ---------- reading ---------- */
 
-  /* Reads the page of the list. What was read when the opening changed on the way is dropped. */
+  /* Reads the page of the list, as it is filtered and searched now. What was read when the
+     opening changed on the way is dropped, and so is a page that comes back after a newer one
+     was asked for (the typing went on, or a filter changed while it was on its way). */
   async function loadPage(keepLast = false) {
     const ticket = opening;
+    const read = ++readings;
     const base = taskApi();
+    const gone = () => ticket !== opening || read !== readings;
     try {
-      const cells = await api(cellsPath(base, shown.offset, shown.status, shown.source));
-      if (ticket !== opening) return false;
+      const cells = await api(cellsPath(base, shown.offset, shown.status, shown.source, PAGE, shown.q));
+      if (gone()) return false;
       shown.cells = cells;
       shown.error = null;
       /* The record on screen stays selected while it is on the page, and so does its cell. */
@@ -694,7 +714,7 @@
         shown.rationale = '';
       }
     } catch (error) {
-      if (ticket !== opening) return false;
+      if (gone()) return false;
       shown.cells = null;
       shown.error = error;
     }
@@ -1235,8 +1255,13 @@
     }
     verdicts.set(taskId, verdict);
     syncEntry();
-    shown = {verdict, cells: null, error: null, message: null, offset: 0, status: '', source: '',
+    shown = {verdict, cells: null, error: null, message: null, offset: 0, status: '', source: '', q: '',
       selected: null, cell: null, pick: null, rationale: '', saving: false};
+    openedTask = taskId;
+    /* A desk that opens starts without a search; a search that was still waiting is not asked for. */
+    clearTimeout(searchTimer);
+    searchTimer = null;
+    searchBox.value = '';
     openedTask = taskId;
     layout = layoutOf(window.innerWidth);
     render();
@@ -1297,6 +1322,27 @@
     shown.offset = 0;
     shown.message = null;
     loadPage();
+  });
+  /* The search of the titles: the words trimmed of their spaces, with the filters; the server is
+     asked after a pause in the typing, not after every key. Enter asks at once. */
+  const searchNow = () => {
+    clearTimeout(searchTimer);
+    searchTimer = null;
+    if (!dialog.open) return;
+    loadPage();
+  };
+  searchBox.addEventListener('input', () => {
+    shown.q = searchBox.value.trim();
+    shown.offset = 0;
+    shown.message = null;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(searchNow, SEARCH_PAUSE);
+  });
+  searchBox.addEventListener('keydown', event => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      searchNow();
+    }
   });
   picker.addEventListener('change', () => { if (picker.value) selectRecord(picker.value); });
   /* The word that a question closed arrives a step after it closed: it ends the question that is

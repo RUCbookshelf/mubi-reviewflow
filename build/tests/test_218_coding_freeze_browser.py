@@ -37,7 +37,11 @@ written, the reason on the server); the keys of the desk (Tab order, Alt and a
 coder's number, Alt+S, Esc asking before a typed reason is lost); the freeze
 dialog (counts, warning, the version found on the server, a lost answer);
 the same in English and the freeze dialog on a phone. What the page hides
-stays hidden is looked at on both widths.
+stays hidden is looked at on both widths. Then the fourth part, first half:
+the keys of the queue from the bare keys endpoint, the taking over the whole
+queue (agreed cells inside a report the coders differ on elsewhere), the
+search of the titles (pause in the typing, with the state, nothing found,
+kept through a fetch, on a phone).
 
 The second test starts the instance with the switch really off
 (REVIEWFLOW_CODING_REVIEW_PAGE=off) and runs the one check the .cjs has for
@@ -64,7 +68,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_coding_freeze_browser.cjs"
 SERVER_PORT = 19761
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 26
+EXPECTED_CHECKS = 28
 EXPECTED_CHECKS_SWITCH_OFF = 1
 
 

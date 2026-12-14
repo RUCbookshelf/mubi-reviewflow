@@ -47,6 +47,11 @@
  * What the page hides stays hidden is looked at on both widths (no picker row at 1440, no list
  * column and a picker row at 390).
  *
+ * The fourth part, first half: the keys of the whole queue come from the bare keys endpoint;
+ * the taking reads the whole queue (two agreed cells of a report the coders differ on in a third
+ * are taken); the search of the titles (a pause in the typing, one request, with the state,
+ * nothing found, kept through a fetch, on a phone).
+ *
  * The accounts and the tasks are prepared through the API; everything under test goes through the
  * page.
  *
@@ -1374,6 +1379,7 @@ async function onRun(browser) {
       assert.equal(await english.locator(DESK + ' #rf-coding-review-adopt').textContent(), 'Accept all matching cells');
       assert.equal(await english.locator(DESK + ' #rf-coding-review-freeze').textContent(), 'Freeze a version…');
       assert.equal(await english.locator(DESK + ' .rf-coding-review-foot .hint').textContent(), SENTENCES.en.keys);
+      assert.equal(await english.locator(DESK + ' #rf-coding-review-search').getAttribute('placeholder'), 'Search titles');
       await quiet(english);
       await english.locator(DESK + ' #rf-coding-review-fetch').click();
       assert.match(await waitStatus(english, '^Fetched', 'the fetch is done'), /^Fetched: /);
@@ -1425,8 +1431,85 @@ async function onRun(browser) {
       await phone.keyboard.press('Escape');
       await gone(phone, FREEZE, 'the freeze dialog is closed');
       await shot(phone, 'coding-review-26b-desk-phone-390');
+      /* The search box sits with the filters, as wide as the window at most; the picker holds
+         what was found and counts it. */
+      const box = phone.locator(DESK + ' #rf-coding-review-search');
+      assert.equal(await box.isVisible(), true, 'the search box is there on a phone');
+      const place = await box.boundingBox();
+      assert.ok(place.x >= -0.5 && place.x + place.width <= 390.5, 'as wide as the window at most: ' + JSON.stringify(place));
+      await box.fill('report 1');
+      await waitFor(phone, ([selector, size]) => document.querySelectorAll(selector + ' .rf-coding-review-picker select option').length === size,
+        'the picker holds what was found', { arg: [DESK, 11] });
+      assert.equal(await phone.locator(DESK + ' .rf-coding-review-picker .hint').textContent(), '第 1 / 11 篇', 'and counts it');
+      await shot(phone, 'coding-review-26c-phone-search-390');
       await closeDesk(phone);
       assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
+    });
+
+    /* ---------- the fourth part, first half: the search of the titles, the two dialogs in Arabic and in French ---------- */
+    await check('the search of the titles: it waits for a pause in the typing and asks once, counts what it found, goes with the state, says so when nothing is found, and stays through a fetch', async () => {
+      page = await open(browser, owner.token);
+      pages.push(page);
+      await codingPage(page, coded);
+      await openDesk(page);
+      const box = page.locator(DESK + ' #rf-coding-review-search');
+      assert.equal(await box.getAttribute('placeholder'), '搜索题名');
+      /* Where the box sits: in the row of the filters, after the two of them. */
+      const place = await page.evaluate(selector => {
+        const row = document.querySelector(selector + ' .rf-coding-review-filters');
+        const parts = [...row.children].map(node => { const rect = node.getBoundingClientRect(); return {left: Math.round(rect.left), top: Math.round(rect.top), width: Math.round(rect.width), right: Math.round(rect.right)}; });
+        return { parts, deskRight: Math.round(document.querySelector(selector).getBoundingClientRect().right) };
+      }, DESK);
+      note('the row of the filters: state, source, search', place);
+      assert.equal(place.parts.length, 3, 'state, source and search in one row');
+      assert.ok(Math.abs(place.parts[2].top - place.parts[0].top) < 30, 'on the same line as the filters at 1440: ' + JSON.stringify(place.parts));
+      assert.ok(place.parts[2].left >= place.parts[1].right, 'the box comes after the two filters');
+      assert.ok(place.parts[2].right <= place.deskRight, 'and does not run past the desk');
+      /* Typed with short pauses between the keys: one request when the typing pauses. */
+      const before = sentTo(page, '/coding/review/cells?').length;
+      const foundBy = async query => (await must(coded.base + '/coding/review/cells?offset=0&limit=50&q=' + encodeURIComponent(query), { token: owner.token })).total;
+      const found = await foundBy('report 3');
+      assert.ok(found > 1 && found < CODED_COUNT, 'the words match some of the reports: ' + found);
+      await box.click();
+      await page.keyboard.type('report 3', { delay: 60 });
+      await listRangeIs(page, SENTENCES.zh.range(1, found, found));
+      assert.equal(sentTo(page, '/coding/review/cells?').length - before, 1, 'one request for the whole phrase, after the pause');
+      assert.ok(sentTo(page, '/coding/review/cells?').at(-1).path.endsWith('&q=report+3'), 'with the words: ' + sentTo(page, '/coding/review/cells?').at(-1).path);
+      assert.equal(await listCount(page), found);
+      assert.deepEqual((await page.locator(LIST + ' > li').allTextContents()).filter(text => !text.includes('report 3')), [], 'every record shown holds the words');
+      await shot(page, 'coding-review-27a-search-zh');
+      /* With the state: the state first, then the words. "report 2" also names a report the
+         coders differ on, so something is found under that state too. */
+      const filter = page.locator(DESK + ' .rf-coding-review-filters select').first();
+      await filter.selectOption('disagreement');
+      await box.fill('report 2');
+      const both = (await must(coded.base + '/coding/review/cells?offset=0&limit=50&status=disagreement&q=' + encodeURIComponent('report 2'), { token: owner.token })).total;
+      assert.ok(both >= 1, 'a report the coders differ on holds the words too: ' + both);
+      await listRangeIs(page, SENTENCES.zh.range(1, both, both));
+      assert.ok(sentTo(page, '/coding/review/cells?').at(-1).path.endsWith('&status=disagreement&q=report+2'), 'the words follow the state: ' + sentTo(page, '/coding/review/cells?').at(-1).path);
+      await filter.selectOption('');
+      const some = await foundBy('report 2');
+      assert.ok(some > both, 'without the state more reports hold the words');
+      await listRangeIs(page, SENTENCES.zh.range(1, some, some));
+      /* Nothing found. */
+      await box.fill('no such title anywhere');
+      assert.equal(await waitStatus(page, '当前筛选下没有文献', 'nothing found'), '当前筛选下没有文献。');
+      assert.equal(await page.locator(DESK + ' .rf-coding-review-list-pane .rf-coding-review-pager').isHidden(), true, 'no pager row');
+      assert.equal(await listCount(page), 0);
+      await shot(page, 'coding-review-27b-search-nothing-zh');
+      /* The fetch reads the list as it is searched, and the box keeps its words. */
+      const again = await foundBy('report 1');
+      await box.fill('report 1');
+      await listRangeIs(page, SENTENCES.zh.range(1, again, again));
+      await quiet(page);
+      await page.locator(DESK + ' #rf-coding-review-fetch').click();
+      await waitStatus(page, '已取数', 'the fetch is done');
+      assert.ok(sentTo(page, '/coding/review/cells?').at(-1).path.endsWith('&q=report+1'), 'the list is read again as it is searched');
+      assert.equal(await box.inputValue(), 'report 1', 'the box keeps its words');
+      assert.equal(await rangeText(page), SENTENCES.zh.range(1, again, again));
+      await shot(page, 'coding-review-27c-search-kept-after-fetch-zh');
+      await closeDesk(page);
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
     });
 
     await check('no script error on the way, on every page that was opened', async () => {
