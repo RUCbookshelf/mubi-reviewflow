@@ -59,7 +59,9 @@
       el('option', {value: 'appraisal', text: T('appraisal.title')}),
       ...(shared ? [el('option', {value: 'shared', text: label('shared')})] : []));
     kind.value = shared || mode !== 'shared' ? mode : 'coding';
-    if (openDesk) openDesk.hidden = kind.value !== 'shared';
+    /* The button of the desk shows in the shared mode only, and only while the desk can be opened
+       (not with the server's switch off, not on a server without the desk). */
+    if (openDesk) openDesk.hidden = kind.value !== 'shared' || !window.RFCodingReview.fromWorklist();
     filterLabel.firstElementChild.textContent = label('filter');
     const selected = filter.value;
     const choices = mode === 'coding' ? ['not_started', 'missing_values', 'missing_evidence', 'complete', 'no_scheme'] : mode === 'shared' ? ['not_started', 'pending_review', 'disagreement', 'consensus', 'revision_mismatch', 'no_scheme'] : ['not_started', 'saved'];

@@ -304,10 +304,13 @@
   /* Tasks whose server does not know the desk: an old server answers "not found" for its route.
      There the shared mode of the coding worklist stays as it was before the desk existed. */
   const legacy = new Set();
+  /* Whether the desk can be opened from the coding worklist now: the server's switch is on, the
+     server has the desk, and this account may open it on this task. */
+  const fromWorklist = () => switchedOn && !legacy.has(S.task?.task_id) && mayOpen(verdicts.get(S.task?.task_id));
   /* Whether the shared mode of the coding worklist is offered on this task: to whom the desk can be
      opened. With the server's switch off, or on a server without the desk, it is offered as before
      the desk existed. A task whose verdict is not known yet does not offer it. */
-  const sharedAllowed = () => !switchedOn || legacy.has(S.task?.task_id) || mayOpen(verdicts.get(S.task?.task_id));
+  const sharedAllowed = () => fromWorklist() || !switchedOn || legacy.has(S.task?.task_id);
   /* The server names a coder with the account number when the account cannot be found any more (a
      task package imported on another server): say so, instead of a bare number or another person. */
   const coderName = coder => {
@@ -1715,8 +1718,9 @@
     return mine < theirs ? 1 : mine > theirs ? -1 : 0;
   };
   /* The block that chooses the frozen version: "none", then the names by the moment of the version
-     frozen last in each, the newest version of a name first. The version frozen last of all is
-     chosen to begin with. A version that is not the newest of its name says which one is. */
+     frozen last in each, the newest version of a name first. The newest version of a name is what
+     is chosen to begin with: of them, the one frozen last. A version that is not the newest of its
+     name says which one is. */
   function citeBlock(rows) {
     const select = el('select', {class: 'input', id: 'rf-coding-review-cite'});
     const note = el('p', {class: 'hint', role: 'note', hidden: ''});
@@ -1726,7 +1730,7 @@
     select.replaceChildren(el('option', {value: '', text: label('analysis.none')}),
       ...groups.flatMap(group => group.versions.map(row => el('option', {value: String(row.id),
         text: label('analysis.option', group.name, row.version, moment(row.created_at))}))));
-    const newest = rows.slice().sort(byMoment)[0];
+    const newest = groups.map(group => group.latest).sort(byMoment)[0];
     select.value = newest ? String(newest.id) : '';
     const tell = () => {
       const chosen = rows.find(row => String(row.id) === select.value);
@@ -1856,7 +1860,10 @@
      when the desk did not open, so that the caller goes the way it went before the desk. */
   async function openAt(itemKey) {
     const taskId = S.task?.task_id;
-    if (!switchedOn || legacy.has(taskId) || !(await open())) return false;
+    /* With the switch off, or on a server without the desk, the caller goes its old way; whether
+       this account may open the desk is asked by the opening itself. */
+    if (!switchedOn || legacy.has(taskId)) return false;
+    if (!(await open())) return false;
     const ticket = opening;
     let keys = [];
     try { keys = await keysOfQueue(taskApi()); } catch (error) { keys = []; }
@@ -2015,10 +2022,11 @@
     writable,
     mayOpen,
     coderName,
-    /* The shared mode of the coding worklist: whether it is offered on this task, the button that
-       opens the desk from it (the worklist says how it closes itself), and the desk opened on one
-       record of the queue. */
+    /* The shared mode of the coding worklist: whether it is offered on this task, whether the desk
+       can be opened from it now, the button that opens the desk (the worklist says how it closes
+       itself), and the desk opened on one record of the queue. */
     sharedAllowed,
+    fromWorklist,
     worklistButton: close => { closeWorklist = close; return worklistButton; },
     openAt,
     /* What the panel of the analysis on screen still needs (it is dressed by the script; the page

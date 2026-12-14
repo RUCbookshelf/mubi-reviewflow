@@ -2545,6 +2545,15 @@ test('saving a synthesis offers the frozen versions above the save button: "none
   assert.deepEqual(optionsOf(parts.select), ['=None', '22=Pilot · version 2 · 12-13 09:30', '21=Pilot · version 1 · 12-12 09:30',
     '12=Final · version 2 · 12-10 08:00', '11=Final · version 1 · 12-01 08:00']);
   assert.equal(parts.block.children[1].textContent, 'The freeze is recorded as evidence that coding was final at that time; it does not change the calculation.');
+  /* A version whose number is not the highest of its name is not chosen to begin with, even when
+     it was frozen last of all: the newest version of a name is, the one frozen last of them. */
+  const odd = await openPage({freezes: {freezes: [VERSION(31, 'Odd', 2, '2026-12-01T08:00:00'), VERSION(32, 'Odd', 1, '2026-12-20T08:00:00')], total: 2}});
+  const strange = savePanel(odd);
+  await odd.desk.dressReproduction(strange.dialog);
+  const parts2 = citeParts(strange.content);
+  assert.deepEqual(optionsOf(parts2.select), ['=不引用', '31=Odd · 第 2 版 · 12-01 08:00', '32=Odd · 第 1 版 · 12-20 08:00']);
+  assert.equal(parts2.select.value, '31', 'the newest version of the name is chosen to begin with');
+  assert.equal(parts2.note.hidden, true);
 });
 
 test('a version that is not the newest of its name says which one is newer; the newest one, and "none", say nothing', async () => {
@@ -2713,6 +2722,7 @@ test('the shared mode of the coding worklist is offered to whom the desk opens, 
   assert.equal(closed, 0, 'taking the button closes nothing');
   await enter(page);
   assert.equal(page.desk.sharedAllowed(), true, 'an adjudicator of a team task is offered the shared mode');
+  assert.equal(page.desk.fromWorklist(), true, 'and the desk can be opened from the worklist');
   assert.equal(words, 1, 'the word that the verdict arrived goes out');
   await page.click(button);
   assert.equal(closed, 1, 'the worklist is closed');
@@ -2722,6 +2732,7 @@ test('the shared mode of the coding worklist is offered to whom the desk opens, 
     other.S.page = 'bench';
     await enter(other);
     assert.equal(other.desk.sharedAllowed(), false, why);
+    assert.equal(other.desk.fromWorklist(), false, why);
   }
   const refused = await openPage();
   refused.failures.verdict = Object.assign(new Error('Task access denied.'), {status: 403});
@@ -2740,6 +2751,7 @@ test('with the switch off, or on a server without the desk, the shared mode is a
   off.S.page = 'bench';
   off.desk.setSwitch(false);
   assert.equal(off.desk.sharedAllowed(), true, 'with the switch off');
+  assert.equal(off.desk.fromWorklist(), false, 'but the desk cannot be opened from the worklist');
   assert.equal(await off.desk.openAt('K1'), false, 'the desk does not open');
   assert.equal(off.dialog.open, false);
   assert.deepEqual(off.calls, [], 'nothing is asked of the review routes');
@@ -2750,6 +2762,7 @@ test('with the switch off, or on a server without the desk, the shared mode is a
   await enter(old);
   assert.equal(old.entry.hidden, true, 'on a server without the desk its button is not shown, as before');
   assert.equal(old.desk.sharedAllowed(), true, 'the shared mode is offered there as before');
+  assert.equal(old.desk.fromWorklist(), false, 'but the desk cannot be opened from it there');
   assert.equal(await old.desk.openAt('K1'), false, 'and the desk is not opened from it');
   assert.deepEqual(old.toasts, []);
   /* A refusal that comes after a "not found" is a refusal. */
@@ -2877,7 +2890,7 @@ test('a coder, a personal task and an account the server refuses get neither the
   await openWorklist(off);
   assert.equal(modesOf(off.worklist.kind), SHARED, 'with the switch off the option is offered as before');
   await off.change(off.worklist.kind, 'shared');
-  assert.equal(off.worklist.openDesk.hidden, false, 'the button is shown in the shared mode; it cannot open the desk now');
+  assert.equal(off.worklist.openDesk.hidden, true, 'the button of the desk is not shown while the desk cannot be opened');
   await off.click(rowNamed(off, 'Report K2'));
   assert.equal(off.worklist.dialog.open, false);
   assert.equal(off.dialog.open, false, 'the desk does not open while the switch is off');
@@ -2889,6 +2902,7 @@ test('a coder, a personal task and an account the server refuses get neither the
   await openWorklist(old);
   assert.equal(modesOf(old.worklist.kind), SHARED, 'on a server without the desk the option is offered as before');
   await old.change(old.worklist.kind, 'shared');
+  assert.equal(old.worklist.openDesk.hidden, true, 'no button of the desk on a server without the desk');
   await old.click(rowNamed(old, 'Report K2'));
   assert.equal(old.worklist.dialog.open, false);
   assert.equal(old.dialog.open, false, 'the desk is not opened from it');
