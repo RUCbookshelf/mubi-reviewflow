@@ -213,15 +213,17 @@ const routeOf = path => path.endsWith('/access') ? 'access' : path.includes('/co
   : path.endsWith('/coding/review/keys') ? 'keys'
     : path.endsWith('/coding/review/snapshot') ? 'snapshot' : path.endsWith('/coding/consensus/batch') ? 'batch'
     : path.endsWith('/coding/consensus') ? 'consensus' : path.endsWith('/coding/review/latest-consensus') ? 'latest'
-      : path.includes('/coding/freezes?') ? 'freezes' : path.endsWith('/coding/freezes') ? 'freeze' : 'other';
+      : path.includes('/coding/freezes/compare?') ? 'compare' : /\/coding\/freezes\/[^/?]+$/.test(path) ? 'version'
+        : path.includes('/coding/freezes?') ? 'freezes' : path.endsWith('/coding/freezes') ? 'freeze' : 'other';
 
 /* The coding page with its toolbar ("next" button, then the personal worklist button, as
  * coding_worklist.js puts it), the real dictionary and the real script. The server answers the
  * verdict with ``verdict``, the pages of the desk with ``cells``, the keys of the queue with ``keys``,
  * the fetch with ``snapshot``, the
  * saving with ``consensus``, the taking of many cells with ``batch``, the count of the freeze
- * dialog with ``latest``, the writing of a version with ``freeze`` and the list of the versions
- * with ``freezes``: each a value, or a function of the request that answers it (or throws).
+ * dialog with ``latest``, the writing of a version with ``freeze``, the list of the versions
+ * with ``freezes``, one version with ``version`` and the differences of two with ``compare``: each a
+ * value, or a function of the request that answers it (or throws).
  * ``failures`` and ``hold`` are by route (``verdict`` for the access one): an error that is
  * thrown, or a function of the request that returns one (or nothing) and may count its calls; a
  * promise the request waits for. ``lang`` is 0 for the Chinese interface and 1 for the English
@@ -230,13 +232,14 @@ const routeOf = path => path.endsWith('/access') ? 'access' : path.includes('/co
 async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang = 0, width = 1280, sources = SOURCES,
   snapshot = () => ({coders: NAMED, updated: 0, unchanged: 0, skipped: [], skipped_members: [], cleared: []}),
   consensus = () => ({}), batch = () => ({written: 0, cells: []}), latest = () => ({total_cells: 0, cells: []}),
-  freeze = () => ({}), freezes = () => ({freezes: [], total: 0}), failures = {}, hold = {}} = {}) {
+  freeze = () => ({}), freezes = () => ({freezes: [], total: 0}), version = () => null, compare = () => null,
+  failures = {}, hold = {}} = {}) {
   const script = read('coding_review.js');
   const locale = read('coding_review_locale.js');
   const calls = [];
   const requests = [];
   const toasts = [];
-  const answers = {verdict, cells, snapshot, consensus, batch, latest, freeze, freezes};
+  const answers = {verdict, cells, snapshot, consensus, batch, latest, freeze, freezes, version, compare};
   /* Without an answer of its own, the bare keys endpoint answers the queue the ``cells`` answer
      describes (the one in force when it is asked): as many keys as it says the queue holds. */
   answers.keys = keys || ((request, path) => {
@@ -324,6 +327,7 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang 
   /* The question with two ways out, and the dialog that freezes a version. */
   const askDialog = find(body, child => child.tag === 'dialog' && child.classList.contains('rf-coding-review-ask'));
   const freezeDialog = find(body, child => child.tag === 'dialog' && child.classList.contains('rf-coding-review-freeze'));
+  const recordsDialog = find(body, child => child.tag === 'dialog' && child.classList.contains('rf-coding-review-records'));
   /* What the user presses on the keyboard: ``alt`` with a letter, or Esc on a dialog. */
   const key = async (target, name, extra = {}) => {
     const event = {type: 'keydown', key: name, altKey: true, prevented: false,
@@ -374,9 +378,31 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang 
     /* Under the desk: the keys and the way to the freeze dialog (the dialog itself: its name
        box, the count, the warning, the sentence of the warning that cannot be undone, its buttons). */
     keysHint: dialog.children[5].children[0], freezeButton: dialog.children[5].children[1],
-    askDialog, askText: askDialog.children[1], askNo: askDialog.children[2].children[0], askYes: askDialog.children[2].children[1],
+    recordsButton: dialog.children[5].children[2],
+    askDialog, askTitle: askDialog.children[0], askText: askDialog.children[1], askNo: askDialog.children[2].children[0], askYes: askDialog.children[2].children[1],
     freezeDialog, freezeName: freezeDialog.children[2], freezeCounts: freezeDialog.children[4], freezeWarning: freezeDialog.children[5],
     freezeSend: freezeDialog.children[7].children[1], freezeStatus: freezeDialog.children[8],
+    /* The dialog of the frozen versions and its three views: the list, one version, two compared.
+       On the code of the start there is no such dialog, and then these parts are not there. */
+    ...(recordsDialog ? {
+    recordsDialog, recordsTitle: recordsDialog.children[0].children[0], recordsClose: recordsDialog.children[0].children[1],
+    recordsStatus: recordsDialog.children[1], recordsListView: recordsDialog.children[2], recordsTable: recordsDialog.children[2].children[0],
+    versionView: recordsDialog.children[3], versionHead: recordsDialog.children[3].children[0],
+    compareButton: recordsDialog.children[3].children[1].children[0],
+    previousVersion: recordsDialog.children[3].children[1].children[1], nextVersion: recordsDialog.children[3].children[1].children[2],
+    versionPickerRow: recordsDialog.children[3].children[2], versionPicker: recordsDialog.children[3].children[2].children[0],
+    previousReport: recordsDialog.children[3].children[2].children[1].children[0],
+    versionPosition: recordsDialog.children[3].children[2].children[1].children[1],
+    nextReport: recordsDialog.children[3].children[2].children[1].children[2],
+    versionReportTitle: recordsDialog.children[3].children[3], versionTable: recordsDialog.children[3].children[4].children[0],
+    compareView: recordsDialog.children[4], compareBaseWrap: recordsDialog.children[4].children[0].children[0],
+    compareBase: recordsDialog.children[4].children[0].children[0].children[1],
+    compareHeadWrap: recordsDialog.children[4].children[0].children[1],
+    compareHead: recordsDialog.children[4].children[0].children[1].children[1],
+    compareSummary: recordsDialog.children[4].children[1], compareKind: recordsDialog.children[4].children[2].children[1],
+    compareNotice: recordsDialog.children[4].children[3], compareTable: recordsDialog.children[4].children[4].children[0],
+    comparePager: recordsDialog.children[4].children[5], comparePrevious: recordsDialog.children[4].children[5].children[0],
+    compareRange: recordsDialog.children[4].children[5].children[1], compareNext: recordsDialog.children[4].children[5].children[2]} : {}),
     active: () => document.activeElement,
     key, escape,
     fire: async type => { document.dispatchEvent({type}); await flush(); },
@@ -2091,4 +2117,303 @@ test('while an input method is still putting the words together nothing is looke
   other.searchBox.dispatchEvent({type: 'compositionend'});
   await pause(360);
   assert.equal(other.sent('cells').at(-1).path, '/api/tasks/T1/coding/review/cells?offset=0&limit=50&q=Report+K2', 'looked for in that order too');
+});
+
+/* ---------- the fourth part, second half: the frozen versions ---------- */
+
+/* The versions as the server lists them: by name, the oldest version of a name first. */
+const VERSIONS = [
+  {id: 1, name: 'Draft', version: 1, previous_freeze_id: null, frozen_by: 'u9', frozen_by_display: 'Boss',
+    created_at: '2026-12-14T01:00:00.000Z', content_sha256: '111111aaaa', n_records: 10, n_items: 4, n_fields: 3},
+  {id: 3, name: 'Draft', version: 2, previous_freeze_id: 1, frozen_by: 'u9', frozen_by_display: 'Boss',
+    created_at: '2026-12-14T02:00:00.000Z', content_sha256: '333333bbbb', n_records: 12, n_items: 4, n_fields: 3},
+  {id: 2, name: 'Final', version: 1, previous_freeze_id: null, frozen_by: 'u10', frozen_by_display: 'Ada',
+    created_at: '2026-12-14T03:00:00.000Z', content_sha256: '222222cccc', n_records: 9, n_items: 3, n_fields: 3}];
+/* A frozen cell: its value, its reason, and the field as it was defined when the result was written. */
+const FROZEN = (item, field, name, value, rationale) => ({id: 100, item_key: item, field_key: field, version: 1, value, rationale,
+  source: {page: 'coding_review', _reviewflow_field: {field_key: field, name}}, rater_record_ids: [501, 502],
+  created_at: '2026-12-14T01:03:00.000Z'});
+const FIRST = {id: 1, name: 'Draft', version: 1, previous_freeze_id: null, frozen_by: 'u9', created_at: '2026-12-14T01:00:00.000Z',
+  content_sha256: '111111aaaa', records: [
+    FROZEN('K1', 'design', 'Study design', 'Cohort', 'Both wrote the same.'),
+    FROZEN('K1', 'arm', 'Arm', 'Treatment', 'Per protocol.'),
+    FROZEN('K1', 'size', 'Sample', 120, 'Counted.'),
+    FROZEN('K2', 'design', 'Study design', 'RCT', 'Second look.')]};
+const SECOND = {...FIRST, id: 3, version: 2, previous_freeze_id: 1, content_sha256: '333333bbbb', records: FIRST.records.slice(0, 1)};
+const SIDE = (id, name, version) => ({id, name, version, created_at: '2026-12-14T01:00:00.000Z', frozen_by: 'u9', frozen_by_display: 'Boss'});
+const HALF = (value, rationale) => ({value, rationale, consensus_id: 100});
+const DIFFERENCE = (item, field, change, base, head) => ({item_key: item, field_key: field, change, base, head});
+const COMPARE = {base: SIDE(1, 'Draft', 1), head: SIDE(3, 'Draft', 2), same_chain: true,
+  summary: {unchanged: 8, changed: 2, added: 1, removed: 1}, truncated: false, total_changes: 4, cells: [
+    DIFFERENCE('K1', 'design', 'changed', HALF('Cohort', 'Both wrote the same.'), HALF('RCT', 'Checked again.')),
+    DIFFERENCE('K1', 'arm', 'added', null, HALF('Control', 'New cell.')),
+    DIFFERENCE('K2', 'design', 'removed', HALF('RCT', 'Second look.'), null),
+    DIFFERENCE('K2', 'size', 'changed', HALF(6, 'First count.'), HALF(12, 'Counted twice.'))]};
+const listedVersions = {freezes: () => ({freezes: VERSIONS, total: VERSIONS.length}), version: request => request.path.endsWith('/3') ? SECOND : FIRST};
+const groupsOf = page => page.recordsTable.children.slice(1);
+const rowButton = row => find(row, child => child.tag === 'button');
+const versionRows = page => page.versionTable.children[1].children;
+const differences = page => page.compareTable.children;
+
+test('the list of the frozen versions groups them by name with the newest first, marks the latest of each name, says which version superseded the others, and shows every number and word of a row as the server gave them', async () => {
+  const page = await openDesk(listedVersions);
+  assert.equal(page.recordsButton.textContent, '冻结记录', 'the way to the versions sits under the desk');
+  await page.click(page.recordsButton);
+  assert.equal(page.recordsDialog.open, true, 'the dialog opens over the desk');
+  assert.equal(page.recordsTitle.textContent, '冻结记录');
+  assert.equal(page.recordsClose.textContent, '关闭');
+  assert.deepEqual(page.sent('freezes').map(request => request.path), ['/api/tasks/T1/coding/freezes?offset=0&limit=100'], 'the list is read once, a hundred at a time');
+  assert.equal(page.recordsListView.hidden, false);
+  assert.equal(page.versionView.hidden, true, 'only the list is on screen');
+  assert.equal(page.compareView.hidden, true);
+  assert.deepEqual(texts(headRow(page.recordsTable)), ['名称', '版本', '冻结人', '时间', '规模', '校验码']);
+  const groups = groupsOf(page);
+  assert.equal(groups.length, 2, 'one group for each name');
+  assert.equal(groups[0].children.length, 2, 'both versions of the first name');
+  assert.equal(groups[0].children[0].children.length, 6);
+  assert.equal(groups[0].children[0].children[0].textContent, 'Draft', 'the name stands once, over its versions');
+  assert.equal(groups[0].children[0].children[0].attrs.rowspan, '2');
+  assert.equal(groups[0].children[1].children.length, 5, 'the versions after the first have no cell of the name');
+  assert.equal(groups[0].children[0].children[1].textContent, '第 2 版 最新', 'the newest first, marked as the latest');
+  assert.equal(groups[0].children[1].children[0].textContent, '第 1 版 已有第 2 版', 'an older version names the one that superseded it');
+  assert.deepEqual(texts(groups[0].children[0]).slice(2), ['Boss', momentOf(VERSIONS[1].created_at), '4 篇 · 3 个字段 · 12 格', '333333…']);
+  assert.deepEqual(texts(groups[0].children[1]).slice(1), ['Boss', momentOf(VERSIONS[0].created_at), '4 篇 · 3 个字段 · 10 格', '111111…']);
+  assert.equal(groups[0].children[0].children[5].attrs.title, VERSIONS[1].content_sha256, 'the whole checksum is at hand');
+  assert.deepEqual(texts(groups[1].children[0]).slice(1), ['第 1 版 最新', 'Ada', momentOf(VERSIONS[2].created_at), '3 篇 · 3 个字段 · 9 格', '222222…']);
+  assert.equal(page.recordsStatus.textContent, '');
+  assert.equal(page.active(), page.recordsTitle, 'the focus is on the title');
+  assert.match(page.style, /@media\(max-width:700px\)\{\.rf-coding-review-versions th:last-child,\.rf-coding-review-versions td:last-child\{display:none\}\}/,
+    'narrower than 700px the checksum column is not shown');
+});
+
+test('a list longer than a page is read to its last page before the versions are grouped and marked', async () => {
+  const many = Array.from({length: 120}, (_, at) => ({...VERSIONS[at % 2], id: at + 1, name: 'Set ' + Math.floor(at / 2), version: at % 2 + 1}));
+  const page = await openDesk({freezes: request => {
+    const offset = Number(new URL('http://desk' + request.path).searchParams.get('offset'));
+    return {freezes: many.slice(offset, offset + 100), total: many.length};
+  }});
+  await page.click(page.recordsButton);
+  assert.deepEqual(page.sent('freezes').map(request => request.path),
+    ['/api/tasks/T1/coding/freezes?offset=0&limit=100', '/api/tasks/T1/coding/freezes?offset=100&limit=100'], 'page after page');
+  const rows = groupsOf(page).flatMap(group => group.children);
+  assert.equal(groupsOf(page).length, 60, 'sixty names');
+  assert.equal(rows.length, 120, 'and their hundred and twenty versions');
+  assert.equal(all(page.recordsTable, child => child.tag === 'span' && child.textContent === '最新').length, 60, 'one latest mark for each name');
+  assert.equal(all(page.recordsTable, child => child.tag === 'span' && child.textContent === '已有第 2 版').length, 60, 'every other version names the one that superseded it');
+  assert.equal(rowButton(groupsOf(page)[59].children[0]).textContent, '第 2 版', 'the last page is the last group');
+});
+
+test('a task without frozen versions says so, and a list that cannot be read says why', async () => {
+  const page = await openDesk({freezes: () => ({freezes: [], total: 0})});
+  await page.click(page.recordsButton);
+  assert.equal(page.recordsTable.children.length, 1, 'the head of the list alone, without a row');
+  assert.equal(page.recordsStatus.textContent, '还没有冻结过。');
+  const failed = await openDesk({failures: {freezes: new Error('The store is busy')}});
+  await failed.click(failed.recordsButton);
+  assert.equal(failed.recordsDialog.open, true, 'the dialog stays open');
+  assert.equal(failed.recordsStatus.textContent, '没能读取核对台的数据：The store is busy');
+  const refused = await openDesk({failures: {freezes: Object.assign(new Error('Task access denied.'), {status: 403})}});
+  await refused.click(refused.recordsButton);
+  assert.equal(refused.recordsStatus.textContent, '现在打不开核对台：需要“裁决员”角色，或者是任务的负责人。');
+});
+
+test('a version opens from its row: who froze it and when, how big it is and its checksum; then one report at a time with the value and the reason of every cell, a field renamed since with its old name in brackets; and the ways to the version before it and after it', async () => {
+  const page = await openDesk(listedVersions);
+  await page.click(page.recordsButton);
+  await page.click(rowButton(groupsOf(page)[0].children[1]));
+  assert.deepEqual(page.requests.slice(-3).map(request => request.path),
+    ['/api/tasks/T1/coding/freezes/1', '/api/tasks/T1/coding/review/cells?offset=0&limit=1', '/api/tasks/T1/coding/review/keys'],
+    'the version, the names the fields carry now, and the titles of the reports');
+  assert.equal(page.recordsListView.hidden, true);
+  assert.equal(page.versionView.hidden, false);
+  assert.equal(page.compareView.hidden, true);
+  assert.equal(page.recordsTitle.textContent, '冻结详情');
+  assert.equal(page.versionHead.textContent, ['Draft · 第 1 版', 'Boss 冻结', momentOf(FIRST.created_at), '2 篇 · 3 个字段 · 4 格', '校验码 111111…'].join(' · '));
+  assert.equal(page.versionHead.title, FIRST.content_sha256, 'the whole checksum is at hand');
+  assert.deepEqual(texts(headRow(page.versionTable)), ['字段', '定下的值', '理由']);
+  assert.equal(page.versionReportTitle.textContent, 'Report K1', 'the title of the report, from the queue');
+  assert.deepEqual(texts(page.versionPicker), ['Report K1', 'Report K2']);
+  assert.equal(page.versionPosition.textContent, '第 1 / 2 篇');
+  assert.equal(page.previousReport.disabled, true);
+  assert.equal(page.nextReport.disabled, false);
+  assert.deepEqual(texts(versionRows(page)[0]), ['Study design', 'Cohort', 'Both wrote the same.']);
+  assert.deepEqual(texts(versionRows(page)[1]), ['Arm', 'Treatment', 'Per protocol.'], 'a field the queue no longer has is named as it was frozen');
+  assert.deepEqual(texts(versionRows(page)[2]), ['Sample size（冻结时叫“Sample”）', '120', 'Counted.'], 'a field renamed since carries its name of now and the one it had when frozen');
+  await page.click(page.nextReport);
+  assert.equal(page.versionReportTitle.textContent, 'Report K2');
+  assert.equal(page.versionPicker.value, 'K2');
+  assert.equal(page.versionPosition.textContent, '第 2 / 2 篇');
+  assert.equal(page.nextReport.disabled, true);
+  assert.deepEqual(texts(versionRows(page)[0]), ['Study design', 'RCT', 'Second look.']);
+  assert.equal(page.sent('version').length, 1, 'turning a report reads nothing');
+  await page.change(page.versionPicker, 'K1');
+  assert.equal(page.versionReportTitle.textContent, 'Report K1', 'the picker goes to its report');
+  /* The version before it and after it. */
+  assert.equal(page.previousVersion.textContent, '上一版');
+  assert.equal(page.previousVersion.hidden, true, 'the first version has none before it');
+  assert.equal(page.nextVersion.hidden, false);
+  await page.click(page.nextVersion);
+  assert.equal(page.sent('version').at(-1).path, '/api/tasks/T1/coding/freezes/3');
+  assert.equal(page.versionHead.textContent, ['Draft · 第 2 版', 'Boss 冻结', momentOf(VERSIONS[1].created_at), '1 篇 · 1 个字段 · 1 格', '校验码 333333…'].join(' · '));
+  assert.equal(page.previousVersion.hidden, false);
+  assert.equal(page.nextVersion.hidden, true);
+  assert.equal(page.versionPickerRow.hidden, true, 'one report only: no picker');
+  assert.equal(page.compareButton.textContent, '和另一版对比');
+  assert.equal(page.compareButton.disabled, false, 'two versions at least: the comparison can open');
+});
+
+test('the owner who may only read opens the versions as well, and their words follow the language of the page', async () => {
+  const page = await openDesk({...listedVersions, verdict: OWNER, lang: 1});
+  assert.equal(page.freezeButton.hidden, true, 'the owner may not freeze');
+  assert.equal(page.recordsButton.hidden, false, 'but sees the versions that were frozen');
+  await page.click(page.recordsButton);
+  assert.equal(page.recordsTitle.textContent, 'Frozen versions');
+  assert.deepEqual(texts(headRow(page.recordsTable)), ['Name', 'Version', 'Frozen by', 'Time', 'Size', 'Checksum']);
+  assert.equal(groupsOf(page)[0].children[0].children[1].textContent, 'Version 2 Latest');
+  assert.equal(groupsOf(page)[0].children[1].children[0].textContent, 'Version 1 Superseded by version 2');
+  assert.equal(groupsOf(page)[0].children[0].children[4].textContent, '4 records · 3 fields · 12 cells');
+  await page.click(rowButton(groupsOf(page)[0].children[1]));
+  assert.equal(page.recordsTitle.textContent, 'Frozen version');
+  assert.equal(page.versionHead.textContent, ['Draft · version 1', 'Frozen by Boss', momentOf(FIRST.created_at), '2 records · 3 fields · 4 cells', 'Checksum 111111…'].join(' · '));
+  assert.deepEqual(texts(versionRows(page)[2]), ['Sample size (named “Sample” when frozen)', '120', 'Counted.']);
+  assert.deepEqual(texts(headRow(page.versionTable)), ['Field', 'Final value', 'Reason']);
+  assert.equal(page.compareButton.textContent, 'Compare with another version');
+  assert.equal(page.versionPosition.textContent, 'Record 1 of 2');
+  const table = page.versionTable;
+  await page.fire('reviewflow:language-changed');
+  assert.equal(page.recordsDialog.open, true, 'the dialog stays open');
+  assert.equal(page.versionTable, table, 'a change of language draws the view on screen again');
+  assert.deepEqual(texts(versionRows(page)[2]), ['Sample size (named “Sample” when frozen)', '120', 'Counted.']);
+});
+
+test('the version on screen is compared with the one before it under the same name; the four numbers are told and every difference is listed with its two values; one kind only and a page at a time; a list the server cut says so with its true total', async () => {
+  let answer = COMPARE;
+  const page = await openDesk({...listedVersions, compare: request => answer});
+  await page.click(page.recordsButton);
+  await page.click(rowButton(groupsOf(page)[0].children[0]));
+  assert.equal(page.sent('version')[0].path, '/api/tasks/T1/coding/freezes/3');
+  await page.click(page.compareButton);
+  assert.deepEqual(page.sent('compare').map(request => request.path), ['/api/tasks/T1/coding/freezes/compare?base=1&head=3'],
+    'the earlier side is the version before it under the same name');
+  assert.equal(page.recordsTitle.textContent, '和另一版对比');
+  assert.equal(page.versionView.hidden, true);
+  assert.equal(page.compareView.hidden, false);
+  assert.equal(page.compareBaseWrap.children[0].textContent, '旧的一版');
+  assert.equal(page.compareHeadWrap.children[0].textContent, '新的一版');
+  assert.equal(page.compareBase.value, '1');
+  assert.equal(page.compareHead.value, '3');
+  assert.deepEqual(texts(page.compareBase), ['Draft · 第 1 版', 'Draft · 第 2 版', 'Final · 第 1 版'], 'every version can be chosen, oldest first');
+  assert.deepEqual(texts(page.compareHead), ['Draft · 第 1 版', 'Draft · 第 2 版', 'Final · 第 1 版']);
+  assert.equal(page.compareSummary.textContent, '没变 8 格 · 改了 2 格 · 新增 1 格 · 去掉 1 格');
+  assert.equal(page.compareNotice.hidden, true);
+  assert.equal(page.compareNotice.textContent, '');
+  assert.deepEqual(texts(page.compareKind), ['全部', '改了', '新增', '去掉']);
+  assert.deepEqual(texts(differences(page)[0]), ['改了', 'Report K1 · Study design', 'Cohort', '→', 'RCT', 'Checked again.']);
+  assert.deepEqual(texts(differences(page)[1]), ['新增', 'Report K1 · arm', '—', '→', 'Control', 'New cell.'], 'a field the queue no longer has is named by its key');
+  assert.deepEqual(texts(differences(page)[2]), ['去掉', 'Report K2 · Study design', 'RCT', '→', '—', ''], 'a removed cell has no new value and no reason of its own');
+  assert.deepEqual(texts(differences(page)[3]), ['改了', 'Report K2 · Sample size', '6', '→', '12', 'Counted twice.'], 'the report by its title, the field by its name of now');
+  assert.equal(page.comparePager.hidden, true, 'one page: no pager');
+  assert.equal(page.recordsStatus.textContent, '');
+  await page.change(page.compareKind, 'added');
+  assert.equal(differences(page).length, 1);
+  assert.deepEqual(texts(differences(page)[0]), ['新增', 'Report K1 · arm', '—', '→', 'Control', 'New cell.']);
+  assert.equal(page.sent('compare').length, 1, 'the kind is chosen among the differences that came; nothing is asked again');
+  await page.change(page.compareKind, '');
+  assert.equal(differences(page).length, 4);
+  /* Another version on the earlier side is compared with again. */
+  answer = {...COMPARE, base: SIDE(2, 'Final', 1), same_chain: false};
+  await page.change(page.compareBase, '2');
+  assert.equal(page.sent('compare').at(-1).path, '/api/tasks/T1/coding/freezes/compare?base=2&head=3');
+  assert.equal(page.compareSummary.textContent, '没变 8 格 · 改了 2 格 · 新增 1 格 · 去掉 1 格');
+  /* The same version on both sides is not compared. */
+  await page.change(page.compareBase, '3');
+  assert.equal(page.sent('compare').length, 2, 'nothing is asked of two sides that are the same version');
+  assert.equal(page.compareSummary.textContent, '');
+  assert.equal(page.compareTable.children.length, 0);
+  assert.equal(page.compareNotice.hidden, false);
+  assert.equal(page.compareNotice.textContent, '两边选的是同一版。');
+  /* Two versions that hold the same. */
+  answer = {...COMPARE, summary: {unchanged: 12, changed: 0, added: 0, removed: 0}, cells: [], total_changes: 0};
+  await page.change(page.compareBase, '1');
+  assert.equal(page.compareSummary.textContent, '没变 12 格 · 改了 0 格 · 新增 0 格 · 去掉 0 格');
+  assert.equal(page.compareNotice.textContent, '两版内容完全一样。');
+  assert.equal(page.compareTable.children.length, 0);
+  assert.equal(page.comparePager.hidden, true);
+  assert.equal(page.compareRange.textContent, '');
+  /* A long list: fifty differences on a page; when the server cut its list, the true total is told. */
+  const cells = Array.from({length: 2000}, (_, at) => DIFFERENCE('K1', 'f' + at, 'changed', HALF(at, 'One.'), HALF(at + 1, 'Two.')));
+  answer = {...COMPARE, summary: {unchanged: 0, changed: 2300, added: 0, removed: 0}, cells, truncated: true, total_changes: 2300};
+  await page.change(page.compareBase, '2');
+  assert.equal(page.compareSummary.textContent, '没变 0 格 · 改了 2300 格 · 新增 0 格 · 去掉 0 格');
+  assert.equal(page.compareNotice.textContent, '差异太多，只显示前 2000 条（共 2300 条）。');
+  assert.equal(differences(page).length, 50);
+  assert.equal(page.compareRange.textContent, '第 1–50 条，共 2000 条');
+  assert.equal(page.comparePager.hidden, false);
+  assert.equal(page.comparePrevious.disabled, true);
+  assert.equal(page.compareNext.disabled, false);
+  await page.click(page.compareNext);
+  assert.equal(page.compareRange.textContent, '第 51–100 条，共 2000 条');
+  assert.deepEqual(texts(differences(page)[0]), ['改了', 'Report K1 · f50', '50', '→', '51', 'Two.']);
+  assert.equal(page.sent('compare').length, 4, 'turning a page reads nothing');
+});
+
+test('an answer of the comparison that comes back after a newer one was asked for is dropped; on a page read from right to left the arrow points the other way; when the task changes the dialog closes with the desk', async () => {
+  let release = null;
+  const page = await openDesk({...listedVersions,
+    compare: request => request.path.includes('base=2')
+      ? {...COMPARE, cells: [], total_changes: 0, summary: {unchanged: 99, changed: 0, added: 0, removed: 0}} : COMPARE,
+    hold: {compare: request => request.path.includes('base=2') ? new Promise(resolve => { release = resolve; }) : null}});
+  await page.click(page.recordsButton);
+  await page.click(rowButton(groupsOf(page)[0].children[0]));
+  await page.click(page.compareButton);
+  assert.equal(differences(page).length, 4);
+  await page.change(page.compareBase, '2');
+  assert.equal(page.sent('compare').length, 2);
+  assert.equal(page.recordsStatus.textContent, '正在载入…', 'the newer answer is waited for');
+  await page.change(page.compareBase, '1');
+  assert.equal(page.recordsStatus.textContent, '');
+  release();
+  await flush();
+  assert.equal(page.compareSummary.textContent, '没变 8 格 · 改了 2 格 · 新增 1 格 · 去掉 1 格', 'the older answer does not overwrite the newer one');
+  assert.equal(differences(page).length, 4);
+  /* From right to left the old value stands on the right: the arrow points from it to the new one. */
+  page.document.documentElement = {dir: 'rtl'};
+  await page.change(page.compareKind, 'added');
+  assert.deepEqual(texts(differences(page)[0]), ['新增', 'Report K1 · arm', '—', '←', 'Control', 'New cell.']);
+  delete page.document.documentElement;
+  /* The task on the page changes: the desk closes, and the dialog of the versions with it. */
+  page.S.task = {task_id: 'T2'};
+  await page.fire('reviewflow:task-context-changed');
+  assert.equal(page.recordsDialog.open, false);
+  assert.equal(page.dialog.open, false);
+  assert.deepEqual(page.requests.filter(request => request.path.startsWith('/api/tasks/T2/') && request.route !== 'access'), [],
+    'nothing of the versions is asked of the new task');
+});
+
+test('the question before every agreed cell is taken is headed by what it asks; the question before a typed reason is lost keeps the heading of the desk', async () => {
+  const page = await openDesk({cells: waiting({items: [TAKEN], total: 1})});
+  await page.click(page.adoptButton);
+  assert.equal(page.askDialog.open, true);
+  assert.equal(page.askTitle.textContent, '要把全部一致的格子定为核对结果吗？');
+  await page.click(page.askNo);
+  await pickCell(page, 0);
+  await page.type(rationaleBox(page), 'not yet');
+  await page.escape(page.dialog);
+  await flush();
+  assert.equal(page.askTitle.textContent, '编码核对台', 'the other question still carries the heading of the desk');
+  const english = await openDesk({cells: waiting({items: [TAKEN], total: 1}), lang: 1});
+  await english.click(english.adoptButton);
+  assert.equal(english.askTitle.textContent, 'Accept all matching cells?');
+});
+
+test('the Arabic of the desk has a row for every sentence of the desk, names the filter as feminine, and gives the range of the pager a row of its own', () => {
+  const desk = read('coding_review_locale.js');
+  const keys = desk.slice(desk.indexOf('rows=`') + 'rows=`'.length, desk.lastIndexOf('`.split(')).split('\n')
+    .map(line => line.split('|')[0]).filter(Boolean);
+  const arabic = read('arabic_locale.js');
+  const missing = keys.flatMap(key => key.split(',')).filter(alias => !arabic.includes("'coding_review." + alias + "':"));
+  assert.deepEqual(missing, [], 'every sentence of the desk is in the Arabic file');
+  assert.ok(arabic.includes("'coding_review.empty': 'لا توجد تقارير تطابق هذه التصفية.'"), 'the filter is feminine: هذه التصفية');
+  assert.equal(arabic.includes('هذا التصفية'), false, 'the masculine form is gone');
+  assert.ok(arabic.includes("'coding_worklist.range': '{0}–{1} من {2}'"), 'the range of the pager speaks Arabic');
 });

@@ -46,6 +46,8 @@
   const SEARCH_PAUSE = 300; /* milliseconds of pause in the typing before the titles are searched */
   const ADOPT_BATCH = 500; /* cells in one request of taking every agreed cell */
   const FREEZE_LIMIT = 10000; /* the most cells one frozen version holds */
+  const FREEZE_PAGE = 100;  /* versions on a page of their list */
+  const DIFF_PAGE = 50;     /* differences on a page of the list of two versions compared */
   const NARROW = 900;      /* below this the desk fills the window and the list becomes a picker */
   const CARDS = 700;       /* below this every field is a card */
   const SOURCE = {page: 'coding_review'};
@@ -95,6 +97,14 @@
     'dialog.rf-coding-review-freeze{width:min(560px,94vw)}',
     '.rf-coding-review-freeze p{margin:6px 0;overflow-wrap:anywhere}',
     '.rf-coding-review-freeze label{display:block;margin:12px 0 4px}',
+    /* The frozen versions: the list grouped by name, one version, two compared. Narrower than
+       700px the checksum column of the list is not shown. */
+    'dialog.rf-coding-review-records{width:min(960px,94vw)}',
+    '.rf-coding-review-records-view{overflow:auto}',
+    '.rf-coding-review-versions tbody+tbody tr:first-child td{border-top:2px solid var(--border)}',
+    '.rf-coding-review-mark{display:inline-block;margin-inline-start:8px;padding:0 7px;border:1px solid var(--primary);border-radius:10px;font-size:.78rem;white-space:nowrap}',
+    '.rf-coding-review-diff td{white-space:pre-wrap;overflow-wrap:anywhere}',
+    '@media(max-width:700px){.rf-coding-review-versions th:last-child,.rf-coding-review-versions td:last-child{display:none}}',
     /* Narrower than 900px the desk fills the window. The page's own mobile rules give every modal
        dialog a margin and a width short of the window (body.rf-mobile-app-preview dialog:modal);
        the second selector and the "important" flags are what outlasts them, as the pilot dialog's
@@ -147,10 +157,12 @@
   const detail = el('div', {class: 'rf-coding-review-detail'}, detailHead, grid, review);
   const columns = el('div', {class: 'rf-coding-review-main'}, listPane, detail);
   const body = el('div', {class: 'rf-coding-review-body'}, tools, filters, pickerPane, columns);
-  /* Under the desk: the keys, and the way to the dialog that freezes a version. */
+  /* Under the desk: the keys, the way to the dialog that freezes a version, and the way to the
+     versions that were frozen. */
   const keysHint = el('span', {class: 'hint'});
   const freezeButton = button('', () => openFreeze(), {id: 'rf-coding-review-freeze'});
-  const foot = el('div', {class: 'rf-coding-review-foot'}, keysHint, freezeButton);
+  const recordsButton = button('', () => openRecords(), {id: 'rf-coding-review-records'});
+  const foot = el('div', {class: 'rf-coding-review-foot'}, keysHint, freezeButton, recordsButton);
   /* Every sentence of the desk is asked for through the page's dictionary by the script itself,
      and a change of language renders it again; so the page's automatic translation is told to
      leave the dialog alone: the titles, the names of fields and coders and the values are the
@@ -184,10 +196,55 @@
     el('div', {class: 'rf-coding-review-head'}, freezeTitle, freezeClose),
     freezeNameLabel, freezeName, freezeNameHint, freezeCounts, freezeWarning, freezeConfirm,
     el('div', {class: 'rf-coding-review-actions'}, freezeCancel, freezeSend), freezeStatus);
+  /* The frozen versions in one dialog with three views, of which the one on screen is shown: the
+     list of the versions grouped by their name; one version with the value and the reason of every
+     cell, report by report; and two versions compared. */
+  const recordsTitle = el('h3', {id: 'rf-coding-review-records-title', tabindex: '-1'});
+  const recordsClose = button('', () => recordsDialog.close());
+  const recordsStatus = el('p', {role: 'status'});
+  const recordsTable = el('table', {class: 'rf-coding-review-table rf-coding-review-versions'});
+  const recordsListView = el('div', {class: 'rf-coding-review-records-view'}, recordsTable);
+  const versionHead = el('p', {class: 'hint'});
+  const compareButton = button('', () => openCompare(), {id: 'rf-coding-review-compare'});
+  const previousVersion = button('', () => stepVersion(-1));
+  const nextVersion = button('', () => stepVersion(1));
+  const versionActions = el('div', {class: 'rf-coding-review-actions'}, compareButton, previousVersion, nextVersion);
+  const versionPicker = el('select', {class: 'input'});
+  const versionPosition = el('span', {class: 'hint'});
+  const previousReport = button('', () => stepReport(-1));
+  const nextReport = button('', () => stepReport(1));
+  const versionPickerRow = el('div', {class: 'rf-coding-review-picker'}, versionPicker,
+    el('div', {class: 'rf-coding-review-pager'}, previousReport, versionPosition, nextReport));
+  const versionReportTitle = el('h4', {class: 'rf-coding-review-detail-head'});
+  const versionTable = el('table', {class: 'rf-coding-review-table rf-coding-review-version'});
+  const versionGrid = el('div', {class: 'rf-coding-review-grid'}, versionTable);
+  const versionView = el('div', {class: 'rf-coding-review-records-view'}, versionHead, versionActions,
+    versionPickerRow, versionReportTitle, versionGrid);
+  const compareBase = el('select', {class: 'input'});
+  const compareHead = el('select', {class: 'input'});
+  const compareBaseWrap = el('label', {class: 'rf-coding-review-filter'}, el('span'), compareBase);
+  const compareHeadWrap = el('label', {class: 'rf-coding-review-filter'}, el('span'), compareHead);
+  const compareForm = el('div', {class: 'rf-coding-review-filters'}, compareBaseWrap, compareHeadWrap);
+  const compareSummary = el('p');
+  const compareKind = el('select', {class: 'input'});
+  const compareKindWrap = el('label', {class: 'rf-coding-review-filter'}, el('span'), compareKind);
+  const compareNotice = el('p', {class: 'hint', role: 'note', hidden: ''});
+  const compareTable = el('table', {class: 'rf-coding-review-table rf-coding-review-diff'});
+  const compareGrid = el('div', {class: 'rf-coding-review-grid'}, compareTable);
+  const comparePrevious = button('', () => stepDiff(-1));
+  const compareRange = el('span', {class: 'hint'});
+  const compareNext = button('', () => stepDiff(1));
+  const comparePager = el('div', {class: 'rf-coding-review-pager'}, comparePrevious, compareRange, compareNext);
+  const compareView = el('div', {class: 'rf-coding-review-records-view'}, compareForm, compareSummary,
+    compareKindWrap, compareNotice, compareGrid, comparePager);
+  const recordsDialog = el('dialog', {class: 'wf-source-dialog rf-coding-review rf-coding-review-records',
+    'aria-labelledby': recordsTitle.id, translate: 'no'},
+    el('div', {class: 'rf-coding-review-head'}, recordsTitle, recordsClose), recordsStatus,
+    recordsListView, versionView, compareView);
   /* After the personal worklist button; that one is put after the "next" button of the toolbar. */
   const anchor = document.getElementById('rfCodingWorklist') || document.getElementById('cbNext');
   if (anchor) anchor.after(entry);
-  document.body.append(dialog, askDialog, freezeDialog);
+  document.body.append(dialog, askDialog, freezeDialog, recordsDialog);
 
   let switchedOn = true;
   /* The verdict behind the entry button, by task: only a task with a verdict that lets the desk be
@@ -212,6 +269,11 @@
   let layout = layoutOf(window.innerWidth);
   /* What the freeze dialog holds between its opening and its answer. */
   let freeze = null;
+  /* What the dialog of the frozen versions holds between its opening and its closing, and the
+     number of its openings and readings: an answer that comes back after a newer one was asked for,
+     or after the dialog closed, is dropped. */
+  let records = null;
+  let recordings = 0;
   /* The question that is open and waits for its way out. */
   let asked = null;
   /* The controls of the review area that take the focus after a save or a key. */
@@ -286,13 +348,13 @@
      (the one who may only read, a cell that waits for the next fetch) it stays where it is. */
   const focusFirstOption = () => focus(firstOption);
   /* A question with two ways out. The way that leaves things as they are is the one the focus is
-     on, and the one Esc takes. */
-  function ask(text, yes, no = T('取消')) {
+     on, and the one Esc takes. The heading names the desk, or else what the question is about. */
+  function ask(text, yes, no = T('取消'), heading = label('entry')) {
     /* A question that still waits is ended by the one asked now, with the way that changes
        nothing: ended here and now, before the word of its own closing can arrive. */
     asked?.resolve(false);
     if (askDialog.open) askDialog.close('cancel');
-    askTitle.textContent = label('entry');
+    askTitle.textContent = heading;
     askText.textContent = text;
     askYes.textContent = yes;
     askNo.textContent = no;
@@ -356,6 +418,7 @@
     freezeButton.hidden = readonly;
     freezeButton.disabled = !!shown?.fetching || !!shown?.adopting || !!shown?.saving;
     freezeButton.textContent = label('freeze.action');
+    recordsButton.textContent = label('freeze_list');
     keysHint.textContent = label('keys');
     let lines = [];
     if (error) lines.push(label('load_failed', error.message));
@@ -876,7 +939,7 @@
     };
     if (!cells.length) return finish({key: 'adopt_all_none'}, false);
     const reason = label('adopt_all_reason');
-    const yes = await ask(label('adopt_all_confirm', cells.length, reason), label('adopt_all'));
+    const yes = await ask(label('adopt_all_confirm', cells.length, reason), label('adopt_all'), undefined, label('adopt_all_title'));
     if (ticket !== opening || !dialog.open) {
       shown.adopting = false;
       return false;
@@ -1230,6 +1293,334 @@
     return true;
   }
 
+  /* ---------- the frozen versions: the list, one of them, and two compared ---------- */
+
+  const shortDigest = text => text ? String(text).slice(0, 6) + '…' : '';
+  const versionLabel = row => label('freeze_version', String(row?.name ?? ''), row?.version ?? '');
+  /* The versions grouped by their name, the names in the order the server lists them; in a group
+     the newest version comes first, and ``latest`` is that version. */
+  const groupVersions = rows => {
+    const groups = [];
+    for (const row of rows) {
+      let group = groups.find(one => one.name === String(row.name ?? ''));
+      if (!group) groups.push(group = {name: String(row.name ?? ''), versions: [], latest: null});
+      group.versions.push(row);
+      if (!group.latest || (Number(row.version) || 0) > (Number(group.latest.version) || 0)) group.latest = row;
+    }
+    for (const group of groups) group.versions.sort((one, other) => (Number(other.version) || 0) - (Number(one.version) || 0));
+    return groups;
+  };
+  /* Among some versions, the one of the same name whose number is just before or just after. */
+  const neighbour = (rows, row, step) => rows.find(one => String(one.name ?? '') === String(row?.name ?? '')
+    && (Number(one.version) || 0) === (Number(row?.version) || 0) + step) || null;
+  /* How a field is called now; when it was called otherwise when the version was frozen, that name
+     follows in brackets. A field without a name of its own is named by its key. */
+  const fieldName = (record, names = new Map()) => {
+    const key = String(record?.field_key ?? '');
+    const then = String(record?.source?._reviewflow_field?.name ?? '').trim();
+    const now = names.get(key) ?? '';
+    if (!now || now === then) return then || key;
+    const note = label('freeze_field_then', then || key);
+    /* A bracket of its own width (Chinese, Japanese) needs no space before it; the others do. */
+    return now + (/^\s|（/.test(note) ? '' : ' ') + note;
+  };
+  /* The records of a version, report by report, in the order they are stored. */
+  const reportsOf = list => {
+    const reports = [];
+    for (const record of list) {
+      const key = String(record.item_key ?? '');
+      let report = reports.find(one => one.item_key === key);
+      if (!report) reports.push(report = {item_key: key, records: []});
+      report.records.push(record);
+    }
+    return reports;
+  };
+  /* The value on one side of a difference; a side that has none is a dash. */
+  const sideValue = half => hasValue(half?.value) ? valueText(half.value) : '—';
+  const titleOf = (key, titles) => titles.get(String(key)) || String(key);
+  const recordsHeading = () => label(records.view === 'version' ? 'freeze_detail' : records.view === 'compare' ? 'compare' : 'freeze_list');
+
+  /* One of the three views is on screen: the list, one version, or two compared. */
+  function showRecords(view) {
+    records.view = view;
+    recordsListView.hidden = view !== 'list';
+    versionView.hidden = view !== 'version';
+    compareView.hidden = view !== 'compare';
+  }
+
+  /* The words of the dialog in the language of the page; what was read is drawn again with them. */
+  function recordsWords() {
+    recordsClose.textContent = T('关闭');
+    recordsButton.textContent = label('freeze_list');
+    recordsTitle.textContent = recordsHeading();
+    compareButton.textContent = label('compare');
+    previousVersion.textContent = label('freeze_prev');
+    nextVersion.textContent = label('freeze_next');
+    previousReport.textContent = label('prev_record');
+    nextReport.textContent = label('next_record');
+    compareBaseWrap.children[0].textContent = label('compare_base');
+    compareHeadWrap.children[0].textContent = label('compare_head');
+    compareKind.replaceChildren(el('option', {value: '', text: label('compare_all')}),
+      ...['changed', 'added', 'removed'].map(kind => el('option', {value: kind, text: label('change.' + kind)})));
+    compareKind.value = records?.diff?.kind || '';
+    comparePrevious.textContent = T('coding_worklist.previous');
+    compareNext.textContent = T('coding_worklist.next');
+    if (records?.view === 'compare') fillCompareSelects();
+  }
+
+  /* Both lists of the comparison hold every version, oldest first as the server lists them. */
+  function fillCompareSelects() {
+    const options = () => records.rows.map(row => el('option', {value: String(row.id), text: versionLabel(row)}));
+    compareBase.replaceChildren(...options());
+    compareHead.replaceChildren(...options());
+    compareBase.value = records.diff?.base ?? '';
+    compareHead.value = records.diff?.head ?? '';
+  }
+
+  /* The view on screen, drawn again from what was read. */
+  function renderRecords() {
+    if (!records) return;
+    if (records.view === 'list') renderRecordsList();
+    else if (records.view === 'version') renderVersion();
+    else renderCompare();
+  }
+
+  /* Opens the dialog on the list of the versions and reads all of them, page after page: the
+     server lists the oldest first, a hundred at a time. */
+  async function openRecords() {
+    if (!dialog.open || askDialog.open || freezeDialog.open || recordsDialog.open) return false;
+    const ticket = ++recordings;
+    const base = taskApi();
+    records = {view: 'list', rows: [], byId: new Map(), groups: [], version: null, diff: null};
+    recordsTable.replaceChildren();
+    showRecords('list');
+    recordsWords();
+    recordsStatus.textContent = label('loading');
+    recordsDialog.showModal();
+    recordsTitle.focus({preventScroll: true});
+    let rows = null;
+    try {
+      rows = await readVersions(base);
+    } catch (error) {
+      if (ticket !== recordings || !recordsDialog.open) return false;
+      recordsStatus.textContent = label(error?.status === 403 ? 'no_access' : 'load_failed', error.message);
+      return false;
+    }
+    if (ticket !== recordings || !recordsDialog.open) return false;
+    records.rows = rows;
+    records.byId = new Map(rows.map(row => [String(row.id), row]));
+    records.groups = groupVersions(rows);
+    renderRecordsList();
+    return true;
+  }
+
+  /* Every version, page after page; a list that never ends is not followed past two hundred pages. */
+  async function readVersions(base) {
+    const rows = [];
+    for (let page = 0; page < 200; page++) {
+      const answer = await api(base + '/coding/freezes?offset=' + page * FREEZE_PAGE + '&limit=' + FREEZE_PAGE);
+      const found = Array.isArray(answer?.freezes) ? answer.freezes : [];
+      rows.push(...found);
+      if (found.length < FREEZE_PAGE || rows.length >= (Number(answer?.total) || 0)) return rows;
+    }
+    return rows;
+  }
+
+  /* The versions by name, the newest first in each group: the newest of a name is marked as the
+     latest one, the others say which version superseded them. A row opens its version. */
+  function renderRecordsList() {
+    const head = el('tr', {}, ...[label('freeze.name'), label('freeze_list_version'), label('freeze_list_by'),
+      label('freeze_list_when'), label('freeze_list_scale'), label('freeze_list_digest')].map(text => el('th', {text})));
+    const bodies = records.groups.map(group => el('tbody', {}, ...group.versions.map((row, at) => {
+      const mark = row === group.latest
+        ? el('span', {class: 'rf-coding-review-mark', text: label('freeze_latest')})
+        : el('span', {class: 'hint', text: label('freeze_superseded', group.latest.version)});
+      const cells = [el('td', {}, button(label('freeze_n', row.version), () => openVersion(row.id), {class: 'rf-coding-review-name'}), ' ', mark),
+        el('td', {text: String(row.frozen_by_display ?? '')}),
+        el('td', {text: moment(row.created_at)}),
+        el('td', {text: label('freeze_cols', row.n_items, row.n_fields, row.n_records)}),
+        el('td', {text: shortDigest(row.content_sha256), title: String(row.content_sha256 ?? '')})];
+      if (at === 0) cells.unshift(el('td', {text: group.name, rowspan: String(group.versions.length)}));
+      return el('tr', {}, ...cells);
+    })));
+    recordsTable.replaceChildren(el('thead', {}, head), ...bodies);
+    recordsStatus.textContent = bodies.length ? '' : label('freeze_list_empty');
+  }
+
+  /* Opens one version: its records (the value and the reason of every cell), the names the fields
+     carry now (to tell a name that changed since), and the titles of the reports. The two latter
+     are asked for as well as they can be: without them the fields are named as they were frozen
+     and the reports by their keys. */
+  async function openVersion(id) {
+    if (!records || !recordsDialog.open) return false;
+    const ticket = ++recordings;
+    const base = taskApi();
+    const row = records.byId.get(String(id)) || null;
+    records.version = {id: String(id), row, data: null, reports: [], report: 0, names: new Map(), titles: new Map()};
+    showRecords('version');
+    recordsWords();
+    versionHead.textContent = '';
+    versionTable.replaceChildren();
+    versionReportTitle.textContent = '';
+    recordsStatus.textContent = label('loading');
+    let data = null;
+    let names = null;
+    let titles = null;
+    try {
+      [data, names, titles] = await Promise.all([api(base + '/coding/freezes/' + encodeURIComponent(id)),
+        api(cellsPath(base, 0, '', '', 1)).catch(() => null), api(base + '/coding/review/keys').catch(() => null)]);
+    } catch (error) {
+      if (ticket !== recordings || !recordsDialog.open) return false;
+      recordsStatus.textContent = label(error?.status === 403 ? 'no_access' : 'load_failed', error.message);
+      return false;
+    }
+    if (ticket !== recordings || !recordsDialog.open) return false;
+    const list = Array.isArray(data?.records) ? data.records : [];
+    records.version = {...records.version, data, reports: reportsOf(list),
+      names: new Map(((names?.items || [])[0]?.fields || []).map(field => [String(field.field_key), String(field.name ?? '').trim()])),
+      titles: new Map((titles?.items || []).map(item => [String(item.item_key), String(item.title ?? '')]))};
+    renderVersion();
+    return true;
+  }
+
+  /* One version on screen: who froze it and when, how big it is and its checksum; then one report
+     at a time with the value and the reason of every cell; and the ways to the version before it
+     and after it under the same name, and to the comparison. */
+  function renderVersion() {
+    const version = records.version;
+    const row = version.row || {};
+    const data = version.data || {};
+    const list = Array.isArray(data.records) ? data.records : [];
+    const items = new Set(list.map(record => String(record.item_key)));
+    const fields = new Set(list.map(record => String(record.field_key)));
+    const by = String(row.frozen_by_display ?? '');
+    versionHead.textContent = [versionLabel({name: row.name ?? data.name, version: row.version ?? data.version}),
+      by ? label('freeze_by', by) : '', moment(row.created_at ?? data.created_at ?? ''),
+      label('freeze_cols', items.size, fields.size, list.length),
+      data.content_sha256 ? label('freeze_digest', shortDigest(data.content_sha256)) : ''].filter(Boolean).join(' · ');
+    versionHead.title = String(data.content_sha256 ?? '');
+    previousVersion.hidden = !neighbour(records.rows, row, -1);
+    nextVersion.hidden = !neighbour(records.rows, row, 1);
+    compareButton.disabled = records.rows.length < 2;
+    const reports = version.reports;
+    version.report = Math.min(Math.max(0, version.report), Math.max(0, reports.length - 1));
+    const report = reports[version.report] || {item_key: '', records: []};
+    versionPickerRow.hidden = reports.length < 2;
+    versionPicker.replaceChildren(...reports.map(one => el('option', {value: one.item_key, text: titleOf(one.item_key, version.titles)})));
+    versionPicker.value = report.item_key;
+    versionPosition.textContent = label('record_of', version.report + 1, reports.length);
+    previousReport.disabled = reports.length < 2 || version.report === 0;
+    nextReport.disabled = reports.length < 2 || version.report >= reports.length - 1;
+    versionReportTitle.textContent = titleOf(report.item_key, version.titles);
+    versionTable.replaceChildren(
+      el('thead', {}, el('tr', {}, el('th', {text: label('field_column')}), el('th', {text: label('value')}), el('th', {text: label('reason')}))),
+      el('tbody', {}, ...report.records.map(record => el('tr', {},
+        el('td', {text: fieldName(record, version.names)}),
+        el('td', {text: valueText(record.value)}),
+        el('td', {text: String(record.rationale ?? '')})))));
+    recordsStatus.textContent = '';
+  }
+
+  async function stepVersion(step) {
+    const next = neighbour(records?.rows, records?.version?.row, step);
+    return next ? openVersion(next.id) : false;
+  }
+
+  function stepReport(step) {
+    const version = records?.version;
+    if (!version) return;
+    version.report += step;
+    renderVersion();
+  }
+
+  /* Compares the version on screen with another one: by default the one before it under the same
+     name; without such a one, the version listed just before it (or after it, when it is the first). */
+  async function openCompare() {
+    const version = records?.version;
+    if (!version || !recordsDialog.open || records.rows.length < 2) return false;
+    const at = records.rows.findIndex(row => String(row.id) === version.id);
+    const head = records.rows[at] || version.row || {id: version.id};
+    const base = neighbour(records.rows, head, -1) || records.rows.slice(0, Math.max(0, at)).at(-1) || records.rows[at + 1] || head;
+    records.diff = {base: String(base.id), head: String(head.id), kind: '', page: 0, answer: null};
+    showRecords('compare');
+    recordsWords();
+    compareSummary.textContent = '';
+    compareTable.replaceChildren();
+    return runCompare();
+  }
+
+  /* Asks the server for the differences between the two versions chosen; the same version on both
+     sides is not asked for. An answer that comes back after another one was asked for is dropped. */
+  async function runCompare() {
+    const diff = records?.diff;
+    if (!diff || !recordsDialog.open) return false;
+    if (diff.base === diff.head) {
+      diff.answer = null;
+      renderCompare();
+      return true;
+    }
+    const ticket = ++recordings;
+    const base = taskApi();
+    recordsStatus.textContent = label('loading');
+    let answer = null;
+    try {
+      answer = await api(base + '/coding/freezes/compare?base=' + encodeURIComponent(diff.base) + '&head=' + encodeURIComponent(diff.head));
+    } catch (error) {
+      if (ticket !== recordings || !recordsDialog.open) return false;
+      diff.answer = null;
+      renderCompare();
+      recordsStatus.textContent = label(error?.status === 403 ? 'no_access' : 'load_failed', error.message);
+      return false;
+    }
+    if (ticket !== recordings || !recordsDialog.open) return false;
+    diff.answer = answer;
+    renderCompare();
+    return true;
+  }
+
+  /* The two versions, what is the same and what is not (the four numbers), and the differences of
+     the kind chosen, a page at a time; when the server cut its list, the list says so with the
+     true total. */
+  function renderCompare() {
+    const diff = records.diff || {kind: '', page: 0, answer: null};
+    const answer = diff.answer;
+    const summary = answer?.summary || {};
+    const cells = Array.isArray(answer?.cells) ? answer.cells : [];
+    const total = Number(answer?.total_changes) || 0;
+    compareSummary.textContent = answer ? label('compare_summary', summary.unchanged ?? 0, summary.changed ?? 0,
+      summary.added ?? 0, summary.removed ?? 0) : '';
+    compareNotice.textContent = !answer ? (records.diff?.base === records.diff?.head ? label('compare_same') : '')
+      : total === 0 ? label('compare_identical')
+        : answer.truncated === true ? label('compare_truncated', cells.length, total) : '';
+    compareNotice.hidden = !compareNotice.textContent;
+    const ofKind = diff.kind ? cells.filter(cell => cell.change === diff.kind) : cells;
+    const pages = Math.max(1, Math.ceil(ofKind.length / DIFF_PAGE));
+    diff.page = Math.min(Math.max(0, diff.page), pages - 1);
+    const shown = ofKind.slice(diff.page * DIFF_PAGE, (diff.page + 1) * DIFF_PAGE);
+    compareRange.textContent = ofKind.length ? T('coding_worklist.range', diff.page * DIFF_PAGE + 1,
+      diff.page * DIFF_PAGE + shown.length, ofKind.length) : '';
+    comparePager.hidden = pages < 2;
+    comparePrevious.disabled = diff.page === 0;
+    compareNext.disabled = diff.page >= pages - 1;
+    const titles = records.version?.titles || new Map();
+    const names = records.version?.names || new Map();
+    /* In a page read from right to left the old value stands on the right and the new one on the
+       left, so the arrow points the other way. */
+    const arrow = document.documentElement?.dir === 'rtl' ? '←' : '→';
+    compareTable.replaceChildren(...shown.map(cell => el('tr', {},
+      el('td', {text: label('change.' + cell.change)}),
+      el('td', {text: titleOf(cell.item_key, titles) + ' · ' + (names.get(String(cell.field_key)) || String(cell.field_key ?? ''))}),
+      el('td', {text: sideValue(cell.base)}), el('td', {text: arrow}), el('td', {text: sideValue(cell.head)}),
+      el('td', {text: String(cell.head?.rationale ?? '')}))));
+    recordsStatus.textContent = '';
+  }
+
+  function stepDiff(step) {
+    if (!records?.diff) return;
+    records.diff.page += step;
+    renderCompare();
+  }
+
   /* ---------- opening ---------- */
 
   /* Opens the desk for the task on screen. The verdict is asked for again, so a role taken away
@@ -1282,6 +1673,8 @@
       opening += 1;
       if (askDialog.open) askDialog.close('cancel');
       if (freezeDialog.open) freezeDialog.close();
+      if (recordsDialog.open) recordsDialog.close();
+      recordings += 1;
       dialog.close();
     }
     /* Entering the coding page, or another task on it: ask again. Loading another record of the
@@ -1303,6 +1696,11 @@
         : freeze.counts.reviewed > FREEZE_LIMIT ? label('freeze.too_many') : '';
       freezeStatus.textContent = freeze.blocked;
       freezeSend.disabled = freeze.busy || !!freeze.blocked;
+    }
+    /* The dialog of the versions keeps what it read; its words and the view on screen change. */
+    if (recordsDialog.open && records) {
+      recordsWords();
+      renderRecords();
     }
   });
   window.addEventListener('resize', () => {
@@ -1358,6 +1756,28 @@
     }
   });
   picker.addEventListener('change', () => { if (picker.value) selectRecord(picker.value); });
+  /* The dialog of the frozen versions: the report on screen, the two sides of the comparison (each
+     change of a side compares again), and the kind of differences listed. */
+  versionPicker.addEventListener('change', () => {
+    const at = (records?.version?.reports || []).findIndex(report => report.item_key === versionPicker.value);
+    if (at < 0) return;
+    records.version.report = at;
+    renderVersion();
+  });
+  const chooseSide = side => {
+    if (!records?.diff) return;
+    records.diff[side] = side === 'base' ? compareBase.value : compareHead.value;
+    records.diff.page = 0;
+    runCompare();
+  };
+  compareBase.addEventListener('change', () => chooseSide('base'));
+  compareHead.addEventListener('change', () => chooseSide('head'));
+  compareKind.addEventListener('change', () => {
+    if (!records?.diff) return;
+    records.diff.kind = compareKind.value;
+    records.diff.page = 0;
+    renderCompare();
+  });
   /* The word that a question closed arrives a step after it closed: it ends the question that is
      open now, not one that was asked again in between. */
   askDialog.addEventListener('close', () => {
@@ -1378,6 +1798,7 @@
       asking++;
       verdicts.clear();
       if (!switchedOn && dialog.open) dialog.close();
+      if (!switchedOn && recordsDialog.open) recordsDialog.close();
       syncEntry();
     },
     isOn: () => switchedOn,
@@ -1388,5 +1809,8 @@
     /* The states of a cell and the cells that wait for a review, as the list shows them. */
     needsReview,
     valueText,
+    /* The versions grouped by their name, and the name of a field as a frozen version shows it. */
+    groupVersions,
+    fieldName,
   };
 })();
