@@ -1141,6 +1141,8 @@ test('for a cell the coders changed after its review, the result of that review 
     FIELD('design', {name: 'Study design', dtype: 'choice', options: ['RCT', 'Cohort'], status: 'stale',
       raters: [SEEN(12, 601, 'RCT'), SEEN(15, 602, 'RCT')], consensus: RESULT('RCT', 'The first one was right.', [591, 592])}),
     FIELD('size', {status: 'pending_review', raters: [SEEN(12, 603, 44)]}),
+    FIELD('notes', {status: 'consensus', raters: [SEEN(12, 604, 'ok'), SEEN(15, 605, 'ok')],
+      consensus: RESULT('ok', 'Both the same.', [604, 605])}),
   ], {status: 'stale'})])});
   await pickCell(page, 0);
   assert.equal(hasButton(page.review, '仍然用上次的核对结果'), true);
@@ -1149,9 +1151,15 @@ test('for a cell the coders changed after its review, the result of that review 
   assert.deepEqual(plain(sent.body), {item_key: 'K1', field_key: 'design', value: 'RCT', source: {page: 'coding_review'},
     rationale: 'The first one was right.', rater_record_ids: [601, 602]}, 'the latest records are cited, not the old ones');
   assert.equal(page.status.textContent, SAVED);
-  /* A cell that is not stale does not offer it. */
+  /* A cell that is not stale does not offer it: neither one that waits for a review (the row
+     after the note of the first) nor one that is reviewed and was not changed since (the row
+     after that, then its note). */
   await pickCell(page, 2);
+  assert.equal(page.review.children[0].textContent, '核对：Report K1 · SIZE 第 2 / 3 格');
   assert.equal(hasButton(page.review, '仍然用上次的核对结果'), false);
+  await pickCell(page, 3);
+  assert.equal(page.review.children[0].textContent, '核对：Report K1 · NOTES 第 3 / 3 格');
+  assert.equal(hasButton(page.review, '仍然用上次的核对结果'), false, 'a reviewed cell the coders did not change has nothing to keep');
 });
 
 test('the one who may only read sees the cells and what the coders saved, and none of the controls that write', async () => {
