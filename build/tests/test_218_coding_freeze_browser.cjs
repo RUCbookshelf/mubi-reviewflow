@@ -1,6 +1,6 @@
 'use strict';
 /*
- * Real-browser gate of the coding review desk over real endpoints. This first part covers the
+ * Real-browser gate of the coding review desk over real endpoints. The first part covers the
  * entry button, the shell of the desk and what it says while there is nothing to review in it:
  *  - the adjudicator of a team task sees the entry button on the coding page, right after the
  *    personal worklist button; the desk opens on it, shows the title and the empty state, and
@@ -18,6 +18,20 @@
  *  - no script error on the way.
  * With REVIEWFLOW_CODING_REVIEW_OFF=1 against an instance started with the switch off: no entry
  * button, the desk does not open, and not one request of the review routes.
+ *
+ * The second part is the whole path on a team task whose coding is under way, built through the
+ * API alone (two coders include every report at both stages and save values; nothing is written
+ * into a data file by hand):
+ *  - the desk says the fetch is missing; "Fetch latest coding" brings the coders' values and
+ *    tells the result; the request carries only the keys of the list;
+ *  - the filter of the state and the pages of the list ask the server for what is shown;
+ *  - reviewing a cell: a reason is required, a coder's value is taken, and the request holds
+ *    exactly what the server takes;
+ *  - a value typed by hand goes out as a number; "save and go to next" moves on;
+ *  - a coder changed a value while the cell was reviewed and the cell was fetched again: the
+ *    server refuses, the cell is read again and what was typed stays;
+ *  - a cell the coders changed after its review: fetch, then "Keep the previous result";
+ *  - the same desk in English and on a window 390 pixels wide (cards instead of the table).
  *
  * The accounts and the tasks are prepared through the API; everything under test goes through the
  * page.
@@ -44,6 +58,9 @@ const KEEP = process.env.REVIEWFLOW_CODING_REVIEW_KEEP || '';
 /* The instance was started with the switch off. */
 const OFF = process.env.REVIEWFLOW_CODING_REVIEW_OFF === '1';
 const PASSWORD = crypto.randomBytes(18).toString('base64url');
+/* The accounts carry the mark of this run, so a run against an instance that was used before
+ * (by hand) does not trip over a name that is taken. */
+const RUN = '-' + crypto.randomBytes(3).toString('hex');
 
 if (!SERVER || !DATA) {
   console.error('REVIEWFLOW_CODING_REVIEW_URL and REVIEWFLOW_CODING_REVIEW_DATA (isolated server-mode instance) are missing');
@@ -52,22 +69,38 @@ if (!SERVER || !DATA) {
 fs.mkdirSync(ARTIFACTS, { recursive: true });
 
 const TITLES = ['Review desk report on ants', 'Review desk report on birches', 'Review desk report on clouds'];
-const RIS = TITLES.map((title, index) => [
-  'TY  - JOUR', `ID  - DESK${index + 1}`, `TI  - ${title}`, 'AU  - Open, Author',
-  `DO  - 10.9999/coding-review.${index + 1}`, 'PY  - 2024', 'ER  - ', ''].join('\n')).join('\n');
 const CJK = /[\u3400-\u9fff]/;
 const DESK = 'dialog.rf-coding-review';
 const ACCESS = '/coding/review/access';
 /* What the desk says while nothing is in it, in Chinese and in English, for what the server
- * answered to the first page of the desk. */
-const EMPTY = {
-  zh: { records: total => total > 0 ? `共 ${total} 篇文献。` : '还没有进入编码阶段的文献。',
-    noCoders: '还没有可核对的编码值：团队里要有角色为“编码员”的成员，并且他们已经在编码页保存过。' },
-  en: { records: total => total > 0 ? `${total} reports in all.` : 'No reports have reached the coding stage yet.',
-    noCoders: 'Nothing to review yet. The team needs a member with the coder role who has saved coding on the coding page.' },
+ * answered to the first page of the desk. Before the first fetch of a page there are no coder
+ * values in the shared store: to the one who may fetch the desk says that the fetch is missing. */
+const SENTENCES = {
+  zh: {
+    noRecords: '还没有进入编码阶段的文献。',
+    noCoders: '还没有可核对的编码值：团队里要有角色为“编码员”的成员，并且他们已经在编码页保存过。',
+    notFetched: '还没有取过数：点「取最新编码」。',
+    saved: '已保存核对结果。',
+    pickRequired: '先选一位编码员的值，或者手改。',
+    rationaleRequired: '请先写理由。',
+    staleInputs: '编码员的值在你核对期间更新了。这一格已刷新，请看过新值再保存。',
+    fetched: (updated, unchanged, skipped) => `已取数：${updated} 格有更新，${unchanged} 格没变化，${skipped} 格跳过。`,
+    range: (from, to, total) => `第 ${from}–${to} 条，共 ${total} 条`,
+    title: (title, field, at, of) => `核对：${title} · ${field} 第 ${at} / ${of} 格`,
+    lastResult: value => `上次定下的值：${value}`,
+  },
+  en: {
+    noRecords: 'No reports have reached the coding stage yet.',
+    noCoders: 'Nothing to review yet. The team needs a member with the coder role who has saved coding on the coding page.',
+    notFetched: 'No coding fetched yet: press "Fetch latest coding".',
+    saved: 'Review result saved.',
+    range: (from, to, total) => `${from}–${to} of ${total}`,
+    title: (title, field, at, of) => `Review: ${title} · ${field} Cell ${at} of ${of}`,
+    lastResult: value => `Last result: ${value}`,
+  },
 };
-const emptySentence = (cells, language) => [EMPTY[language].records(cells.total),
-  ...(cells.coders.length === 0 ? [EMPTY[language].noCoders] : [])].join(' ');
+const emptySentence = (cells, language) => [cells.total > 0 ? '' : SENTENCES[language].noRecords,
+  ...(cells.coders.length === 0 ? [SENTENCES[language].notFetched] : [])].filter(Boolean).join(' ');
 /* Which stylesheet rules reach the desk: the computed style and every rule of the page whose
  * selector names a dialog and takes the desk, with the condition it is under. */
 function deskRules() {
@@ -132,32 +165,45 @@ const hex = size => crypto.randomBytes(size).toString('hex');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function account(username) {
-  const made = await http('/api/auth/register', { method: 'POST', body: { username, password: PASSWORD } });
+  /* Five registrations a minute are allowed for one address: the limit is waited out. */
+  let made = { status: 0 };
+  for (let attempt = 0; attempt < 4 && !(made.status >= 200 && made.status < 300); attempt += 1) {
+    if (attempt) await sleep(62000);
+    made = await http('/api/auth/register', { method: 'POST', body: { username, password: PASSWORD } });
+  }
   assert.ok(made.status >= 200 && made.status < 300, `registering ${username}: ${made.status} ${made.text.slice(0, 200)}`);
   const me = await must('/api/auth/me', { token: made.data.token });
   return { username, token: made.data.token, userId: me.user_id };
 }
 
-/* A task with three reports whose source is active, so they wait in the queues. */
-async function newTask(token, label) {
+/* A task with reports whose source is active, so they wait in the queues: three for the desk
+ * without coding (``records`` not given), or as many as ``records.count`` for the pages of the
+ * list, under their own keys and DOIs. */
+async function newTask(token, label, records = null) {
+  const titles = records ? Array.from({ length: records.count }, (_, index) => `Review ${records.label} report ${index + 1} on ${String.fromCharCode(65 + index % 26)}`)
+    : TITLES;
+  const ris = titles.map((title, index) => [
+    'TY  - JOUR', `ID  - ${records ? records.prefix : 'DESK'}${index + 1}`, `TI  - ${title}`, 'AU  - Open, Author',
+    `DO  - 10.9999/${records ? records.doi : 'coding-review'}.${index + 1}`, 'PY  - 2024', 'ER  - ', ''].join('\n')).join('\n');
+  const file = (records ? records.label : 'review-desk') + '.ris';
   const task = await must('/api/tasks', { method: 'POST', token, body: { name: 'review-desk-' + label + '-' + hex(3) } });
   const base = `/api/tasks/${task.task_id}`;
   const form = new FormData();
-  form.append('file', new Blob([RIS], { type: 'text/plain' }), 'review-desk.ris');
+  form.append('file', new Blob([ris], { type: 'text/plain' }), file);
   await must(base + '/import', { method: 'POST', token, body: form });
-  const deadline = Date.now() + 20000;
+  const deadline = Date.now() + 30000;
   let articles = [];
   while (Date.now() < deadline) {
     articles = (await must(base + '/articles', { token })).articles || [];
-    if (articles.length >= TITLES.length) break;
+    if (articles.length >= titles.length) break;
     await sleep(200);
   }
-  assert.equal(articles.length, TITLES.length, 'the task must hold the three synthetic reports');
+  assert.equal(articles.length, titles.length, 'the task must hold the synthetic reports');
   const settings = await must(base + '/workflow-settings', { token });
-  const source = settings.sources.find(item => item.name === 'review-desk.ris');
+  const source = settings.sources.find(item => item.name === file);
   await must(base + `/sources/${source.id}`, { method: 'PUT', token, body: {
     name: source.name, active: true, source_type: 'database', expected_version: settings.version } });
-  return { taskId: task.task_id, base };
+  return { taskId: task.task_id, base, titles, keys: articles.map(article => article.zotero_key) };
 }
 
 /* A team task through the product's own interfaces: the owner takes the adjudicator role unless
@@ -175,6 +221,72 @@ async function teamTask(owner, member, { label, adjudicator = true } = {}) {
   await must(task.base + '/team-progress', { token: member.token });
   const verdict = async who => (await must(task.base + ACCESS, { token: who.token }));
   return {...task, owner: await verdict(owner), member: await verdict(member)};
+}
+
+/* A team task whose coding is under way, built through the API the way the team works: the
+ * owner (an adjudicator) invites ``coders`` as coders and gives them the coder role; the owner
+ * and every coder define the same fields in their own library; both coders include every report
+ * at both stages (stage by stage: the second stage of a report opens when every member is
+ * through with the first), which brings the reports into the coding queue; then they save
+ * values. The first report is debated (the coders disagree on its design), the second has the
+ * same value from both. Returns the keys of the reports, the numbers of the fields of each
+ * account and the first page of the desk as the server answers it before anything was fetched. */
+const CODED_DIMS = [
+  { name: 'Study design', dtype: 'choice', options: ['RCT', 'Cohort', 'Case report'] },
+  { name: 'Sample size', dtype: 'numeric', unit: 'people' },
+  { name: 'Population', dtype: 'choice', options: ['Adults', 'Children'], multi_select: true },
+];
+const CODED_COUNT = 55;
+async function codedTeam(owner, coders, { label, count = CODED_COUNT } = {}) {
+  const task = await newTask(owner.token, label, { count, prefix: 'CELL', label: 'cell',
+    doi: 'coding-review-cell' });
+  await must(task.base + '/collaboration/business-role/' + owner.userId, { method: 'PUT', token: owner.token, body: { business_role: 'reconciler' } });
+  await must(task.base + '/team-progress', { token: owner.token });
+  for (const coder of coders) {
+    await must(task.base + '/collaboration/invite', { method: 'POST', token: owner.token, body: { username: coder.username, role: 'coder' } });
+    await must(task.base + '/collaboration/business-role/' + coder.userId, { method: 'PUT', token: owner.token, body: { business_role: 'coder' } });
+    await must('/api/tasks?include_archived=true', { token: coder.token });
+    await must(task.base + '/team-progress', { token: coder.token });
+  }
+  const ids = {};
+  for (const who of [owner, ...coders]) {
+    ids[who.username] = {};
+    for (const dim of CODED_DIMS) {
+      const made = await must(task.base + '/coding/dimensions', { method: 'POST', token: who.token, body: dim });
+      ids[who.username][dim.name] = made.id;
+    }
+  }
+  /* A decision the server cannot take yet (the other member is not that far) is taken a moment
+   * later: one more attempt. */
+  /* The second stage of a report opens when every member is through with the first: wait out the
+     moment between two decisions of the same report if the server is not that far yet. */
+  const decide = async (coder, key, route) => {
+    let result = await http(task.base + route, { method: 'POST', token: coder.token,
+      body: { zotero_key: key, decision: 'include', reason: '', notes: '', tags: null } });
+    if (result.status !== 200) {
+      await sleep(600);
+      result = await http(task.base + route, { method: 'POST', token: coder.token,
+        body: { zotero_key: key, decision: 'include', reason: '', notes: '', tags: null } });
+    }
+    assert.equal(result.status, 200, `${route} ${coder.username} ${key}: ${result.text.slice(0, 200)}`);
+  };
+  for (const route of ['/decisions', '/stage2/decisions']) {
+    for (const key of task.keys) for (const coder of coders) await decide(coder, key, route);
+  }
+  const saveValue = (coder, key, name, value) => must(task.base + '/coding/values', { method: 'POST', token: coder.token,
+    body: { draft: false, dim_id: ids[coder.username][name], zotero_key: key, value } });
+  const [first, second] = task.keys;
+  for (const [index, coder] of coders.entries()) {
+    await saveValue(coder, first, 'Study design', index === 0 ? 'RCT' : 'Cohort');
+    await saveValue(coder, first, 'Sample size', '120');
+    await saveValue(coder, first, 'Population', 'Adults|Children');
+    await saveValue(coder, second, 'Study design', 'Cohort');
+  }
+  /* What the shared store holds for a report is brought there by the fetch only. */
+  const fetchCells = (keys, token = owner.token) => must(task.base + '/coding/review/snapshot', { method: 'POST', token,
+    headers: { 'X-Request-ID': crypto.randomUUID() }, body: { item_keys: keys } });
+  return {...task, ids, saveValue, fetchCells,
+    cells: await must(task.base + '/coding/review/cells?offset=0&limit=50', { token: owner.token })};
 }
 
 /* ---------- browser helpers ---------- */
@@ -211,10 +323,16 @@ async function open(browser, token, { language = null, width = 1440, height = 10
   page.pageErrors = [];
   page.on('pageerror', error => page.pageErrors.push(error.message));
   page.reviewRequests = [];
+  /* Every request of the review routes with what went out: its way, its address, its body and
+   * the request number the page gave it. */
   page.on('request', request => {
-    const route = new URL(request.url()).pathname;
+    const url = new URL(request.url());
+    const route = url.pathname;
     if (route.includes('/coding/review/') || route.includes('/coding/consensus') || route.includes('/coding/freezes')) {
-      page.reviewRequests.push(request.method() + ' ' + route);
+      let body = null;
+      try { body = request.postDataJSON(); } catch { /* no body: a read */ }
+      page.reviewRequests.push({ method: request.method(), path: route + url.search, body,
+        requestId: request.headers()['x-request-id'] || null });
     }
   });
   if (language) await page.addInitScript(code => localStorage.setItem('rf_lang', code), language);
@@ -301,14 +419,18 @@ function toastsShown() {
 }
 /* Whether a desk is open on the page. */
 const deskOpen = page => page.evaluate(selector => !!document.querySelector(selector + '[open]'), DESK);
+/* Opens the desk and waits until its page was read: until then the status line says "Loading…"
+   in whatever language the page is in. */
 async function openDesk(page) {
   await quiet(page);
+  /* The page of the desk is read right after the dialog opens: wait for that answer. */
+  const answered = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/coding/review/cells'), { timeout: 20000 });
   await page.locator('#rfCodingReviewEntry').click();
   await page.locator(DESK + '[open]').waitFor({ state: 'visible', timeout: 6000 });
-  /* The desk says it is loading until the page was read. */
-  await waitFor(page, selector => !/载入|Loading/.test(document.querySelector(selector + ' p[role="status"]').textContent),
+  await answered;
+  await waitFor(page, selector => !/载入|Loading|Chargement|Загрузка|Cargando|読み込み|Carregando|Wird geladen|Učitavanje|불러오는|التحميل/.test(document.querySelector(selector + ' p[role="status"]').textContent),
     'the desk has read its page', { arg: DESK });
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(250);
   return page.evaluate(deskShown);
 }
 async function closeDesk(page) {
@@ -317,10 +439,38 @@ async function closeDesk(page) {
   await waitFor(page, selector => !document.querySelector(selector + '[open]'), 'the desk is gone', { arg: DESK });
 }
 
+/* ---------- the desk with coding in it ---------- */
+const AREA = DESK + ' .rf-coding-review-area';
+const LIST = DESK + ' .rf-coding-review-list';
+const statusText = page => page.locator(DESK + ' p[role="status"]').textContent();
+/* Waits until the status line matches and returns it. */
+const waitStatus = (page, source, label) => waitFor(page, ([selector, pattern]) => {
+  const text = document.querySelector(selector + ' p[role="status"]').textContent;
+  return new RegExp(pattern).test(text) ? text : null;
+}, label, { arg: [DESK, source] });
+const sentTo = (page, part) => page.reviewRequests.filter(request => request.path.includes(part));
+const listCount = page => page.locator(LIST + ' > li').count();
+const rangeText = page => page.locator(DESK + ' .rf-coding-review-list-pane .rf-coding-review-pager .hint').textContent();
+const listRangeIs = (page, expected) => waitFor(page, ([selector, text]) =>
+  document.querySelector(selector + ' .rf-coding-review-list-pane .rf-coding-review-pager .hint').textContent === text,
+  'the range of the list reads ' + expected, { arg: [DESK, expected] });
+const listHas = (page, count) => waitFor(page, ([selector, size]) =>
+  document.querySelectorAll(selector + ' .rf-coding-review-list > li').length === size,
+  'the list holds ' + count + ' records', { arg: [DESK, count] });
+/* The table of the record on screen: the text of every cell of every row. */
+const tableText = page => page.evaluate(selector => [...document.querySelectorAll(selector + ' .rf-coding-review-table tbody tr')]
+  .map(row => [...row.children].map(cell => cell.textContent.trim())), DESK);
+/* The row of a field of the record on screen. */
+const rowOf = (page, name) => page.locator(DESK + ' .rf-coding-review-table tbody tr')
+  .filter({ has: page.locator('td:first-child button', { hasText: name }) });
+const rowStatus = async (page, name) => (await rowOf(page, name).locator('td').last().textContent()).trim();
+const cellButton = (page, name) => rowOf(page, name).locator('td').first().locator('button');
+const action = (page, text) => page.locator(AREA + ' button', { hasText: text });
+
 /* ---------- the instance with the switch off ---------- */
 async function offRun(browser) {
-  const owner = await account('review-off-owner');
-  const member = await account('review-off-coder');
+  const owner = await account('review-off-owner' + RUN);
+  const member = await account('review-off-coder' + RUN);
   const team = await teamTask(owner, member, { label: 'off' });
   note('the server with the switch off: /api/runtime', await must('/api/runtime'));
   note('the verdicts the server gives with the switch off', { owner: team.owner, member: team.member });
@@ -355,12 +505,21 @@ async function offRun(browser) {
 
 /* ---------- the instance with the switch on ---------- */
 async function onRun(browser) {
-  const owner = await account('review-owner');
-  const member = await account('review-coder');
-  const plain = await account('review-plain-owner');
+  const owner = await account('review-owner' + RUN);
+  const member = await account('review-coder' + RUN);
+  const plain = await account('review-plain-owner' + RUN);
+  const second = await account('review-coder-two' + RUN);
   const team = await teamTask(owner, member, { label: 'team' });
   const owned = await teamTask(plain, member, { label: 'owned', adjudicator: false });
   const personal = await newTask(owner.token, 'personal');
+  /* A team task whose coding is under way, built through the API alone. */
+  const coders = [member, second];
+  const coded = await codedTeam(owner, coders, { label: 'coded' });
+  note('the team task with coding, as the server answers it before anything was fetched', {
+    total: coded.cells.total, coders: coded.cells.coders.length, items: coded.cells.items.length,
+    first: coded.cells.items[0].fields.map(field => [field.name, field.status]) });
+  let order = [];       /* the coders as the desk lists them */
+  let firstRecords = [];  /* the numbers of the coder records of the debated cell */
   note('what the server answers to the entry verdict', {
     owner: team.owner, member: team.member, ownerNotAdjudicator: owned.owner, runtime: await must('/api/runtime') });
   const personalVerdict = await http(personal.base + ACCESS, { token: owner.token });
@@ -534,7 +693,7 @@ async function onRun(browser) {
       const desk = await openDesk(left);
       note('the desk with a coder whose account cannot be found', desk);
       assert.equal(desk.coders, '编码员：成员 #12（已不在团队） · ' + member.username);
-      assert.equal(desk.status, '共 3 篇文献。', 'the rest of the desk is not disturbed');
+      assert.equal(desk.status, '', 'nothing is announced: records and coders are there');
       await shot(left, 'coding-review-7-member-left');
       await closeDesk(left);
       assert.deepEqual(left.pageErrors, [], left.pageErrors.join('\n'));
@@ -559,6 +718,319 @@ async function onRun(browser) {
       await shot(older, 'coding-review-8-older-server');
       await closeDesk(older);
       assert.deepEqual(older.pageErrors, [], older.pageErrors.join('\n'));
+    });
+
+    /* ---------- the whole path on the task with coding ---------- */
+    await check('the desk says the fetch is missing; "Fetch latest coding" brings the values of the coders and tells the result', async () => {
+      page = await open(browser, owner.token);
+      pages.push(page);
+      const { verdict } = await codingPage(page, coded);
+      assert.equal(verdict.can_write, true, JSON.stringify(verdict));
+      assert.equal(coded.cells.total, CODED_COUNT, 'every report reached the coding queue');
+      assert.equal(coded.cells.coders.length, 0, 'nothing is in the shared store before a fetch');
+      const desk = await openDesk(page);
+      note('the desk with coding that was not fetched yet', desk);
+      assert.equal(desk.status, SENTENCES.zh.notFetched, 'the fetch is what is missing, said to the one who may fetch');
+      assert.equal(desk.coders, '', 'no coder is named before anything was fetched');
+      assert.equal(await listCount(page), 50, 'a page of the list holds fifty records');
+      assert.equal(await rangeText(page), SENTENCES.zh.range(1, 50, CODED_COUNT));
+      assert.deepEqual(await tableText(page), [['Study design', '没人填'], ['Sample size（people）', '没人填'], ['Population', '没人填']],
+        'without the coders the table has the field and the state only');
+      assert.equal(await page.locator(DESK + ' .rf-coding-review-tools .hint').textContent(), '', 'no moment of a fetch yet');
+      await shot(page, 'coding-review-11a-not-fetched-zh');
+      await quiet(page);
+      await page.locator(DESK + ' #rf-coding-review-fetch').click();
+      const said = await waitStatus(page, '已取数|取数没完成', 'the fetch is done');
+      note('the line after the fetch', said);
+      assert.equal(said, SENTENCES.zh.fetched(8, 0, 0), 'four cells of two coders were brought');
+      assert.match(await page.locator(DESK + ' .rf-coding-review-tools .hint').textContent(), /^数据截至 \d\d:\d\d$/, 'the moment of the fetch');
+      const named = (await page.locator(DESK + ' .rf-coding-review-coders').textContent()).replace('编码员：', '').split(' · ');
+      assert.deepEqual(named.sort(), coders.map(coder => coder.username).sort(), 'both coders are named');
+      /* What went out: the keys of the list, read a hundred at a time, and nothing else. */
+      const fetches = sentTo(page, '/coding/review/snapshot');
+      assert.equal(fetches.length, 1, 'one request: the list fits in one');
+      assert.deepEqual(fetches[0].body, { item_keys: coded.keys });
+      assert.match(fetches[0].requestId, /^[\da-f-]{36}$/, 'the request carries its number');
+      assert.deepEqual(sentTo(page, '/coding/review/cells?').map(request => request.path.replace(/^.*\?/, '')),
+        ['offset=0&limit=50', 'offset=0&limit=100', 'offset=0&limit=50'], 'the page of the list, the keys, then the page again');
+      /* The table of the first record, as the server answers it now. */
+      const after = await must(coded.base + '/coding/review/cells?offset=0&limit=50', { token: owner.token });
+      order = after.coders.map(coder => coder.name);
+      const debated = after.items.find(item => item.item_key === coded.keys[0]).fields.find(field => field.name === 'Study design');
+      firstRecords = debated.raters.map(rater => rater.record_id);
+      assert.equal(debated.status, 'disagreement');
+      await page.waitForTimeout(300);
+      assert.deepEqual(await tableText(page), [
+        ['Study design', ...order.map(name => (name === coders[0].username ? 'RCT' : 'Cohort')), '有分歧'],
+        ['Sample size（people）', '120', '120', '还没核对'],
+        ['Population', 'Adults, Children', 'Adults, Children', '还没核对'],
+      ]);
+      assert.deepEqual(await page.locator(DESK + ' .rf-coding-review-table thead th').allTextContents(), ['字段', ...order, '状态']);
+      await shot(page, 'coding-review-11b-fetched-zh');
+    });
+
+    await check('the filter of the state and the pages of the list ask the server for what is shown', async () => {
+      const filter = page.locator(DESK + ' .rf-coding-review-filters select').first();
+      assert.deepEqual(await filter.locator('option').allTextContents(), ['全部状态', '有分歧', '核对后编码员又改了', '还没核对', '字段改过，需重核', '没人填', '已核对']);
+      await quiet(page);
+      await filter.selectOption('disagreement');
+      await listHas(page, 1);
+      assert.equal(await rangeText(page), SENTENCES.zh.range(1, 1, 1));
+      const only = await page.locator(LIST + ' button').allTextContents();
+      assert.ok(only[0].includes(coded.titles[0]) && only[0].endsWith('有分歧'), only[0]);
+      assert.ok(sentTo(page, '/coding/review/cells?').some(request => request.path.endsWith('offset=0&limit=50&status=disagreement')),
+        'the server is asked with the state');
+      await shot(page, 'coding-review-12a-filter-disagreement-zh');
+      await filter.selectOption('');
+      await listHas(page, 50);
+      const pager = page.locator(DESK + ' .rf-coding-review-list-pane .rf-coding-review-pager button');
+      assert.equal(await pager.first().isDisabled(), true, 'there is no page before the first');
+      await pager.last().click();
+      await listRangeIs(page, SENTENCES.zh.range(51, 55, 55));
+      assert.equal(await listCount(page), 5, 'the last page holds what is left');
+      assert.ok(sentTo(page, '/coding/review/cells?').some(request => request.path.endsWith('offset=50&limit=50')),
+        'the next page is asked for by its offset');
+      assert.deepEqual(await tableText(page), [['Study design', '没填', '没填', '没人填'], ['Sample size（people）', '没填', '没填', '没人填'],
+        ['Population', '没填', '没填', '没人填']], 'a record nobody coded yet');
+      await shot(page, 'coding-review-12b-page-two-zh');
+      await pager.first().click();
+      await listRangeIs(page, SENTENCES.zh.range(1, 50, 55));
+    });
+
+    await check('reviewing a cell: the reason is required, a coder\'s value is taken, and the request holds exactly what the server takes', async () => {
+      const [first] = coded.keys;
+      const title = coded.titles[0];
+      await quiet(page);
+      await page.locator(LIST + ' button', { hasText: title }).click();
+      assert.equal(await page.locator(DESK + ' .rf-coding-review-detail-head').textContent(), title);
+      await cellButton(page, 'Study design').click();
+      assert.equal(await page.locator(AREA + ' h4').textContent(), SENTENCES.zh.title(title, 'Study design', 1, 3));
+      assert.equal(await page.locator(AREA + ' textarea').getAttribute('placeholder'), '写清楚为什么这样定');
+      assert.equal(await action(page, '仍然用上次的核对结果').count(), 0, 'nothing to keep before any review');
+      await shot(page, 'coding-review-13a-cell-to-review-zh');
+      await action(page, '保存这一格').click();
+      assert.equal(await statusText(page), SENTENCES.zh.pickRequired);
+      /* The radio of the second coder as the desk lists them. */
+      await page.locator(AREA + ' input[type="radio"]').nth(1).check();
+      await action(page, '保存这一格').click();
+      assert.equal(await statusText(page), SENTENCES.zh.rationaleRequired);
+      assert.equal(sentTo(page, '/coding/consensus').length, 0, 'nothing went out without a reason');
+      const reason = 'The second coder read the methods section more closely';
+      await page.locator(AREA + ' textarea').fill(reason);
+      await action(page, '保存这一格').click();
+      assert.equal(await waitStatus(page, '已保存核对结果'), SENTENCES.zh.saved);
+      const [saved] = sentTo(page, '/coding/consensus');
+      note('what the page sent to save the cell', saved);
+      assert.equal(saved.method, 'POST');
+      const fieldKey = (await must(coded.base + '/coding/review/cells?offset=0&limit=50', { token: owner.token }))
+        .items.find(item => item.item_key === first).fields.find(field => field.name === 'Study design').field_key;
+      assert.deepEqual(saved.body, { item_key: first, field_key: String(fieldKey), value: 'Cohort',
+        source: { page: 'coding_review' }, rationale: reason, rater_record_ids: saved.body.rater_record_ids });
+      assert.deepEqual([...saved.body.rater_record_ids].sort(), [...firstRecords].sort(), 'the numbers of the coder records that were seen');
+      assert.match(saved.requestId, /^[\da-f-]{36}$/, 'the request carries its number');
+      assert.equal(await rowStatus(page, 'Study design'), '已核对');
+      assert.equal(await page.locator(DESK + ' .rf-coding-review-notes').first().textContent(), SENTENCES.zh.lastResult('Cohort'));
+      assert.ok((await page.locator(AREA).textContent()).includes(SENTENCES.zh.lastResult('Cohort')), 'the review area says what was decided before');
+      await shot(page, 'coding-review-13b-cell-saved-zh');
+    });
+
+    await check('a value typed by hand goes out as a number; "save and go to next cell" shows the next cell that waits', async () => {
+      await cellButton(page, 'Sample size').click();
+      await page.locator(AREA + ' input[type="radio"][value="manual"]').check();
+      await page.locator(AREA + ' input[type="number"]').fill('125');
+      await page.locator(AREA + ' textarea').fill('Counted again from the flow diagram');
+      await action(page, '保存并下一格').click();
+      assert.equal(await waitStatus(page, '已保存核对结果'), SENTENCES.zh.saved);
+      const sent = sentTo(page, '/coding/consensus').at(-1);
+      assert.deepEqual(sent.body, { item_key: coded.keys[0], field_key: String(coded.ids[owner.username]['Sample size']),
+        value: 125, source: { page: 'coding_review' }, rationale: 'Counted again from the flow diagram', rater_record_ids: sent.body.rater_record_ids });
+      assert.equal(sent.body.rater_record_ids.length, 2);
+      assert.equal(await page.locator(AREA + ' h4').textContent(), SENTENCES.zh.title(coded.titles[0], 'Population', 3, 3),
+        'the cell after it waits for a review');
+      assert.equal(await page.locator(AREA + ' textarea').inputValue(), '', 'the reason starts empty for the next cell');
+      assert.equal(await rowStatus(page, 'Sample size'), '已核对');
+      assert.equal(await rowStatus(page, 'Study design'), '已核对');
+      await shot(page, 'coding-review-14-manual-and-next-zh');
+    });
+
+    await check('a coder changed a value while the cell was reviewed and the cell was fetched again: the server refuses, the cell is read again and what was typed stays', async () => {
+      const second = coded.keys[1];
+      await page.locator(LIST + ' button', { hasText: coded.titles[1] }).click();
+      await cellButton(page, 'Study design').click();
+      await page.locator(AREA + ' input[type="radio"]').first().check();
+      await page.locator(AREA + ' textarea').fill('A reason that must survive the refresh');
+      /* Meanwhile, in another window of the same account: the coder changes the value and the
+         fetch brings it into the shared store. */
+      await coded.saveValue(coders[0], second, 'Study design', 'RCT');
+      await coded.fetchCells([second]);
+      await quiet(page);
+      await action(page, '保存这一格').click();
+      assert.equal(await waitStatus(page, '核对期间更新了'), SENTENCES.zh.staleInputs);
+      assert.equal(await page.locator(AREA + ' textarea').inputValue(), 'A reason that must survive the refresh', 'what was typed stays');
+      assert.equal(await page.locator(AREA + ' input[type="radio"]:checked').count(), 0, 'the record picked is taken back: it is no longer the latest one');
+      assert.ok((await page.locator(AREA).textContent()).includes('RCT'), 'the new value is on screen');
+      assert.equal(await rowStatus(page, 'Study design'), '有分歧');
+      assert.equal(sentTo(page, '/coding/consensus').length, 3, 'the refused save is not sent again by itself');
+      await shot(page, 'coding-review-15a-refused-while-reviewing-zh');
+      /* The new value was seen: the second coder\'s is taken. */
+      await page.locator(AREA + ' input[type="radio"]').nth(1).check();
+      await action(page, '保存这一格').click();
+      assert.equal(await waitStatus(page, '已保存核对结果'), SENTENCES.zh.saved);
+      assert.equal(sentTo(page, '/coding/consensus').length, 4);
+      assert.equal(await rowStatus(page, 'Study design'), '已核对');
+    });
+
+    await check('a cell the coders changed after its review: the fetch marks it, and "Keep the previous result" writes that result once more', async () => {
+      const [first] = coded.keys;
+      await coded.saveValue(coders[0], first, 'Study design', 'Case report');
+      await page.locator(LIST + ' button', { hasText: coded.titles[0] }).click();
+      assert.equal(await rowStatus(page, 'Study design'), '已核对', 'nothing is known of the change before the fetch');
+      await quiet(page);
+      await page.locator(DESK + ' #rf-coding-review-fetch').click();
+      const said = await waitStatus(page, '已取数', 'the second fetch is done');
+      note('the line after the second fetch', said);
+      assert.match(said, /^已取数：1 格有更新，\d+ 格没变化，0 格跳过。$/);
+      assert.equal(await rowStatus(page, 'Study design'), '核对后编码员又改了', 'the cell is marked as changed after its review');
+      await cellButton(page, 'Study design').click();
+      assert.equal(await action(page, '仍然用上次的核对结果').count(), 1, 'the result of the last review can be kept');
+      await shot(page, 'coding-review-16a-stale-keep-previous-zh');
+      await action(page, '仍然用上次的核对结果').click();
+      assert.equal(await waitStatus(page, '已保存核对结果'), SENTENCES.zh.saved);
+      const kept = sentTo(page, '/coding/consensus').at(-1);
+      assert.equal(kept.body.value, 'Cohort');
+      assert.equal(kept.body.rationale, 'The second coder read the methods section more closely');
+      assert.equal(await rowStatus(page, 'Study design'), '已核对');
+      assert.equal(await action(page, '仍然用上次的核对结果').count(), 0, 'nothing to keep once it is reviewed');
+      await shot(page, 'coding-review-16b-kept-zh');
+      await closeDesk(page);
+    });
+
+    await check('the English interface shows the desk with coding in English: the list, the table and the review area', async () => {
+      const english = await open(browser, owner.token, { language: 'en' });
+      pages.push(english);
+      await codingPage(english, coded);
+      const desk = await openDesk(english);
+      note('the desk with coding on the English interface', desk);
+      assert.equal(desk.title, 'Coding review desk');
+      assert.equal(await rangeText(english), SENTENCES.en.range(1, 50, CODED_COUNT));
+      const rows = await english.locator(LIST + ' > li').allTextContents();
+      assert.ok(rows[0].includes(coded.titles[0]) && rows[0].endsWith('Not reviewed yet'), rows[0]);
+      assert.ok(rows[1].includes(coded.titles[1]) && rows[1].endsWith('Not started'), rows[1]);
+      assert.ok(rows[2].endsWith('Not started'), rows[2]);
+      assert.deepEqual(await english.locator(DESK + ' .rf-coding-review-filters select').first().locator('option').allTextContents(),
+        ['All statuses', 'Disagreement', 'Coders changed after review', 'Not reviewed yet', 'Field changed; review again', 'Not started', 'Reviewed']);
+      assert.deepEqual(await english.locator(DESK + ' .rf-coding-review-table thead th').allTextContents(), ['Field', ...order, 'Status']);
+      assert.deepEqual((await english.locator(DESK + ' .rf-coding-review-table tbody td').allTextContents()).slice(0, 4),
+        ['Study design', ...order.map(name => (name === coders[0].username ? 'Case report' : 'Cohort')), 'Reviewed']);
+      assert.equal(await english.locator(DESK + ' .rf-coding-review-notes').first().textContent(), SENTENCES.en.lastResult('Cohort'));
+      assert.equal(await english.locator(DESK + ' #rf-coding-review-fetch').textContent(), 'Fetch latest coding');
+      await cellButton(english, 'Population').click();
+      assert.equal(await english.locator(AREA + ' h4').textContent(), SENTENCES.en.title(coded.titles[0], 'Population', 3, 3));
+      const area = await english.locator(AREA).textContent();
+      for (const sentence of ['Values the coders saved', `Use ${coders[0].username}’s: Adults, Children`, `Use ${coders[1].username}’s: Adults, Children`,
+        'Edit manually', 'Reason (required)']) assert.ok(area.includes(sentence), sentence);
+      assert.equal(await english.locator(AREA + ' textarea').getAttribute('placeholder'), 'Say why this value was chosen');
+      assert.equal(await action(english, 'Save cell').count(), 1);
+      assert.equal(await action(english, 'Save and go to next cell').count(), 1);
+      assert.equal((await english.evaluate(deskShown)).chinese, '', 'no Chinese sentence is left in the desk');
+      await shot(english, 'coding-review-17-english-with-coding');
+      await closeDesk(english);
+      assert.deepEqual(english.pageErrors, [], english.pageErrors.join('\n'));
+    });
+
+    await check('on a window 390 pixels wide the desk shows the record as cards and reviews a cell from one of them', async () => {
+      const phone = await open(browser, owner.token, { width: 390, height: 844 });
+      pages.push(phone);
+      await codingPage(phone, coded);
+      const desk = await openDesk(phone);
+      note('the desk with coding on the phone', desk);
+      assert.ok(desk.rect.width >= desk.viewport.width - 0.5 && desk.rect.height >= desk.viewport.height - 0.5, 'the desk fills the window: ' + JSON.stringify(desk.rect));
+      assert.equal(await phone.locator(DESK + ' .rf-coding-review-list-pane').isHidden(), true, 'no list on a phone');
+      assert.equal(await phone.locator(DESK + ' .rf-coding-review-picker').isVisible(), true, 'a picker in its place');
+      assert.equal(await phone.locator(DESK + ' .rf-coding-review-picker select option').count(), 50, 'the picker holds the page');
+      assert.equal(await phone.locator(DESK + ' .rf-coding-review-table').count(), 0, 'no table on a phone');
+      const cards = phone.locator(DESK + ' .rf-coding-review-card');
+      assert.equal(await cards.count(), 3, 'one card per field');
+      const first = await cards.first().textContent();
+      assert.ok(first.includes('Study design') && first.includes('Case report') && first.includes('Cohort') && first.includes('已核对'), first);
+      await shot(phone, 'coding-review-18a-phone-cards-390');
+      await cards.nth(2).getByRole('button', { name: '核对这一格' }).click();
+      assert.equal(await phone.locator(AREA + ' h4').textContent(), SENTENCES.zh.title(coded.titles[0], 'Population', 3, 3));
+      assert.equal(await action(phone, '保存这一格').isVisible(), true, 'the review area is there, below the cards');
+      const box = await phone.locator(AREA).boundingBox();
+      assert.ok(box.x >= -0.5 && box.x + box.width <= 390.5, 'the review area is as wide as the window, not wider: ' + JSON.stringify(box));
+      await shot(phone, 'coding-review-18b-phone-review-390');
+      await closeDesk(phone);
+      assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
+    });
+
+    await check('the Arabic interface shows the desk from right to left, every sentence in Arabic', async () => {
+      const arabic = await open(browser, owner.token, { language: 'ar' });
+      pages.push(arabic);
+      const { verdict } = await codingPage(arabic, coded);
+      assert.equal(verdict.can_write, true, JSON.stringify(verdict));
+      const entry = await arabic.evaluate(entryShown);
+      assert.equal(entry.text, 'مكتب مراجعة الترميز', JSON.stringify(entry));
+      const desk = await openDesk(arabic);
+      note('the desk on the Arabic interface', desk);
+      assert.equal(desk.title, 'مكتب مراجعة الترميز');
+      assert.equal(desk.chinese, '', 'no Chinese sentence is left in the desk');
+      const direction = await arabic.evaluate(selector => ({
+        page: document.documentElement.dir, desk: getComputedStyle(document.querySelector(selector)).direction,
+        fetch: getComputedStyle(document.querySelector('#rf-coding-review-fetch')).direction,
+        close: document.querySelector(selector + ' .rf-coding-review-head button').getBoundingClientRect().left
+          < document.querySelector(selector + ' h3').getBoundingClientRect().left,
+      }), DESK);
+      note('the direction of the desk on the Arabic interface', direction);
+      assert.deepEqual(direction, { page: 'rtl', desk: 'rtl', fetch: 'rtl', close: true }, 'right to left, the close button on the left of the title');
+      assert.equal(await arabic.locator(DESK + ' #rf-coding-review-fetch').textContent(), 'جلب أحدث الترميز');
+      assert.deepEqual(await arabic.locator(DESK + ' .rf-coding-review-filters select').first().locator('option').allTextContents(),
+        ['كل الحالات', 'اختلاف', 'غيّر المرمّزون بعد المراجعة', 'لم تُراجع بعد', 'تغيّر الحقل؛ راجع مرة أخرى', 'لم تبدأ', 'تمت المراجعة']);
+      const rows = await arabic.locator(LIST + ' > li').allTextContents();
+      assert.ok(rows[0].includes(coded.titles[0]) && rows[0].endsWith('لم تُراجع بعد'), rows[0]);
+      assert.ok(rows[2].endsWith('لم تبدأ'), rows[2]);
+      await shot(arabic, 'coding-review-19a-arabic-list');
+      await cellButton(arabic, 'Study design').click();
+      assert.equal(await arabic.locator(AREA + ' h4').textContent(), `مراجعة: ${coded.titles[0]} · Study design الخانة 1 من 3`);
+      const area = await arabic.locator(AREA).textContent();
+      for (const sentence of ['القيم التي حفظها المرمّزون', `اعتماد قيمة ${coders[0].username}: Case report`, `اعتماد قيمة ${coders[1].username}: Cohort`,
+        'تعديل يدوي', 'السبب (مطلوب)', 'حفظ هذه الخانة', 'حفظ والانتقال إلى الخانة التالية', 'آخر نتيجة: Cohort']) {
+        assert.ok(area.includes(sentence), sentence);
+      }
+      assert.equal(await arabic.locator(AREA + ' textarea').getAttribute('placeholder'), 'اذكر سبب اختيار هذه القيمة');
+      assert.equal((await arabic.evaluate(deskShown)).chinese, '', 'still no Chinese sentence once a cell is reviewed');
+      await shot(arabic, 'coding-review-19b-arabic-review');
+      await closeDesk(arabic);
+      assert.deepEqual(arabic.pageErrors, [], arabic.pageErrors.join('\n'));
+    });
+
+    await check('the French interface shows the desk in French', async () => {
+      const french = await open(browser, owner.token, { language: 'fr' });
+      pages.push(french);
+      await codingPage(french, coded);
+      const entry = await french.evaluate(entryShown);
+      assert.equal(entry.text, 'Bureau de vérification du codage', JSON.stringify(entry));
+      const desk = await openDesk(french);
+      note('the desk on the French interface', desk);
+      assert.equal(desk.title, 'Bureau de vérification du codage');
+      assert.equal(desk.chinese, '', 'no Chinese sentence is left in the desk');
+      assert.equal(await rangeText(french), '1–50 sur 55', 'the sentence of the coding worklist');
+      assert.equal(await french.locator(DESK + ' #rf-coding-review-fetch').textContent(), 'Récupérer le dernier codage');
+      assert.deepEqual(await french.locator(DESK + ' .rf-coding-review-filters select').first().locator('option').allTextContents(),
+        ['Tous les statuts', 'Désaccord', 'Modifiés par les codeurs après vérification', 'Pas encore vérifié', 'Champ modifié ; à revérifier', 'Pas commencé', 'Vérifié']);
+      const rows = await french.locator(LIST + ' > li').allTextContents();
+      assert.ok(rows[0].includes(coded.titles[0]) && rows[0].endsWith('Pas encore vérifié'), rows[0]);
+      await cellButton(french, 'Study design').click();
+      assert.equal(await french.locator(AREA + ' h4').textContent(), `Vérification : ${coded.titles[0]} · Study design Cellule 1 sur 3`);
+      const area = await french.locator(AREA).textContent();
+      for (const sentence of ['Valeurs enregistrées par les codeurs', `Prendre la valeur de ${coders[0].username}: Case report`, 'Saisir soi-même',
+        'Motif (obligatoire)', 'Enregistrer cette cellule', 'Enregistrer et passer à la cellule suivante', 'Dernier résultat : Cohort']) {
+        assert.ok(area.includes(sentence), sentence);
+      }
+      assert.equal(await french.locator(AREA + ' textarea').getAttribute('placeholder'), 'Dites pourquoi cette valeur a été choisie');
+      await shot(french, 'coding-review-20-french-review');
+      await closeDesk(french);
+      assert.deepEqual(french.pageErrors, [], french.pageErrors.join('\n'));
     });
 
     await check('no script error on the way, on every page that was opened', async () => {

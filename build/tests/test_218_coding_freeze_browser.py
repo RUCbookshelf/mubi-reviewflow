@@ -1,4 +1,4 @@
-"""Real-browser gate: the coding review desk of a team task (entry button, shell, empty states).
+"""Real-browser gate: the coding review desk of a team task.
 
 Starts isolated server-mode instances (build.launcher.build_app, the same
 entry as production), waits for /api/health, hands the address to
@@ -23,6 +23,14 @@ pixels wide; the English interface; a coder who sees no entry button; the
 owner who is not an adjudicator (button marked read-only, the sentence for the
 owner); a task that is not a team task; a coder whose account cannot be found;
 an older server whose /api/runtime has no item for the switch; no script error.
+Then the whole path on a team task whose coding is under way, built through
+the API alone (two coders include every report at both stages and save
+values): the fetch and its result, the filter and the pages of the list,
+reviewing a cell (reason required, a coder's value taken, the request body),
+a value typed by hand and "save and go to next", a save refused because a
+coder changed the value meanwhile, keeping the previous result of a cell the
+coders changed after its review; the same desk in English, in Arabic (right to
+left) and in French, and as cards on a phone.
 
 The second test starts the instance with the switch really off
 (REVIEWFLOW_CODING_REVIEW_PAGE=off) and runs the one check the .cjs has for
@@ -49,7 +57,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_coding_freeze_browser.cjs"
 SERVER_PORT = 19761
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 9
+EXPECTED_CHECKS = 19
 EXPECTED_CHECKS_SWITCH_OFF = 1
 
 
