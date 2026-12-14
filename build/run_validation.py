@@ -130,6 +130,7 @@ NODE_TEST_FILES = (
     "build/tests/test_218_article_tags_arbitration_page.test.cjs",
     "build/tests/test_218_library_compaction_page.test.cjs",
     "build/tests/test_218_settled_refusal_page.test.cjs",
+    "build/tests/coding_review.test.cjs",
   )
 
 PY_VALIDATORS = (
