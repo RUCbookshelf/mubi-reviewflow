@@ -1798,7 +1798,7 @@ function keysLine(selector) {
       const version = await recordsShown(english);
       assert.equal(version.title, 'Frozen version');
       assert.equal(version.spoken, '', 'nothing left in Chinese in the version, but the reasons the coders wrote');
-      assert.match(version.text, /^Frozen version\s*First pass · version 3 · Frozen by \S+ · \d{2}-\d{2} \d{2}:\d{2} · \d+ records · 3 fields · \d+ cells · Checksum [0-9a-f]{6}…/);
+      assert.match(version.text, /^First pass · version 3 · Frozen by \S+ · \d{2}-\d{2} \d{2}:\d{2} · \d+ records · 3 fields · \d+ cells · Checksum [0-9a-f]{6}…/);
       assert.deepEqual((await tableTexts(english, '.rf-coding-review-version'))[0], ['Field', 'Final value', 'Reason']);
       await shot(english, 'coding-review-32b-version-en');
       await english.locator(RECORDS + ' #rf-coding-review-compare').click();
