@@ -1884,10 +1884,14 @@ function keysLine(selector) {
       await compareShown(phone, '改了');
       await inside('the comparison');
       assert.equal(await phone.locator(RECORDS + ' .rf-coding-review-diff tbody tr').count(), 1);
-      const heights = await phone.evaluate(selector => [...document.querySelectorAll(selector + ' .rf-coding-review-diff tbody tr:first-child td')]
-        .map(cell => Math.round(cell.getBoundingClientRect().height)), RECORDS);
-      note('the heights of the cells of the difference on the phone', heights);
-      assert.ok(heights[2] <= 32 && heights[4] <= 32, 'the two values are each written on one line: ' + heights.join(', '));
+      /* In how many lines the text of each cell is set: a cell is as high as the highest cell of its
+         row, so the cells of the report and of the reason wrap while the kind and the two values
+         stay on one line. */
+      const lines = await phone.evaluate(selector => [...document.querySelectorAll(selector + ' .rf-coding-review-diff tbody tr:first-child td')]
+        .map(cell => { const range = document.createRange(); range.selectNodeContents(cell); return range.getClientRects().length; }), RECORDS);
+      note('the lines of the cells of the difference on the phone', lines);
+      assert.deepEqual([lines[0], lines[2], lines[3], lines[4]], [1, 1, 1, 1], 'the kind, the two values and the arrow are each written on one line');
+      assert.ok(lines[1] > 1, 'while the report wraps: ' + lines.join(', '));
       await shot(phone, 'coding-review-34c-compare-phone-390');
       await closeRecords(phone);
       await closeDesk(phone);
