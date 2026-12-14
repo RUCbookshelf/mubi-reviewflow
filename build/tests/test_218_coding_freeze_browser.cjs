@@ -1892,6 +1892,7 @@ function keysLine(selector) {
       note('the lines of the cells of the difference on the phone', lines);
       assert.deepEqual([lines[0], lines[2], lines[3], lines[4]], [1, 1, 1, 1], 'the kind, the two values and the arrow are each written on one line');
       assert.ok(lines[1] > 1, 'while the report wraps: ' + lines.join(', '));
+      assert.ok(lines[5] <= 2, 'the reason wraps at its spaces, not in the middle of a word: ' + lines.join(', '));
       await shot(phone, 'coding-review-34c-compare-phone-390');
       await closeRecords(phone);
       await closeDesk(phone);
