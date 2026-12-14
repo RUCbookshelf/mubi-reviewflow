@@ -210,13 +210,15 @@ let document = null;
 
 /* Which review route a path asks for. */
 const routeOf = path => path.endsWith('/access') ? 'access' : path.includes('/coding/review/cells?') ? 'cells'
-  : path.endsWith('/coding/review/snapshot') ? 'snapshot' : path.endsWith('/coding/consensus/batch') ? 'batch'
+  : path.endsWith('/coding/review/keys') ? 'keys'
+    : path.endsWith('/coding/review/snapshot') ? 'snapshot' : path.endsWith('/coding/consensus/batch') ? 'batch'
     : path.endsWith('/coding/consensus') ? 'consensus' : path.endsWith('/coding/review/latest-consensus') ? 'latest'
       : path.includes('/coding/freezes?') ? 'freezes' : path.endsWith('/coding/freezes') ? 'freeze' : 'other';
 
 /* The coding page with its toolbar ("next" button, then the personal worklist button, as
  * coding_worklist.js puts it), the real dictionary and the real script. The server answers the
- * verdict with ``verdict``, the pages of the desk with ``cells``, the fetch with ``snapshot``, the
+ * verdict with ``verdict``, the pages of the desk with ``cells``, the keys of the queue with ``keys``,
+ * the fetch with ``snapshot``, the
  * saving with ``consensus``, the taking of many cells with ``batch``, the count of the freeze
  * dialog with ``latest``, the writing of a version with ``freeze`` and the list of the versions
  * with ``freezes``: each a value, or a function of the request that answers it (or throws).
@@ -225,7 +227,7 @@ const routeOf = path => path.endsWith('/access') ? 'access' : path.includes('/co
  * promise the request waits for. ``lang`` is 0 for the Chinese interface and 1 for the English
  * one, ``width`` the width of the window, ``sources`` the sources of the workflow (none: the page
  * has no workflow controls). */
-async function openPage({verdict = ADJUDICATOR, cells = DESK, lang = 0, width = 1280, sources = SOURCES,
+async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang = 0, width = 1280, sources = SOURCES,
   snapshot = () => ({coders: NAMED, updated: 0, unchanged: 0, skipped: [], skipped_members: [], cleared: []}),
   consensus = () => ({}), batch = () => ({written: 0, cells: []}), latest = () => ({total_cells: 0, cells: []}),
   freeze = () => ({}), freezes = () => ({freezes: [], total: 0}), failures = {}, hold = {}} = {}) {
@@ -235,6 +237,13 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, lang = 0, width = 
   const requests = [];
   const toasts = [];
   const answers = {verdict, cells, snapshot, consensus, batch, latest, freeze, freezes};
+  /* Without an answer of its own, the bare keys endpoint answers the queue the ``cells`` answer
+     describes (the one in force when it is asked): as many keys as it says the queue holds. */
+  answers.keys = keys || ((request, path) => {
+    const answer = answers.cells;
+    const page = typeof answer === 'function' ? answer(request, path.replace(/keys$/, 'cells?offset=0&limit=1')) : answer;
+    return {items: Array.from({length: page.total || 0}, (_, at) => ({item_key: 'K' + (at + 1), title: 'Report K' + (at + 1)}))};
+  });
   const numbers = [];
   const dictionary = new Map();
   const body = node('body');
@@ -908,7 +917,7 @@ test('the picker walks across the edge of a page: to the record before the first
 });
 
 /* ---------- fetching ---------- */
-test('fetching reads the records of the list a hundred at a time, then sends their keys a hundred at a time, each request with its own number; the result is told', async () => {
+test('fetching asks for the keys of the whole queue once, then sends them a hundred at a time, each request with its own number; the result is told', async () => {
   let batch = 0;
   const page = await openDesk({cells: shelf(120), snapshot: () => {
     batch += 1;
@@ -920,9 +929,10 @@ test('fetching reads the records of the list a hundred at a time, then sends the
   assert.equal(page.fetchButton.disabled, false);
   assert.equal(page.fetchedAt.textContent, '', 'nothing was fetched from this page yet');
   await page.click(page.fetchButton);
-  /* The list as it is filtered: here everything, read with a hundred records a page. */
-  assert.deepEqual(page.calls.filter(call => call.includes('limit=100')),
-    ['/api/tasks/T1/coding/review/cells?offset=0&limit=100', '/api/tasks/T1/coding/review/cells?offset=100&limit=100']);
+  /* The keys of the whole queue: one request to the bare keys endpoint, and no page of cells. */
+  assert.deepEqual(page.sent('keys').map(request => [request.method, request.path, request.body]),
+    [['GET', '/api/tasks/T1/coding/review/keys', null]]);
+  assert.deepEqual(page.calls.filter(call => call.includes('limit=100')), [], 'the cells are not read for their keys any more');
   const sent = page.sent('snapshot');
   assert.equal(sent.length, 2, '120 records go out in two requests');
   assert.deepEqual(plain(sent.map(request => request.method)), ['POST', 'POST']);
@@ -939,11 +949,19 @@ test('fetching reads the records of the list a hundred at a time, then sends the
   /* A cell a coder cleared since is marked, as long as this page remembers the task. */
   assert.equal(all(page.grid, child => child.classList.contains('rf-coding-review-note') && child.textContent === '编码员后来清空了这一格').length, 1,
     'the cleared cell of the record on screen is marked');
-  /* Fetching again: new numbers. */
+  /* Fetching again: the keys are asked for again, and the requests get new numbers. */
   const first = sent[0].requestId;
   await page.click(page.fetchButton);
+  assert.equal(page.sent('keys').length, 2, 'the queue is asked for its keys on every fetch');
   assert.equal(page.sent('snapshot').length, 4);
   assert.notEqual(page.sent('snapshot')[2].requestId, first);
+});
+
+test('the keys go out in the order of the queue, as the bare keys endpoint gives them', async () => {
+  const page = await openDesk({keys: () => ({items: [{item_key: 'Z9', title: 'Last first'}, {item_key: 'A1', title: ''}, {item_key: 'M5', title: 'Middle'}]})});
+  await page.click(page.fetchButton);
+  assert.deepEqual(plain(page.sent('snapshot').map(request => request.body)), [{item_keys: ['Z9', 'A1', 'M5']}]);
+  assert.equal(page.status.textContent, fetched(0, 0, 0));
 });
 
 test('while the fetch runs the line says how far it is and the button cannot be asked again', async () => {
@@ -979,16 +997,15 @@ test('a fetch that stopped is sent on where it stopped: the request that failed 
   assert.equal(secondRun[0].requestId, firstRun[1].requestId, 'the request that failed goes out again with the number of its first attempt');
   assert.deepEqual(plain(secondRun[0].body), plain(firstRun[1].body));
   assert.notEqual(secondRun[1].requestId, firstRun[1].requestId, 'the request after it has its own number');
-  assert.equal(page.calls.filter(call => call.includes('limit=100')).length, 3, 'the keys were read once: three pages of a hundred');
+  assert.equal(page.sent('keys').length, 1, 'the keys were asked for once, before the first request');
   assert.equal(page.status.textContent, fetched(0, 0, 0));
 });
 
 test('an empty queue sends nothing at all when the fetch is asked for', async () => {
   const empty = await openDesk({cells: CELLS(0, [])});
   await empty.click(empty.fetchButton);
-  assert.deepEqual(empty.sent('snapshot'), [], 'nothing is sent for an empty list');
-  assert.deepEqual(empty.calls.filter(call => call.includes('limit=100')), ['/api/tasks/T1/coding/review/cells?offset=0&limit=100'],
-    'the list is looked at once');
+  assert.deepEqual(empty.sent('snapshot'), [], 'nothing is sent for an empty queue');
+  assert.equal(empty.sent('keys').length, 1, 'the queue is looked at once');
 });
 
 test('a refusal while the desk is open makes it read-only: the controls that write go and it says why', async () => {
@@ -1228,9 +1245,9 @@ test('the fetch takes the whole coding queue, whatever the filter of the list sa
   }});
   await page.change(page.statusFilter, 'disagreement');
   await page.click(page.fetchButton);
-  assert.deepEqual(page.calls.filter(call => call.includes('limit=100')),
-    ['/api/tasks/T1/coding/review/cells?offset=0&limit=100', '/api/tasks/T1/coding/review/cells?offset=100&limit=100'],
-    'the keys are read without the filter of the list');
+  assert.deepEqual(page.sent('keys').map(request => request.path), ['/api/tasks/T1/coding/review/keys'],
+    'the keys are asked for once, without the filter of the list');
+  assert.deepEqual(page.calls.filter(call => call.includes('limit=100')), [], 'and no page of cells is read for them');
   assert.deepEqual(plain(page.sent('snapshot').map(request => request.body.item_keys.length)), [100, 20], 'every record of the queue goes out');
 });
 
@@ -1566,8 +1583,8 @@ test('when a fetch stopped half way, the desk says so when it is opened again, a
   assert.equal(page.status.textContent, '上一次取数没取完，点「取最新编码」接着取。');
   page.failures.snapshot = null;
   await page.click(page.fetchButton);
-  assert.equal(page.sent('cells').length, 6, 'the queue is not read again: the page of the list, three times (opened twice, once more when it is done)');
-  assert.equal(page.calls.filter(call => call.includes('limit=100')).length, 3, 'the queue was read once, three pages');
+  assert.equal(page.sent('cells').length, 3, 'the queue is not read again: the page of the list, three times (opened twice, once more when it is done)');
+  assert.equal(page.sent('keys').length, 1, 'the keys were asked for once, before the first request');
   const sent = page.sent('snapshot');
   assert.deepEqual(sent.map(request => request.body.item_keys.length), [100, 100, 100, 50], 'the second batch is the one that was sent again');
   assert.equal(sent[2].requestId, sent[1].requestId, 'the request that failed keeps its number when it is sent again');

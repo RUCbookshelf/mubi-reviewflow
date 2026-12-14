@@ -702,15 +702,11 @@
     return true;
   }
 
-  /* The records of the whole coding queue, read 100 at a time, for the fetch: whatever the list is
-     filtered to, the fetch does not leave out a record. */
+  /* The records of the whole coding queue, asked for once: their keys, in the order of the queue.
+     Whatever the list is filtered to, the fetch does not leave out a record. */
   async function keysOfQueue(base) {
-    const keys = [];
-    for (let offset = 0; ; offset += BATCH) {
-      const page = await api(cellsPath(base, offset, '', '', BATCH));
-      keys.push(...page.items.map(item => item.item_key));
-      if (!page.items.length || offset + page.items.length >= page.total) return keys;
-    }
+    const queue = await api(base + '/coding/review/keys');
+    return (queue.items || []).map(item => item.item_key);
   }
 
   /* ---------- fetching ---------- */

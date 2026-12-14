@@ -22,9 +22,8 @@
  * The second part is the whole path on a team task whose coding is under way, built through the
  * API alone (two coders include every report at both stages and save values; nothing is written
  * into a data file by hand):
- *  - the desk says the fetch is missing; "Fetch latest coding" brings the coders' values and
- *    tells the result; the request carries only the keys of the list;
- *  - the filter of the state and the pages of the list ask the server for what is shown;
+ *  - the fetch and its result (the keys of the whole queue come from the bare keys endpoint),
+ *    the filter and the pages of the list,
  *  - reviewing a cell: a reason is required, a coder's value is taken, and the request holds
  *    exactly what the server takes;
  *  - a value typed by hand goes out as a number; "save and go to next" moves on;
@@ -819,13 +818,16 @@ async function onRun(browser) {
       assert.match(await page.locator(DESK + ' .rf-coding-review-tools .hint').textContent(), /^数据截至 \d\d:\d\d$/, 'the moment of the fetch');
       const named = (await page.locator(DESK + ' .rf-coding-review-coders').textContent()).replace('编码员：', '').split(' · ');
       assert.deepEqual(named.sort(), coders.map(coder => coder.username).sort(), 'both coders are named');
-      /* What went out: the keys of the list, read a hundred at a time, and nothing else. */
+      /* What went out: the keys of the whole queue, asked for once from the bare keys endpoint,
+         then the keys in one request; nothing else. */
       const fetches = sentTo(page, '/coding/review/snapshot');
-      assert.equal(fetches.length, 1, 'one request: the list fits in one');
+      assert.equal(fetches.length, 1, 'one request: the queue fits in one');
       assert.deepEqual(fetches[0].body, { item_keys: coded.keys });
       assert.match(fetches[0].requestId, /^[\da-f-]{36}$/, 'the request carries its number');
+      assert.deepEqual(sentTo(page, '/coding/review/keys').map(request => [request.method, request.path, request.body]),
+        [['GET', coded.base + '/coding/review/keys', null]], 'the keys are read once, from the bare keys endpoint');
       assert.deepEqual(sentTo(page, '/coding/review/cells?').map(request => request.path.replace(/^.*\?/, '')),
-        ['offset=0&limit=50', 'offset=0&limit=100', 'offset=0&limit=50'], 'the page of the list, the keys, then the page again');
+        ['offset=0&limit=50', 'offset=0&limit=50'], 'the page of the list, then the page again: no page of cells is read for the keys');
       /* The table of the first record, as the server answers it now. */
       const after = await must(coded.base + '/coding/review/cells?offset=0&limit=50', { token: owner.token });
       order = after.coders.map(coder => coder.name);
@@ -1122,7 +1124,9 @@ async function onRun(browser) {
       await page.locator(DESK + ' #rf-coding-review-fetch').click();
       await waitStatus(page, '已取数|取数没完成', 'the fetch under a filter is done');
       assert.deepEqual(sentTo(page, '/coding/review/cells?').slice(before).map(request => request.path.replace(/^.*\?/, '')),
-        ['offset=0&limit=100', 'offset=0&limit=50&status=disagreement'], 'the keys of the whole queue without the filter, then the list under its filter again');
+        ['offset=0&limit=50&status=disagreement'], 'the list under its filter again: the keys do not come from the cells');
+      assert.deepEqual(sentTo(page, '/coding/review/keys').map(request => request.path), [coded.base + '/coding/review/keys'],
+        'the keys of the whole queue are asked for once, without the filter');
       assert.deepEqual(sentTo(page, '/coding/review/snapshot').at(-1).body, { item_keys: coded.keys }, 'every report of the queue goes out');
       await closeDesk(page);
       assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
