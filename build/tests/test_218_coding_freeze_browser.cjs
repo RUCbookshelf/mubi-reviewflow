@@ -1140,6 +1140,15 @@ async function onRun(browser) {
       for (const coder of coders) await coded.saveValue(coder, cleared, 'Study design', 'Cohort');
       await coded.fetchCells([...alike, cleared]);
       await coded.saveValue(coders[1], cleared, 'Study design', '');
+      /* A report the coders differ on in one cell and agree on in two others: its two agreed cells
+         are taken too, although the report as a whole is "disagreement". */
+      const mixed = coded.keys[9];
+      await coded.saveValue(coders[0], mixed, 'Study design', 'RCT');
+      await coded.saveValue(coders[1], mixed, 'Study design', 'Cohort');
+      for (const coder of coders) {
+        await coded.saveValue(coder, mixed, 'Sample size', '90');
+        await coded.saveValue(coder, mixed, 'Population', 'Adults|Children');
+      }
       page = await open(browser, owner.token);
       pages.push(page);
       await codingPage(page, coded);
@@ -1150,13 +1159,14 @@ async function onRun(browser) {
       await waitStatus(page, '已取数', 'the fetch is done');
       await quiet(page);
       await page.locator(DESK + ' #rf-coding-review-adopt').click();
-      /* Six cells alike and the population of the first report; the cleared cell is left alone. */
-      await questionIs(page, 'zh', SENTENCES.zh.adoptAsk(7));
+      /* Six cells alike, the population of the first report, and two cells of the report the coders
+         differ on in another cell; the cleared cell and the differing cell are left alone. */
+      await questionIs(page, 'zh', SENTENCES.zh.adoptAsk(9));
       assert.deepEqual(await page.locator(ASK + ' .rf-coding-review-actions button').allTextContents(), ['取消', '把全部一致的格子定为核对结果']);
       assert.equal(sentTo(page, '/coding/consensus/batch').length, 0, 'nothing is written before the answer');
       await shot(page, 'coding-review-21a-take-all-question-zh');
       await page.locator(ASK + ' .rf-coding-review-actions button').last().click();
-      assert.equal(await waitStatus(page, '已采纳|一键采纳没做完|没有可一键采纳', 'the taking is done'), SENTENCES.zh.adoptDone(7));
+      assert.equal(await waitStatus(page, '已采纳|一键采纳没做完|没有可一键采纳', 'the taking is done'), SENTENCES.zh.adoptDone(9));
       await gone(page, ASK, 'the question is gone');
       const [batch] = sentTo(page, '/coding/consensus/batch');
       note('what the page sent to take the cells', batch);
@@ -1164,7 +1174,11 @@ async function onRun(browser) {
       assert.match(batch.requestId, /^[\da-f-]{36}$/, 'the request carries its number');
       assert.deepEqual([...Object.keys(batch.body)].sort(), ['cells', 'reason']);
       assert.equal(batch.body.reason, SENTENCES.zh.adoptReason, 'the reason is the sentence the question quoted');
-      assert.deepEqual(batch.body.cells.map(cell => cell.item_key).sort(), [...alike, coded.keys[0]].sort(), 'the cells alike and the population of the first report, not the one a coder cleared');
+      const fieldNumberOf = name => String(coded.ids[owner.username][name]);
+      assert.deepEqual(batch.body.cells.map(cell => [cell.item_key, cell.field_key]).sort(),
+        [...alike.map(key => [key, fieldNumberOf('Study design')]), [coded.keys[0], fieldNumberOf('Population')],
+          [mixed, fieldNumberOf('Sample size')], [mixed, fieldNumberOf('Population')]].sort(),
+        'the cells alike, the population of the first report and the two agreed cells of the differing report; not the cleared cell, not the differing one');
       for (const cell of batch.body.cells) {
         assert.deepEqual([...Object.keys(cell)].sort(), ['field_key', 'item_key', 'rater_record_ids', 'source', 'value']);
         assert.deepEqual(cell.source, { page: 'coding_review' });
@@ -1179,9 +1193,21 @@ async function onRun(browser) {
       assert.equal(cellOf(after, coded.keys[0], 'Population').status, 'consensus');
       assert.equal(cellOf(after, coded.keys[0], 'Study design').consensus.rationale, 'The second coder read the methods section more closely', 'the cell reviewed by hand keeps its own reason');
       assert.notEqual(cellOf(after, cleared, 'Study design').status, 'consensus', 'the cell a coder cleared was not taken');
+      assert.equal(cellOf(after, mixed, 'Study design').status, 'disagreement', 'the cell the coders differ on is not touched');
+      assert.deepEqual([cellOf(after, mixed, 'Sample size').status, cellOf(after, mixed, 'Population').status], ['consensus', 'consensus'],
+        'the other two cells of that report were taken');
+      assert.equal(cellOf(after, mixed, 'Sample size').consensus.rationale, SENTENCES.zh.adoptReason);
       await page.locator(LIST + ' button', { hasText: coded.titles[0] }).click();
       assert.equal(await rowStatus(page, 'Population'), '已核对', 'the list on screen shows what was taken');
+      await page.locator(LIST + ' button', { hasText: coded.titles[9] }).click();
+      assert.deepEqual(await Promise.all(['Study design', 'Sample size', 'Population'].map(name => rowStatus(page, name))),
+        ['有分歧', '已核对', '已核对'], 'on screen too: two cells reviewed, the differing one still waits');
+      assert.ok((await page.locator(LIST + ' button', { hasText: coded.titles[9] }).textContent()).endsWith('有分歧'), 'and the report itself still waits for a review');
       await shot(page, 'coding-review-21b-taken-zh');
+      /* Nothing alike is left: asking again says so. */
+      await quiet(page);
+      await page.locator(DESK + ' #rf-coding-review-adopt').click();
+      assert.equal(await waitStatus(page, '没有可一键采纳', 'nothing is left to take'), '没有可一键采纳的格子。');
       await closeDesk(page);
       assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
     });

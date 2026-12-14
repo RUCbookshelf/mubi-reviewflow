@@ -1346,12 +1346,12 @@ const TAKEN = ITEM('K1', [AGREE('design', 'RCT', [601, 602]), AGREE('size', 120,
   FIELD('solo', {status: 'pending_review', raters: [SEEN(12, 607, 'x')]}),
   FIELD('notes', {status: 'consensus', raters: [SEEN(12, 608, 'ok'), SEEN(15, 609, 'ok')],
     consensus: RESULT('ok', 'Both wrote the same.', [608, 609])})], {status: 'pending_review'});
-/* The list of the desk is the usual one; the records that wait for a review are answered with
-   ``queue`` when the desk asks for them: a page as it is (cut by the offset and the limit asked
-   for), or a function that answers by itself. */
+/* The list of the desk is the usual one; the taking reads the whole queue and gets ``queue`` for
+   it (a hundred records a page): a page as it is (cut by the offset and the limit asked for), or a
+   function that answers by itself. */
 const waiting = (queue, list = DESK) => (request, path) => {
   const query = new URL('http://desk' + path).searchParams;
-  if (query.get('status') !== 'pending_review') return list;
+  if (query.get('limit') !== '100') return list;
   if (typeof queue === 'function') return queue(request, path);
   const offset = Number(query.get('offset'));
   const limit = Number(query.get('limit'));
@@ -1436,8 +1436,8 @@ test('only the cells every coder filled alike and nobody reviewed are written, w
     {item_key: 'K1', field_key: 'design', value: 'RCT', source: {page: 'coding_review'}, rater_record_ids: [601, 602]},
     {item_key: 'K1', field_key: 'size', value: 120, source: {page: 'coding_review'}, rater_record_ids: [603, 604]}],
     reason: '编码员取值一致，直接采纳'}, 'the cells that may be taken, the reason they all get, and no other field');
-  assert.deepEqual(page.calls.filter(call => call.includes('status=pending_review')),
-    ['/api/tasks/T1/coding/review/cells?offset=0&limit=100&status=pending_review'], 'the records that wait for a review are asked for without the filter of the list');
+  assert.deepEqual(page.sent('cells').filter(request => request.path.includes('limit=100')).map(request => request.path),
+    ['/api/tasks/T1/coding/review/cells?offset=0&limit=100'], 'the whole queue is read for them, a hundred records a page, without the filter of the list');
   assert.equal(page.status.textContent, '已采纳 2 格。');
   assert.equal(page.sent('cells').at(-1).path, '/api/tasks/T1/coding/review/cells?offset=0&limit=50', 'the list is read again when it is done');
   assert.equal(page.askDialog.open, false);
@@ -1463,9 +1463,9 @@ test('the taking reads every page of the records that wait for a review, whateve
   await page.click(page.adoptButton);
   assert.equal(page.askText.textContent, ADOPT_ASK.replace('{0}', '150'));
   await page.click(page.askYes);
-  assert.deepEqual(page.calls.filter(call => call.includes('status=pending_review')),
-    ['/api/tasks/T1/coding/review/cells?offset=0&limit=100&status=pending_review',
-      '/api/tasks/T1/coding/review/cells?offset=100&limit=100&status=pending_review'], 'the whole queue of the waiting records, two pages');
+  assert.deepEqual(page.sent('cells').filter(request => request.path.includes('limit=100')).map(request => request.path),
+    ['/api/tasks/T1/coding/review/cells?offset=0&limit=100',
+      '/api/tasks/T1/coding/review/cells?offset=100&limit=100'], 'the whole queue, two pages, whatever the filter of the list says');
   assert.equal(page.sent('batch')[0].body.cells.length, 150);
   assert.equal(page.status.textContent, '已采纳 150 格。');
 });
@@ -1476,10 +1476,29 @@ test('a cell a coder cleared since the last fetch is left alone by the taking', 
       cleared: [{item_key: 'K1', field_key: 'design'}]}),
     batch: request => ({written: request.body.cells.length, cells: []})});
   await page.click(page.fetchButton);
+  assert.deepEqual(page.sent('keys').map(request => request.path), ['/api/tasks/T1/coding/review/keys'], 'the fetch still reads one keys request');
   await page.click(page.adoptButton);
   assert.equal(page.askText.textContent, ADOPT_ASK.replace('{0}', '1'), 'only the cell nobody cleared is left to take');
   await page.click(page.askYes);
   assert.deepEqual(plain(page.sent('batch')[0].body.cells.map(cell => cell.field_key)), ['size']);
+});
+
+test('the cells alike are taken from a record the coders disagree on in another cell, and from a record they changed after its review; those cells are not touched', async () => {
+  /* A record whose state is "disagreement" because of one cell, and one whose state is "changed
+     after review"; each holds cells every coder filled alike and nobody reviewed. */
+  const MIXED = ITEM('K9', [AGREE('design', 'Cohort', [701, 702]),
+    FIELD('size', {status: 'disagreement', raters: [SEEN(12, 703, 120), SEEN(15, 704, 80)]}),
+    AGREE('notes', 'ok', [705, 706])], {status: 'disagreement'});
+  const CHANGED = ITEM('K8', [AGREE('design', 'RCT', [711, 712]),
+    FIELD('notes', {status: 'stale', raters: [SEEN(12, 713, 'new'), SEEN(15, 714, 'new')],
+      consensus: RESULT('old', 'Before the change.', [1, 2])})], {status: 'stale'});
+  const page = await openDesk({cells: waiting({items: [MIXED, CHANGED], total: 2}),
+    batch: request => ({written: request.body.cells.length, cells: []})});
+  await page.click(page.adoptButton);
+  assert.equal(page.askText.textContent, ADOPT_ASK.replace('{0}', '3'), 'three cells alike, from two records that are not "waiting for a review" as a whole');
+  await page.click(page.askYes);
+  assert.deepEqual(plain(page.sent('batch')[0].body.cells.map(cell => [cell.item_key, cell.field_key, cell.value])),
+    [['K9', 'design', 'Cohort'], ['K9', 'notes', 'ok'], ['K8', 'design', 'RCT']], 'the cells alike, and neither cell the coders differ on nor the one already reviewed');
 });
 
 test('a request that is refused stops the taking there: the progress was told, the list is read again, what was written is said, and asking again goes on from what is left', async () => {
@@ -1560,7 +1579,7 @@ test('while a fetch is on its way the taking waits, and the other way round', as
   page.press(page.adoptButton);
   await flush();
   assert.equal(page.askDialog.open, false);
-  assert.deepEqual(page.calls.filter(call => call.includes('status=pending_review')), [], 'the records that wait for a review are not read');
+  assert.equal(page.sent('cells').length, 1, 'the queue is not read for the taking while the fetch runs');
   release();
   await flush();
   assert.equal(page.adoptButton.disabled, false);

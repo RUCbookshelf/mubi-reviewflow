@@ -792,14 +792,16 @@
   /* ---------- taking every cell the coders agree on ---------- */
 
   /* The cells that may be taken at once: every coder filled the same value and nobody reviewed
-     the cell yet. They are read from the list of the records that wait for a review, 100 records
-     at a time; a cell a coder cleared since the last fetch is left alone. */
+     the cell yet. They are read from the whole queue, 100 records at a time, without looking at
+     the state of the record: a record the coders disagree on in one cell, or one they changed
+     after its review, may hold other cells they all agree on. A cell a coder cleared since the
+     last fetch is left alone. */
   async function cellsToAdopt(base) {
     const remembered = remember(openedTask);
     const coders = (shown.cells.coders || []).length;
     const cells = [];
     for (let offset = 0; ; offset += BATCH) {
-      const page = await api(cellsPath(base, offset, 'pending_review', '', BATCH));
+      const page = await api(cellsPath(base, offset, '', '', BATCH));
       for (const item of page.items || []) {
         for (const field of item.fields || []) {
           const first = field.raters[0];
