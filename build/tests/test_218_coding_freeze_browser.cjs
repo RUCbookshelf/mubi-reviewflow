@@ -1884,16 +1884,15 @@ function keysLine(selector) {
       await compareShown(phone, '改了');
       await inside('the comparison');
       assert.equal(await phone.locator(RECORDS + ' .rf-coding-review-diff tbody tr').count(), 1);
-      /* In how many lines the text of each cell is set: a cell is as high as the highest cell of its
-         row, so the cells of the report and of the reason wrap while the kind and the two values
-         stay on one line. */
+      await shot(phone, 'coding-review-34c-compare-phone-390');
+      /* In how many lines the text of each cell is set: the table keeps the width it needs (it
+         scrolls sideways inside the dialog), so nothing is broken in the middle of a word. */
       const lines = await phone.evaluate(selector => [...document.querySelectorAll(selector + ' .rf-coding-review-diff tbody tr:first-child td')]
         .map(cell => { const range = document.createRange(); range.selectNodeContents(cell); return range.getClientRects().length; }), RECORDS);
-      note('the lines of the cells of the difference on the phone', lines);
-      assert.deepEqual([lines[0], lines[2], lines[3], lines[4]], [1, 1, 1, 1], 'the kind, the two values and the arrow are each written on one line');
-      assert.ok(lines[1] > 1, 'while the report wraps: ' + lines.join(', '));
-      assert.ok(lines[5] <= 2, 'the reason wraps at its spaces, not in the middle of a word: ' + lines.join(', '));
-      await shot(phone, 'coding-review-34c-compare-phone-390');
+      const scroll = await phone.evaluate(selector => { const grid = document.querySelector(selector + ' .rf-coding-review-diff').parentElement; return [grid.scrollWidth, grid.clientWidth]; }, RECORDS);
+      note('the lines of the cells of the difference on the phone, and the width of the table and of its frame', { lines, scroll });
+      assert.deepEqual(lines, [1, 1, 1, 1, 1, 1], 'every cell of the difference is written on one line');
+      assert.ok(scroll[0] > scroll[1], 'the table is wider than its frame and scrolls inside it: ' + scroll.join(' > '));
       await closeRecords(phone);
       await closeDesk(phone);
       assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
