@@ -1349,14 +1349,17 @@ const TAKEN = ITEM('K1', [AGREE('design', 'RCT', [601, 602]), AGREE('size', 120,
     consensus: RESULT('ok', 'Both wrote the same.', [608, 609])})], {status: 'pending_review'});
 /* The list of the desk is the usual one; the taking reads the whole queue and gets ``queue`` for
    it (a hundred records a page): a page as it is (cut by the offset and the limit asked for), or a
-   function that answers by itself. */
+   function that answers by itself. A state asked for keeps the records in that state only, as the
+   server does: it is the state of the whole record. */
 const waiting = (queue, list = DESK) => (request, path) => {
   const query = new URL('http://desk' + path).searchParams;
   if (query.get('limit') !== '100') return list;
   if (typeof queue === 'function') return queue(request, path);
   const offset = Number(query.get('offset'));
   const limit = Number(query.get('limit'));
-  return {...PAGE_OF(queue.items.slice(offset, offset + limit), queue.total, offset), limit};
+  const state = query.get('status');
+  const items = state ? queue.items.filter(item => item.status === state) : queue.items;
+  return {...PAGE_OF(items.slice(offset, offset + limit), state ? items.length : queue.total, offset), limit};
 };
 /* A queue of records that each carry one cell every coder filled alike. */
 const rows = total => (request, path) => {
