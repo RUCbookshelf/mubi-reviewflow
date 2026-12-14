@@ -111,6 +111,13 @@
        phone the table keeps the width it needs and scrolls sideways inside the dialog instead. */
     '.rf-coding-review-diff td:nth-child(6){overflow-wrap:normal}',
     '.rf-coding-review-diff{min-width:560px}',
+    /* The block that chooses a frozen version in the panel that saves an analysis (a dialog of
+       another script, watched for and dressed at run time). */
+    '.rf-coding-review-cite{margin:10px 0 12px}',
+    '.rf-coding-review-cite label{display:block;margin:6px 0}',
+    '.rf-coding-review-cite select{max-width:100%;box-sizing:border-box}',
+    '.rf-coding-review-cite p{margin:6px 0;overflow-wrap:anywhere}',
+    '.rf-coding-review-cite [hidden]{display:none!important}',
     '.rf-coding-review-kind select{width:auto;min-width:160px}',
     '@media(max-width:700px){.rf-coding-review-versions th:last-child,.rf-coding-review-versions td:last-child{display:none}}',
     /* Narrower than 900px the desk fills the window. The page's own mobile rules give every modal
@@ -171,6 +178,10 @@
   const freezeButton = button('', () => openFreeze(), {id: 'rf-coding-review-freeze'});
   const recordsButton = button('', () => openRecords(), {id: 'rf-coding-review-records'});
   const foot = el('div', {class: 'rf-coding-review-foot'}, keysHint, freezeButton, recordsButton);
+  /* The way from the shared mode of the coding worklist to the desk; the worklist takes the button
+     and shows it under its option, and says here how it closes itself. */
+  let closeWorklist = null;
+  const worklistButton = button('', async () => { closeWorklist?.(); await open(); }, {id: 'rf-coding-review-open', hidden: ''});
   /* Every sentence of the desk is asked for through the page's dictionary by the script itself,
      and a change of language renders it again; so the page's automatic translation is told to
      leave the dialog alone: the titles, the names of fields and coders and the values are the
@@ -290,6 +301,13 @@
 
   const writable = verdict => verdict?.can_write === true && verdict?.can_freeze === true;
   const mayOpen = verdict => verdict?.team === true && verdict?.can_open === true;
+  /* Tasks whose server does not know the desk: an old server answers "not found" for its route.
+     There the shared mode of the coding worklist stays as it was before the desk existed. */
+  const legacy = new Set();
+  /* Whether the shared mode of the coding worklist is offered on this task: to whom the desk can be
+     opened. With the server's switch off, or on a server without the desk, it is offered as before
+     the desk existed. A task whose verdict is not known yet does not offer it. */
+  const sharedAllowed = () => !switchedOn || legacy.has(S.task?.task_id) || mayOpen(verdicts.get(S.task?.task_id));
   /* The server names a coder with the account number when the account cannot be found any more (a
      task package imported on another server): say so, instead of a bare number or another person. */
   const coderName = coder => {
@@ -352,6 +370,9 @@
   const messageLines = message => [label(message.key, ...(message.args || [])),
     ...(message.more || []).map(part => label(part.key, ...(part.args || [])))];
   const focus = control => control?.focus?.({preventScroll: true});
+  /* Tells the page that who may open the desk was learnt (the coding worklist shows or hides its
+     shared mode by it). */
+  const announce = type => document.dispatchEvent(typeof Event === 'function' ? new Event(type) : {type});
   /* After a save the focus is on the first choice of the cell on screen; where there is none
      (the one who may only read, a cell that waits for the next fetch) it stays where it is. */
   const focusFirstOption = () => focus(firstOption);
@@ -381,6 +402,10 @@
     const show = switchedOn && mayOpen(verdict);
     entry.hidden = !show;
     if (show) entry.textContent = label(writable(verdict) ? 'entry' : 'entry_readonly');
+    /* The worklist shows its button only in the shared mode; whether that mode is offered is asked
+       of sharedAllowed, which is why the word goes out with every verdict. */
+    worklistButton.textContent = label('open_desk');
+    announce('reviewflow:coding-review-verdict');
   }
 
   /* Asks the server who this account is on this task; a refusal is a verdict without the desk. */
@@ -389,14 +414,20 @@
     if (!switchedOn || !taskId) return;
     const ticket = ++asking;
     let verdict = null;
+    let found = true;
     try {
       verdict = await api(taskApi() + '/coding/review/access');
     } catch (error) {
       verdict = error?.status === 403 ? {team: false, can_open: false} : null;
+      /* "Not found" is no refusal: this server does not have the desk. */
+      found = error?.status !== 404;
     }
     if (ticket !== asking || S.task?.task_id !== taskId) return;
-    if (verdict) verdicts.set(taskId, verdict);
-    else verdicts.delete(taskId);
+    if (verdict) {
+      verdicts.set(taskId, verdict);
+      legacy.delete(taskId);
+    } else verdicts.delete(taskId);
+    if (!found) legacy.add(taskId);
     syncEntry();
   }
 
@@ -1632,6 +1663,151 @@
     renderCompare();
   }
 
+  /* ---------- the analysis page: citing a frozen version when a synthesis is saved ---------- */
+
+  /* The panel that saves a synthesis, and the one that shows a saved run, are made by another
+     script each time it opens. This script watches for them and adds what the frozen versions
+     need: the choice of a version above the save button, and the version a saved run cites among
+     the facts of the run. Nothing is asked while the switch is off, and nothing is added when the
+     server does not let this account cite a version, or when there is no version: the save is
+     then as it was. */
+  /* The versions read for the choice, by their number: the moment of a version is looked up here. */
+  let cited = new Map();
+  /* The frozen version cited by the saved run whose preview was read last. */
+  let previewed = null;
+  /* The choice of the panel that is open; the synthesis is saved with what it holds. */
+  let citeSelect = null;
+  const pageApi = typeof window.api === 'function' ? window.api : null;
+  if (pageApi) {
+    window.api = async (path, options) => {
+      const answer = await pageApi(path, options);
+      if (typeof path === 'string' && /\/analysis\/[^?#]*\/reproduction/.test(path)) {
+        previewed = answer?.provenance?.coding_freeze ?? null;
+      }
+      return answer;
+    };
+  }
+  /* The synthesis is saved from that panel: the version chosen there goes with the save. */
+  const pageSynthesis = typeof window.anRunSynthesis === 'function' ? window.anRunSynthesis : null;
+  if (pageSynthesis) {
+    window.anRunSynthesis = (saveRun, ...rest) => pageSynthesis(saveRun, saveRun ? chosenCitation() : null, ...rest);
+  }
+  /* The number of the version chosen in the panel that is open; nothing for "none". */
+  const chosenCitation = () => {
+    const value = citeSelect ? Number(citeSelect.value) : 0;
+    return Number.isInteger(value) && value > 0 ? value : null;
+  };
+  /* Whether a frozen version may be cited for the synthesis of this task, and the versions there
+     are. Asked for each time the panel opens, so that a version frozen since is among them. */
+  async function citationsOf() {
+    const taskId = S.task?.task_id;
+    if (!switchedOn || !taskId) return [];
+    const base = taskApi();
+    const verdict = await api(base + '/coding/review/access');
+    if (!(verdict?.team === true && verdict?.can_reference_in_analysis === true)) return [];
+    const rows = await readVersions(base);
+    cited = new Map(rows.map(row => [String(row.id), row]));
+    return rows;
+  }
+  /* The newest frozen first. */
+  const byMoment = (one, other) => {
+    const mine = String(one.created_at ?? ''), theirs = String(other.created_at ?? '');
+    return mine < theirs ? 1 : mine > theirs ? -1 : 0;
+  };
+  /* The block that chooses the frozen version: "none", then the names by the moment of the version
+     frozen last in each, the newest version of a name first. The version frozen last of all is
+     chosen to begin with. A version that is not the newest of its name says which one is. */
+  function citeBlock(rows) {
+    const select = el('select', {class: 'input', id: 'rf-coding-review-cite'});
+    const note = el('p', {class: 'hint', role: 'note', hidden: ''});
+    const lastFrozen = group => group.versions.slice().sort(byMoment)[0];
+    const groups = groupVersions(rows).sort((one, other) => byMoment(lastFrozen(one), lastFrozen(other)));
+    const latestOf = new Map(groups.map(group => [group.name, group.latest]));
+    select.replaceChildren(el('option', {value: '', text: label('analysis.none')}),
+      ...groups.flatMap(group => group.versions.map(row => el('option', {value: String(row.id),
+        text: label('analysis.option', group.name, row.version, moment(row.created_at))}))));
+    const newest = rows.slice().sort(byMoment)[0];
+    select.value = newest ? String(newest.id) : '';
+    const tell = () => {
+      const chosen = rows.find(row => String(row.id) === select.value);
+      const latest = chosen && latestOf.get(String(chosen.name ?? ''));
+      const behind = !!latest && String(latest.id) !== String(chosen.id);
+      note.textContent = behind ? label('analysis.not_latest', latest.version) : '';
+      note.hidden = !behind;
+    };
+    select.addEventListener('change', tell);
+    tell();
+    citeSelect = select;
+    return el('div', {class: 'rf-coding-review-cite'},
+      el('label', {}, el('span', {text: label('analysis.freeze')}), select),
+      el('p', {class: 'hint', text: label('analysis.hint')}), note);
+  }
+  /* The preview lists that are getting their row, so that a second look while the versions are
+     read does not add a second row. */
+  const dressing = new WeakSet();
+  /* The version a saved run cites, as the last fact of its preview: its name, its number and the
+     moment it was frozen (its digest when the moment cannot be known). The moment is not in the
+     preview: it is looked for among the versions when they were not read. */
+  function citeRow(facts) {
+    const freeze = previewed;
+    const titled = node => node.tag === 'dt' && node.textContent === label('analysis.freeze');
+    if (!switchedOn || !freeze || dressing.has(facts) || [...facts.children].some(titled)) return false;
+    const text = row => label('analysis.option', String(row?.name ?? freeze.name ?? ''), freeze.version,
+      row ? moment(row.created_at) : shortDigest(freeze.content_sha256));
+    const add = known => facts.append(el('dt', {text: label('analysis.freeze')}), el('dd', {translate: 'no', text: text(known)}));
+    const known = cited.get(String(freeze.id));
+    if (known) {
+      add(known);
+      return true;
+    }
+    dressing.add(facts);
+    return readVersions(taskApi()).then(rows => {
+      cited = new Map(rows.map(row => [String(row.id), row]));
+      return rows;
+    }, () => []).then(rows => {
+      dressing.delete(facts);
+      /* The panel went on to something else while the server answered. */
+      if (previewed !== freeze || !facts.parentElement) return false;
+      add(rows.find(row => String(row.id) === String(freeze.id)));
+      return true;
+    });
+  }
+  /* What the panel of the analysis on screen still needs, and whether something was added. The
+     save button waits while it is found out whether a version can be cited. */
+  async function dressReproduction(panel) {
+    const content = [...(panel?.children || [])].find(node => node.classList?.contains('analysis-r-content'));
+    if (!content) return false;
+    const kids = () => [...content.children];
+    const added = () => kids().some(node => node.classList.contains('rf-coding-review-cite'));
+    const facts = kids().find(node => node.tag === 'dl' && node.classList.contains('analysis-r-facts'));
+    if (facts) return citeRow(facts);
+    const save = kids().find(node => node.tag === 'button' && node.classList.contains('b-go'));
+    if (!save || added()) return false;
+    save.disabled = true;
+    let rows = [];
+    try { rows = await citationsOf(); } catch (error) { rows = []; }
+    save.disabled = false;
+    /* The panel went, or was filled otherwise, while the server answered. */
+    if (!save.parentElement || added()) return false;
+    if (!rows.length) return false;
+    save.remove();
+    content.append(citeBlock(rows), save);
+    return true;
+  }
+  /* The panel is looked for whenever one is put on the page; its content is watched for changing
+     (the save gives way to the preview of the saved run). */
+  if (typeof MutationObserver === 'function') {
+    const dress = panel => { dressReproduction(panel).catch(() => {}); };
+    new MutationObserver(changes => {
+      for (const change of changes) for (const node of change.addedNodes) {
+        if (node.nodeType === 1 && node.matches('dialog.analysis-r-dialog')) {
+          dress(node);
+          new MutationObserver(() => dress(node)).observe(node, {childList: true, subtree: true});
+        }
+      }
+    }).observe(document.body, {childList: true});
+  }
+
   /* ---------- opening ---------- */
 
   /* Opens the desk for the task on screen. The verdict is asked for again, so a role taken away
@@ -1672,6 +1848,29 @@
     dialog.showModal();
     title.focus({preventScroll: true});
     await loadPage();
+    return true;
+  }
+
+  /* Opens the desk on one record of the coding queue (the shared mode of the coding worklist): the
+     page of the list that holds the record, without a filter, and the record chosen there. False
+     when the desk did not open, so that the caller goes the way it went before the desk. */
+  async function openAt(itemKey) {
+    const taskId = S.task?.task_id;
+    if (!switchedOn || legacy.has(taskId) || !(await open())) return false;
+    const ticket = opening;
+    let keys = [];
+    try { keys = await keysOfQueue(taskApi()); } catch (error) { keys = []; }
+    /* Another opening, or another task: this move is dropped. */
+    if (ticket !== opening || S.task?.task_id !== taskId || !dialog.open) return true;
+    const at = keys.findIndex(key => key === itemKey);
+    if (at < 0) return true;
+    const page = Math.floor(at / PAGE) * PAGE;
+    if (page !== shown.offset) {
+      shown.offset = page;
+      await loadPage();
+    }
+    if (ticket !== opening || !dialog.open) return true;
+    if ((shown.cells?.items || []).some(item => item.item_key === itemKey)) selectRecord(itemKey);
     return true;
   }
 
@@ -1799,7 +1998,6 @@
      opening asked for in between: what was being read for the desk before is dropped by the next
      opening itself (it counts the openings). */
   dialog.addEventListener('close', () => { openedTask = null; });
-  syncEntry();
 
   window.RFCodingReview = {
     /* The server's switch, read once when the app is entered. Off: the button goes, an open desk
@@ -1817,6 +2015,15 @@
     writable,
     mayOpen,
     coderName,
+    /* The shared mode of the coding worklist: whether it is offered on this task, the button that
+       opens the desk from it (the worklist says how it closes itself), and the desk opened on one
+       record of the queue. */
+    sharedAllowed,
+    worklistButton: close => { closeWorklist = close; return worklistButton; },
+    openAt,
+    /* What the panel of the analysis on screen still needs (it is dressed by the script; the page
+       tests call it on a panel of their own). */
+    dressReproduction,
     /* The states of a cell and the cells that wait for a review, as the list shows them. */
     needsReview,
     valueText,
@@ -1824,4 +2031,7 @@
     groupVersions,
     fieldName,
   };
+  /* After the desk said it is there: the word that goes out with the entry tells the coding
+     worklist so, and it takes the button of the desk then. */
+  syncEntry();
 })();

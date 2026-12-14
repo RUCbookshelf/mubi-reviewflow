@@ -178,6 +178,7 @@ function node(tag) {
   };
   Object.defineProperties(item, {
     parentElement: {value: null, writable: true},
+    firstElementChild: {get() { return this.children[0] || null; }},
     nextElementSibling: {
       get() { const at = this.parentElement; return at ? at.children[at.children.indexOf(this) + 1] || null : null; },
     },
@@ -208,8 +209,10 @@ const find = (at, keep) => {
 const all = (at, keep) => at.children.flatMap(child => [...(keep(child) ? [child] : []), ...all(child, keep)]);
 let document = null;
 
-/* Which review route a path asks for. */
-const routeOf = path => path.endsWith('/access') ? 'access' : path.includes('/coding/review/cells?') ? 'cells'
+/* Which review route a path asks for. The preview of a saved synthesis (the analysis page) has a
+   route of its own: the desk keeps what it says about the frozen version the run cites. */
+const routeOf = path => path.endsWith('/access') ? 'access' : path.includes('/reproduction') ? 'reproduction'
+  : path.includes('/coding/review/cells?') ? 'cells'
   : path.endsWith('/coding/review/keys') ? 'keys'
     : path.endsWith('/coding/review/snapshot') ? 'snapshot' : path.endsWith('/coding/consensus/batch') ? 'batch'
     : path.endsWith('/coding/consensus') ? 'consensus' : path.endsWith('/coding/review/latest-consensus') ? 'latest'
@@ -228,18 +231,27 @@ const routeOf = path => path.endsWith('/access') ? 'access' : path.includes('/co
  * thrown, or a function of the request that returns one (or nothing) and may count its calls; a
  * promise the request waits for. ``lang`` is 0 for the Chinese interface and 1 for the English
  * one, ``width`` the width of the window, ``sources`` the sources of the workflow (none: the page
- * has no workflow controls). */
+ * has no workflow controls). ``reproduction`` is what the preview of a saved synthesis answers (the
+ * analysis page). ``synthesis`` is the page's way of running or saving a synthesis: ``true`` for one
+ * that only notes what it was asked (``saves`` holds ``[saveRun, codingFreezeId]`` for each call),
+ * or a function of these two. ``worklist`` loads the real coding_worklist.js too, before the desk
+ * (the order of the page), and is what the worklist's own route answers (``other`` answers every
+ * other route); ``rendered`` counts the drawings of the coding page the worklist asks for. */
 async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang = 0, width = 1280, sources = SOURCES,
   snapshot = () => ({coders: NAMED, updated: 0, unchanged: 0, skipped: [], skipped_members: [], cleared: []}),
   consensus = () => ({}), batch = () => ({written: 0, cells: []}), latest = () => ({total_cells: 0, cells: []}),
   freeze = () => ({}), freezes = () => ({freezes: [], total: 0}), version = () => null, compare = () => null,
-  failures = {}, hold = {}} = {}) {
+  reproduction = null, synthesis = null, worklist = null, other = null, failures = {}, hold = {}} = {}) {
   const script = read('coding_review.js');
   const locale = read('coding_review_locale.js');
   const calls = [];
   const requests = [];
   const toasts = [];
-  const answers = {verdict, cells, snapshot, consensus, batch, latest, freeze, freezes, version, compare};
+  const saves = [];
+  const rendered = [];
+  const answers = {verdict, cells, snapshot, consensus, batch, latest, freeze, freezes, version, compare, reproduction};
+  /* The coding worklist's own route answers what ``worklist`` is, unless ``other`` says otherwise. */
+  answers.other = other !== null ? other : worklist;
   /* Without an answer of its own, the bare keys endpoint answers the queue the ``cells`` answer
      describes (the one in force when it is asked): as many keys as it says the queue holds. */
   answers.keys = keys || ((request, path) => {
@@ -253,7 +265,8 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang 
   const head = node('head');
   const next = el('button', {id: 'cbNext'});
   body.append(next);
-  next.after(el('button', {id: 'rfCodingWorklist'}));
+  /* Without the real worklist a bare button stands where its trigger sits. */
+  if (!worklist) next.after(el('button', {id: 'rfCodingWorklist'}));
   const listeners = {};
   document = {
     activeElement: null, head, body, createElement: node,
@@ -285,6 +298,10 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang 
     Object.assign(['上一页', 'Previous page'], {aliases: ['coding_worklist.previous'], aliasOnly: true}),
     Object.assign(['下一页', 'Next page'], {aliases: ['coding_worklist.next'], aliasOnly: true}),
     Object.assign(['第 {0}–{1} 条，共 {2} 条', '{0}–{1} of {2}'], {aliases: ['coding_worklist.range'], aliasOnly: true}),
+    /* What the worklist itself asks for while it is loaded and relabelled (its own dictionary). */
+    Object.assign(['团队编码核对（需权限）', 'Team coding review (authorized)'], {aliases: ['coding_worklist.shared'], aliasOnly: true}),
+    ['数据提取与编码', 'Data extraction and coding'],
+    Object.assign(['偏倚风险评估', 'Risk of bias assessment'], {aliases: ['appraisal.title'], aliasOnly: true}),
   ]);
   const page = {
     console, document, el, RFLang, URLSearchParams, setTimeout, clearTimeout,
@@ -316,10 +333,34 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang 
   page.innerWidth = width;
   page.addEventListener = (type, handler) => { (listeners[type] ||= []).push(handler); };
   page.dispatchEvent = event => { for (const handler of listeners[event.type] || []) handler(event); };
+  /* The page's own anRunSynthesis(saveRun, codingFreezeId), as index.html has it: the panel of the
+     analysis calls it by name, and what the desk wraps is this. */
+  if (synthesis) {
+    page.anRunSynthesis = async (saveRun, codingFreezeId) => {
+      saves.push([saveRun === undefined ? undefined : plain(saveRun), plain(codingFreezeId)]);
+      return typeof synthesis === 'function' ? synthesis(saveRun, codingFreezeId) : {run_id: 'run-1'};
+    };
+  }
+  /* What the coding worklist needs of the page: its lookup by selector, the workflow controls it
+     asks, the context of the evidence, the coding queue and the drawing of the coding page. */
+  if (worklist) {
+    page.$ = selector => (selector === '#cbNext' ? next : null);
+    page.WorkflowControls = {scope: () => 'task', selectedSource: () => null, guard: async () => true, errorText: error => error.message};
+    page.WorkflowEvidence = {context: () => 'personal'};
+    page.S.cbQueue = [{zotero_key: 'K1', title: 'Report K1'}, {zotero_key: 'K2', title: 'Report K2'}];
+    page.S.cbIdx = 0;
+    page.S.dims = [];
+    page.renderBench = async () => { rendered.push(page.S.cbIdx); };
+    page.document.querySelectorAll = () => [];
+  }
   const context = vm.createContext(page);
+  if (worklist) vm.runInContext(read('coding_worklist.js'), context, {filename: 'coding_worklist.js'});
   vm.runInContext(locale, context, {filename: 'coding_review_locale.js'});
   vm.runInContext(script, context, {filename: 'coding_review.js'});
-  const dialog = find(body, child => child.tag === 'dialog');
+  /* The worklist's dialog comes first into the body; the desk's dialogs are the others (the desk
+     borrows the class of the worklist's dialog for its looks). */
+  const isWorklist = child => child.tag === 'dialog' && child.classList.contains('wf-source-dialog') && !child.classList.contains('rf-coding-review');
+  const dialog = find(body, child => child.tag === 'dialog' && !isWorklist(child));
   const headRow = dialog.children[0];
   const bodyBox = dialog.children[3];
   const listPane = bodyBox.children[3].children[0];
@@ -328,6 +369,7 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang 
   const askDialog = find(body, child => child.tag === 'dialog' && child.classList.contains('rf-coding-review-ask'));
   const freezeDialog = find(body, child => child.tag === 'dialog' && child.classList.contains('rf-coding-review-freeze'));
   const recordsDialog = find(body, child => child.tag === 'dialog' && child.classList.contains('rf-coding-review-records'));
+  const worklistDialog = find(body, isWorklist);
   /* What the user presses on the keyboard: ``alt`` with a letter, or Esc on a dialog. */
   const key = async (target, name, extra = {}) => {
     const event = {type: 'keydown', key: name, altKey: true, prevented: false,
@@ -359,7 +401,9 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang 
     await flush();
   };
   return {
-    S: page.S, calls, requests, toasts, answers, failures, hold, desk: page.RFCodingReview, dictionary, numbers, document,
+    S: page.S, calls, requests, toasts, answers, failures, hold, desk: page.RFCodingReview, dictionary, numbers, document, saves,
+    /* The page's request helper and its way of running a synthesis, as they are now (the desk wraps them). */
+    api: (...args) => page.api(...args), anRunSynthesis: (...args) => page.anRunSynthesis(...args),
     entry: document.getElementById('rfCodingReviewEntry'),
     dialog, title: headRow.children[0], close: headRow.children[1], notice: dialog.children[1],
     coders: dialog.children[2], body: bodyBox, status: dialog.children[4],
@@ -410,6 +454,18 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang 
     press, change, type,
     click: async target => { press(target); await flush(); },
     sent: route => requests.filter(request => request.route === route),
+    /* The coding worklist, when it is loaded: its trigger, its dialog, and the parts its shared mode
+       touches. ``openDesk`` is the button of the desk once the worklist seated it. */
+    ...(worklistDialog ? {
+      worklistTrigger: document.getElementById('rfCodingWorklist'), rendered,
+      worklist: {
+        dialog: worklistDialog, title: worklistDialog.children[0], kind: worklistDialog.children[1].children[1],
+        filter: worklistDialog.children[2].children[1],
+        status: find(worklistDialog, child => child.tag === 'div').children[0],
+        rows: find(worklistDialog, child => child.tag === 'div').children[1],
+        get openDesk() { return worklistDialog.children.find(child => child.id === 'rf-coding-review-open') || null; },
+        get order() { return plain(worklistDialog.children.map(child => child.tag + (child.className ? '.' + child.className : ''))); },
+      }} : {}),
   };
 }
 /* The user comes to the coding page of the task and opens the desk. */
@@ -2423,4 +2479,418 @@ test('the Arabic of the desk has a row for every sentence of the desk, names the
   assert.ok(arabic.includes("'coding_review.empty': 'لا توجد تقارير تطابق هذه التصفية.'"), 'the filter is feminine: هذه التصفية');
   assert.equal(arabic.includes('هذا التصفية'), false, 'the masculine form is gone');
   assert.ok(arabic.includes("'coding_worklist.range': '{0}–{1} من {2}'"), 'the range of the pager speaks Arabic');
+});
+
+/* ---------- the analysis page: saving a synthesis with a frozen version ---------- */
+/* Four versions of two names, the oldest first as the server lists them. */
+const VERSION = (id, name, version, created_at) => ({id, name, version, created_at, content_sha256: 'abcdef1234567890',
+  frozen_by_display: '张三', reports: 3, fields: 4, cells: 12});
+const CITED = [VERSION(11, 'Final', 1, '2026-12-01T08:00:00'), VERSION(12, 'Final', 2, '2026-12-10T08:00:00'),
+  VERSION(21, 'Pilot', 1, '2026-12-12T09:30:00'), VERSION(22, 'Pilot', 2, '2026-12-13T09:30:00')];
+const LISTED = {freezes: CITED, total: 4};
+/* The panel that saves a synthesis, as analysis_reproduction.js makes it: the explanation, then the
+   save button, which saves through the page's anRunSynthesis. */
+const savePanel = page => {
+  const content = el('div', {class: 'analysis-r-content'});
+  const save = el('button', {type: 'button', class: 'btn b-go', text: 'save',
+    onclick: () => { save.disabled = true; return page.anRunSynthesis(true); }});
+  content.append(el('p', {text: 'explanation'}), save);
+  return {dialog: el('dialog', {class: 'analysis-r-dialog'}, el('h2', {id: 'analysis-r-title'}), content, el('div', {class: 'row'})),
+    content, save};
+};
+/* The panel that shows a saved run: the facts of the run. */
+const factsPanel = (rows = [['run', 'run-1'], ['studies', '4']]) => {
+  const content = el('div', {class: 'analysis-r-content'});
+  const facts = el('dl', {class: 'analysis-r-facts'}, ...rows.flatMap(([title, value]) => [el('dt', {text: title}), el('dd', {text: value})]));
+  content.append(el('p', {class: 'hint'}), facts);
+  return {dialog: el('dialog', {class: 'analysis-r-dialog'}, content), content, facts};
+};
+const citeBlockOf = content => content.children.find(child => child.classList.contains('rf-coding-review-cite'));
+const citeParts = content => {
+  const block = citeBlockOf(content);
+  return block ? {block, select: block.children[0].children[1], note: block.children[2]} : {};
+};
+const optionsOf = select => select.children.filter(child => child.tag === 'option').map(child => child.attrs.value + '=' + child.textContent);
+const choose = async (select, value) => { select.value = value; select.dispatchEvent({type: 'change'}); await flush(); };
+const lastFact = facts => plain(facts.children.slice(-2).map(node => [node.tag, node.textContent, node.attrs.translate]));
+
+test('saving a synthesis offers the frozen versions above the save button: "none", then the names by the version frozen last in each, the newest of a name first; the version frozen last of all is chosen to begin with', async () => {
+  const page = await openPage({freezes: LISTED, synthesis: true});
+  const panel = savePanel(page);
+  assert.equal(await page.desk.dressReproduction(panel.dialog), true, 'the choice was added');
+  const {block, select, note} = citeParts(panel.content);
+  assert.deepEqual(plain(panel.content.children.map(child => child.tag + (child.className ? '.' + child.className : ''))),
+    ['p', 'div.rf-coding-review-cite', 'button.btn b-go'], 'the choice sits between the explanation and the save button');
+  assert.equal(panel.save.disabled, false, 'the save button can be used again');
+  assert.equal(select.id, 'rf-coding-review-cite');
+  assert.equal(block.children[0].children[0].textContent, '依据的编码冻结');
+  assert.deepEqual(optionsOf(select), ['=不引用', '22=Pilot · 第 2 版 · 12-13 09:30', '21=Pilot · 第 1 版 · 12-12 09:30',
+    '12=Final · 第 2 版 · 12-10 08:00', '11=Final · 第 1 版 · 12-01 08:00']);
+  assert.equal(select.value, '22', 'the version frozen last of all is chosen to begin with');
+  assert.equal(block.children[1].textContent, '冻结只作为“当时编码已定稿”的凭证记在这次分析里，不改变计算结果。');
+  assert.equal(note.attrs.role, 'note');
+  assert.equal(note.hidden, true, 'nothing is said about the version chosen to begin with');
+  assert.equal(note.textContent, '');
+  assert.deepEqual(page.calls.map(call => call.split('/').pop()), ['access', 'freezes?offset=0&limit=100'],
+    'the verdict and the versions are asked for once each');
+  /* Dressing again adds nothing. */
+  assert.equal(await page.desk.dressReproduction(panel.dialog), false);
+  assert.equal(citeBlockOf(panel.content), block);
+  /* The words are those of the interface. */
+  const english = await openPage({freezes: LISTED, lang: 1});
+  const other = savePanel(english);
+  await english.desk.dressReproduction(other.dialog);
+  const parts = citeParts(other.content);
+  assert.equal(parts.block.children[0].children[0].textContent, 'Coding freeze cited');
+  assert.deepEqual(optionsOf(parts.select), ['=None', '22=Pilot · version 2 · 12-13 09:30', '21=Pilot · version 1 · 12-12 09:30',
+    '12=Final · version 2 · 12-10 08:00', '11=Final · version 1 · 12-01 08:00']);
+  assert.equal(parts.block.children[1].textContent, 'The freeze is recorded as evidence that coding was final at that time; it does not change the calculation.');
+});
+
+test('a version that is not the newest of its name says which one is newer; the newest one, and "none", say nothing', async () => {
+  const page = await openPage({freezes: LISTED});
+  const panel = savePanel(page);
+  await page.desk.dressReproduction(panel.dialog);
+  const {select, note} = citeParts(panel.content);
+  await choose(select, '21');
+  assert.equal(note.hidden, false);
+  assert.equal(note.textContent, '这个名字已经有更新的第 2 版。');
+  await choose(select, '11');
+  assert.equal(note.hidden, false);
+  assert.equal(note.textContent, '这个名字已经有更新的第 2 版。', 'the number is that of the newest version of the chosen one: its own name');
+  await choose(select, '12');
+  assert.equal(note.hidden, true, 'the newest of its name');
+  assert.equal(note.textContent, '');
+  await choose(select, '');
+  assert.equal(note.hidden, true, '"none" cites nothing, so nothing is said');
+  const english = await openPage({freezes: LISTED, lang: 1});
+  const other = savePanel(english);
+  await english.desk.dressReproduction(other.dialog);
+  const parts = citeParts(other.content);
+  await choose(parts.select, '11');
+  assert.equal(parts.note.textContent, 'A newer version 2 exists for this name.');
+});
+
+test('the synthesis is saved with the number of the chosen version; "none", and a run that is not saved, go without one', async () => {
+  const page = await openPage({freezes: LISTED, synthesis: true});
+  const panel = savePanel(page);
+  await page.desk.dressReproduction(panel.dialog);
+  const {select} = citeParts(panel.content);
+  await choose(select, '12');
+  page.press(panel.save);
+  await flush();
+  assert.deepEqual(page.saves, [[true, 12]], 'the version chosen goes with the save, by its number');
+  await choose(select, '');
+  page.press(panel.save);
+  await flush();
+  assert.deepEqual(page.saves, [[true, 12], [true, null]], '"none" saves without a version');
+  await page.anRunSynthesis();
+  await page.anRunSynthesis(false);
+  assert.deepEqual(page.saves.slice(-2), [[undefined, null], [false, null]], 'a run that is not saved is asked for as before');
+  /* Without a choice (no version yet) the save is the one of the page: without a version. */
+  const bare = await openPage({synthesis: true});
+  const plainPanel = savePanel(bare);
+  await bare.desk.dressReproduction(plainPanel.dialog);
+  bare.press(plainPanel.save);
+  await flush();
+  assert.deepEqual(bare.saves, [[true, null]]);
+});
+
+test('no choice is added, and the save goes on as before, when the server does not let this account cite a version, when the task is not a team task, when there is no version, when the switch is off, or when the server refuses or fails', async () => {
+  const cases = [
+    ['the owner who is not an adjudicator', {verdict: OWNER}, ['access']],
+    ['a personal task', {verdict: PERSONAL}, ['access']],
+    ['no version yet', {freezes: {freezes: [], total: 0}}, ['access', 'freezes?offset=0&limit=100']],
+    ['the access route refuses', {failures: {verdict: Object.assign(new Error('Task access denied.'), {status: 403})}}, ['access']],
+    ['the versions cannot be read', {failures: {freezes: Object.assign(new Error('boom'), {status: 500})}}, ['access', 'freezes?offset=0&limit=100']],
+  ];
+  for (const [why, options, asked] of cases) {
+    const page = await openPage(options);
+    const panel = savePanel(page);
+    assert.equal(await page.desk.dressReproduction(panel.dialog), false, why);
+    assert.equal(citeBlockOf(panel.content), undefined, why);
+    assert.equal(panel.save.disabled, false, why + ': the save button is usable');
+    assert.equal(panel.content.children.length, 2, why + ': the panel is as it was');
+    assert.deepEqual(page.calls.map(call => call.split('/').pop()), asked, why);
+  }
+  const off = await openPage();
+  off.desk.setSwitch(false);
+  const panel = savePanel(off);
+  assert.equal(await off.desk.dressReproduction(panel.dialog), false, 'the switch is off');
+  assert.equal(panel.save.disabled, false);
+  assert.deepEqual(off.calls, [], 'nothing is asked while the switch is off');
+  /* A panel whose save button has not come yet (the scope is not chosen), or no panel at all. */
+  const page = await openPage({freezes: LISTED});
+  const waiting = savePanel(page);
+  waiting.save.remove();
+  assert.equal(await page.desk.dressReproduction(waiting.dialog), false, 'nothing to wait for');
+  assert.equal(await page.desk.dressReproduction(null), false);
+  assert.deepEqual(page.calls, []);
+});
+
+test('the preview of a saved run ends with the frozen version it cites: name, number and the moment it was frozen (the digest when the moment cannot be known); nothing without a version, or with the switch off', async () => {
+  const cited = {run_id: 'run-1', provenance: {coding_freeze: {id: 12, name: 'Final', version: 2, content_sha256: 'abcdef123456'}}};
+  /* After the choice was made the versions are known: the row is there at once. */
+  const page = await openPage({reproduction: cited, freezes: LISTED, synthesis: true});
+  await page.desk.dressReproduction(savePanel(page).dialog);
+  await page.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
+  const panel = factsPanel();
+  assert.equal(await page.desk.dressReproduction(panel.dialog), true, 'the row was added');
+  assert.deepEqual(lastFact(panel.facts), [['dt', '依据的编码冻结', null], ['dd', 'Final · 第 2 版 · 12-10 08:00', 'no']]);
+  assert.equal(panel.facts.children.length, 6, 'the four facts of the run and the two of the version');
+  assert.equal(await page.desk.dressReproduction(panel.dialog), false, 'dressing again adds no second row');
+  assert.equal(panel.facts.children.length, 6);
+  /* The moment is not in the preview. When the versions were not read for this page (a run opened
+     from the history) they are read for the row: nothing is shown until they came, and a second look
+     in the meantime adds nothing. */
+  let release = null;
+  const slow = await openPage({reproduction: cited, freezes: LISTED, hold: {freezes: () => new Promise(resolve => { release = resolve; })}});
+  await slow.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
+  const waiting = factsPanel();
+  const pending = slow.desk.dressReproduction(waiting.dialog);
+  await flush();
+  assert.equal(waiting.facts.children.length, 4, 'no row while the versions are on their way');
+  assert.equal(await slow.desk.dressReproduction(waiting.dialog), false, 'a second look in the meantime adds nothing');
+  release();
+  assert.equal(await pending, true);
+  assert.deepEqual(lastFact(waiting.facts), [['dt', '依据的编码冻结', null], ['dd', 'Final · 第 2 版 · 12-10 08:00', 'no']]);
+  /* A list that cannot be read leaves the digest; the panel says nothing about it. */
+  const refused = await openPage({reproduction: cited, failures: {freezes: Object.assign(new Error('denied'), {status: 403})}});
+  await refused.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
+  const digest = factsPanel();
+  assert.equal(await refused.desk.dressReproduction(digest.dialog), true);
+  assert.deepEqual(lastFact(digest.facts), [['dt', '依据的编码冻结', null], ['dd', 'Final · 第 2 版 · abcdef…', 'no']]);
+  assert.deepEqual(refused.toasts, []);
+  /* The panel went on to something else while the versions were on their way: no row is put anywhere. */
+  let letGo = null;
+  const gone = await openPage({reproduction: cited, freezes: LISTED, hold: {freezes: () => new Promise(resolve => { letGo = resolve; })}});
+  await gone.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
+  const left = factsPanel();
+  const late = gone.desk.dressReproduction(left.dialog);
+  left.facts.remove();
+  letGo();
+  assert.equal(await late, false);
+  assert.equal(left.facts.children.length, 4);
+  /* A run that cites no version, and a panel while the switch is off, get no row. */
+  const plainRun = await openPage({reproduction: {run_id: 'run-1', provenance: {}}});
+  await plainRun.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
+  const nothing = factsPanel();
+  assert.equal(await plainRun.desk.dressReproduction(nothing.dialog), false);
+  assert.equal(nothing.facts.children.length, 4);
+  const page2 = await openPage({reproduction: cited, freezes: LISTED});
+  await page2.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
+  page2.desk.setSwitch(false);
+  assert.equal(await page2.desk.dressReproduction(factsPanel().dialog), false);
+  /* The row speaks the language of the interface. */
+  const english = await openPage({reproduction: cited, freezes: LISTED, lang: 1});
+  await english.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
+  const other = factsPanel();
+  await english.desk.dressReproduction(other.dialog);
+  assert.deepEqual(lastFact(other.facts), [['dt', 'Coding freeze cited', null], ['dd', 'Final · version 2 · 12-10 08:00', 'no']]);
+});
+
+test('the page still gets what the server answers: the wrapper of the request helper passes every answer on and only keeps what a preview says about the cited version', async () => {
+  const page = await openPage({cells: DESK, reproduction: {run_id: 'run-1', provenance: {coding_freeze: {id: 12, name: 'Final', version: 2}}}});
+  const cells = await page.api('/api/tasks/T1/coding/review/cells?offset=0&limit=50');
+  assert.equal(cells.total, DESK.total, 'the answer of a route of the desk comes back as it is');
+  const preview = await page.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
+  assert.equal(preview.run_id, 'run-1', 'the preview comes back as it is');
+});
+
+/* ---------- the shared mode of the coding worklist ---------- */
+test('the shared mode of the coding worklist is offered to whom the desk opens, with the button that opens the desk and closes the worklist; not to a coder, not on a personal task, not to an account the server refuses, not while the verdict is unknown', async () => {
+  const page = await openPage();
+  let words = 0;
+  page.document.addEventListener('reviewflow:coding-review-verdict', () => { words += 1; });
+  page.S.page = 'bench';
+  assert.equal(page.desk.sharedAllowed(), false, 'nothing is offered before the server said who this is');
+  let closed = 0;
+  const button = page.desk.worklistButton(() => { closed += 1; });
+  assert.equal(page.desk.worklistButton(() => { closed += 1; }), button, 'the worklist gets this very button, whoever asks again');
+  assert.equal(button.id, 'rf-coding-review-open');
+  assert.equal(button.textContent, '打开核对台');
+  assert.equal(button.parentElement, null, 'the worklist seats the button where it wants it');
+  assert.equal(closed, 0, 'taking the button closes nothing');
+  await enter(page);
+  assert.equal(page.desk.sharedAllowed(), true, 'an adjudicator of a team task is offered the shared mode');
+  assert.equal(words, 1, 'the word that the verdict arrived goes out');
+  await page.click(button);
+  assert.equal(closed, 1, 'the worklist is closed');
+  assert.equal(page.dialog.open, true, 'and the desk opens');
+  for (const [verdict, why] of [[CODER, 'a coder'], [PERSONAL, 'a personal task']]) {
+    const other = await openPage({verdict});
+    other.S.page = 'bench';
+    await enter(other);
+    assert.equal(other.desk.sharedAllowed(), false, why);
+  }
+  const refused = await openPage();
+  refused.failures.verdict = Object.assign(new Error('Task access denied.'), {status: 403});
+  refused.S.page = 'bench';
+  await enter(refused);
+  assert.equal(refused.desk.sharedAllowed(), false, 'an account the server refuses');
+  const owner = await openPage({verdict: OWNER, lang: 1});
+  owner.S.page = 'bench';
+  await enter(owner);
+  assert.equal(owner.desk.sharedAllowed(), true, 'the owner who only reads the desk is offered it too');
+  assert.equal(owner.desk.worklistButton(() => {}).textContent, 'Open the coding review desk');
+});
+
+test('with the switch off, or on a server without the desk, the shared mode is as it was before the desk: offered, and the desk is not opened from a record', async () => {
+  const off = await openPage();
+  off.S.page = 'bench';
+  off.desk.setSwitch(false);
+  assert.equal(off.desk.sharedAllowed(), true, 'with the switch off');
+  assert.equal(await off.desk.openAt('K1'), false, 'the desk does not open');
+  assert.equal(off.dialog.open, false);
+  assert.deepEqual(off.calls, [], 'nothing is asked of the review routes');
+  const notFound = () => Object.assign(new Error('Not Found'), {status: 404});
+  const old = await openPage();
+  old.failures.verdict = notFound();
+  old.S.page = 'bench';
+  await enter(old);
+  assert.equal(old.entry.hidden, true, 'on a server without the desk its button is not shown, as before');
+  assert.equal(old.desk.sharedAllowed(), true, 'the shared mode is offered there as before');
+  assert.equal(await old.desk.openAt('K1'), false, 'and the desk is not opened from it');
+  assert.deepEqual(old.toasts, []);
+  /* A refusal that comes after a "not found" is a refusal. */
+  old.failures.verdict = Object.assign(new Error('Task access denied.'), {status: 403});
+  await old.fire('reviewflow:task-context-changed');
+  assert.equal(old.desk.sharedAllowed(), false, 'the "not found" is forgotten once the server says who this is');
+  old.failures.verdict = notFound();
+  await old.fire('reviewflow:task-context-changed');
+  assert.equal(old.desk.sharedAllowed(), true, 'and remembered again when the route is not there');
+});
+
+test('the desk opened on a record of the coding queue turns to the page that holds the record and chooses it; when the desk does not open it says so', async () => {
+  const page = await openPage({cells: shelf(120)});
+  page.S.page = 'bench';
+  assert.equal(await page.desk.openAt('K75'), true);
+  assert.equal(page.dialog.open, true, 'the desk opens');
+  assert.deepEqual(page.sent('cells').map(request => request.path), ['/api/tasks/T1/coding/review/cells?offset=0&limit=50',
+    '/api/tasks/T1/coding/review/cells?offset=50&limit=50'], 'the page of the opening, then the page that holds the 75th record');
+  assert.deepEqual(page.sent('keys').map(request => request.path), ['/api/tasks/T1/coding/review/keys']);
+  assert.equal(page.statusFilter.value, '', 'without a filter');
+  assert.equal(page.position.textContent, '第 75 / 120 篇');
+  assert.equal(page.detailHead.textContent, 'Report K75', 'the record is the one on screen');
+  assert.equal(await page.desk.openAt('K1'), false, 'the desk is open already: it did not open anew');
+  await page.click(page.close);
+  assert.equal(page.dialog.open, false);
+  /* A record that is not in the queue: the desk opens on its first page, as it always does. */
+  assert.equal(await page.desk.openAt('K999'), true);
+  assert.equal(page.dialog.open, true);
+  assert.ok(page.sent('cells').at(-1).path.endsWith('offset=0&limit=50'));
+  await page.click(page.close);
+  /* The queue cannot be read: the desk opens all the same, on its first page. */
+  const blind = await openPage({cells: shelf(120), failures: {keys: Object.assign(new Error('boom'), {status: 500})}});
+  blind.S.page = 'bench';
+  assert.equal(await blind.desk.openAt('K75'), true);
+  assert.equal(blind.dialog.open, true);
+  /* Without the right to open it: false, and the sentence of the desk. */
+  const coder = await openPage({cells: shelf(120), verdict: CODER});
+  coder.S.page = 'bench';
+  assert.equal(await coder.desk.openAt('K75'), false);
+  assert.equal(coder.dialog.open, false);
+  assert.deepEqual(coder.toasts, [[NO_ACCESS, 'warn']]);
+  assert.deepEqual(coder.sent('cells'), [], 'no page is read for a desk that does not open');
+});
+
+/* ---------- the coding worklist: its shared mode ---------- */
+/* Two records of the coding queue as the shared worklist lists them. */
+const QUEUE = {offset: 0, total: 2, paused: false, items: [
+  {zotero_key: 'K1', title: 'Report K1', status: 'pending_review', fields: []},
+  {zotero_key: 'K2', title: 'Report K2', status: 'disagreement', fields: []}]};
+const SHARED = 'coding=数据提取与编码|appraisal=偏倚风险评估|shared=团队编码核对（需权限）';
+const PERSONAL_MODES = 'coding=数据提取与编码|appraisal=偏倚风险评估';
+const modesOf = select => optionsOf(select).join('|');
+const openWorklist = async page => {
+  page.S.page = 'bench';
+  await enter(page);
+  await page.click(page.worklistTrigger);
+  assert.equal(page.worklist.dialog.open, true, 'the worklist opens');
+};
+const rowNamed = (page, title) => find(page.worklist.rows, child => child.tag === 'button' && child.textContent === title);
+
+test('the coding worklist offers its shared mode to whom the desk opens, seats the button of the desk in that mode, and a record clicked opens the desk on that record', async () => {
+  const page = await openPage({worklist: QUEUE});
+  assert.deepEqual(plain(page.worklistTrigger.parentElement.children.slice(0, 3).map(item => item.id)),
+    ['cbNext', 'rfCodingWorklist', 'rfCodingReviewEntry'], 'the desk puts its button after the worklist\'s, as before');
+  assert.equal(page.worklist.openDesk.id, 'rf-coding-review-open', 'the button of the desk was seated when the desk said it is there');
+  assert.deepEqual(page.worklist.order, ['h3', 'label', 'label', 'button.btn b-out sm', 'div', 'div.row'], 'under the two selects');
+  await openWorklist(page);
+  assert.equal(page.worklist.kind.value, 'coding', 'the worklist opens in the coding mode');
+  assert.equal(modesOf(page.worklist.kind), SHARED, 'the adjudicator of a team task is offered the shared mode');
+  assert.equal(page.worklist.openDesk.hidden, true, 'the button of the desk is not shown in the coding mode');
+  assert.equal(page.worklist.openDesk.textContent, '打开核对台');
+  assert.match(page.calls.at(-1), /^\/api\/tasks\/T1\/workspace-worklist\?workspace=coding&offset=0&limit=50$/, 'the coding mode asks for the personal list');
+  /* The shared mode: the list is read as the shared one, and the button of the desk shows. */
+  await page.change(page.worklist.kind, 'shared');
+  assert.equal(modesOf(page.worklist.kind), SHARED, 'the choice keeps the mode it was put in');
+  assert.equal(page.worklist.openDesk.hidden, false);
+  assert.match(page.calls.at(-1), /workspace=coding&offset=0&limit=50&scope=shared$/, 'the shared mode asks for the shared list');
+  assert.deepEqual(texts(page.worklist.rows).map(text => text.replace(/ · .*$/, '')), ['Report K1', 'Report K2'], 'the records are listed');
+  /* A record clicked: the worklist closes and the desk opens on that record. */
+  await page.click(rowNamed(page, 'Report K2'));
+  assert.equal(page.worklist.dialog.open, false, 'the worklist is closed');
+  assert.equal(page.dialog.open, true, 'the desk opens');
+  assert.equal(page.detailHead.textContent, 'Report K2', 'on the record clicked');
+  assert.deepEqual(page.rendered, [], 'the coding page is not redrawn behind it');
+  /* The button of the desk: it closes the worklist and opens the desk. */
+  await page.click(page.close);
+  await page.click(page.worklistTrigger);
+  await page.change(page.worklist.kind, 'shared');
+  await page.click(page.worklist.openDesk);
+  assert.equal(page.worklist.dialog.open, false);
+  assert.equal(page.dialog.open, true);
+  /* While the worklist is open in the shared mode the right goes (the server refuses): the mode
+     falls back to the coding one and the list is read again. */
+  await page.click(page.close);
+  await page.click(page.worklistTrigger);
+  await page.change(page.worklist.kind, 'shared');
+  page.failures.verdict = Object.assign(new Error('Task access denied.'), {status: 403});
+  const before = page.calls.length;
+  await page.fire('reviewflow:task-context-changed');
+  assert.equal(modesOf(page.worklist.kind), PERSONAL_MODES, 'the shared mode is no longer offered');
+  assert.equal(page.worklist.kind.value, 'coding', 'the list falls back to the coding mode');
+  assert.equal(page.worklist.openDesk.hidden, true);
+  assert.deepEqual(page.calls.slice(before).map(call => call.split('/').pop()),
+    ['access', 'workspace-worklist?workspace=coding&offset=0&limit=50'], 'the verdict, then the coding list');
+  const english = await openPage({worklist: QUEUE, lang: 1});
+  await openWorklist(english);
+  assert.equal(modesOf(english.worklist.kind), SHARED.replace('数据提取与编码', 'Data extraction and coding').replace('偏倚风险评估', 'Risk of bias assessment').replace('团队编码核对（需权限）', 'Team coding review (authorized)'));
+  assert.equal(english.worklist.openDesk.textContent, 'Open the coding review desk');
+});
+
+test('a coder, a personal task and an account the server refuses get neither the shared mode nor the button of the desk; with the switch off, or on a server without the desk, the shared mode is as before and a record opens as before', async () => {
+  for (const [options, why] of [[{verdict: CODER}, 'a coder'], [{verdict: PERSONAL}, 'a personal task']]) {
+    const page = await openPage({worklist: QUEUE, ...options});
+    await openWorklist(page);
+    assert.equal(modesOf(page.worklist.kind), PERSONAL_MODES, why);
+    assert.equal(page.worklist.openDesk.hidden, true, why);
+  }
+  const refused = await openPage({worklist: QUEUE});
+  refused.failures.verdict = Object.assign(new Error('Task access denied.'), {status: 403});
+  await openWorklist(refused);
+  assert.equal(modesOf(refused.worklist.kind), PERSONAL_MODES, 'an account the server refuses');
+  /* The switch off: the option is there, as before the desk, and a record opens on the coding page. */
+  const off = await openPage({worklist: QUEUE});
+  off.desk.setSwitch(false);
+  await openWorklist(off);
+  assert.equal(modesOf(off.worklist.kind), SHARED, 'with the switch off the option is offered as before');
+  await off.change(off.worklist.kind, 'shared');
+  assert.equal(off.worklist.openDesk.hidden, false, 'the button is shown in the shared mode; it cannot open the desk now');
+  await off.click(rowNamed(off, 'Report K2'));
+  assert.equal(off.worklist.dialog.open, false);
+  assert.equal(off.dialog.open, false, 'the desk does not open while the switch is off');
+  assert.deepEqual(off.rendered, [1], 'the record opens on the coding page, as before the desk');
+  assert.equal(off.S.cbIdx, 1);
+  /* A server without the desk ("not found" for its route): the same as before. */
+  const old = await openPage({worklist: QUEUE});
+  old.failures.verdict = Object.assign(new Error('Not Found'), {status: 404});
+  await openWorklist(old);
+  assert.equal(modesOf(old.worklist.kind), SHARED, 'on a server without the desk the option is offered as before');
+  await old.change(old.worklist.kind, 'shared');
+  await old.click(rowNamed(old, 'Report K2'));
+  assert.equal(old.worklist.dialog.open, false);
+  assert.equal(old.dialog.open, false, 'the desk is not opened from it');
+  assert.deepEqual(old.rendered, [1], 'the record opens on the coding page, as before the desk');
 });
