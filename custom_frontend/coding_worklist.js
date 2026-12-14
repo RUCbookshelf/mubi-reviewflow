@@ -25,6 +25,14 @@
   let request = 0;
   let offset = 0;
   let openedScope = '';
+  /* The button that opens the coding review desk, in the shared mode only. coding_review.js loads
+     after this script; it hands the button over when it says it is there. */
+  let openDesk = null;
+  const seatDeskButton = () => {
+    if (openDesk || !window.RFCodingReview?.worklistButton) return;
+    openDesk = window.RFCodingReview.worklistButton(() => dialog.close());
+    filterLabel.after(openDesk);
+  };
 
   async function openRecord(key, {guarded = false} = {}) {
     const context = scope();
@@ -43,10 +51,15 @@
     trigger.textContent = title.textContent = label('title');
     kindLabel.firstElementChild.textContent = label('mode');
     const mode = kind.value || 'coding';
+    /* The shared mode is offered to whom the coding review desk opens (coding_review.js says who;
+       without that script, with the server's switch off, or on a server without the desk, as before).
+       A shared mode that is no longer offered falls back to the coding one. */
+    const shared = !window.RFCodingReview || window.RFCodingReview.sharedAllowed();
     kind.replaceChildren(el('option', {value: 'coding', text: T('数据提取与编码')}),
       el('option', {value: 'appraisal', text: T('appraisal.title')}),
-      el('option', {value: 'shared', text: label('shared')}));
-    kind.value = mode;
+      ...(shared ? [el('option', {value: 'shared', text: label('shared')})] : []));
+    kind.value = shared || mode !== 'shared' ? mode : 'coding';
+    if (openDesk) openDesk.hidden = kind.value !== 'shared';
     filterLabel.firstElementChild.textContent = label('filter');
     const selected = filter.value;
     const choices = mode === 'coding' ? ['not_started', 'missing_values', 'missing_evidence', 'complete', 'no_scheme'] : mode === 'shared' ? ['not_started', 'pending_review', 'disagreement', 'consensus', 'revision_mismatch', 'no_scheme'] : ['not_started', 'saved'];
@@ -60,6 +73,12 @@
 
   async function jump(row, tool, active, target) {
     if (!active() || !await W.guard() || !active()) return;
+    /* A record of the shared mode is reviewed on the coding review desk, on that record. When the
+       desk did not open (its switch is off, a server without it) the record opens as before. */
+    if (kind.value === 'shared' && window.RFCodingReview?.openAt) {
+      const opened = await window.RFCodingReview.openAt(row.zotero_key);
+      if (opened !== false) { dialog.close(); return; }
+    }
     const index = S.cbQueue.findIndex(article => article.zotero_key === row.zotero_key);
     if (index < 0) { status.textContent = label('stale'); return; }
     const appraisal = kind.value === 'appraisal';
@@ -185,5 +204,14 @@
   document.addEventListener('reviewflow:language-changed', () => {
     relabel();
     if (dialog.open) load(offset);
+  });
+  /* The coding review desk says when it is there and whenever it learnt who may open it: the shared
+     mode and its button follow, and a list whose mode went away is read again in the coding mode. */
+  document.addEventListener('reviewflow:coding-review-verdict', () => {
+    seatDeskButton();
+    if (!dialog.open) return;
+    const was = kind.value;
+    relabel();
+    if (was === 'shared' && kind.value !== 'shared') load();
   });
 })();
