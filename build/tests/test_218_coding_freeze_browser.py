@@ -49,12 +49,28 @@ marked, one version with the value and the reason of its cells and the way
 to the version before it, and two versions compared (the four numbers, the
 difference listed, two versions that hold the same); in Chinese, in English,
 in Arabic (right to left, with the arrow of a difference pointing the other
-way and the range of the desk's pager in Arabic) and on a phone.
+way and the range of the desk's pager in Arabic) and on a phone. Then the
+fifth part: on the analysis page, saving the synthesis offers the frozen
+versions of the task above the save button ("none", the names by the version
+frozen last, the newest version of a name first, the newest one chosen to
+begin with), a version that is not the newest of its name says so, the
+number of the version chosen goes with the save, the preview of the saved
+run ends with the version it cites and the server keeps it; in Chinese, in
+English ("None" saves without a version), in Arabic (right to left) and on a
+phone. The effects the synthesis needs are made through the API (two studies,
+one mean difference each). Then the shared mode of the coding worklist: the
+adjudicator is offered it with the button that opens the desk, a record of
+its second page opens the desk on that record, the button opens the desk; a
+coder of the team and a task that is not a team task have neither.
 
 The second test starts the instance with the switch really off
-(REVIEWFLOW_CODING_REVIEW_PAGE=off) and runs the one check the .cjs has for
+(REVIEWFLOW_CODING_REVIEW_PAGE=off) and runs the two checks the .cjs has for
 that: no entry button, the desk does not open, nothing is asked of the review
-routes.
+routes; the coding worklist offers its shared mode as before the desk
+existed, without the button of the desk, and the desk is not opened from it.
+
+By hand, REVIEWFLOW_CODING_REVIEW_ONLY runs the checks whose names contain
+one of its pieces (separated by commas); this wrapper refuses to run with it.
 
 When RF_CODING_REVIEW_KEEP names a folder, the screenshots are copied there.
 """
@@ -76,8 +92,8 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_coding_freeze_browser.cjs"
 SERVER_PORT = 19761
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 34
-EXPECTED_CHECKS_SWITCH_OFF = 1
+EXPECTED_CHECKS = 40
+EXPECTED_CHECKS_SWITCH_OFF = 2
 
 
 def _node_exe() -> str | None:
@@ -135,6 +151,8 @@ class CodingReviewBrowserTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("REVIEWFLOW_PLAYWRIGHT") and os.environ.get("PLAYWRIGHT_BROWSERS_PATH"),
                          "playwright runtime not configured")
     def _gate(self, expected_checks: int, server_env: dict | None = None, gate_env: dict | None = None) -> None:
+        self.assertNotIn("REVIEWFLOW_CODING_REVIEW_ONLY", os.environ,
+                         "a formal run goes through every check: unset REVIEWFLOW_CODING_REVIEW_ONLY")
         node = _node_exe()
         if node is None:
             self.skipTest("node is not available")
@@ -160,7 +178,7 @@ class CodingReviewBrowserTests(unittest.TestCase):
                 env["REVIEWFLOW_CODING_REVIEW_KEEP"] = os.environ["RF_CODING_REVIEW_KEEP"]
             result = subprocess.run([node, str(CJS)], cwd=str(REPO), env=env,
                                     capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                    timeout=600)
+                                    timeout=900)
             output = (result.stdout or "") + (result.stderr or "")
             self.assertEqual(result.returncode, 0,
                              "coding review browser acceptance failed:\n" + output[-8000:])

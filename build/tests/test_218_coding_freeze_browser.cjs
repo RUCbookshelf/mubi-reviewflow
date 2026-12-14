@@ -78,6 +78,10 @@ const ARTIFACTS = process.env.REVIEWFLOW_CODING_REVIEW_ARTIFACTS
 const KEEP = process.env.REVIEWFLOW_CODING_REVIEW_KEEP || '';
 /* The instance was started with the switch off. */
 const OFF = process.env.REVIEWFLOW_CODING_REVIEW_OFF === '1';
+/* By hand, a part of the checks only: REVIEWFLOW_CODING_REVIEW_ONLY holds pieces of their names,
+   separated by commas (the checks that come before them did not run: the fifth part makes its own
+   frozen versions when there are none). A formal run leaves it unset. */
+const ONLY = (process.env.REVIEWFLOW_CODING_REVIEW_ONLY || '').split(',').map(part => part.trim()).filter(Boolean);
 const PASSWORD = crypto.randomBytes(18).toString('base64url');
 /* The accounts carry the mark of this run, so a run against an instance that was used before
  * (by hand) does not trip over a name that is taken. */
@@ -170,6 +174,7 @@ function deskRules() {
 const results = [];
 
 async function check(name, fn) {
+  if (ONLY.length && !ONLY.some(part => name.includes(part))) return;
   try {
     await fn();
     results.push({ name, ok: true });
@@ -601,6 +606,190 @@ async function closeRecords(page) {
   await gone(page, RECORDS, 'the dialog of the versions is closed');
 }
 
+/* ---------- the fifth part: citing a frozen version when a synthesis is saved; the shared mode of the coding worklist ---------- */
+
+const PANEL = 'dialog.analysis-r-dialog';
+const CITE = PANEL + ' .rf-coding-review-cite';
+/* The class of the worklist's dialog is one many dialogs share: its label names it. */
+const WORKLIST = 'dialog[aria-labelledby="rf-coding-worklist-title"]';
+/* What the choice of the version says, and what the button of the desk and the shared mode of the
+   worklist are called. */
+const CITED_WORDS = {
+  zh: { none: '不引用', cited: '依据的编码冻结', hint: '冻结只作为“当时编码已定稿”的凭证记在这次分析里，不改变计算结果。',
+    newer: number => `这个名字已经有更新的第 ${number} 版。`,
+    option: (name, version, when) => `${name} · 第 ${version} 版 · ${when}`,
+    openDesk: '打开核对台', shared: '团队编码核对（需权限）' },
+  en: { none: 'None', cited: 'Coding freeze cited',
+    newer: number => `A newer version ${number} exists for this name.`,
+    option: (name, version, when) => `${name} · version ${version} · ${when}`,
+    openDesk: 'Open the coding review desk', shared: 'Team coding review (authorized)' },
+  ar: { none: 'بدون', cited: 'تجميد الترميز المستند إليه', newer: number => `يوجد إصدار أحدث ${number} لهذا الاسم.`,
+    option: (name, version, when) => `${name} · الإصدار ${version} · ${when}`, openDesk: 'افتح مكتب مراجعة الترميز' },
+};
+/* The versions as the choice offers them, from what the server lists: "none", then the names by
+   the moment of the version frozen last in each, the newest version of a name first. Also the one
+   chosen to begin with (the newest version of a name, the one frozen last of them), the version
+   frozen last among those that are not the newest of their name, and the newest one of its name. */
+function offerOf(freezes, language) {
+  const words = CITED_WORDS[language];
+  const newer = (one, other) => String(one.created_at) < String(other.created_at) ? 1 : String(one.created_at) > String(other.created_at) ? -1 : 0;
+  const groups = [...new Set(freezes.map(row => String(row.name ?? '')))].map(name => {
+    const versions = freezes.filter(row => String(row.name ?? '') === name).sort((one, other) => (Number(other.version) || 0) - (Number(one.version) || 0));
+    return { name, versions, latest: versions[0], last: versions.slice().sort(newer)[0] };
+  }).sort((one, other) => newer(one.last, other.last));
+  const options = ['=' + words.none];
+  for (const group of groups) {
+    for (const row of group.versions) options.push(String(row.id) + '=' + words.option(group.name, row.version, clock(row.created_at)));
+  }
+  const chosen = groups.map(group => group.latest).sort(newer)[0] || null;
+  const superseded = groups.flatMap(group => group.versions.slice(1)).sort(newer)[0] || null;
+  return { options, chosen: chosen ? String(chosen.id) : '', superseded,
+    latestOfSuperseded: superseded ? groups.find(group => group.versions.includes(superseded)).latest : null };
+}
+/* Freezes a version through the API alone: the adjudicator takes the value of the first coder for
+   a cell of the first record and freezes that result under ``name``. */
+async function freezeThroughApi(coded, token, name) {
+  const key = coded.keys[0];
+  await coded.fetchCells([key]);
+  const cells = await must(coded.base + '/coding/review/cells?offset=0&limit=50', { token });
+  const field = cells.items.find(item => item.item_key === key).fields.find(one => one.raters.length > 0);
+  assert.ok(field, 'the first record has a cell with the values of the coders');
+  const made = await http(coded.base + '/coding/consensus', { method: 'POST', token, body: { item_key: key, field_key: String(field.field_key),
+    value: field.raters[0].value, source: { page: 'coding_review' }, rationale: 'The first coder read it right',
+    rater_record_ids: field.raters.map(rater => rater.record_id) } });
+  assert.ok(made.status >= 200 && made.status < 300, 'the review result through the API: ' + made.text.slice(0, 300));
+  return must(coded.base + '/coding/freezes', { method: 'POST', token, body: { name, consensus_ids: [made.data.id] } });
+}
+/* Two studies with one effect each, made through the API as the owner (once): the synthesis on
+   the analysis page is run for them (comparison C, outcome O, time point T, mean difference). */
+async function analysisEffects(coded, token) {
+  const made = [['GATE-S1', 'Study one', 0, 1.0], ['GATE-S2', 'Study two', 1, 1.5]];
+  const studies = (await must(coded.base + '/analysis/studies', { token })).studies;
+  for (const [id, label, at] of made) {
+    if (!studies.some(study => study.id === id)) {
+      await must(coded.base + '/analysis/studies', { method: 'POST', token, body: { id, label, reports: [coded.keys[at]] } });
+    }
+  }
+  const effects = (await must(coded.base + '/analysis/effects', { token })).effects;
+  for (const [id, , at, estimate] of made) {
+    if (effects.some(effect => effect.study_id === id && effect.comparison === 'C')) continue;
+    await must(coded.base + '/analysis/effects', { method: 'POST', token, body: { study_id: id, comparison: 'C', outcome: 'O', timepoint: 'T',
+      measure: 'MD', estimate, se: 0.2, source_key: coded.keys[at], effect_direction: 'first_vs_second' } });
+  }
+}
+/* The analysis page of the task with a synthesis run for the effects made through the API: the
+   view of the synthesis is chosen, the scope is written, the measure, the model and the interval
+   are chosen, and the synthesis runs. What the page says when it did not is the error. */
+async function synthesisOn(page, task) {
+  await pickTheTask(page, task);
+  await nav(page, 'analysis');
+  await waitFor(page, () => {
+    const section = document.querySelector('.page[data-p="analysis"]');
+    const measure = document.getElementById('anMeasure');
+    return !!(section && section.classList.contains('on') && !section.inert && measure && !measure.disabled);
+  }, 'the analysis page has loaded and knows its measures');
+  /* The page shows one view at a time: the scope and the synthesis are in the view of the pooled
+     effect, reached the way the page's own navigation reaches it. */
+  await page.evaluate(() => window.RFWorkspaceShell.navigate({ page: 'analysis', group: 'synthesis', tool: 'pooled-effect' }));
+  await page.locator('#anSynthesize').waitFor({ state: 'visible', timeout: 8000 });
+  await page.locator('#anComparison').waitFor({ state: 'visible', timeout: 6000 });
+  for (const [id, value] of [['anComparison', 'C'], ['anOutcome', 'O'], ['anTimepoint', 'T']]) {
+    await page.locator('#' + id).fill(value);
+    await page.locator('#' + id).dispatchEvent('change');
+  }
+  await page.locator('#anMeasure').selectOption('MD');
+  /* The model and the interval are chosen in the editor of the model settings and applied from
+     there, the way the page works. */
+  await page.locator('#anEditModel').click();
+  await page.locator('#anApplyModel').waitFor({ state: 'visible', timeout: 6000 });
+  await page.locator('#anDraftModel').selectOption('fixed');
+  await page.locator('#anDraftCiMethod').selectOption('normal');
+  await page.locator('#anApplyModel').click();
+  await waitFor(page, () => document.getElementById('anModel').value === 'fixed' && document.getElementById('anCiMethod').value === 'normal',
+    'the model and the interval are applied');
+  await quiet(page);
+  await page.locator('#anSynthesize').click();
+  const ran = await waitFor(page, () => {
+    if (!document.getElementById('anSynthesisOverview').hidden) return 'ran';
+    const text = document.getElementById('anSynthesisResult').textContent;
+    return /请先选择|未完成|失败|Error|error|错误/.test(text) && !/已等待/.test(text) ? 'the page says: ' + text.slice(0, 400) : null;
+  }, 'the synthesis ran on the analysis page', { timeout: 40000 });
+  if (ran !== 'ran') throw new Error('the synthesis did not run on the analysis page: ' + ran);
+  await waitFor(page, () => document.getElementById('anReproduction').disabled === false, 'the panel of the saved run can be opened');
+}
+/* Opens the panel that saves the synthesis and waits until its save button is free (the choice of
+   the frozen version is there by then, or there is none). */
+async function openSavePanel(page) {
+  await quiet(page);
+  await page.locator('#anReproduction').click();
+  await page.locator(PANEL + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+  await waitFor(page, selector => {
+    const save = document.querySelector(selector + ' .analysis-r-content > button.b-go');
+    return !!save && !save.disabled;
+  }, 'the save button of the panel is ready', { arg: PANEL });
+}
+/* What the choice of the frozen version shows in the panel. */
+function citeShown() {
+  const dialog = document.querySelector('dialog.analysis-r-dialog');
+  const block = dialog.querySelector('.rf-coding-review-cite');
+  if (!block) return { exists: false, content: dialog.querySelector('.analysis-r-content').textContent.slice(0, 400) };
+  const select = block.querySelector('select');
+  const note = block.querySelector('p[role="note"]');
+  const rect = node => { const box = node.getBoundingClientRect(); return { left: Math.round(box.left), top: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height) }; };
+  return { exists: true, title: block.querySelector('label span').textContent, hint: block.querySelector('p:not([role])').textContent,
+    options: [...select.options].map(option => option.value + '=' + option.textContent), chosen: select.value,
+    note: note.textContent, noteHidden: note.hidden, direction: getComputedStyle(dialog).direction,
+    select: rect(select), block: rect(block), viewport: { width: innerWidth, height: innerHeight },
+    chinese: (block.textContent.match(new RegExp('[\\u3400-\\u9fff]', 'g')) || []).join('') };
+}
+/* Saves the synthesis from the panel with the version chosen now. Returns the status, what went
+   to the server, the number of the run and the facts its preview shows; what the panel says
+   when the save did not go is the error. */
+async function saveFromPanel(page) {
+  const saved = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/analysis/runs'), { timeout: 30000 });
+  await page.locator(PANEL + ' .analysis-r-content > button.b-go').click();
+  const response = await saved;
+  let answer = null;
+  try { answer = await response.json(); } catch { /* not JSON */ }
+  let body = null;
+  try { body = response.request().postDataJSON(); } catch { /* no body */ }
+  const shown = await waitFor(page, selector => {
+    const content = document.querySelector(selector + ' .analysis-r-content');
+    if (content.querySelector('dl.analysis-r-facts')) return 'preview';
+    const alert = content.querySelector('p[role="alert"]');
+    return alert ? 'the panel says: ' + alert.textContent : null;
+  }, 'the preview of the saved run is on screen', { arg: PANEL, timeout: 30000 });
+  if (shown !== 'preview') throw new Error('the save from the panel: ' + shown + ' (status ' + response.status() + ')');
+  const facts = await page.evaluate(selector => [...document.querySelector(selector + ' dl.analysis-r-facts').children]
+    .map(node => [node.tag, node.textContent, node.getAttribute('translate')]), PANEL);
+  return { status: response.status(), body, runId: answer?.run_id, facts };
+}
+/* What the coding worklist shows: its mode, its modes, the button of the desk, its status line,
+   the titles of its rows, and its direction. */
+function worklistShown() {
+  const dialog = document.querySelector('dialog[aria-labelledby="rf-coding-worklist-title"]');
+  const select = dialog.querySelector('select');
+  const button = dialog.querySelector('#rf-coding-review-open');
+  const rect = node => { const box = node.getBoundingClientRect(); return { left: Math.round(box.left), top: Math.round(box.top), width: Math.round(box.width), height: Math.round(box.height) }; };
+  return { open: dialog.open, mode: select.value, options: [...select.options].map(option => option.value + '=' + option.textContent),
+    button: button ? { text: button.textContent, hidden: button.hidden, visible: !!(button.offsetWidth || button.offsetHeight), rect: rect(button) } : null,
+    status: dialog.querySelector('p[role="status"]').textContent,
+    rows: [...dialog.querySelectorAll('ul > li > button')].map(node => node.textContent),
+    direction: getComputedStyle(dialog).direction };
+}
+async function openWorklist(page) {
+  await quiet(page);
+  await page.locator('#rfCodingWorklist').click();
+  await page.locator(WORKLIST + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+}
+const worklistListed = page => waitFor(page, selector => document.querySelectorAll(selector + ' ul > li').length > 0, 'the worklist lists records', { arg: WORKLIST });
+/* The coding page of the task has asked and got the entry verdict. */
+const benchOf = async (browser, task, token, options) => {
+  const opened = await open(browser, token, options);
+  await codingPage(opened, task);
+  return opened;
+};
+
 /* ---------- the instance with the switch off ---------- */
 async function offRun(browser) {
   const owner = await account('review-off-owner' + RUN);
@@ -631,6 +820,29 @@ async function offRun(browser) {
       assert.deepEqual(page.reviewRequests.slice(sent), [], 'still nothing is asked');
       assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
       await shot(page, 'coding-review-10-switch-off');
+    });
+
+    await check('the server with the switch off: the coding worklist offers its shared mode as before the desk, without the button of the desk, and the desk is not opened from it', async () => {
+      const page = await open(browser, owner.token);
+      pages.push(page);
+      const { verdict } = await codingPage(page, team);
+      note('the entry verdict on the coding page with the switch off', verdict);
+      await openWorklist(page);
+      let shown = await page.evaluate(worklistShown);
+      note('the coding worklist with the switch off, in the coding mode', shown);
+      assert.deepEqual(shown.options, ['coding=数据提取与编码', 'appraisal=文献评价', 'shared=' + CITED_WORDS.zh.shared],
+        'the shared mode is offered as before the desk existed');
+      assert.equal(await page.locator(WORKLIST + ' #rf-coding-review-open').isHidden(), true, 'no button of the desk in the coding mode');
+      await page.locator(WORKLIST + ' select').first().selectOption('shared');
+      shown = await page.evaluate(worklistShown);
+      note('the coding worklist with the switch off, in the shared mode', shown);
+      assert.equal(shown.mode, 'shared');
+      assert.equal(await page.locator(WORKLIST + ' #rf-coding-review-open').isHidden(), true, 'no button of the desk while the switch is off');
+      assert.equal(await page.evaluate(key => window.RFCodingReview.openAt(key), team.keys[0]), false, 'the desk is not opened from a record');
+      assert.equal(await deskOpen(page), false);
+      assert.equal(await page.locator(WORKLIST + '[open]').count(), 1, 'the worklist stays open');
+      await shot(page, 'coding-review-11-switch-off-worklist');
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
     });
   } finally {
     for (const opened of pages) await opened.context().close().catch(() => {});
@@ -1896,6 +2108,230 @@ function keysLine(selector) {
       await closeRecords(phone);
       await closeDesk(phone);
       assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
+    });
+
+    /* ---------- the fifth part ---------- */
+
+    await check('the analysis page in Chinese: saving the synthesis offers the frozen versions above the save button, a version that is not the newest of its name says so, and the saved run cites the version chosen', async () => {
+      let listed = await versions(coded, owner.token);
+      /* By hand, without the checks before: the task has no version, or none with an older one. */
+      if (!listed.freezes.some(row => listed.freezes.some(other => other !== row && other.name === row.name))) {
+        await freezeThroughApi(coded, owner.token, 'Gate pass');
+        await freezeThroughApi(coded, owner.token, 'Gate pass');
+        listed = await versions(coded, owner.token);
+      }
+      const offer = offerOf(listed.freezes, 'zh');
+      note('the frozen versions the analysis page offers, and what is expected', {
+        versions: listed.freezes.map(row => [row.id, row.name, row.version, row.created_at]), offer });
+      await analysisEffects(coded, owner.token);
+      page = await open(browser, owner.token);
+      pages.push(page);
+      await synthesisOn(page, coded);
+      await openSavePanel(page);
+      const shown = await page.evaluate(citeShown);
+      note('the choice of the frozen version, in Chinese', shown);
+      assert.equal(shown.exists, true, 'the choice is in the panel that saves: ' + shown.content);
+      assert.equal(shown.title, CITED_WORDS.zh.cited);
+      assert.equal(shown.hint, CITED_WORDS.zh.hint);
+      assert.deepEqual(shown.options, offer.options);
+      assert.equal(shown.chosen, offer.chosen, 'the newest version of a name is chosen to begin with');
+      assert.equal(await page.locator(CITE + ' p[role="note"]').isHidden(), true, 'nothing is said about the version chosen to begin with');
+      /* The choice sits above the save button, and the button is free. */
+      const place = await page.evaluate(selector => {
+        const content = document.querySelector(selector + ' .analysis-r-content');
+        const block = content.querySelector('.rf-coding-review-cite');
+        const save = content.querySelector('button.b-go');
+        return { classes: [...content.children].map(node => node.className), blockBottom: Math.round(block.getBoundingClientRect().bottom),
+          saveTop: Math.round(save.getBoundingClientRect().top), disabled: save.disabled };
+      }, PANEL);
+      note('the children of the panel, the bottom of the choice, the top of the save button, whether it is disabled', place);
+      assert.deepEqual(place.classes, ['', 'rf-coding-review-cite', 'btn b-go'], 'the explanation, the choice, the save button');
+      assert.ok(place.blockBottom <= place.saveTop + 1, 'the choice is above the save button');
+      assert.equal(place.disabled, false, 'the save button can be used');
+      await shot(page, 'coding-review-35a-analysis-cite-zh');
+      /* A version that is not the newest of its name says which one is. */
+      assert.ok(offer.superseded, 'the task has a version that is not the newest of its name');
+      await page.locator(CITE + ' select').selectOption(String(offer.superseded.id));
+      const noted = await page.evaluate(citeShown);
+      note('the choice with a version that is not the newest', noted.note);
+      assert.equal(noted.noteHidden, false);
+      assert.equal(noted.note, CITED_WORDS.zh.newer(offer.latestOfSuperseded.version));
+      await shot(page, 'coding-review-35b-analysis-not-latest-zh');
+      await page.locator(CITE + ' select').selectOption(offer.chosen);
+      assert.equal(await page.locator(CITE + ' p[role="note"]').isHidden(), true, 'the note is gone for the newest version');
+      /* Saved with the version chosen: the number goes with the save, and the preview of the run
+         ends with the version it cites. */
+      const saved = await saveFromPanel(page);
+      note('what went to the server to save the synthesis, and the facts of the saved run', saved);
+      assert.ok(saved.status >= 200 && saved.status < 300, 'the save went through: ' + saved.status);
+      assert.ok(saved.body, 'the body of the save was read');
+      assert.equal(saved.body.coding_freeze_id, Number(offer.chosen));
+      const chosen = listed.freezes.find(row => String(row.id) === offer.chosen);
+      assert.deepEqual(saved.facts.slice(-2), [['dt', CITED_WORDS.zh.cited, null],
+        ['dd', CITED_WORDS.zh.option(chosen.name, chosen.version, clock(chosen.created_at)), 'no']], 'the last fact of the run is the version it cites');
+      assert.equal(await page.locator(PANEL + ' .rf-coding-review-cite').count(), 0, 'the choice went with the save button');
+      await shot(page, 'coding-review-35c-analysis-saved-zh');
+      const preview = await must(coded.base + '/analysis/runs/' + encodeURIComponent(saved.runId) + '/reproduction?language=r', { token: owner.token });
+      note('what the server keeps of the saved run', { run: saved.runId, freeze: preview.provenance?.coding_freeze });
+      assert.equal(preview.provenance?.coding_freeze?.id, Number(offer.chosen), 'the run on the server cites the version');
+      await page.keyboard.press('Escape');
+      await waitFor(page, selector => !document.querySelector(selector + '[open]'), 'the panel is closed', { arg: PANEL });
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
+    });
+
+    await check('in English: the choice speaks English, and saving with "None" saves without a version: the run cites nothing and its preview has no such fact', async () => {
+      const listed = await versions(coded, owner.token);
+      const offer = offerOf(listed.freezes, 'en');
+      const english = await open(browser, owner.token, { language: 'en' });
+      pages.push(english);
+      await synthesisOn(english, coded);
+      await openSavePanel(english);
+      const shown = await english.evaluate(citeShown);
+      note('the choice of the frozen version, in English', shown);
+      assert.equal(shown.exists, true, 'the choice is in the panel: ' + shown.content);
+      assert.equal(shown.title, CITED_WORDS.en.cited);
+      assert.deepEqual(shown.options, offer.options);
+      assert.equal(shown.chosen, offer.chosen);
+      assert.equal(shown.chinese, '', 'nothing is left in Chinese in the choice');
+      await shot(english, 'coding-review-36a-analysis-cite-en');
+      if (offer.superseded) {
+        await english.locator(CITE + ' select').selectOption(String(offer.superseded.id));
+        assert.equal(await english.locator(CITE + ' p[role="note"]').isVisible(), true);
+        assert.equal(await english.locator(CITE + ' p[role="note"]').textContent(), CITED_WORDS.en.newer(offer.latestOfSuperseded.version));
+      }
+      await english.locator(CITE + ' select').selectOption('');
+      assert.equal(await english.locator(CITE + ' p[role="note"]').isHidden(), true, '"None" cites nothing, so nothing is said');
+      await shot(english, 'coding-review-36b-analysis-none-en');
+      const saved = await saveFromPanel(english);
+      note('what went to the server to save the synthesis without a version', saved);
+      assert.equal(saved.body && 'coding_freeze_id' in saved.body, false, 'no number of a version goes with the save');
+      assert.equal(saved.facts.some(([tag, text]) => text === CITED_WORDS.en.cited), false, 'the preview has no fact of a version');
+      const preview = await must(coded.base + '/analysis/runs/' + encodeURIComponent(saved.runId) + '/reproduction?language=r', { token: owner.token });
+      assert.equal(preview.provenance?.coding_freeze, undefined, 'the run on the server cites no version');
+      await shot(english, 'coding-review-36c-analysis-saved-en');
+      assert.deepEqual(english.pageErrors, [], english.pageErrors.join('\n'));
+    });
+
+    await check('in Arabic, from right to left: the choice and its note speak Arabic with nothing left in Chinese', async () => {
+      const listed = await versions(coded, owner.token);
+      const offer = offerOf(listed.freezes, 'ar');
+      const arabic = await open(browser, owner.token, { language: 'ar' });
+      pages.push(arabic);
+      await synthesisOn(arabic, coded);
+      await openSavePanel(arabic);
+      const shown = await arabic.evaluate(citeShown);
+      note('the choice of the frozen version, in Arabic', shown);
+      assert.equal(shown.exists, true, 'the choice is in the panel: ' + shown.content);
+      assert.equal(shown.direction, 'rtl', 'the panel reads from right to left');
+      assert.equal(shown.title, CITED_WORDS.ar.cited);
+      assert.deepEqual(shown.options, offer.options);
+      assert.equal(shown.chinese, '', 'nothing is left in Chinese in the choice');
+      assert.equal(shown.chosen, offer.chosen);
+      await shot(arabic, 'coding-review-37a-analysis-cite-ar');
+      assert.ok(offer.superseded, 'the task has a version that is not the newest of its name');
+      await arabic.locator(CITE + ' select').selectOption(String(offer.superseded.id));
+      assert.equal(await arabic.locator(CITE + ' p[role="note"]').isVisible(), true);
+      assert.equal(await arabic.locator(CITE + ' p[role="note"]').textContent(), CITED_WORDS.ar.newer(offer.latestOfSuperseded.version));
+      await shot(arabic, 'coding-review-37b-analysis-not-latest-ar');
+      assert.deepEqual(arabic.pageErrors, [], arabic.pageErrors.join('\n'));
+    });
+
+    await check('on a window 390 pixels wide: the choice of the frozen version stays inside the panel and its note is written under it', async () => {
+      const phone = await open(browser, owner.token, { width: 390, height: 844 });
+      pages.push(phone);
+      await synthesisOn(phone, coded);
+      await openSavePanel(phone);
+      const listed = await versions(coded, owner.token);
+      const offer = offerOf(listed.freezes, 'zh');
+      let shown = await phone.evaluate(citeShown);
+      note('the choice of the frozen version on the phone', shown);
+      assert.equal(shown.exists, true, 'the choice is in the panel: ' + shown.content);
+      assert.deepEqual(shown.options, offer.options);
+      assert.ok(shown.select.left >= -0.5 && shown.select.left + shown.select.width <= shown.viewport.width + 0.5,
+        'the select is as wide as the window at most: ' + JSON.stringify(shown.select));
+      await shot(phone, 'coding-review-38a-analysis-cite-phone-390');
+      await phone.locator(CITE + ' select').selectOption(String(offer.superseded.id));
+      shown = await phone.evaluate(citeShown);
+      assert.equal(shown.noteHidden, false);
+      assert.equal(shown.note, CITED_WORDS.zh.newer(offer.latestOfSuperseded.version));
+      assert.ok(shown.noteRect.left >= -0.5 && shown.noteRect.left + shown.noteRect.width <= shown.viewport.width + 0.5,
+        'the note is as wide as the window at most: ' + JSON.stringify(shown.noteRect));
+      await shot(phone, 'coding-review-38b-analysis-not-latest-phone-390');
+      assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
+    });
+
+    await check('the coding worklist: the adjudicator is offered the shared mode with the button of the desk, a record of its second page opens the desk on that record, and the button opens the desk', async () => {
+      page = await benchOf(browser, coded, owner.token);
+      pages.push(page);
+      await openWorklist(page);
+      let shown = await page.evaluate(worklistShown);
+      note('the coding worklist of the adjudicator, in the coding mode', shown);
+      assert.equal(shown.mode, 'coding');
+      assert.deepEqual(shown.options, ['coding=数据提取与编码', 'appraisal=文献评价', 'shared=' + CITED_WORDS.zh.shared], 'the adjudicator is offered the shared mode');
+      assert.ok(shown.button, 'the button of the desk is in the worklist');
+      assert.equal(shown.button.text, CITED_WORDS.zh.openDesk);
+      assert.equal(await page.locator(WORKLIST + ' #rf-coding-review-open').isHidden(), true, 'not shown in the coding mode');
+      await shot(page, 'coding-review-39a-worklist-coding-zh');
+      await page.locator(WORKLIST + ' select').first().selectOption('shared');
+      await worklistListed(page);
+      shown = await page.evaluate(worklistShown);
+      note('the coding worklist of the adjudicator, in the shared mode', shown);
+      assert.equal(shown.mode, 'shared');
+      assert.equal(await page.locator(WORKLIST + ' #rf-coding-review-open').isVisible(), true, 'the button of the desk shows in the shared mode');
+      await shot(page, 'coding-review-39b-worklist-shared-zh');
+      /* To the second page of the worklist, and from there into the desk: the desk turns to the
+         page that holds the record. */
+      const next = page.locator(WORKLIST + ' > .row > button').nth(1);
+      if (await next.isEnabled()) await next.click();
+      await page.waitForFunction(selector => !/载入|Loading/.test(document.querySelector(selector + ' p[role="status"]').textContent), WORKLIST, { timeout: 10000 });
+      const before = page.reviewRequests.length;
+      const title = (await page.evaluate(worklistShown)).rows[0];
+      assert.ok(title, 'the worklist lists a record on this page');
+      const cellsRead = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/coding/review/cells'), { timeout: 20000 });
+      await page.locator(WORKLIST + ' ul > li > button', { hasText: title }).first().click();
+      await cellsRead;
+      await waitFor(page, selector => !document.querySelector(selector + '[open]'), 'the worklist is closed', { arg: WORKLIST });
+      await page.locator(DESK + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+      /* The desk reads the page of its opening, then the page that holds the record: wait for a
+         list that is not loading any more with the record on screen. */
+      await waitFor(page, selector => {
+        const desk = document.querySelector(selector);
+        return desk.querySelectorAll('.rf-coding-review-list > li').length > 0
+          && !/载入|Loading/.test(desk.querySelector('p[role="status"]').textContent)
+          && (desk.querySelector('.rf-coding-review-detail-head')?.textContent || '') !== '';
+      }, 'the desk opened from the worklist has read its page and shows the record', { arg: DESK });
+      const desk = await page.evaluate(deskShown);
+      note('the desk opened from the worklist', { status: desk.status, range: await rangeText(page), title: await page.locator(DESK + ' .rf-coding-review-detail-head').textContent(),
+        asked: page.reviewRequests.slice(before).map(request => request.method + ' ' + request.path) });
+      assert.equal(await page.locator(DESK + ' .rf-coding-review-detail-head').textContent(), title, 'the desk is on the record clicked');
+      assert.deepEqual(page.reviewRequests.slice(before).filter(request => request.path.includes('/workspace-worklist') === false && !request.path.includes('/coding/review/')).map(request => request.path), [],
+        'nothing else than the review routes was asked');
+      await shot(page, 'coding-review-39c-desk-from-worklist-zh');
+      await closeDesk(page);
+      /* The button of the desk closes the worklist and opens the desk. */
+      await openWorklist(page);
+      await page.locator(WORKLIST + ' select').first().selectOption('shared');
+      await page.locator(WORKLIST + ' #rf-coding-review-open').click();
+      await waitFor(page, selector => !document.querySelector(selector + '[open]'), 'the worklist is closed', { arg: WORKLIST });
+      await page.locator(DESK + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+      assert.equal(await deskOpen(page), true, 'the desk opened by its button');
+      await closeDesk(page);
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
+    });
+
+    await check('the coding worklist: a coder of the team and a task that is not a team task have no shared mode and no button of the desk', async () => {
+      for (const [who, task, why] of [[member, coded, 'a coder of the team'], [owner, personal, 'a task that is not a team task']]) {
+        const opened = await benchOf(browser, task, who.token);
+        pages.push(opened);
+        await openWorklist(opened);
+        const shown = await opened.evaluate(worklistShown);
+        note('the coding worklist for ' + why, shown);
+        assert.deepEqual(shown.options, ['coding=数据提取与编码', 'appraisal=文献评价'], why + ': no shared mode');
+        assert.equal(await opened.locator(WORKLIST + ' #rf-coding-review-open').isHidden(), true, why + ': no button of the desk');
+        assert.equal(shown.mode, 'coding');
+        await shot(opened, 'coding-review-40-worklist-' + (who === member ? 'coder' : 'personal') + '-zh');
+        await opened.context().close().catch(() => {});
+      }
     });
 
     await check('no script error on the way, on every page that was opened', async () => {
