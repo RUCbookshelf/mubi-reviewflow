@@ -8,7 +8,9 @@
  * cells and the cards of a narrow window, the fetch of the coders' latest coding (what goes to the
  * server, what is said while it runs and when it is done or failed), and the review of one cell
  * (what goes to the server, the reason that is required, the two ways of saving, a value a coder
- * changed meanwhile, and keeping the result of the last review).
+ * changed meanwhile, and keeping the result of the last review); then what works on many cells at
+ * once: taking every cell the coders filled alike, the keys of the desk and where the focus goes,
+ * and the dialog that freezes a version.
  *
  * The real script runs on a small fake page with the real dictionary; the server is answered from
  * fixed data and every request (its way, its body and its request number) is written down. What
@@ -98,7 +100,7 @@ const shelf = total => (request, path) => {
    With the children as the only way on, it prints each node once. */
 function node(tag) {
   const item = {
-    tag, children: [], attrs: {}, listeners: {}, style: {}, open: false,
+    tag, children: [], attrs: {}, listeners: {}, style: {}, open: false, returnValue: '',
     id: '', hidden: false, disabled: false, _text: '',
     get textContent() { return this._text + this.children.map(child => child.textContent).join(''); },
     set textContent(value) { this._text = String(value); this.children = []; },
@@ -143,17 +145,34 @@ function node(tag) {
       else if (name === 'hidden' || name === 'disabled') this[name] = true;
     },
     getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; },
+    /* The nearest element above (or this one) a plain selector names: a tag or a class. */
+    closest(selector) {
+      for (let at = this; at; at = at.parentElement) {
+        const name = selector.replace(/^\./, '');
+        if (selector.startsWith('.') ? at.classList.contains(name) : at.tag === name) return at;
+      }
+      return null;
+    },
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
-    /* What a control tells goes up to what holds it, as on a real page. */
+    /* What a control tells goes up to what holds it, as on a real page; the target stays the one
+       the event started from. */
     dispatchEvent(event) {
+      if (event.target === undefined) event.target = this;
       for (const handler of this.listeners[event.type] || []) handler(event);
-      if (event.bubbles !== false) this.parentElement?.dispatchEvent(event);
+      if (event.bubbles !== false && this.parentElement) this.parentElement.dispatchEvent(event);
+      /* What reaches the body of the page reaches the listeners of the document. */
+      else if (event.bubbles !== false && this.tag === 'body') document.dispatchEvent(event);
     },
     showModal() { this.open = true; },
-    close() {
+    /* A dialog closes with the way that was chosen, and says it when it is closed. */
+    close(result = '') {
       if (!this.open) return;
       this.open = false;
-      this.dispatchEvent({type: 'close'});
+      this.returnValue = String(result);
+      /* On a real page the word that a dialog closed arrives a step after it closed; ``lateClose``
+         makes the fake page do the same. */
+      if (this.lateClose) setImmediate(() => this.dispatchEvent({type: 'close'}));
+      else this.dispatchEvent({type: 'close'});
     },
     focus() { document.activeElement = this; },
   };
@@ -191,26 +210,31 @@ let document = null;
 
 /* Which review route a path asks for. */
 const routeOf = path => path.endsWith('/access') ? 'access' : path.includes('/coding/review/cells?') ? 'cells'
-  : path.endsWith('/coding/review/snapshot') ? 'snapshot' : path.endsWith('/coding/consensus') ? 'consensus' : 'other';
+  : path.endsWith('/coding/review/snapshot') ? 'snapshot' : path.endsWith('/coding/consensus/batch') ? 'batch'
+    : path.endsWith('/coding/consensus') ? 'consensus' : path.endsWith('/coding/review/latest-consensus') ? 'latest'
+      : path.includes('/coding/freezes?') ? 'freezes' : path.endsWith('/coding/freezes') ? 'freeze' : 'other';
 
 /* The coding page with its toolbar ("next" button, then the personal worklist button, as
  * coding_worklist.js puts it), the real dictionary and the real script. The server answers the
- * verdict with ``verdict``, the pages of the desk with ``cells``, the fetch with ``snapshot`` and
- * the saving with ``consensus``: each a value, or a function of the request that answers it (or
- * throws). ``failures`` and ``hold`` are by route (``verdict`` for the access one): an error that
- * is thrown, or a function of the request that returns one (or nothing) and may count its calls;
- * a promise the request waits for. ``lang`` is 0 for the Chinese interface and 1 for the English
+ * verdict with ``verdict``, the pages of the desk with ``cells``, the fetch with ``snapshot``, the
+ * saving with ``consensus``, the taking of many cells with ``batch``, the count of the freeze
+ * dialog with ``latest``, the writing of a version with ``freeze`` and the list of the versions
+ * with ``freezes``: each a value, or a function of the request that answers it (or throws).
+ * ``failures`` and ``hold`` are by route (``verdict`` for the access one): an error that is
+ * thrown, or a function of the request that returns one (or nothing) and may count its calls; a
+ * promise the request waits for. ``lang`` is 0 for the Chinese interface and 1 for the English
  * one, ``width`` the width of the window, ``sources`` the sources of the workflow (none: the page
  * has no workflow controls). */
 async function openPage({verdict = ADJUDICATOR, cells = DESK, lang = 0, width = 1280, sources = SOURCES,
   snapshot = () => ({coders: NAMED, updated: 0, unchanged: 0, skipped: [], skipped_members: [], cleared: []}),
-  consensus = () => ({}), failures = {}, hold = {}} = {}) {
+  consensus = () => ({}), batch = () => ({written: 0, cells: []}), latest = () => ({total_cells: 0, cells: []}),
+  freeze = () => ({}), freezes = () => ({freezes: [], total: 0}), failures = {}, hold = {}} = {}) {
   const script = read('coding_review.js');
   const locale = read('coding_review_locale.js');
   const calls = [];
   const requests = [];
   const toasts = [];
-  const answers = {verdict, cells, snapshot, consensus};
+  const answers = {verdict, cells, snapshot, consensus, batch, latest, freeze, freezes};
   const numbers = [];
   const dictionary = new Map();
   const body = node('body');
@@ -244,6 +268,7 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, lang = 0, width = 
      uses for the close button); they are in the page's own dictionaries, not in the desk's. */
   RFLang.register([
     ['关闭', 'Close'],
+    ['取消', 'Cancel'],
     Object.assign(['状态', 'Status'], {aliases: ['coding_worklist.filter'], aliasOnly: true}),
     Object.assign(['上一页', 'Previous page'], {aliases: ['coding_worklist.previous'], aliasOnly: true}),
     Object.assign(['下一页', 'Next page'], {aliases: ['coding_worklist.next'], aliasOnly: true}),
@@ -287,6 +312,22 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, lang = 0, width = 
   const bodyBox = dialog.children[3];
   const listPane = bodyBox.children[3].children[0];
   const detail = bodyBox.children[3].children[1];
+  /* The question with two ways out, and the dialog that freezes a version. */
+  const askDialog = find(body, child => child.tag === 'dialog' && child.classList.contains('rf-coding-review-ask'));
+  const freezeDialog = find(body, child => child.tag === 'dialog' && child.classList.contains('rf-coding-review-freeze'));
+  /* What the user presses on the keyboard: ``alt`` with a letter, or Esc on a dialog. */
+  const key = async (target, name, extra = {}) => {
+    const event = {type: 'keydown', key: name, altKey: true, prevented: false,
+      preventDefault() { this.prevented = true; }, ...extra};
+    target.dispatchEvent(event);
+    await flush();
+    return event;
+  };
+  const escape = target => {
+    const event = {type: 'cancel', prevented: false, preventDefault() { this.prevented = true; }};
+    target.dispatchEvent(event);
+    return event;
+  };
   /* Clicks and waits for what the click started; ``press`` only clicks. */
   const press = target => {
     assert.ok(target, 'the page does not have this control');
@@ -305,13 +346,14 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, lang = 0, width = 
     await flush();
   };
   return {
-    S: page.S, calls, requests, toasts, answers, failures, hold, desk: page.RFCodingReview, dictionary, numbers,
+    S: page.S, calls, requests, toasts, answers, failures, hold, desk: page.RFCodingReview, dictionary, numbers, document,
     entry: document.getElementById('rfCodingReviewEntry'),
     dialog, title: headRow.children[0], close: headRow.children[1], notice: dialog.children[1],
     coders: dialog.children[2], body: bodyBox, status: dialog.children[4],
     style: head.children[0].textContent,
     /* The parts of the desk, in the order the dialog holds them. */
     fetchButton: bodyBox.children[0].children[0], fetchedAt: bodyBox.children[0].children[1],
+    adoptButton: bodyBox.children[0].children[2],
     statusFilter: bodyBox.children[1].children[0].children[1], sourceFilter: bodyBox.children[1].children[1].children[1],
     sourceWrap: bodyBox.children[1].children[1], pickerPane: bodyBox.children[2],
     picker: bodyBox.children[2].children[0], position: bodyBox.children[2].children[1].children[1],
@@ -319,6 +361,14 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, lang = 0, width = 
     listPane, list: listPane.children[0], range: listPane.children[1].children[1],
     previousPage: listPane.children[1].children[0], nextPage: listPane.children[1].children[2],
     detail, detailHead: detail.children[0], grid: detail.children[1], review: detail.children[2],
+    /* Under the desk: the keys and the way to the freeze dialog (the dialog itself: its name
+       box, the count, the warning, the sentence of the warning that cannot be undone, its buttons). */
+    keysHint: dialog.children[5].children[0], freezeButton: dialog.children[5].children[1],
+    askDialog, askText: askDialog.children[1], askNo: askDialog.children[2].children[0], askYes: askDialog.children[2].children[1],
+    freezeDialog, freezeName: freezeDialog.children[2], freezeCounts: freezeDialog.children[4], freezeWarning: freezeDialog.children[5],
+    freezeSend: freezeDialog.children[7].children[1], freezeStatus: freezeDialog.children[8],
+    active: () => document.activeElement,
+    key, escape,
     fire: async type => { document.dispatchEvent({type}); await flush(); },
     resize: async width => { page.innerWidth = width; page.dispatchEvent({type: 'resize'}); await flush(); },
     press, change, type,
@@ -534,9 +584,9 @@ test('while the desk is loading, the sentence says so; when the page cannot be r
   assert.equal(page.list.children.length, 0, 'the list stays empty');
 });
 
-test('the desk says what is empty: no report in the coding stage, no value of any coder before the first fetch, or both', async () => {
+test('the desk says what is empty: no report in the coding stage (said once, whatever else is missing), or no value of any coder before the first fetch', async () => {
   const cases = [
-    [CELLS(0, []), [NO_RECORDS, NOT_FETCHED].join(' ')],
+    [CELLS(0, []), NO_RECORDS],
     [CELLS(0, NAMED), NO_RECORDS],
     [CELLS(6, []), NOT_FETCHED],
     [CELLS(6, NAMED), ''],
@@ -933,17 +983,7 @@ test('a fetch that stopped is sent on where it stopped: the request that failed 
   assert.equal(page.status.textContent, fetched(0, 0, 0));
 });
 
-test('with a filter on, only the records of the filter are fetched; an empty list sends nothing at all', async () => {
-  const page = await openDesk({cells: (request, path) => {
-    const query = new URL('http://desk' + path).searchParams;
-    if (query.get('status') === 'disagreement') return {...PAGE_OF([DEBATED], 1, 0), limit: Number(query.get('limit'))};
-    return shelf(120)(request, path);
-  }});
-  await page.change(page.statusFilter, 'disagreement');
-  await page.click(page.fetchButton);
-  assert.deepEqual(page.calls.filter(call => call.includes('limit=100')),
-    ['/api/tasks/T1/coding/review/cells?offset=0&limit=100&status=disagreement'], 'the keys are read under the filter too');
-  assert.deepEqual(plain(page.sent('snapshot').map(request => request.body)), [{item_keys: ['K1']}]);
+test('an empty queue sends nothing at all when the fetch is asked for', async () => {
   const empty = await openDesk({cells: CELLS(0, [])});
   await empty.click(empty.fetchButton);
   assert.deepEqual(empty.sent('snapshot'), [], 'nothing is sent for an empty list');
@@ -1171,4 +1211,717 @@ test('the one who may only read sees the cells and what the coders saved, and no
   assert.equal(radios(page).length, 0);
   assert.equal(rationaleBox(page), null);
   assert.equal(all(page.review, child => child.tag === 'button').length, 0);
+});
+
+/* ---------- the six corrections asked for after the second part ---------- */
+test('what the page hides stays hidden: the desk carries a rule that outlasts its own display rules', async () => {
+  const page = await openPage();
+  assert.ok(page.style.includes('.rf-coding-review [hidden]{display:none!important}'),
+    'the rule is in the style the script puts on the page (the picker row has a display rule of its own)');
+});
+
+test('the fetch takes the whole coding queue, whatever the filter of the list says', async () => {
+  const page = await openDesk({cells: (request, path) => {
+    const query = new URL('http://desk' + path).searchParams;
+    if (!query.get('status')) return shelf(120)(request, path);
+    return {...PAGE_OF([DEBATED], 1, 0), limit: Number(query.get('limit'))};
+  }});
+  await page.change(page.statusFilter, 'disagreement');
+  await page.click(page.fetchButton);
+  assert.deepEqual(page.calls.filter(call => call.includes('limit=100')),
+    ['/api/tasks/T1/coding/review/cells?offset=0&limit=100', '/api/tasks/T1/coding/review/cells?offset=100&limit=100'],
+    'the keys are read without the filter of the list');
+  assert.deepEqual(plain(page.sent('snapshot').map(request => request.body.item_keys.length)), [100, 20], 'every record of the queue goes out');
+});
+
+test('when the task changes while a fetch is on its way, the fetch stops: nothing more is sent, to either task', async () => {
+  const page = await openDesk({cells: shelf(250)});
+  let release;
+  page.hold.snapshot = request => request.body.item_keys[0] === 'K101' ? new Promise(resolve => { release = resolve; }) : null;
+  page.press(page.fetchButton);
+  await flush();
+  assert.equal(page.sent('snapshot').length, 2, 'the second request of three is on its way');
+  /* The user goes to another task: the desk closes. */
+  page.S.task = {task_id: 'T2'};
+  page.answers.verdict = CODER;
+  await page.fire('reviewflow:task-context-changed');
+  assert.equal(page.dialog.open, false);
+  release();
+  await flush();
+  assert.equal(page.sent('snapshot').length, 2, 'the third request is not sent any more');
+  /* (The question of who the account is on the other task is the page's own, asked of every task.) */
+  assert.deepEqual(page.requests.filter(request => request.route !== 'access' && request.path.startsWith('/api/tasks/T2/coding/review/')), [],
+    'nothing of the fetch reaches the other task');
+});
+
+test('a save whose answer comes after the task changed reads nothing of the new task and leaves no request number behind', async () => {
+  const page = await openDesk();
+  await pickCell(page, 1);
+  await page.type(rationaleBox(page), 'counted');
+  let release;
+  page.hold.consensus = () => new Promise(resolve => { release = resolve; });
+  page.click(buttonNamed(page.review, '保存这一格'));
+  await flush();
+  assert.equal(page.sent('consensus').length, 1);
+  page.S.task = {task_id: 'T2'};
+  page.answers.verdict = CODER;
+  await page.fire('reviewflow:task-context-changed');
+  release();
+  await flush();
+  const reads = page.sent('cells');
+  assert.ok(reads.every(request => request.path.startsWith('/api/tasks/T1/')), 'the list of the other task is not read');
+  assert.equal(reads.length, 1, 'and the list of the old task is not read again either');
+  /* Back on the first task: the same content saved again is a new request, with a new number. */
+  page.hold.consensus = null;
+  page.S.task = {task_id: 'T1'};
+  page.answers.verdict = ADJUDICATOR;
+  await enter(page);
+  await page.click(page.entry);
+  await pickCell(page, 1);
+  await page.type(rationaleBox(page), 'counted');
+  await page.click(buttonNamed(page.review, '保存这一格'));
+  assert.equal(page.sent('consensus').length, 2);
+  assert.notEqual(page.sent('consensus')[1].requestId, page.sent('consensus')[0].requestId, 'the number of the attempt that never came back is not used again');
+});
+
+test('the desk is drawn again only when the window crosses one of its two widths', async () => {
+  const page = await openDesk();
+  await pickCell(page, 0);
+  const wide = rationaleBox(page);
+  await page.resize(1100);
+  assert.equal(rationaleBox(page), wide, 'a window that stays wide does not rebuild the review area: what is being typed keeps its focus');
+  await page.resize(800);
+  assert.notEqual(rationaleBox(page), wide, 'crossing 900 puts the picker in place of the list');
+  const middle = rationaleBox(page);
+  await page.resize(750);
+  assert.equal(rationaleBox(page), middle, 'still between the two widths: nothing is rebuilt');
+  await page.resize(600);
+  assert.notEqual(rationaleBox(page), middle, 'crossing 700 turns the table into cards');
+  assert.equal(page.grid.children[0].classList.contains('rf-coding-review-card'), true);
+});
+
+test('without any record in the queue the desk says one sentence and shows neither the pager nor the picker', async () => {
+  const page = await openDesk({cells: CELLS(0, [])});
+  assert.equal(page.status.textContent, NO_RECORDS, 'no second sentence when there is nothing in the queue');
+  const pager = page.listPane.children[1];
+  assert.equal(pager.hidden, true, 'no pager row');
+  assert.equal(pager.textContent, '', 'and no "0–0 of 0" in it');
+  const owner = await openDesk({verdict: OWNER, cells: CELLS(0, [])});
+  assert.equal(owner.status.textContent, NO_RECORDS, 'the same to the one who may only read');
+  const phone = await openDesk({cells: CELLS(0, []), width: 390});
+  assert.equal(phone.pickerPane.hidden, true, 'no empty picker on a phone');
+});
+
+test('the English words for taking the value of a coder carry no apostrophe', async () => {
+  const page = await openDesk({lang: 1});
+  await pickCell(page, 0);
+  assert.equal(radios(page)[0].parentElement.textContent, ' Use the value of 张三: RCT');
+});
+
+/* ---------- the third part: taking every agreed cell, the keys, the freeze dialog ---------- */
+
+/* A cell every coder filled alike and nobody reviewed: it may be taken at once. */
+const AGREE = (key, value, ids) => FIELD(key, {status: 'pending_review', raters: [SEEN(12, ids[0], value), SEEN(15, ids[1], value)]});
+/* A record that waits for a review with five cells: two that may be taken, one the coders differ
+   on, one only a coder filled, one reviewed already. */
+const TAKEN = ITEM('K1', [AGREE('design', 'RCT', [601, 602]), AGREE('size', 120, [603, 604]),
+  FIELD('later', {status: 'disagreement', raters: [SEEN(12, 605, 'a'), SEEN(15, 606, 'b')]}),
+  FIELD('solo', {status: 'pending_review', raters: [SEEN(12, 607, 'x')]}),
+  FIELD('notes', {status: 'consensus', raters: [SEEN(12, 608, 'ok'), SEEN(15, 609, 'ok')],
+    consensus: RESULT('ok', 'Both wrote the same.', [608, 609])})], {status: 'pending_review'});
+/* The list of the desk is the usual one; the records that wait for a review are answered with
+   ``queue`` when the desk asks for them: a page as it is (cut by the offset and the limit asked
+   for), or a function that answers by itself. */
+const waiting = (queue, list = DESK) => (request, path) => {
+  const query = new URL('http://desk' + path).searchParams;
+  if (query.get('status') !== 'pending_review') return list;
+  if (typeof queue === 'function') return queue(request, path);
+  const offset = Number(query.get('offset'));
+  const limit = Number(query.get('limit'));
+  return {...PAGE_OF(queue.items.slice(offset, offset + limit), queue.total, offset), limit};
+};
+/* A queue of records that each carry one cell every coder filled alike. */
+const rows = total => (request, path) => {
+  const query = new URL('http://desk' + path).searchParams;
+  const offset = Number(query.get('offset'));
+  const limit = Number(query.get('limit'));
+  const items = Array.from({length: Math.max(0, Math.min(limit, total - offset))}, (_, index) =>
+    ITEM('R' + (offset + index + 1), [AGREE('f1', 'same', [offset + index + 1, 5000 + offset + index])]));
+  return {...PAGE_OF(items, total, offset), limit};
+};
+const cellTitle = page => page.review.children[0].textContent;
+const ADOPT_ASK = '将把 {0} 个“编码员完全一致”的格子定为核对结果，理由统一写“编码员取值一致，直接采纳”。已核对过的格子不会改动。';
+const ADOPT_YES = '把全部一致的格子定为核对结果';
+const FREEZE_COUNTS = '共 55 篇 × 4 个字段 = 220 格：已有核对结果 3 格会进这一版；还没有核对结果的 217 格不进。';
+const FREEZE_STALE = '其中 1 格在核对后编码员又改过，这一版记录的是上次的核对结果。';
+const FREEZE_UNCERTAIN = '没能确认冻结是否成功。已为你刷新冻结列表：如果新版已经在列表里，就不要再点一次。';
+/* The desk with three reviewed cells (one of them changed by the coders since) on 55 records. */
+const frozenQueue = () => (request, path) => {
+  const query = new URL('http://desk' + path).searchParams;
+  return query.get('limit') === '1' ? {...PAGE_OF([DEBATED], 55, 0), limit: 1} : DESK;
+};
+const REVIEWED = [{item_key: 'K1', field_key: 'notes', consensus_id: 11, is_stale: false},
+  {item_key: 'K1', field_key: 'size', consensus_id: 12, is_stale: true},
+  {item_key: 'K2', field_key: 'design', consensus_id: 13, is_stale: false}];
+
+test('the reason written into every taken cell is the very sentence the question quotes, in each language and in Arabic', () => {
+  const text = read('coding_review_locale.js');
+  const rows = new Map(text.slice(text.indexOf('rows=`') + 'rows=`'.length, text.lastIndexOf('`.split(')).split('\n')
+    .map(line => line.split('|')).map(row => [row[0], row.slice(1)]));
+  const reason = rows.get('adopt_all_reason');
+  const confirm = rows.get('adopt_all_confirm');
+  assert.equal(reason.length, 10, 'the reason is its own row with ten languages');
+  const quotes = [['“', '”'], ['«', '»'], ['„', '“'], ['「', '」'], ['"', '"']];
+  const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  confirm.forEach((sentence, index) => {
+    /* Every quoted stretch of the question, in order; the reason is the last thing it quotes. */
+    const quoted = quotes.flatMap(([open, shut]) => [...sentence.matchAll(new RegExp(escape(open) + '([^' + escape(open + shut) + ']+)' + escape(shut), 'g'))]
+      .map(match => match[1].trim()));
+    assert.equal(quoted.at(-1), reason[index], 'language ' + index + ': the last quoted sentence is the reason row, character for character');
+    assert.ok(reason[index].trim(), 'language ' + index + ' has a reason');
+  });
+  const arabic = read('arabic_locale.js');
+  const arabicReason = arabic.match(/'coding_review\.adopt_all_reason': '([^']+)'/);
+  assert.ok(arabicReason, 'the Arabic of the reason is registered under the alias');
+  assert.ok(arabic.match(/'coding_review\.adopt_all_confirm': '([^']+)'/)[1].includes('«' + arabicReason[1] + '»'),
+    'the Arabic question quotes the Arabic reason');
+});
+
+test('taking every agreed cell asks first, saying how many cells and with what reason; declining writes nothing and the focus comes back', async () => {
+  const page = await openDesk({cells: waiting({items: [TAKEN], total: 1})});
+  assert.equal(page.adoptButton.textContent, ADOPT_YES);
+  assert.equal(page.adoptButton.disabled, false);
+  await page.click(page.adoptButton);
+  assert.equal(page.askDialog.open, true, 'the question is open');
+  assert.equal(page.askText.textContent, ADOPT_ASK.replace('{0}', '2'));
+  assert.equal(page.askYes.textContent, ADOPT_YES);
+  assert.equal(page.askNo.textContent, '取消');
+  assert.equal(page.active(), page.askNo, 'the focus is on the way that changes nothing');
+  assert.deepEqual(page.sent('batch'), [], 'nothing is written before the answer');
+  await page.click(page.askNo);
+  assert.equal(page.askDialog.open, false);
+  assert.deepEqual(page.sent('batch'), []);
+  assert.equal(page.dialog.open, true, 'the desk stays');
+  assert.equal(page.active(), page.adoptButton, 'the focus comes back to the button that asked');
+  assert.equal(page.adoptButton.disabled, false);
+});
+
+test('only the cells every coder filled alike and nobody reviewed are written, with one reason and nothing else in the request', async () => {
+  const page = await openDesk({cells: waiting({items: [TAKEN], total: 1}),
+    batch: request => ({written: request.body.cells.length, cells: []})});
+  await page.click(page.adoptButton);
+  await page.click(page.askYes);
+  const sent = page.sent('batch');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].method, 'POST');
+  assert.equal(sent[0].path, '/api/tasks/T1/coding/consensus/batch');
+  assert.deepEqual(plain(sent[0].body), {cells: [
+    {item_key: 'K1', field_key: 'design', value: 'RCT', source: {page: 'coding_review'}, rater_record_ids: [601, 602]},
+    {item_key: 'K1', field_key: 'size', value: 120, source: {page: 'coding_review'}, rater_record_ids: [603, 604]}],
+    reason: '编码员取值一致，直接采纳'}, 'the cells that may be taken, the reason they all get, and no other field');
+  assert.deepEqual(page.calls.filter(call => call.includes('status=pending_review')),
+    ['/api/tasks/T1/coding/review/cells?offset=0&limit=100&status=pending_review'], 'the records that wait for a review are asked for without the filter of the list');
+  assert.equal(page.status.textContent, '已采纳 2 格。');
+  assert.equal(page.sent('cells').at(-1).path, '/api/tasks/T1/coding/review/cells?offset=0&limit=50', 'the list is read again when it is done');
+  assert.equal(page.askDialog.open, false);
+});
+
+test('the cells are written 500 at a time, each request with its own number, and the result counts them all', async () => {
+  const many = ITEM('M1', Array.from({length: 600}, (_, at) => AGREE('f' + at, 'same', [700 + at, 1700 + at])));
+  const page = await openDesk({cells: waiting({items: [many], total: 1}),
+    batch: request => ({written: request.body.cells.length, cells: []})});
+  await page.click(page.adoptButton);
+  assert.equal(page.askText.textContent, ADOPT_ASK.replace('{0}', '600'));
+  await page.click(page.askYes);
+  const sent = page.sent('batch');
+  assert.deepEqual(sent.map(request => request.body.cells.length), [500, 100]);
+  assert.deepEqual(sent.map(request => request.body.reason), ['编码员取值一致，直接采纳', '编码员取值一致，直接采纳']);
+  assert.notEqual(sent[0].requestId, sent[1].requestId, 'each request has its own number');
+  assert.equal(page.status.textContent, '已采纳 600 格。');
+});
+
+test('the taking reads every page of the records that wait for a review, whatever the filter of the list says', async () => {
+  const page = await openDesk({cells: waiting(rows(150)), batch: request => ({written: request.body.cells.length, cells: []})});
+  await page.change(page.statusFilter, 'disagreement');
+  await page.click(page.adoptButton);
+  assert.equal(page.askText.textContent, ADOPT_ASK.replace('{0}', '150'));
+  await page.click(page.askYes);
+  assert.deepEqual(page.calls.filter(call => call.includes('status=pending_review')),
+    ['/api/tasks/T1/coding/review/cells?offset=0&limit=100&status=pending_review',
+      '/api/tasks/T1/coding/review/cells?offset=100&limit=100&status=pending_review'], 'the whole queue of the waiting records, two pages');
+  assert.equal(page.sent('batch')[0].body.cells.length, 150);
+  assert.equal(page.status.textContent, '已采纳 150 格。');
+});
+
+test('a cell a coder cleared since the last fetch is left alone by the taking', async () => {
+  const page = await openDesk({cells: waiting({items: [TAKEN], total: 1}),
+    snapshot: () => ({coders: NAMED, updated: 2, unchanged: 0, skipped: [], skipped_members: [],
+      cleared: [{item_key: 'K1', field_key: 'design'}]}),
+    batch: request => ({written: request.body.cells.length, cells: []})});
+  await page.click(page.fetchButton);
+  await page.click(page.adoptButton);
+  assert.equal(page.askText.textContent, ADOPT_ASK.replace('{0}', '1'), 'only the cell nobody cleared is left to take');
+  await page.click(page.askYes);
+  assert.deepEqual(plain(page.sent('batch')[0].body.cells.map(cell => cell.field_key)), ['size']);
+});
+
+test('a request that is refused stops the taking there: the progress was told, the list is read again, what was written is said, and asking again goes on from what is left', async () => {
+  const many = ITEM('M1', Array.from({length: 600}, (_, at) => AGREE('f' + at, 'same', [700 + at, 1700 + at])));
+  const written = new Set();
+  let requests = 0;
+  let release = null;
+  const page = await openDesk({
+    cells: waiting({get items() {
+      return [ITEM('M1', many.fields.map((field, at) => written.has(at)
+        ? {...field, status: 'consensus', consensus: RESULT('same', '编码员取值一致，直接采纳', field.raters.map(one => one.record_id))} : field))];
+    }, total: 1}),
+    batch: request => {
+      requests += 1;
+      if (requests === 2) return Promise.reject(Object.assign(new Error('A coder changed a cell'), {status: 409}));
+      request.body.cells.forEach(cell => written.add(Number(cell.field_key.slice(1))));
+      return {written: request.body.cells.length, cells: []};
+    },
+    hold: {batch: request => request.body.cells.length === 500 ? new Promise(resolve => { release = resolve; }) : null},
+  });
+  await page.click(page.adoptButton);
+  await page.click(page.askYes);
+  assert.equal(page.status.textContent, '正在采纳（0 / 600）…', 'the progress is told while the first request is on its way');
+  assert.equal(page.adoptButton.disabled, true, 'the button waits');
+  assert.equal(page.fetchButton.disabled, true, 'and so does the fetch');
+  release();
+  await flush();
+  assert.equal(page.status.textContent, '一键采纳没做完：A coder changed a cell。再点一次只采纳剩下的格子。 已采纳 500 格。');
+  assert.equal(page.adoptButton.disabled, false);
+  assert.equal(page.sent('cells').at(-1).path, '/api/tasks/T1/coding/review/cells?offset=0&limit=50', 'the list is read again after the refusal');
+  /* Asking again reads the cells anew: the 500 that were written are reviewed now. */
+  await page.click(page.adoptButton);
+  assert.equal(page.askText.textContent, ADOPT_ASK.replace('{0}', '100'));
+  await page.click(page.askYes);
+  assert.deepEqual(page.sent('batch').map(request => request.body.cells.length), [500, 100, 100]);
+  assert.equal(page.status.textContent, '已采纳 100 格。');
+});
+
+test('when nothing can be taken it says so, asks nothing and writes nothing', async () => {
+  const page = await openDesk();
+  await page.click(page.adoptButton);
+  assert.equal(page.askDialog.open, false);
+  assert.equal(page.status.textContent, '没有可一键采纳的格子。');
+  assert.deepEqual(page.sent('batch'), []);
+});
+
+test('a refusal of the right to write while cells are taken makes the desk read-only', async () => {
+  const page = await openDesk({cells: waiting({items: [TAKEN], total: 1}),
+    failures: {batch: Object.assign(new Error('Forbidden'), {status: 403})}});
+  await page.click(page.adoptButton);
+  await page.click(page.askYes);
+  assert.equal(page.status.textContent, NO_ACCESS);
+  assert.equal(page.adoptButton.hidden, true);
+  assert.equal(page.freezeButton.hidden, true);
+});
+
+test('the one who may only read has neither the button that takes every cell nor the one that freezes, and the keys change nothing', async () => {
+  const page = await openDesk({verdict: OWNER});
+  assert.equal(page.adoptButton.hidden, true);
+  assert.equal(page.freezeButton.hidden, true);
+  await pickCell(page, 0);
+  await page.key(page.dialog, '1');
+  await page.key(page.dialog, 'm');
+  await page.key(page.dialog, 's');
+  assert.equal(radios(page).length, 0, 'no choice appears by key');
+  assert.equal(rationaleBox(page), null, 'no box to type in appears by key');
+  await page.key(page.dialog, 'j');
+  assert.equal(cellTitle(page), '核对：Report K1 · Sample size 第 2 / 4 格', 'moving by key is allowed: it writes nothing');
+  assert.deepEqual(page.requests.filter(request => ['batch', 'consensus', 'latest', 'freeze'].includes(request.route)), []);
+});
+
+test('while a fetch is on its way the taking waits, and the other way round', async () => {
+  const page = await openDesk({cells: waiting({items: [TAKEN], total: 1})});
+  let release = null;
+  page.hold.snapshot = () => new Promise(resolve => { release = resolve; });
+  await page.click(page.fetchButton);
+  assert.equal(page.adoptButton.disabled, true, 'no taking while the fetch runs');
+  page.press(page.adoptButton);
+  await flush();
+  assert.equal(page.askDialog.open, false);
+  assert.deepEqual(page.calls.filter(call => call.includes('status=pending_review')), [], 'the records that wait for a review are not read');
+  release();
+  await flush();
+  assert.equal(page.adoptButton.disabled, false);
+  page.hold.batch = () => new Promise(resolve => { release = resolve; });
+  await page.click(page.adoptButton);
+  await page.click(page.askYes);
+  assert.equal(page.fetchButton.disabled, true, 'no fetch while cells are being taken');
+  release();
+  await flush();
+  assert.equal(page.fetchButton.disabled, false);
+});
+
+test('when a fetch stopped half way, the desk says so when it is opened again, and the fetch goes on from where it stopped', async () => {
+  const page = await openDesk({cells: shelf(250)});
+  page.failures.snapshot = request => request.body.item_keys[0] === 'K101' ? Object.assign(new Error('Busy.'), {status: 503}) : null;
+  await page.click(page.fetchButton);
+  assert.equal(page.status.textContent, '取数没完成：Busy.。再试一次不会重复写入。');
+  await page.click(page.close);
+  await page.click(page.entry);
+  assert.equal(page.status.textContent, '上一次取数没取完，点「取最新编码」接着取。');
+  page.failures.snapshot = null;
+  await page.click(page.fetchButton);
+  assert.equal(page.sent('cells').length, 6, 'the queue is not read again: the page of the list, three times (opened twice, once more when it is done)');
+  assert.equal(page.calls.filter(call => call.includes('limit=100')).length, 3, 'the queue was read once, three pages');
+  const sent = page.sent('snapshot');
+  assert.deepEqual(sent.map(request => request.body.item_keys.length), [100, 100, 100, 50], 'the second batch is the one that was sent again');
+  assert.equal(sent[2].requestId, sent[1].requestId, 'the request that failed keeps its number when it is sent again');
+  assert.notEqual(sent[3].requestId, sent[2].requestId, 'the batch after it has its own');
+  assert.equal(page.status.textContent, fetched(0, 0, 0), 'the result counts the batches of both runs, as the job kept them');
+  assert.equal(page.active(), page.fetchButton, 'the focus comes back to the button that started the fetch');
+  assert.doesNotMatch(page.status.textContent, /上一次取数没取完/, 'and the sentence of the fetch that stopped is gone');
+});
+
+test('the keys of the desk are told under it, and no other shortcut of the page sits on Alt and the same letter or figure', () => {
+  const files = fs.readdirSync(path.join(root, 'custom_frontend')).filter(name => /\.(js|html)$/.test(name) && name !== 'coding_review.js');
+  assert.ok(files.length > 10, 'the scripts of the page were looked at: ' + files.length);
+  for (const name of files) {
+    const text = fs.readFileSync(path.join(root, 'custom_frontend', name), 'utf8');
+    const clashes = [...text.matchAll(/altKey\s*&&\s*[^;\n]{0,80}?\bkey\s*===?\s*['"]([jkms1-9])['"]/gi)].map(match => match[1]);
+    assert.deepEqual(clashes, [], name + ' has no shortcut on Alt and a key of the desk');
+  }
+});
+
+test('the keys of the desk are told under it, and they work from the dialog only with Alt held down', async () => {
+  const page = await openDesk();
+  assert.equal(page.keysHint.textContent, '键盘：Alt+J 下一格 · Alt+K 上一格 · Alt+1…9 用对应编码员的 · Alt+M 手改 · Alt+S 保存并下一格');
+  assert.equal(page.active(), page.title, 'the focus is on the title when the desk opens');
+  await pickCell(page, 0);
+  await page.type(rationaleBox(page), 'keep');
+  for (const extra of [{altKey: false}, {altKey: true, ctrlKey: true}, {altKey: true, metaKey: true}, {altKey: true, isComposing: true}]) {
+    const event = await page.key(page.dialog, 'j', extra);
+    assert.equal(event.prevented, false);
+  }
+  assert.equal(cellTitle(page), '核对：Report K1 · Study design 第 1 / 4 格', 'without Alt alone the letter does nothing');
+  assert.equal(page.askDialog.open, false);
+});
+
+test('Alt+J goes to the next cell and Alt+K to the previous one: through the fields of the record, then on to the next record', async () => {
+  const page = await openDesk();
+  await pickCell(page, 0);
+  /* The first key comes with the focus on nothing in particular: the control that was clicked
+     to pick the cell was drawn again and is gone. */
+  await page.key(page.document.body, 'j');
+  assert.equal(cellTitle(page), '核对：Report K1 · Sample size 第 2 / 4 格', 'the key is heard on the page, not only on a control of the desk');
+  await page.key(page.dialog, 'k');
+  assert.equal(cellTitle(page), '核对：Report K1 · Study design 第 1 / 4 格');
+  const titles = [];
+  for (let step = 0; step < 4; step += 1) {
+    await page.key(page.dialog, 'j');
+    titles.push(cellTitle(page));
+  }
+  assert.deepEqual(titles, ['核对：Report K1 · Sample size 第 2 / 4 格', '核对：Report K1 · Notes 第 3 / 4 格',
+    '核对：Report K1 · Later 第 4 / 4 格', '核对：Report K2 · DESIGN 第 1 / 1 格']);
+  assert.equal(page.active(), radios(page)[0], 'the focus is on the first choice of the cell the key went to');
+  await page.key(page.dialog, 'k');
+  assert.equal(cellTitle(page), '核对：Report K1 · Later 第 4 / 4 格');
+  await page.key(page.dialog, 'j');
+  assert.equal(cellTitle(page), '核对：Report K2 · DESIGN 第 1 / 1 格');
+  await page.key(page.dialog, 'j');
+  assert.equal(cellTitle(page), '核对：Report K2 · DESIGN 第 1 / 1 格', 'at the end of the last record the key stays');
+});
+
+test('a key that comes from the question lying over the desk is not a key of the desk', async () => {
+  const page = await openDesk();
+  await pickCell(page, 0);
+  await page.type(rationaleBox(page), 'keep');
+  page.escape(page.dialog);
+  await flush();
+  assert.equal(page.askDialog.open, true, 'the question lies over the desk');
+  await page.key(page.askDialog, 'j');
+  await page.key(page.askDialog, '1');
+  assert.equal(cellTitle(page), '核对：Report K1 · Study design 第 1 / 4 格', 'the desk does not move from a key of the question');
+  assert.equal(page.askDialog.open, true, 'and the question is not answered by the desk either');
+});
+
+test('Alt+J at the end of a page turns the list, and Alt+K from the first record of the new page turns it back', async () => {
+  const page = await openDesk({cells: shelf(120)});
+  await page.click(page.list.children[49].children[0]);
+  await pickCell(page, 0);
+  await page.key(page.dialog, 'j');
+  assert.equal(page.detailHead.textContent, 'Report K51');
+  assert.equal(page.range.textContent, '第 51–100 条，共 120 条');
+  assert.equal(cellTitle(page), '核对：Report K51 · F1 第 1 / 1 格');
+  await page.key(page.dialog, 'k');
+  assert.equal(page.detailHead.textContent, 'Report K50');
+  assert.equal(page.range.textContent, '第 1–50 条，共 120 条');
+  assert.equal(cellTitle(page), '核对：Report K50 · F1 第 1 / 1 格');
+});
+
+test('what was typed stays with the record when a key moves to its next cell, as when a cell is picked with the mouse, and is gone when the move reaches another record', async () => {
+  const page = await openDesk();
+  await pickCell(page, 0);
+  await page.type(rationaleBox(page), 'counted');
+  await page.key(page.dialog, 'j');
+  assert.equal(cellTitle(page), '核对：Report K1 · Sample size 第 2 / 4 格');
+  assert.equal(rationaleBox(page).value, 'counted', 'the reason stays with the record');
+  assert.equal(page.askDialog.open, false, 'moving by key asks nothing: only closing the desk asks');
+  await page.key(page.dialog, 'j');
+  await page.key(page.dialog, 'j');
+  await page.key(page.dialog, 'j');
+  assert.equal(cellTitle(page), '核对：Report K2 · DESIGN 第 1 / 1 格', 'the move reached the next record');
+  assert.equal(rationaleBox(page).value, '', 'and the reason of the record before is gone, as it is when that record is clicked');
+});
+
+test('Alt and the number of a coder picks that coder’s value; Alt+M picks the manual box, empty, and puts the focus in it', async () => {
+  const page = await openDesk();
+  await pickCell(page, 0);
+  assert.equal(radios(page)[0].checked, false, 'the coders differ: nothing is picked to begin with');
+  await page.key(page.dialog, '2');
+  assert.deepEqual(radios(page).map(control => control.checked), [false, true, false], 'the second coder’s value is picked');
+  await page.key(page.dialog, '9');
+  assert.deepEqual(radios(page).map(control => control.checked), [false, true, false], 'there is no ninth coder: nothing changes');
+  await page.type(rationaleBox(page), 'second coder it is');
+  await page.click(buttonNamed(page.review, '保存这一格'));
+  assert.equal(page.sent('consensus')[0].body.value, 'Cohort', 'the value that was picked by key is the one saved');
+  assert.equal(radios(page).length, 3, 'the cell stays on screen, reviewed');
+  await page.key(page.dialog, 'm');
+  const box = find(page.review, child => child.tag === 'select');
+  assert.equal(box.value, '', 'the manual box is picked and empty');
+  assert.equal(radios(page)[2].checked, true);
+  assert.equal(page.active(), box, 'the focus is in it');
+  await page.type(box, 'Cohort');
+  await page.type(rationaleBox(page), 'typed by hand');
+  await page.click(buttonNamed(page.review, '保存这一格'));
+  assert.equal(page.sent('consensus')[1].body.value, 'Cohort', 'what was typed in the box is saved');
+});
+
+test('Alt+S saves the cell and goes to the next one, and the focus lands on its first choice; after a plain save it is on the first choice of the cell', async () => {
+  const page = await openDesk();
+  await pickCell(page, 0);
+  await page.key(page.dialog, '1');
+  await page.type(rationaleBox(page), 'first coder');
+  await page.key(page.dialog, 's');
+  const sent = page.sent('consensus');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body.value, 'RCT');
+  assert.equal(sent[0].body.rationale, 'first coder');
+  assert.equal(cellTitle(page), '核对：Report K1 · Sample size 第 2 / 4 格', 'the next cell that waits for a review');
+  assert.equal(page.active(), radios(page)[0], 'the focus is on the first choice of the new cell');
+  assert.equal(radios(page)[0].checked, true, 'the one coder’s value is the choice there');
+  await page.type(rationaleBox(page), 'one coder');
+  await page.click(buttonNamed(page.review, '保存这一格'));
+  assert.equal(page.sent('consensus').length, 2);
+  assert.equal(cellTitle(page), '核对：Report K1 · Sample size 第 2 / 4 格', 'a plain save stays on the cell');
+  assert.equal(page.active(), radios(page)[0], 'and leaves the focus on its first choice, not on the button that was pressed');
+});
+
+test('while a cell is being saved the keys wait: Alt+S twice sends once', async () => {
+  const page = await openDesk();
+  await pickCell(page, 0);
+  await page.key(page.dialog, '1');
+  await page.type(rationaleBox(page), 'once');
+  let release = null;
+  page.hold.consensus = () => new Promise(resolve => { release = resolve; });
+  await page.key(page.dialog, 's');
+  await page.key(page.dialog, 's');
+  assert.equal(page.sent('consensus').length, 1);
+  release();
+  await flush();
+  assert.equal(page.sent('consensus').length, 1);
+  assert.equal(page.status.textContent, SAVED);
+});
+
+test('Esc with a reason typed asks before the desk closes; without a reason it closes at once, and the close button asks the same', async () => {
+  const page = await openDesk();
+  assert.equal(page.escape(page.dialog).prevented, false, 'nothing typed: Esc is left to the dialog');
+  await pickCell(page, 0);
+  await page.type(rationaleBox(page), 'not yet');
+  assert.equal(page.escape(page.dialog).prevented, true, 'something typed: Esc is held back');
+  await flush();
+  assert.equal(page.askDialog.open, true);
+  assert.equal(page.askText.textContent, '理由还没保存。现在关掉核对台，这段理由就没了。');
+  assert.equal(page.askYes.textContent, '不保存，关掉');
+  await page.click(page.askNo);
+  assert.equal(page.dialog.open, true, 'declining keeps the desk and what was typed');
+  assert.equal(rationaleBox(page).value, 'not yet');
+  page.escape(page.dialog);
+  await flush();
+  await page.click(page.askYes);
+  assert.equal(page.dialog.open, false, 'accepting closes the desk');
+  await page.click(page.entry);
+  await pickCell(page, 0);
+  await page.type(rationaleBox(page), 'again');
+  await page.click(page.close);
+  assert.equal(page.askDialog.open, true, 'the close button asks the same');
+  await page.click(page.askYes);
+  assert.equal(page.dialog.open, false);
+  await page.click(page.entry);
+  await page.click(page.close);
+  assert.equal(page.dialog.open, false, 'with nothing typed the button closes at once');
+  assert.equal(page.askDialog.open, false);
+});
+
+test('the word that a question closed arrives a step late: it does not end the question asked again in between, and the way chosen does end it', async () => {
+  const page = await openDesk();
+  page.askDialog.lateClose = true;
+  await pickCell(page, 0);
+  await page.type(rationaleBox(page), 'keep');
+  /* Esc asks; its safe way is taken by Enter at once, and before the word of that closing arrives
+     Esc asks again (as a key pressed twice in quick succession does). */
+  page.escape(page.dialog);
+  page.press(page.askNo);
+  page.escape(page.dialog);
+  await flush();
+  assert.equal(page.askDialog.open, true, 'the question is open again');
+  await page.click(page.askYes);
+  assert.equal(page.askDialog.open, false);
+  assert.equal(page.dialog.open, false, 'the way that was chosen closes the desk');
+});
+
+test('the freeze dialog opens from the desk: it asks for the counts, says what goes into the version and what does not, warns about the cells coders changed since, and wants a name', async () => {
+  const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED})});
+  assert.equal(page.freezeButton.textContent, '冻结一版…');
+  await page.click(page.freezeButton);
+  assert.equal(page.freezeDialog.open, true);
+  assert.equal(page.sent('latest')[0].path, '/api/tasks/T1/coding/review/latest-consensus');
+  assert.ok(page.calls.includes('/api/tasks/T1/coding/review/cells?offset=0&limit=1'), 'the records are counted without the filter of the list');
+  assert.equal(page.sent('freezes')[0].path, '/api/tasks/T1/coding/freezes?offset=0&limit=100');
+  assert.equal(page.freezeCounts.textContent, FREEZE_COUNTS);
+  assert.equal(page.freezeWarning.hidden, false);
+  assert.equal(page.freezeWarning.textContent, FREEZE_STALE);
+  assert.equal(page.freezeDialog.children[6].textContent, '冻结后不能修改、不能删除。');
+  assert.equal(page.freezeDialog.children[3].textContent, '同一个名字再冻一次，就是这个名字的新一版。');
+  assert.equal(page.freezeSend.textContent, '冻结');
+  assert.equal(page.freezeSend.disabled, false);
+  assert.equal(page.freezeStatus.textContent, '');
+  assert.equal(page.freezeName.value, '');
+  assert.equal(page.active(), page.freezeName, 'the focus is in the box of the name');
+  await page.click(page.freezeSend);
+  assert.equal(page.freezeStatus.textContent, '请先给这一版起个名字。');
+  assert.deepEqual(page.sent('freeze'), [], 'nothing is written without a name');
+});
+
+test('a name and a click write the version in one request, the name and the numbers of the reviewed cells; then the desk says which version it is', async () => {
+  const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED}),
+    freeze: () => ({id: 7, name: 'First pass', version: 1, previous_freeze_id: null})});
+  await page.click(page.freezeButton);
+  await page.type(page.freezeName, '  First pass ');
+  await page.click(page.freezeSend);
+  const sent = page.sent('freeze');
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].method, 'POST');
+  assert.equal(sent[0].path, '/api/tasks/T1/coding/freezes');
+  assert.deepEqual(plain(sent[0].body), {name: 'First pass', consensus_ids: [11, 12, 13]});
+  assert.equal(page.freezeDialog.open, false);
+  assert.equal(page.status.textContent, '已冻结：First pass · 第 1 版。');
+});
+
+test('without any review result nothing can be frozen; with more cells than a version holds it says so; nothing is sent either way', async () => {
+  const none = await openDesk({latest: () => ({total_cells: 0, cells: []})});
+  await none.click(none.freezeButton);
+  assert.equal(none.freezeSend.disabled, true);
+  assert.equal(none.freezeStatus.textContent, '还没有任何核对结果，不能冻结。');
+  await none.click(none.freezeSend);
+  assert.deepEqual(none.sent('freeze'), []);
+  const many = await openDesk({latest: () => ({total_cells: 10001, cells: []})});
+  await many.click(many.freezeButton);
+  assert.equal(many.freezeSend.disabled, true);
+  assert.equal(many.freezeStatus.textContent, '一次最多冻结 10000 格，请先冻结一部分。');
+});
+
+test('when the answer of the freeze is lost, the list of the versions says whether it was written: a new version is the result', async () => {
+  let listed = [{id: 7, name: 'Earlier', version: 2}];
+  let reads = 0;
+  const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED}),
+    freezes: () => { reads += 1; return reads === 1 ? {freezes: listed, total: 1} : {freezes: [{id: 9, name: 'Second', version: 1}, ...listed], total: 2}; },
+    freeze: () => Promise.reject(Object.assign(new Error('无法连接服务…'), {status: 0}))});
+  await page.click(page.freezeButton);
+  await page.type(page.freezeName, 'Second');
+  await page.click(page.freezeSend);
+  assert.equal(reads, 2, 'the list of the versions was read again');
+  assert.equal(page.freezeDialog.open, false);
+  assert.equal(page.status.textContent, '已冻结：Second · 第 1 版。');
+});
+
+test('when the answer of the freeze is lost and no new version is in the list, the dialog says that it could not be confirmed; the same content sent again keeps its number', async () => {
+  let reads = 0;
+  let lost = true;
+  const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED}),
+    freezes: () => { reads += 1; return {freezes: [{id: 7, name: 'Earlier', version: 2}], total: 1}; },
+    freeze: () => lost ? Promise.reject(Object.assign(new Error('无法连接服务…'), {status: 0})) : {id: 8, name: 'Third', version: 1}});
+  await page.click(page.freezeButton);
+  await page.type(page.freezeName, 'Third');
+  await page.click(page.freezeSend);
+  assert.equal(reads, 2);
+  assert.equal(page.freezeDialog.open, true, 'the dialog stays: the outcome is not known');
+  assert.equal(page.freezeStatus.textContent, FREEZE_UNCERTAIN);
+  assert.equal(page.freezeSend.disabled, false);
+  assert.equal(page.freezeSend.textContent, '冻结');
+  assert.equal(page.freezeName.value, 'Third', 'the name stays for another try');
+  lost = false;
+  await page.click(page.freezeSend);
+  const sent = page.sent('freeze');
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].requestId, sent[0].requestId, 'the same content keeps the number of its first attempt');
+  assert.equal(page.freezeDialog.open, false);
+  assert.equal(page.status.textContent, '已冻结：Third · 第 1 版。');
+});
+
+test('a refusal of the freeze is told in the dialog and nothing more is read; a refusal of the right to write closes it and makes the desk read-only', async () => {
+  const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED}),
+    freeze: () => Promise.reject(Object.assign(new Error('Name already used by a version that is open.'), {status: 409}))});
+  await page.click(page.freezeButton);
+  await page.type(page.freezeName, 'Again');
+  await page.click(page.freezeSend);
+  assert.equal(page.freezeDialog.open, true);
+  assert.equal(page.freezeStatus.textContent, '冻结没成功：Name already used by a version that is open.');
+  assert.equal(page.sent('freezes').length, 1, 'the list of the versions is not read again for a refusal');
+  assert.equal(page.freezeSend.disabled, false);
+  const refused = await openDesk({latest: () => ({total_cells: 1, cells: [REVIEWED[0]]}),
+    freeze: () => Promise.reject(Object.assign(new Error('Forbidden'), {status: 403}))});
+  await refused.click(refused.freezeButton);
+  await refused.type(refused.freezeName, 'No');
+  await refused.click(refused.freezeSend);
+  assert.equal(refused.freezeDialog.open, false);
+  assert.equal(refused.status.textContent, NO_ACCESS);
+  assert.equal(refused.freezeButton.hidden, true);
+});
+
+test('Esc and the buttons do not close the freeze dialog while the version is being written; the cancel button closes it otherwise and writes nothing', async () => {
+  const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED})});
+  await page.click(page.freezeButton);
+  await page.click(page.freezeDialog.children[7].children[0]);
+  assert.equal(page.freezeDialog.open, false, 'cancelled before anything was sent');
+  assert.deepEqual(page.sent('freeze'), []);
+  await page.click(page.freezeButton);
+  await page.type(page.freezeName, 'Fourth');
+  let release = null;
+  page.hold.freeze = () => new Promise(resolve => { release = resolve; });
+  await page.click(page.freezeSend);
+  assert.equal(page.freezeSend.textContent, '正在冻结，请不要关闭窗口。');
+  assert.equal(page.freezeSend.disabled, true);
+  assert.equal(page.freezeDialog.children[0].children[1].disabled, true, 'the close button waits');
+  assert.equal(page.escape(page.freezeDialog).prevented, true, 'Esc is held back while the request is on its way');
+  release();
+  await flush();
+  assert.equal(page.freezeDialog.open, false);
+  assert.equal(page.freezeSend.textContent, '冻结');
+  assert.equal(page.freezeSend.disabled, false);
+});
+
+test('when the task changes while a version is being written, both dialogs close and nothing more is read or written', async () => {
+  const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED})});
+  await page.click(page.freezeButton);
+  await page.type(page.freezeName, 'Fifth');
+  let release = null;
+  page.hold.freeze = () => new Promise(resolve => { release = resolve; });
+  await page.click(page.freezeSend);
+  const reads = page.sent('cells').length;
+  assert.equal(page.sent('freeze').length, 1);
+  page.S.task = {task_id: 'T2'};
+  page.answers.verdict = CODER;
+  await page.fire('reviewflow:task-context-changed');
+  assert.equal(page.freezeDialog.open, false);
+  assert.equal(page.dialog.open, false);
+  release();
+  await flush();
+  assert.equal(page.sent('cells').length, reads, 'no list is read after the answer');
+  assert.deepEqual(page.requests.filter(request => request.route !== 'access' && request.path.startsWith('/api/tasks/T2/')), []);
+  assert.equal(page.freezeDialog.open, false);
 });

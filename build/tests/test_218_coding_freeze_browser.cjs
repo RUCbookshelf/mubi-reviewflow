@@ -33,6 +33,21 @@
  *  - a cell the coders changed after its review: fetch, then "Keep the previous result";
  *  - the same desk in English and on a window 390 pixels wide (cards instead of the table).
  *
+ * The third part is what works on many cells at once, on the same task:
+ *  - with a filter on the list, the fetch still takes the whole queue (the keys are read without
+ *    the filter);
+ *  - taking every cell the coders agree on: the question says how many and with what reason, only
+ *    those cells are written (not a cell a coder cleared, not a reviewed cell), and the server
+ *    holds the reason;
+ *  - the keys of the desk: the order of Tab, Alt and a coder's number, Alt+S with the focus
+ *    landing on the first choice of the next cell, Esc with a reason typed asking first;
+ *  - the freeze dialog: its counts and its warning, the version it writes, found on the server;
+ *  - a lost answer of the freeze: nothing written means "could not be confirmed", a version that
+ *    was written is found in the list;
+ *  - the same question and the freeze dialog in English, and the freeze dialog on the phone.
+ * What the page hides stays hidden is looked at on both widths (no picker row at 1440, no list
+ * column and a picker row at 390).
+ *
  * The accounts and the tasks are prepared through the API; everything under test goes through the
  * page.
  *
@@ -70,7 +85,10 @@ fs.mkdirSync(ARTIFACTS, { recursive: true });
 
 const TITLES = ['Review desk report on ants', 'Review desk report on birches', 'Review desk report on clouds'];
 const CJK = /[\u3400-\u9fff]/;
-const DESK = 'dialog.rf-coding-review';
+/* The desk itself; the question with two ways out and the freeze dialog carry the same class. */
+const DESK = 'dialog.rf-coding-review:not(.rf-coding-review-ask):not(.rf-coding-review-freeze)';
+const ASK = 'dialog.rf-coding-review-ask';
+const FREEZE = 'dialog.rf-coding-review-freeze';
 const ACCESS = '/coding/review/access';
 /* What the desk says while nothing is in it, in Chinese and in English, for what the server
  * answered to the first page of the desk. Before the first fetch of a page there are no coder
@@ -88,6 +106,16 @@ const SENTENCES = {
     range: (from, to, total) => `第 ${from}–${to} 条，共 ${total} 条`,
     title: (title, field, at, of) => `核对：${title} · ${field} 第 ${at} / ${of} 格`,
     lastResult: value => `上次定下的值：${value}`,
+    adoptReason: '编码员取值一致，直接采纳',
+    adoptAsk: count => `将把 ${count} 个“编码员完全一致”的格子定为核对结果，理由统一写“编码员取值一致，直接采纳”。已核对过的格子不会改动。`,
+    adoptDone: count => `已采纳 ${count} 格。`,
+    keys: '键盘：Alt+J 下一格 · Alt+K 上一格 · Alt+1…9 用对应编码员的 · Alt+M 手改 · Alt+S 保存并下一格',
+    closeUnsaved: '理由还没保存。现在关掉核对台，这段理由就没了。',
+    freezeCounts: (records, fields, total, inside, outside) =>
+      `共 ${records} 篇 × ${fields} 个字段 = ${total} 格：已有核对结果 ${inside} 格会进这一版；还没有核对结果的 ${outside} 格不进。`,
+    freezeStale: count => `其中 ${count} 格在核对后编码员又改过，这一版记录的是上次的核对结果。`,
+    freezeDone: (name, version) => `已冻结：${name} · 第 ${version} 版。`,
+    freezeUncertain: '没能确认冻结是否成功。已为你刷新冻结列表：如果新版已经在列表里，就不要再点一次。',
   },
   en: {
     noRecords: 'No reports have reached the coding stage yet.',
@@ -97,10 +125,19 @@ const SENTENCES = {
     range: (from, to, total) => `${from}–${to} of ${total}`,
     title: (title, field, at, of) => `Review: ${title} · ${field} Cell ${at} of ${of}`,
     lastResult: value => `Last result: ${value}`,
+    adoptReason: 'All coders agree.',
+    adoptAsk: count => `This will record ${count} cells where all coders match as reviewed, with the reason “All coders agree.” Cells already reviewed are left alone.`,
+    adoptDone: count => `${count} cells accepted.`,
+    keys: 'Keys: Alt+J next cell · Alt+K previous cell · Alt+1…9 use the value of that coder · Alt+M edit · Alt+S save and next',
+    freezeCounts: (records, fields, total, inside, outside) =>
+      `${records} records × ${fields} fields = ${total} cells: ${inside} reviewed cells go into this version; ${outside} unreviewed cells do not.`,
+    freezeStale: count => `${count} of them were changed by coders after review; this version keeps the previous results.`,
+    freezeDone: (name, version) => `Frozen: ${name} · version ${version}.`,
   },
 };
+/* Without any report in the queue the desk says that once: there is no coder value to wait for. */
 const emptySentence = (cells, language) => [cells.total > 0 ? '' : SENTENCES[language].noRecords,
-  ...(cells.coders.length === 0 ? [SENTENCES[language].notFetched] : [])].filter(Boolean).join(' ');
+  ...(cells.total > 0 && cells.coders.length === 0 ? [SENTENCES[language].notFetched] : [])].filter(Boolean).join(' ');
 /* Which stylesheet rules reach the desk: the computed style and every rule of the page whose
  * selector names a dialog and takes the desk, with the condition it is under. */
 function deskRules() {
@@ -466,6 +503,33 @@ const rowOf = (page, name) => page.locator(DESK + ' .rf-coding-review-table tbod
 const rowStatus = async (page, name) => (await rowOf(page, name).locator('td').last().textContent()).trim();
 const cellButton = (page, name) => rowOf(page, name).locator('td').first().locator('button');
 const action = (page, text) => page.locator(AREA + ' button', { hasText: text });
+/* The freeze dialog has read its counts: its status line is empty and the count is written.
+   Returns what it counted. */
+const freezeCounted = page => waitFor(page, selector => {
+  const dialog = document.querySelector(selector);
+  const parts = dialog.querySelectorAll('p');
+  return parts[1].textContent !== '' && dialog.querySelector('p[role="status"]').textContent === '' ? parts[1].textContent : null;
+}, 'the freeze dialog has counted', { arg: FREEZE });
+/* Opens the freeze dialog from the desk and waits for its counts. */
+async function openFreeze(page) {
+  await quiet(page);
+  await page.locator(DESK + ' #rf-coding-review-freeze').click();
+  await page.locator(FREEZE + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+  return freezeCounted(page);
+}
+/* The question with two ways out is open and says ``text``; the focus is on the way out that
+   changes nothing. */
+async function questionIs(page, language, text) {
+  await page.locator(ASK + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+  const shown = await page.locator(ASK + ' p').textContent();
+  note('the question the desk asks', shown);
+  assert.equal(shown, text);
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), language === 'en' ? 'Cancel' : '取消',
+    'the focus is on the way that changes nothing');
+  assert.equal(await page.locator(ASK + ' .rf-coding-review-actions button').count(), 2);
+}
+const gone = (page, selector, label) => waitFor(page, part => !document.querySelector(part + '[open]'), label, { arg: selector });
+const versions = (coded, token) => must(coded.base + '/coding/freezes?offset=0&limit=100', { token });
 
 /* ---------- the instance with the switch off ---------- */
 async function offRun(browser) {
@@ -602,6 +666,11 @@ async function onRun(browser) {
       assert.ok(desk.rect.width >= desk.viewport.width - 0.5, 'the desk is as wide as the window: ' + JSON.stringify(desk.rect));
       assert.ok(desk.rect.height >= desk.viewport.height - 0.5, 'the desk is as tall as the window: ' + JSON.stringify(desk.rect));
       assert.equal(desk.title, '编码核对台');
+      /* What the page hides stays hidden, on the width where it is hidden: no picker row without
+         a record, no pager row. */
+      assert.equal(await phone.locator(DESK + ' .rf-coding-review-picker').isHidden(), true, 'no picker row without any record');
+      assert.equal(await phone.locator(DESK + ' .rf-coding-review-list-pane').isHidden(), true, 'no list column on a phone');
+      assert.equal(desk.status, SENTENCES.zh.noRecords, 'one sentence when nothing is in the queue');
       await shot(phone, 'coding-review-2-phone-390');
       await closeDesk(phone);
       assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
@@ -730,6 +799,10 @@ async function onRun(browser) {
       assert.equal(coded.cells.coders.length, 0, 'nothing is in the shared store before a fetch');
       const desk = await openDesk(page);
       note('the desk with coding that was not fetched yet', desk);
+      /* What the page hides stays hidden: on a wide window the list column is there and the
+         picker row, which has a display rule of its own, is not. */
+      assert.equal(await page.locator(DESK + ' .rf-coding-review-list-pane').isVisible(), true, 'the list column is shown at 1440');
+      assert.equal(await page.locator(DESK + ' .rf-coding-review-picker').isHidden(), true, 'no picker row at 1440');
       assert.equal(desk.status, SENTENCES.zh.notFetched, 'the fetch is what is missing, said to the one who may fetch');
       assert.equal(desk.coders, '', 'no coder is named before anything was fetched');
       assert.equal(await listCount(page), 50, 'a page of the list holds fifty records');
@@ -927,8 +1000,9 @@ async function onRun(browser) {
       await cellButton(english, 'Population').click();
       assert.equal(await english.locator(AREA + ' h4').textContent(), SENTENCES.en.title(coded.titles[0], 'Population', 3, 3));
       const area = await english.locator(AREA).textContent();
-      for (const sentence of ['Values the coders saved', `Use ${coders[0].username}’s: Adults, Children`, `Use ${coders[1].username}’s: Adults, Children`,
+      for (const sentence of ['Values the coders saved', `Use the value of ${coders[0].username}: Adults, Children`, `Use the value of ${coders[1].username}: Adults, Children`,
         'Edit manually', 'Reason (required)']) assert.ok(area.includes(sentence), sentence);
+      assert.equal((await english.locator(AREA + ' label').first().textContent()).includes('’'), false, 'no curly apostrophe in the words of a choice');
       assert.equal(await english.locator(AREA + ' textarea').getAttribute('placeholder'), 'Say why this value was chosen');
       assert.equal(await action(english, 'Save cell').count(), 1);
       assert.equal(await action(english, 'Save and go to next cell').count(), 1);
@@ -1031,6 +1105,298 @@ async function onRun(browser) {
       await shot(french, 'coding-review-20-french-review');
       await closeDesk(french);
       assert.deepEqual(french.pageErrors, [], french.pageErrors.join('\n'));
+    });
+
+    /* ---------- the whole queue, every agreed cell, the keys, a version ---------- */
+    await check('with a filter on the list, "Fetch latest coding" still takes the whole queue: the keys are read without the filter', async () => {
+      page = await open(browser, owner.token);
+      pages.push(page);
+      await codingPage(page, coded);
+      await openDesk(page);
+      const filter = page.locator(DESK + ' .rf-coding-review-filters select').first();
+      await filter.selectOption('disagreement');
+      assert.equal(await waitStatus(page, '当前筛选下没有文献', 'nothing is left to disagree on'), '当前筛选下没有文献。');
+      assert.equal(await page.locator(DESK + ' .rf-coding-review-list-pane .rf-coding-review-pager').isHidden(), true, 'no pager row under a filter that shows nothing');
+      await quiet(page);
+      const before = sentTo(page, '/coding/review/cells?').length;
+      await page.locator(DESK + ' #rf-coding-review-fetch').click();
+      await waitStatus(page, '已取数|取数没完成', 'the fetch under a filter is done');
+      assert.deepEqual(sentTo(page, '/coding/review/cells?').slice(before).map(request => request.path.replace(/^.*\?/, '')),
+        ['offset=0&limit=100', 'offset=0&limit=50&status=disagreement'], 'the keys of the whole queue without the filter, then the list under its filter again');
+      assert.deepEqual(sentTo(page, '/coding/review/snapshot').at(-1).body, { item_keys: coded.keys }, 'every report of the queue goes out');
+      await closeDesk(page);
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
+    });
+
+    await check('taking every cell the coders agree on: the question says how many and with what reason, then only those cells are written, and what was reviewed before is not touched', async () => {
+      /* More cells every coder filled alike, and one that a coder cleared after it was fetched. */
+      const alike = coded.keys.slice(2, 8);
+      for (const key of alike) for (const coder of coders) await coded.saveValue(coder, key, 'Study design', 'Cohort');
+      const cleared = coded.keys[8];
+      for (const coder of coders) await coded.saveValue(coder, cleared, 'Study design', 'Cohort');
+      await coded.fetchCells([...alike, cleared]);
+      await coded.saveValue(coders[1], cleared, 'Study design', '');
+      page = await open(browser, owner.token);
+      pages.push(page);
+      await codingPage(page, coded);
+      await openDesk(page);
+      assert.equal(await page.locator(DESK + ' #rf-coding-review-adopt').textContent(), '把全部一致的格子定为核对结果');
+      await quiet(page);
+      await page.locator(DESK + ' #rf-coding-review-fetch').click();
+      await waitStatus(page, '已取数', 'the fetch is done');
+      await quiet(page);
+      await page.locator(DESK + ' #rf-coding-review-adopt').click();
+      /* Six cells alike and the population of the first report; the cleared cell is left alone. */
+      await questionIs(page, 'zh', SENTENCES.zh.adoptAsk(7));
+      assert.deepEqual(await page.locator(ASK + ' .rf-coding-review-actions button').allTextContents(), ['取消', '把全部一致的格子定为核对结果']);
+      assert.equal(sentTo(page, '/coding/consensus/batch').length, 0, 'nothing is written before the answer');
+      await shot(page, 'coding-review-21a-take-all-question-zh');
+      await page.locator(ASK + ' .rf-coding-review-actions button').last().click();
+      assert.equal(await waitStatus(page, '已采纳|一键采纳没做完|没有可一键采纳', 'the taking is done'), SENTENCES.zh.adoptDone(7));
+      await gone(page, ASK, 'the question is gone');
+      const [batch] = sentTo(page, '/coding/consensus/batch');
+      note('what the page sent to take the cells', batch);
+      assert.equal(batch.method, 'POST');
+      assert.match(batch.requestId, /^[\da-f-]{36}$/, 'the request carries its number');
+      assert.deepEqual([...Object.keys(batch.body)].sort(), ['cells', 'reason']);
+      assert.equal(batch.body.reason, SENTENCES.zh.adoptReason, 'the reason is the sentence the question quoted');
+      assert.deepEqual(batch.body.cells.map(cell => cell.item_key).sort(), [...alike, coded.keys[0]].sort(), 'the cells alike and the population of the first report, not the one a coder cleared');
+      for (const cell of batch.body.cells) {
+        assert.deepEqual([...Object.keys(cell)].sort(), ['field_key', 'item_key', 'rater_record_ids', 'source', 'value']);
+        assert.deepEqual(cell.source, { page: 'coding_review' });
+        assert.equal(cell.rater_record_ids.length, 2, 'what was seen: the records of both coders');
+      }
+      /* The server: the taken cells carry that reason, the cell reviewed before keeps its own. */
+      const after = await must(coded.base + '/coding/review/cells?offset=0&limit=50', { token: owner.token });
+      const cellOf = (answer, key, name) => answer.items.find(item => item.item_key === key).fields.find(field => field.name === name);
+      assert.equal(cellOf(after, alike[0], 'Study design').status, 'consensus');
+      assert.deepEqual([cellOf(after, alike[0], 'Study design').consensus.value, cellOf(after, alike[0], 'Study design').consensus.rationale],
+        ['Cohort', SENTENCES.zh.adoptReason]);
+      assert.equal(cellOf(after, coded.keys[0], 'Population').status, 'consensus');
+      assert.equal(cellOf(after, coded.keys[0], 'Study design').consensus.rationale, 'The second coder read the methods section more closely', 'the cell reviewed by hand keeps its own reason');
+      assert.notEqual(cellOf(after, cleared, 'Study design').status, 'consensus', 'the cell a coder cleared was not taken');
+      await page.locator(LIST + ' button', { hasText: coded.titles[0] }).click();
+      assert.equal(await rowStatus(page, 'Population'), '已核对', 'the list on screen shows what was taken');
+      await shot(page, 'coding-review-21b-taken-zh');
+      await closeDesk(page);
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
+    });
+
+    await check('the keys of the desk: Tab reaches the controls in their order, Alt and a number picks a coder, Alt+S saves and goes on with the focus following, and Esc with a reason typed asks first', async () => {
+      const key = coded.keys[20];
+      await coded.saveValue(coders[0], key, 'Study design', 'RCT');
+      await coded.saveValue(coders[1], key, 'Study design', 'Cohort');
+      await coded.saveValue(coders[0], key, 'Sample size', '80');
+      page = await open(browser, owner.token);
+      pages.push(page);
+      await codingPage(page, coded);
+      const desk = await openDesk(page);
+      assert.equal(desk.focusIsTitle, true, 'the focus is on the title when the desk opens');
+      assert.equal(await page.locator(DESK + ' .rf-coding-review-foot .hint').textContent(), SENTENCES.zh.keys, 'the keys are told under the desk');
+      await quiet(page);
+      await page.locator(DESK + ' #rf-coding-review-fetch').click();
+      await waitStatus(page, '已取数', 'the fetch is done');
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'rf-coding-review-fetch', 'the focus comes back to the button that started the fetch');
+      /* The order of the keyboard from the title: the close button, the fetch, the taking of cells. */
+      const order = [];
+      await page.evaluate(() => document.querySelector('dialog.rf-coding-review h3').focus());
+      for (let step = 0; step < 3; step += 1) {
+        await page.keyboard.press('Tab');
+        order.push(await page.evaluate(() => document.activeElement?.id || document.activeElement?.textContent));
+      }
+      note('where Tab goes from the title of the desk', order);
+      assert.deepEqual(order, ['关闭', 'rf-coding-review-fetch', 'rf-coding-review-adopt']);
+      await page.locator(LIST + ' button', { hasText: coded.titles[20] }).click();
+      await cellButton(page, 'Study design').click();
+      assert.equal(await page.locator(AREA + ' input[type="radio"]:checked').count(), 0, 'the coders differ: nothing is picked to begin with');
+      await page.keyboard.press('Alt+j');
+      assert.equal(await page.locator(AREA + ' h4').textContent(), SENTENCES.zh.title(coded.titles[20], 'Sample size', 2, 3), 'Alt+J goes to the next cell');
+      await page.keyboard.press('Alt+k');
+      assert.equal(await page.locator(AREA + ' h4').textContent(), SENTENCES.zh.title(coded.titles[20], 'Study design', 1, 3), 'Alt+K comes back');
+      assert.equal(await page.evaluate(selector => document.activeElement === document.querySelector(selector + ' input[type="radio"]'), AREA), true,
+        'the focus is on the first choice of the cell the key went to');
+      await page.keyboard.press('Alt+2');
+      assert.equal(await page.locator(AREA + ' input[type="radio"]').nth(1).isChecked(), true, 'Alt+2 picks the second coder as the desk lists them');
+      await page.locator(AREA + ' textarea').fill('The second coder read the methods section');
+      await quiet(page);
+      await page.keyboard.press('Alt+s');
+      assert.equal(await waitStatus(page, '已保存核对结果', 'Alt+S saved the cell'), SENTENCES.zh.saved);
+      const sent = sentTo(page, '/coding/consensus').at(-1);
+      assert.deepEqual([sent.body.value, sent.body.rationale], ['Cohort', 'The second coder read the methods section']);
+      assert.equal(await page.locator(AREA + ' h4').textContent(), SENTENCES.zh.title(coded.titles[20], 'Sample size', 2, 3), 'and went on to the next cell that waits');
+      assert.equal(await page.evaluate(selector => document.activeElement === document.querySelector(selector + ' input[type="radio"]'), AREA), true,
+        'the focus lands on the first choice of the new cell, not on a button that is gone');
+      /* The line the screen readers speak says the same. */
+      assert.equal(await page.locator(DESK + ' p[role="status"]').getAttribute('role'), 'status');
+      await shot(page, 'coding-review-22a-keys-saved-zh');
+      /* Esc with a reason that was typed: the desk asks before it closes. How the question and
+         the desk close is written down, in the order the page tells it. */
+      await page.evaluate(([ask, desk]) => {
+        window.__closings = [];
+        for (const [name, selector] of [['question', ask], ['desk', desk]]) {
+          const node = document.querySelector(selector);
+          node.addEventListener('close', () => window.__closings.push(name + ' closed with "' + node.returnValue + '"'));
+          node.addEventListener('cancel', () => window.__closings.push(name + ' asked to close'));
+        }
+      }, [ASK, DESK]);
+      await page.locator(AREA + ' textarea').fill('Not saved yet');
+      await page.keyboard.press('Escape');
+      await questionIs(page, 'zh', SENTENCES.zh.closeUnsaved);
+      assert.equal(await deskOpen(page), true, 'the desk is still open behind the question');
+      await shot(page, 'coding-review-22b-esc-asks-zh');
+      await page.keyboard.press('Enter');
+      await gone(page, ASK, 'the question is answered with the way that changes nothing');
+      assert.equal(await deskOpen(page), true, 'declining keeps the desk open');
+      assert.equal(await page.locator(AREA + ' textarea').inputValue(), 'Not saved yet', 'and what was typed');
+      await page.keyboard.press('Escape');
+      await questionIs(page, 'zh', SENTENCES.zh.closeUnsaved);
+      await page.locator(ASK + ' .rf-coding-review-actions button').last().click();
+      await page.waitForTimeout(600);
+      note('how the question and the desk closed, in the order the page told it', await page.evaluate(() => window.__closings));
+      await gone(page, DESK, 'the desk is closed');
+    });
+
+    await check('the freeze dialog: it counts what goes into the version and what does not, warns about the cells coders changed since, and the version it writes is on the server', async () => {
+      /* A reviewed cell is changed by a coder afterwards: the version keeps the result of the review. */
+      await coded.saveValue(coders[0], coded.keys[2], 'Study design', 'RCT');
+      page = await open(browser, owner.token);
+      pages.push(page);
+      await codingPage(page, coded);
+      await openDesk(page);
+      await quiet(page);
+      await page.locator(DESK + ' #rf-coding-review-fetch').click();
+      await waitStatus(page, '已取数', 'the fetch is done');
+      const latest = await must(coded.base + '/coding/review/latest-consensus', { token: owner.token });
+      const reviewed = latest.total_cells;
+      note('the latest review results as the server answers them', { reviewed, stale: latest.cells.filter(cell => cell.is_stale).length });
+      assert.ok(reviewed > 7, 'cells were reviewed before: ' + reviewed);
+      assert.equal(latest.cells.filter(cell => cell.is_stale).length, 1, 'one reviewed cell was changed by a coder since');
+      assert.equal(await page.locator(DESK + ' #rf-coding-review-freeze').textContent(), '冻结一版…');
+      const counted = await openFreeze(page);
+      note('what the freeze dialog says', await page.locator(FREEZE).textContent());
+      assert.equal(counted, SENTENCES.zh.freezeCounts(CODED_COUNT, 3, CODED_COUNT * 3, reviewed, CODED_COUNT * 3 - reviewed));
+      assert.equal(await page.locator(FREEZE + ' p[role="note"]').isVisible(), true, 'the warning is shown');
+      assert.equal(await page.locator(FREEZE + ' p[role="note"]').textContent(), SENTENCES.zh.freezeStale(1));
+      assert.equal(await page.locator(FREEZE + ' p').nth(3).textContent(), '冻结后不能修改、不能删除。');
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'rf-coding-review-freeze-name', 'the focus is in the box of the name');
+      await shot(page, 'coding-review-23a-freeze-dialog-zh');
+      /* Without a name nothing is written. */
+      await page.locator(FREEZE + ' #rf-coding-review-freeze-send').click();
+      assert.equal(await page.locator(FREEZE + ' p[role="status"]').textContent(), '请先给这一版起个名字。');
+      assert.equal(sentTo(page, '/coding/freezes').filter(request => request.method === 'POST').length, 0, 'nothing is written without a name');
+      await page.locator(FREEZE + ' #rf-coding-review-freeze-name').fill('First pass');
+      await page.locator(FREEZE + ' #rf-coding-review-freeze-send').click();
+      await gone(page, FREEZE, 'the freeze dialog is closed');
+      assert.equal(await waitStatus(page, '已冻结', 'the desk says which version it is'), SENTENCES.zh.freezeDone('First pass', 1));
+      const sent = sentTo(page, '/coding/freezes').find(request => request.method === 'POST');
+      note('what the page sent to freeze', sent);
+      assert.deepEqual(sent.body, { name: 'First pass', consensus_ids: latest.cells.map(cell => cell.consensus_id) });
+      assert.match(sent.requestId, /^[\da-f-]{36}$/);
+      const listed = await versions(coded, owner.token);
+      note('the versions the server lists', listed);
+      assert.equal(listed.total, 1);
+      assert.equal(listed.freezes[0].name, 'First pass');
+      assert.equal(listed.freezes[0].version, 1);
+      await shot(page, 'coding-review-23b-frozen-zh');
+      await closeDesk(page);
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
+    });
+
+    await check('when the answer of the freeze is lost: no new version on the server means the dialog says it could not be confirmed; a version that was written is found in the list', async () => {
+      page = await open(browser, owner.token);
+      pages.push(page);
+      await codingPage(page, coded);
+      await openDesk(page);
+      await openFreeze(page);
+      /* The first request never reaches the server. */
+      await page.route('**/coding/freezes', route => (route.request().method() === 'POST' ? route.abort('failed') : route.continue()), { times: 1 });
+      await page.locator(FREEZE + ' #rf-coding-review-freeze-name').fill('First pass');
+      await page.locator(FREEZE + ' #rf-coding-review-freeze-send').click();
+      assert.equal(await waitFor(page, selector => document.querySelector(selector + ' p[role="status"]').textContent || null,
+        'the freeze dialog says that it could not confirm', { arg: FREEZE }), SENTENCES.zh.freezeUncertain);
+      assert.equal(await page.locator(FREEZE + '[open]').count(), 1, 'the dialog stays: the outcome is not known');
+      assert.equal(await page.locator(FREEZE + ' #rf-coding-review-freeze-name').inputValue(), 'First pass', 'the name stays for another try');
+      assert.equal((await versions(coded, owner.token)).total, 1, 'nothing was written');
+      await shot(page, 'coding-review-24a-freeze-unconfirmed-zh');
+      /* The second request is written by the server, but its answer is lost on the way back. */
+      await page.route('**/coding/freezes', async route => {
+        if (route.request().method() !== 'POST') return route.continue();
+        await route.fetch();
+        await route.abort('failed');
+      }, { times: 1 });
+      await page.locator(FREEZE + ' #rf-coding-review-freeze-send').click();
+      await gone(page, FREEZE, 'the freeze dialog is closed');
+      assert.equal(await waitStatus(page, '已冻结', 'the desk says which version it is'), SENTENCES.zh.freezeDone('First pass', 2), 'the version was found in the list');
+      const listed = await versions(coded, owner.token);
+      assert.deepEqual(listed.freezes.map(row => [row.name, row.version]), [['First pass', 1], ['First pass', 2]], 'the list names the oldest first');
+      await shot(page, 'coding-review-24b-freeze-found-zh');
+      await closeDesk(page);
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
+    });
+
+    await check('in English: the question of taking every agreed cell quotes the English reason, the keys are told, and the freeze dialog speaks English', async () => {
+      const more = coded.keys.slice(30, 33);
+      for (const key of more) for (const coder of coders) await coded.saveValue(coder, key, 'Study design', 'Cohort');
+      const english = await open(browser, owner.token, { language: 'en' });
+      pages.push(english);
+      await codingPage(english, coded);
+      await openDesk(english);
+      assert.equal(await english.locator(DESK + ' #rf-coding-review-adopt').textContent(), 'Accept all matching cells');
+      assert.equal(await english.locator(DESK + ' #rf-coding-review-freeze').textContent(), 'Freeze a version…');
+      assert.equal(await english.locator(DESK + ' .rf-coding-review-foot .hint').textContent(), SENTENCES.en.keys);
+      await quiet(english);
+      await english.locator(DESK + ' #rf-coding-review-fetch').click();
+      assert.match(await waitStatus(english, '^Fetched', 'the fetch is done'), /^Fetched: /);
+      await english.locator(DESK + ' #rf-coding-review-adopt').click();
+      await questionIs(english, 'en', SENTENCES.en.adoptAsk(3));
+      await shot(english, 'coding-review-25a-take-all-question-en');
+      await english.locator(ASK + ' .rf-coding-review-actions button').first().click();
+      await gone(english, ASK, 'the question is answered with Cancel');
+      assert.equal(sentTo(english, '/coding/consensus/batch').length, 0, 'nothing was written');
+      const latest = await must(coded.base + '/coding/review/latest-consensus', { token: owner.token });
+      const counted = await openFreeze(english);
+      note('what the freeze dialog says in English', await english.locator(FREEZE).textContent());
+      assert.equal(counted, SENTENCES.en.freezeCounts(CODED_COUNT, 3, CODED_COUNT * 3, latest.total_cells, CODED_COUNT * 3 - latest.total_cells));
+      assert.equal(await english.locator(FREEZE + ' p[role="note"]').textContent(), SENTENCES.en.freezeStale(1));
+      assert.equal(await english.locator(FREEZE + ' #rf-coding-review-freeze-send').textContent(), 'Freeze');
+      assert.equal((await english.evaluate(deskShown)).chinese, '', 'no Chinese sentence is left in the desk');
+      assert.equal(await english.locator(FREEZE).evaluate(node => /[\u3400-\u9fff]/.test(node.textContent)), false, 'nor in the freeze dialog');
+      await shot(english, 'coding-review-25b-freeze-dialog-en');
+      await english.keyboard.press('Escape');
+      await gone(english, FREEZE, 'the freeze dialog closes by Esc when nothing is being written');
+      assert.equal(await deskOpen(english), true, 'the desk stays open');
+      await closeDesk(english);
+      assert.deepEqual(english.pageErrors, [], english.pageErrors.join('\n'));
+    });
+
+    await check('on a window 390 pixels wide: no picker and no pager under a filter that shows nothing, and the freeze dialog fills the window', async () => {
+      const phone = await open(browser, owner.token, { width: 390, height: 844 });
+      pages.push(phone);
+      await codingPage(phone, coded);
+      await openDesk(phone);
+      assert.equal(await phone.locator(DESK + ' .rf-coding-review-list-pane').isHidden(), true, 'no list column on a phone');
+      assert.equal(await phone.locator(DESK + ' .rf-coding-review-picker').isVisible(), true, 'the picker row is there in its place');
+      const filter = phone.locator(DESK + ' .rf-coding-review-filters select').first();
+      /* The state no cell is in, whatever the checks before wrote. */
+      await filter.selectOption('revision_mismatch');
+      assert.equal(await waitStatus(phone, '当前筛选下没有文献', 'nothing under the filter'), '当前筛选下没有文献。');
+      assert.equal(await phone.locator(DESK + ' .rf-coding-review-picker').isHidden(), true, 'no picker when the filter shows nothing');
+      await filter.selectOption('');
+      await phone.locator(DESK + ' .rf-coding-review-picker').waitFor({ state: 'visible', timeout: 6000 });
+      assert.equal(await phone.locator(DESK + ' .rf-coding-review-picker').isVisible(), true, 'the picker is back with the records');
+      const latest = await must(coded.base + '/coding/review/latest-consensus', { token: owner.token });
+      const counted = await openFreeze(phone);
+      assert.equal(counted, SENTENCES.zh.freezeCounts(CODED_COUNT, 3, CODED_COUNT * 3, latest.total_cells, CODED_COUNT * 3 - latest.total_cells));
+      const rect = await phone.locator(FREEZE).boundingBox();
+      note('the freeze dialog on the phone', rect);
+      assert.ok(rect.x <= 0.5 && rect.y <= 0.5 && rect.width >= 390 - 0.5 && rect.height >= 844 - 0.5, 'the freeze dialog fills the window: ' + JSON.stringify(rect));
+      assert.equal(await phone.locator(FREEZE + ' #rf-coding-review-freeze-name').isVisible(), true);
+      await shot(phone, 'coding-review-26a-freeze-phone-390');
+      await phone.keyboard.press('Escape');
+      await gone(phone, FREEZE, 'the freeze dialog is closed');
+      await shot(phone, 'coding-review-26b-desk-phone-390');
+      await closeDesk(phone);
+      assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
     });
 
     await check('no script error on the way, on every page that was opened', async () => {

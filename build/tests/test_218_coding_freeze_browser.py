@@ -30,7 +30,14 @@ reviewing a cell (reason required, a coder's value taken, the request body),
 a value typed by hand and "save and go to next", a save refused because a
 coder changed the value meanwhile, keeping the previous result of a cell the
 coders changed after its review; the same desk in English, in Arabic (right to
-left) and in French, and as cards on a phone.
+left) and in French, and as cards on a phone. Then what works on many cells
+at once: the fetch takes the whole queue even under a filter of the list;
+taking every cell the coders agree on (the question first, only those cells
+written, the reason on the server); the keys of the desk (Tab order, Alt and a
+coder's number, Alt+S, Esc asking before a typed reason is lost); the freeze
+dialog (counts, warning, the version found on the server, a lost answer);
+the same in English and the freeze dialog on a phone. What the page hides
+stays hidden is looked at on both widths.
 
 The second test starts the instance with the switch really off
 (REVIEWFLOW_CODING_REVIEW_PAGE=off) and runs the one check the .cjs has for
@@ -57,7 +64,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_coding_freeze_browser.cjs"
 SERVER_PORT = 19761
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 19
+EXPECTED_CHECKS = 26
 EXPECTED_CHECKS_SWITCH_OFF = 1
 
 
