@@ -43,7 +43,13 @@ queue (agreed cells inside a report the coders differ on elsewhere), the
 search of the titles (pause in the typing, with the state, nothing found,
 kept through a fetch, on a phone); the question and the freeze dialog in
 Arabic (right to left) and in French with nothing left in Chinese, and the
-line of the keys in Arabic at 1440 and on a phone.
+line of the keys in Arabic at 1440 and on a phone. Then the fourth part,
+second half: the frozen versions — the list grouped by name with the latest
+marked, one version with the value and the reason of its cells and the way
+to the version before it, and two versions compared (the four numbers, the
+difference listed, two versions that hold the same); in Chinese, in English,
+in Arabic (right to left, with the arrow of a difference pointing the other
+way and the range of the desk's pager in Arabic) and on a phone.
 
 The second test starts the instance with the switch really off
 (REVIEWFLOW_CODING_REVIEW_PAGE=off) and runs the one check the .cjs has for
@@ -70,7 +76,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_coding_freeze_browser.cjs"
 SERVER_PORT = 19761
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 30
+EXPECTED_CHECKS = 34
 EXPECTED_CHECKS_SWITCH_OFF = 1
 
 

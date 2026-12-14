@@ -1607,11 +1607,11 @@
     /* In a page read from right to left the old value stands on the right and the new one on the
        left, so the arrow points the other way. */
     const arrow = document.documentElement?.dir === 'rtl' ? '←' : '→';
-    compareTable.replaceChildren(...shown.map(cell => el('tr', {},
+    compareTable.replaceChildren(el('tbody', {}, ...shown.map(cell => el('tr', {},
       el('td', {text: label('change.' + cell.change)}),
       el('td', {text: titleOf(cell.item_key, titles) + ' · ' + (names.get(String(cell.field_key)) || String(cell.field_key ?? ''))}),
       el('td', {text: sideValue(cell.base)}), el('td', {text: arrow}), el('td', {text: sideValue(cell.head)}),
-      el('td', {text: String(cell.head?.rationale ?? '')}))));
+      el('td', {text: String(cell.head?.rationale ?? '')})))));
     recordsStatus.textContent = '';
   }
 

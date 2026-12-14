@@ -92,9 +92,10 @@ fs.mkdirSync(ARTIFACTS, { recursive: true });
 const TITLES = ['Review desk report on ants', 'Review desk report on birches', 'Review desk report on clouds'];
 const CJK = /[\u3400-\u9fff]/;
 /* The desk itself; the question with two ways out and the freeze dialog carry the same class. */
-const DESK = 'dialog.rf-coding-review:not(.rf-coding-review-ask):not(.rf-coding-review-freeze)';
+const DESK = 'dialog.rf-coding-review:not(.rf-coding-review-ask):not(.rf-coding-review-freeze):not(.rf-coding-review-records)';
 const ASK = 'dialog.rf-coding-review-ask';
 const FREEZE = 'dialog.rf-coding-review-freeze';
+const RECORDS = 'dialog.rf-coding-review-records';
 const ACCESS = '/coding/review/access';
 /* What the desk says while nothing is in it, in Chinese and in English, for what the server
  * answered to the first page of the desk. Before the first fetch of a page there are no coder
@@ -536,6 +537,69 @@ async function questionIs(page, language, text) {
 }
 const gone = (page, selector, label) => waitFor(page, part => !document.querySelector(part + '[open]'), label, { arg: selector });
 const versions = (coded, token) => must(coded.base + '/coding/freezes?offset=0&limit=100', { token });
+
+/* ---------- the frozen versions: the list, one version, two compared ---------- */
+
+/* A moment as the desk writes it: month-day hour:minute of this computer. */
+const clock = text => {
+  const date = new Date(text);
+  const two = number => String(number).padStart(2, '0');
+  return `${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`;
+};
+/* What the dialog of the versions shows: its title, the status line, the text of the view on
+   screen, its direction, what is left in Chinese, and what is left in Chinese outside the rows
+   of its tables (the reasons and the names in the rows are the users' own words, written in the
+   language of the day they were written). */
+async function recordsShown(page) {
+  return page.evaluate(selector => {
+    const dialog = document.querySelector(selector);
+    const view = [...dialog.querySelectorAll('.rf-coding-review-records-view')].find(node => !node.hidden);
+    const chineseOf = text => (text.match(new RegExp('[\\u3400-\\u9fff]', 'g')) || []).join('');
+    let spoken = '';
+    if (view) {
+      const walker = document.createTreeWalker(view, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.parentElement.closest('tbody, select, option')) continue;
+        spoken += chineseOf(node.textContent);
+      }
+    }
+    return { title: dialog.querySelector('h3').textContent, status: dialog.querySelector('p[role="status"]').textContent,
+      text: view ? view.textContent : '', direction: getComputedStyle(dialog).direction,
+      chinese: chineseOf(dialog.textContent), spoken };
+  }, RECORDS);
+}
+/* The cells of every row of the list, group by group; the first row of a group starts with the name. */
+const listRows = page => page.evaluate(selector => [...document.querySelectorAll(selector + ' .rf-coding-review-versions tbody')]
+  .map(group => [...group.querySelectorAll('tr')].map(row => [...row.querySelectorAll('td')].map(cell => cell.textContent.trim()))), RECORDS);
+/* The cells of every row (the head first) of a table of the dialog. */
+const tableTexts = (page, table) => page.evaluate(([selector, part]) => [...document.querySelectorAll(selector + ' ' + part + ' tr')]
+  .map(row => [...row.querySelectorAll('th,td')].map(cell => cell.textContent.trim())), [RECORDS, table]);
+/* Opens the dialog of the versions from the desk and waits for its rows. */
+async function openRecords(page, rows = 4) {
+  await quiet(page);
+  await page.locator(DESK + ' #rf-coding-review-records').click();
+  await page.locator(RECORDS + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+  await waitFor(page, ([selector, count]) => document.querySelectorAll(selector + ' .rf-coding-review-versions tbody tr').length === count,
+    'the versions are listed', { arg: [RECORDS, rows] });
+}
+/* Opens from the list the version whose button reads ``text`` and waits for its cells. */
+async function openVersion(page, group, text) {
+  await page.locator(RECORDS + ' .rf-coding-review-versions tbody').nth(group).locator('button', { hasText: text }).first().click();
+  await waitFor(page, selector => document.querySelector(selector + ' h3').textContent !== '冻结记录'
+    && document.querySelector(selector + ' h3').textContent !== 'Frozen versions'
+    && document.querySelector(selector + ' h3').textContent !== 'سجلات التجميد'
+    && document.querySelectorAll(selector + ' .rf-coding-review-version tbody tr').length > 0, 'the version is on screen', { arg: RECORDS });
+}
+const versionStated = (page, start) => waitFor(page, ([selector, words]) => (document.querySelector(selector + ' .rf-coding-review-records-view:not([hidden]) > p.hint')?.textContent || '').startsWith(words),
+  'the version asked for is on screen', { arg: [RECORDS, start] });
+const compareShown = (page, words) => waitFor(page, ([selector, part]) => (document.querySelector(selector + ' .rf-coding-review-records-view:not([hidden]) > p:not(.hint)')?.textContent || '').includes(part),
+  'the comparison is on screen', { arg: [RECORDS, words] });
+const noteShown = page => waitFor(page, selector => (document.querySelector(selector + ' p[role="note"]:not([hidden])')?.textContent || '').length > 0,
+  'the note of the comparison is on screen', { arg: RECORDS });
+async function closeRecords(page) {
+  await page.locator(RECORDS + ' .rf-coding-review-head button').click();
+  await gone(page, RECORDS, 'the dialog of the versions is closed');
+}
 
 /* ---------- the instance with the switch off ---------- */
 async function offRun(browser) {
@@ -1618,6 +1682,205 @@ function keysLine(selector) {
       'the picker holds what was found', { arg: [DESK, 'report 3'] });
       assert.ok((await phone.locator(DESK + ' .rf-coding-review-picker .hint').textContent()).includes('11'), 'and counts it');
       await shot(phone, 'coding-review-30-phone-arabic-search-390');
+      await closeDesk(phone);
+      assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
+    });
+
+    /* The cell whose review result was changed between the second and the third version, and the
+       report it belongs to: the other languages compare the same two versions. */
+    let comparedCell = null;
+    await check('the frozen versions in Chinese: the list groups the versions by their name and marks the latest of each; a version opens with the value and the reason of its cells and goes to the version before it; the comparison of two versions tells the four numbers and lists the difference', async () => {
+      /* One reviewed cell gets another value, and two more versions are frozen through the
+         interface: the third of "First pass", which differs from the second in that one cell, and
+         the first of another name. */
+      const table = await must(coded.base + '/coding/review/cells?offset=0&limit=100', { token: owner.token });
+      const record = table.items.find(one => one.fields.some(field => field.name === 'Sample size' && field.status === 'consensus'));
+      const sized = record.fields.find(field => field.name === 'Sample size');
+      const was = String(sized.consensus.value);
+      await must(coded.base + '/coding/consensus/batch', { method: 'POST', token: owner.token, body: {
+        cells: [{ item_key: record.item_key, field_key: sized.field_key, value: 121, rater_record_ids: [], source: { page: 'coding_review' } }],
+        reason: 'Counted again.' } });
+      const latest = await must(coded.base + '/coding/review/latest-consensus', { token: owner.token });
+      for (const name of ['First pass', 'Final cut']) {
+        await must(coded.base + '/coding/freezes', { method: 'POST', token: owner.token, body: { name, consensus_ids: latest.cells.map(cell => cell.consensus_id) } });
+      }
+      const listed = await versions(coded, owner.token);
+      note('the versions the server lists now', listed.freezes.map(row => [row.id, row.name, row.version, row.n_items, row.n_fields, row.n_records, row.frozen_by_display]));
+      assert.deepEqual(listed.freezes.map(row => [row.name, row.version]), [['Final cut', 1], ['First pass', 1], ['First pass', 2], ['First pass', 3]]);
+      const [final, first, second, third] = listed.freezes;
+      const scale = row => `${row.n_items} 篇 · ${row.n_fields} 个字段 · ${row.n_records} 格`;
+      const digest = row => row.content_sha256.slice(0, 6) + '…';
+      page = await open(browser, owner.token);
+      pages.push(page);
+      await codingPage(page, coded);
+      await openDesk(page);
+      await openRecords(page);
+      assert.equal(await page.locator(RECORDS + ' h3').textContent(), '冻结记录');
+      assert.deepEqual((await page.locator(RECORDS + ' .rf-coding-review-versions th').allTextContents()).map(text => text.trim()), ['名称', '版本', '冻结人', '时间', '规模', '校验码']);
+      const rows = await listRows(page);
+      note('the rows of the list', rows);
+      assert.equal(rows.length, 2, 'one group for each name');
+      assert.deepEqual(rows[0], [['Final cut', '第 1 版 最新', final.frozen_by_display, clock(final.created_at), scale(final), digest(final)]]);
+      assert.deepEqual(rows[1], [
+        ['First pass', '第 3 版 最新', third.frozen_by_display, clock(third.created_at), scale(third), digest(third)],
+        ['第 2 版 已有第 3 版', second.frozen_by_display, clock(second.created_at), scale(second), digest(second)],
+        ['第 1 版 已有第 3 版', first.frozen_by_display, clock(first.created_at), scale(first), digest(first)]]);
+      assert.equal(await page.evaluate(selector => document.activeElement?.tagName, RECORDS), 'H3', 'the focus is on the title');
+      await shot(page, 'coding-review-31a-versions-list-zh');
+      /* The third version. */
+      const title = coded.titles[coded.keys.indexOf(record.item_key)];
+      comparedCell = { was, title };
+      await openVersion(page, 1, '第 3 版');
+      assert.equal(await page.locator(RECORDS + ' .rf-coding-review-records-view:not([hidden]) > p.hint').textContent(),
+        ['First pass · 第 3 版', `${third.frozen_by_display} 冻结`, clock(third.created_at), scale(third), `校验码 ${digest(third)}`].join(' · '));
+      assert.equal(await page.locator(RECORDS + ' #rf-coding-review-compare').isEnabled(), true, 'the comparison can open');
+      assert.equal(await page.locator(RECORDS + ' .rf-coding-review-actions button').nth(1).isVisible(), true, 'the second version is before it');
+      assert.equal(await page.locator(RECORDS + ' .rf-coding-review-actions button').nth(2).isVisible(), false, 'no version after the third');
+      await page.locator(RECORDS + ' .rf-coding-review-picker select').selectOption({ label: title });
+      assert.equal(await page.locator(RECORDS + ' .rf-coding-review-detail-head').textContent(), title);
+      assert.match(await page.locator(RECORDS + ' .rf-coding-review-picker .hint').textContent(), /^第 \d+ \/ \d+ 篇$/);
+      let cells = await tableTexts(page, '.rf-coding-review-version');
+      note('the cells of the report in the third version', cells);
+      assert.deepEqual(cells[0], ['字段', '定下的值', '理由']);
+      assert.ok(cells.some(row => row[0] === 'Sample size' && row[1] === '121' && row[2] === 'Counted again.'),
+        'the changed cell with its value and its reason: ' + JSON.stringify(cells));
+      await shot(page, 'coding-review-31b-version-zh');
+      /* The version before it holds the cell as it was. */
+      await page.locator(RECORDS + ' .rf-coding-review-actions button').nth(1).click();
+      await versionStated(page, 'First pass · 第 2 版');
+      await page.locator(RECORDS + ' .rf-coding-review-picker select').selectOption({ label: title });
+      cells = await tableTexts(page, '.rf-coding-review-version');
+      assert.ok(cells.some(row => row[0] === 'Sample size' && row[1] === was), 'the cell as it was: ' + JSON.stringify(cells));
+      assert.equal(await page.locator(RECORDS + ' .rf-coding-review-actions button').nth(2).isVisible(), true, 'the third version is after it');
+      /* Back to the third version: its comparison is with the second, the one before it under the same name. */
+      await page.locator(RECORDS + ' .rf-coding-review-actions button').nth(2).click();
+      await versionStated(page, 'First pass · 第 3 版');
+      await page.locator(RECORDS + ' #rf-coding-review-compare').click();
+      await compareShown(page, '改了');
+      assert.equal(await page.locator(RECORDS + ' h3').textContent(), '和另一版对比');
+      assert.deepEqual((await page.locator(RECORDS + ' .rf-coding-review-filters label > span').allTextContents()).map(text => text.trim()), ['旧的一版', '新的一版']);
+      assert.equal(await page.locator(RECORDS + ' .rf-coding-review-filters select').nth(0).locator('option:checked').textContent(), 'First pass · 第 2 版');
+      assert.equal(await page.locator(RECORDS + ' .rf-coding-review-filters select').nth(1).locator('option:checked').textContent(), 'First pass · 第 3 版');
+      assert.equal(await page.locator(RECORDS + ' .rf-coding-review-records-view:not([hidden]) > p:not(.hint)').textContent(),
+        `没变 ${third.n_records - 1} 格 · 改了 1 格 · 新增 0 格 · 去掉 0 格`);
+      const differences = await tableTexts(page, '.rf-coding-review-diff');
+      note('the differences', differences);
+      assert.deepEqual(differences, [['改了', `${title} · Sample size`, was, '→', '121', 'Counted again.']]);
+      await shot(page, 'coding-review-31c-compare-zh');
+      /* Another version on the earlier side: compared again with it. */
+      await page.locator(RECORDS + ' .rf-coding-review-filters select').nth(0).selectOption({ label: 'Final cut · 第 1 版' });
+      await noteShown(page);
+      assert.equal(await page.locator(RECORDS + ' p[role="note"]').textContent(), '两版内容完全一样。');
+      assert.equal(await page.locator(RECORDS + ' .rf-coding-review-records-view:not([hidden]) > p:not(.hint)').textContent(),
+        `没变 ${third.n_records} 格 · 改了 0 格 · 新增 0 格 · 去掉 0 格`);
+      assert.equal(await page.locator(RECORDS + ' .rf-coding-review-diff tr').count(), 0);
+      await closeRecords(page);
+      assert.equal(await page.locator(DESK + '[open]').count(), 1, 'the desk stays open under it');
+      await closeDesk(page);
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
+    });
+
+    await check('in English: the list of the versions, one version and the comparison speak English with nothing left in Chinese', async () => {
+      const english = await open(browser, owner.token, { language: 'en' });
+      pages.push(english);
+      await codingPage(english, coded);
+      await openDesk(english);
+      await openRecords(english);
+      const list = await recordsShown(english);
+      note('the list of the versions in English', list.text);
+      assert.equal(list.title, 'Frozen versions');
+      assert.equal(list.chinese, '', 'nothing left in Chinese in the list');
+      assert.deepEqual((await english.locator(RECORDS + ' th').allTextContents()).map(text => text.trim()), ['Name', 'Version', 'Frozen by', 'Time', 'Size', 'Checksum']);
+      assert.equal((await english.locator(RECORDS + ' .rf-coding-review-versions tbody').nth(1).locator('tr').nth(0).locator('td').nth(1).textContent()).trim(), 'Version 3 Latest');
+      assert.equal((await english.locator(RECORDS + ' .rf-coding-review-versions tbody').nth(1).locator('tr').nth(1).locator('td').first().textContent()).trim(), 'Version 2 Superseded by version 3');
+      await shot(english, 'coding-review-32a-versions-list-en');
+      await openVersion(english, 1, 'Version 3');
+      const version = await recordsShown(english);
+      assert.equal(version.title, 'Frozen version');
+      assert.equal(version.spoken, '', 'nothing left in Chinese in the version, but the reasons the coders wrote');
+      assert.match(version.text, /^Frozen version\s*First pass · version 3 · Frozen by \S+ · \d{2}-\d{2} \d{2}:\d{2} · \d+ records · 3 fields · \d+ cells · Checksum [0-9a-f]{6}…/);
+      assert.deepEqual((await tableTexts(english, '.rf-coding-review-version'))[0], ['Field', 'Final value', 'Reason']);
+      await shot(english, 'coding-review-32b-version-en');
+      await english.locator(RECORDS + ' #rf-coding-review-compare').click();
+      await compareShown(english, 'changed');
+      const compared = await recordsShown(english);
+      assert.equal(compared.title, 'Compare with another version');
+      assert.equal(compared.spoken, '', 'nothing left in Chinese in the comparison, but the reasons the coders wrote');
+      assert.match(compared.text, /Unchanged \d+ · changed 1 · added 0 · removed 0/);
+      const differences = await tableTexts(english, '.rf-coding-review-diff');
+      assert.equal(differences.length, 1);
+      assert.deepEqual(differences[0], ['Changed', `${comparedCell.title} · Sample size`, comparedCell.was, '→', '121', 'Counted again.']);
+      await shot(english, 'coding-review-32c-compare-en');
+      await closeRecords(english);
+      await closeDesk(english);
+      assert.deepEqual(english.pageErrors, [], english.pageErrors.join('\n'));
+    });
+
+    await check('in Arabic, from right to left: the range of the pager of the desk speaks Arabic, and the list of the versions, one version and the comparison speak Arabic with nothing left in Chinese; the arrow of a difference points the other way', async () => {
+      const arabic = await open(browser, owner.token, { language: 'ar' });
+      pages.push(arabic);
+      await codingPage(arabic, coded);
+      await openDesk(arabic);
+      await quiet(arabic);
+      const range = (await arabic.locator(DESK + ' .rf-coding-review-list-pane .rf-coding-review-pager .hint').textContent()).trim();
+      note('the range of the pager in Arabic', range);
+      assert.equal(/[A-Za-z]/.test(range), false, 'no English left in the range of the pager: ' + range);
+      assert.match(range, /1–50 من 55/);
+      await shot(arabic, 'coding-review-33a-desk-pager-arabic');
+      await openRecords(arabic);
+      const list = await recordsShown(arabic);
+      note('the list of the versions in Arabic', list.text);
+      assert.equal(list.title, 'سجلات التجميد');
+      assert.equal(list.direction, 'rtl');
+      assert.equal(list.chinese, '', 'nothing left in Chinese in the list');
+      await shot(arabic, 'coding-review-33b-versions-list-arabic');
+      await openVersion(arabic, 1, 'الإصدار 3');
+      const version = await recordsShown(arabic);
+      assert.equal(version.title, 'تفاصيل التجميد');
+      assert.equal(version.spoken, '', 'nothing left in Chinese in the version, but the reasons the coders wrote');
+      assert.equal(version.direction, 'rtl');
+      await shot(arabic, 'coding-review-33c-version-arabic');
+      await arabic.locator(RECORDS + ' #rf-coding-review-compare').click();
+      await compareShown(arabic, 'تغيّرت');
+      const compared = await recordsShown(arabic);
+      assert.equal(compared.title, 'المقارنة مع إصدار آخر');
+      assert.equal(compared.spoken, '', 'nothing left in Chinese in the comparison, but the reasons the coders wrote');
+      const differences = await tableTexts(arabic, '.rf-coding-review-diff');
+      note('the differences in Arabic', differences);
+      assert.equal(differences.length, 1);
+      assert.equal(differences[0][0], 'تغيّرت');
+      assert.equal(differences[0][3], '←', 'from right to left the arrow points from the old value to the new one');
+      await shot(arabic, 'coding-review-33d-compare-arabic');
+      await closeRecords(arabic);
+      await closeDesk(arabic);
+      assert.deepEqual(arabic.pageErrors, [], arabic.pageErrors.join('\n'));
+    });
+
+    await check('on a window 390 pixels wide: the list of the versions does without the checksum column, and one version and the comparison stay inside the window', async () => {
+      const phone = await open(browser, owner.token, { width: 390, height: 844 });
+      pages.push(phone);
+      await codingPage(phone, coded);
+      await openDesk(phone);
+      await openRecords(phone);
+      assert.equal(await phone.locator(RECORDS + ' th').last().isVisible(), false, 'the checksum column is not shown on a phone');
+      assert.equal(await phone.locator(RECORDS + ' th').first().isVisible(), true);
+      const inside = async label => {
+        const box = await phone.locator(RECORDS).boundingBox();
+        assert.ok(box.x >= -0.5 && box.x + box.width <= 390.5, label + ': the dialog is as wide as the window at most: ' + JSON.stringify(box));
+      };
+      await inside('the list');
+      await shot(phone, 'coding-review-34a-versions-phone-390');
+      await openVersion(phone, 1, '第 3 版');
+      await phone.locator(RECORDS + ' .rf-coding-review-records-view:not([hidden]) > p.hint').waitFor({ state: 'visible', timeout: 6000 });
+      assert.equal(await phone.locator(RECORDS + ' .rf-coding-review-version tbody tr').count() > 0, true);
+      await inside('the version');
+      await shot(phone, 'coding-review-34b-version-phone-390');
+      await phone.locator(RECORDS + ' #rf-coding-review-compare').click();
+      await compareShown(phone, '改了');
+      await inside('the comparison');
+      assert.equal(await phone.locator(RECORDS + ' .rf-coding-review-diff tbody tr').count(), 1);
+      await shot(phone, 'coding-review-34c-compare-phone-390');
+      await closeRecords(phone);
       await closeDesk(phone);
       assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
     });

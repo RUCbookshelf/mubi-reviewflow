@@ -2153,7 +2153,7 @@ const listedVersions = {freezes: () => ({freezes: VERSIONS, total: VERSIONS.leng
 const groupsOf = page => page.recordsTable.children.slice(1);
 const rowButton = row => find(row, child => child.tag === 'button');
 const versionRows = page => page.versionTable.children[1].children;
-const differences = page => page.compareTable.children;
+const differences = page => page.compareTable.children[0]?.children || [];
 
 test('the list of the frozen versions groups them by name with the newest first, marks the latest of each name, says which version superseded the others, and shows every number and word of a row as the server gave them', async () => {
   const page = await openDesk(listedVersions);
@@ -2329,7 +2329,7 @@ test('the version on screen is compared with the one before it under the same na
   await page.change(page.compareBase, '3');
   assert.equal(page.sent('compare').length, 2, 'nothing is asked of two sides that are the same version');
   assert.equal(page.compareSummary.textContent, '');
-  assert.equal(page.compareTable.children.length, 0);
+  assert.equal(differences(page).length, 0, 'nothing is asked of two sides that are the same version');
   assert.equal(page.compareNotice.hidden, false);
   assert.equal(page.compareNotice.textContent, '两边选的是同一版。');
   /* Two versions that hold the same. */
@@ -2337,7 +2337,7 @@ test('the version on screen is compared with the one before it under the same na
   await page.change(page.compareBase, '1');
   assert.equal(page.compareSummary.textContent, '没变 12 格 · 改了 0 格 · 新增 0 格 · 去掉 0 格');
   assert.equal(page.compareNotice.textContent, '两版内容完全一样。');
-  assert.equal(page.compareTable.children.length, 0);
+  assert.equal(differences(page).length, 0);
   assert.equal(page.comparePager.hidden, true);
   assert.equal(page.compareRange.textContent, '');
   /* A long list: fifty differences on a page; when the server cut its list, the true total is told. */
