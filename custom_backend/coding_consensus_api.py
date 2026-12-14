@@ -1180,9 +1180,15 @@ def register_coding_consensus_routes(
             "revision_mismatch", "disagreement", "stale",
             "pending_review", "not_started", "consensus"] | None = None,
         source_id: str | None = None,
+        q: str | None = None,
         user: dict = Depends(require_user),
     ):
-        """One page of the per-item cell table for the review console."""
+        """One page of the per-item cell table for the review console.
+
+        ``q``（可省略）按题名包含过滤：去掉首尾空白后非空才生效，不分大小写、
+        题名为空的文献不算命中；过滤顺序是先状态和来源、再题名、最后分页，
+        ``total`` 是搜到的篇数。不带或空白时和从前完全一样。
+        """
         info, path = _review_read_context(task_id, user)
         definitions = coding_review_cells.field_definitions(list_fields(info))
         runtime = _team_runtime(app)
@@ -1193,12 +1199,31 @@ def register_coding_consensus_routes(
             lambda actor_id: _display_name(username_of, actor_id))
         matching = [item for item in items
                     if status is None or item["status"] == status]
-        total = len(items) if status is None else len(matching)
+        needle = (q or "").strip()
+        if needle:
+            lowered = needle.lower()
+            matching = [item for item in matching
+                        if item.get("title") and lowered in item["title"].lower()]
+        total = len(items) if (status is None and not needle) else len(matching)
         return {"coders": [{"rater_id": coder, "name": _display_name(username_of, coder)}
                            for coder in table["coders"]],
                 "total": total, "offset": offset, "limit": limit,
                 "paused": queue["paused"], "policy_version": queue["policy_version"],
                 "items": matching[offset:offset + limit]}
+
+    @app.get("/api/tasks/{task_id}/coding/review/keys")
+    def coding_review_keys(task_id: str, user: dict = Depends(require_user)):
+        """The whole coding queue as bare item keys and titles.
+
+        Same queue source as the snapshot's whole-queue branch
+        (``runtime.queue(task_id, user, "coding")``); no cell table is read.
+        """
+        info, path = _review_read_context(task_id, user)
+        runtime = _team_runtime(app)
+        queue = runtime.queue(task_id, user, "coding")
+        return {"items": [{"item_key": str(row["zotero_key"]),
+                           "title": row.get("title") or ""}
+                          for row in queue["queue"]]}
 
     @app.get("/api/tasks/{task_id}/coding/review/latest-consensus")
     def coding_review_latest_consensus(task_id: str, user: dict = Depends(require_user)):
