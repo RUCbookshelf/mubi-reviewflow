@@ -1884,6 +1884,10 @@ function keysLine(selector) {
       await compareShown(phone, '改了');
       await inside('the comparison');
       assert.equal(await phone.locator(RECORDS + ' .rf-coding-review-diff tbody tr').count(), 1);
+      const heights = await phone.evaluate(selector => [...document.querySelectorAll(selector + ' .rf-coding-review-diff tbody tr:first-child td')]
+        .map(cell => Math.round(cell.getBoundingClientRect().height)), RECORDS);
+      note('the heights of the cells of the difference on the phone', heights);
+      assert.ok(heights[2] <= 32 && heights[4] <= 32, 'the two values are each written on one line: ' + heights.join(', '));
       await shot(phone, 'coding-review-34c-compare-phone-390');
       await closeRecords(phone);
       await closeDesk(phone);

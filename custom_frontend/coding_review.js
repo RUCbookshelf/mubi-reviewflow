@@ -104,6 +104,9 @@
     '.rf-coding-review-versions tbody+tbody tr:first-child td{border-top:2px solid var(--border)}',
     '.rf-coding-review-mark{display:inline-block;margin-inline-start:8px;padding:0 7px;border:1px solid var(--primary);border-radius:10px;font-size:.78rem;white-space:nowrap}',
     '.rf-coding-review-diff td{white-space:pre-wrap;overflow-wrap:anywhere}',
+    /* The kind of a difference and the two values are never broken in the middle of a word or a
+       number, on a phone too; the report and the reason wrap instead. */
+    '.rf-coding-review-diff td:nth-child(1),.rf-coding-review-diff td:nth-child(n+3):nth-child(-n+5){white-space:nowrap;overflow-wrap:normal}',
     '.rf-coding-review-kind select{width:auto;min-width:160px}',
     '@media(max-width:700px){.rf-coding-review-versions th:last-child,.rf-coding-review-versions td:last-child{display:none}}',
     /* Narrower than 900px the desk fills the window. The page's own mobile rules give every modal

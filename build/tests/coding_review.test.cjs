@@ -2317,6 +2317,8 @@ test('the version on screen is compared with the one before it under the same na
   assert.deepEqual(texts(differences(page)[3]), ['改了', 'Report K2 · Sample size', '6', '→', '12', 'Counted twice.'], 'the report by its title, the field by its name of now');
   assert.equal(page.comparePager.hidden, true, 'one page: no pager');
   assert.equal(page.recordsStatus.textContent, '');
+  assert.match(page.style, /\.rf-coding-review-diff td:nth-child\(1\),\.rf-coding-review-diff td:nth-child\(n\+3\):nth-child\(-n\+5\)\{white-space:nowrap;overflow-wrap:normal\}/,
+    'the kind and the two values of a difference are never broken in the middle');
   await page.change(page.compareKind, 'added');
   assert.equal(differences(page).length, 1);
   assert.deepEqual(texts(differences(page)[0]), ['新增', 'Report K1 · arm', '—', '→', 'Control', 'New cell.']);
