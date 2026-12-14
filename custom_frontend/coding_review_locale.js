@@ -97,6 +97,17 @@ freeze_detail|冻结详情|Frozen version|Version figée|Замороженна�
 freeze_digest|校验码 {0}|Checksum {0}|Somme de contrôle {0}|Контрольная сумма {0}|Suma de comprobación {0}|チェックサム {0}|Soma de verificação {0}|Prüfsumme {0}|Kontrolna suma {0}|체크섬 {0}
 freeze_field_then|（冻结时叫“{0}”）|(named “{0}” when frozen)|(nommé « {0} » une fois figé)|(называется «{0}» после заморозки)|(llamado «{0}» al congelar)|（凍結時の名前「{0}」）|(chamado “{0}” quando congelado)|(„{0}“ genannt, wenn fixiert)|(nazvano „{0}“ kada je zamrznuto)|(동결 시 이름 “{0}”)
 freeze_version|{0} · 第 {1} 版|{0} · version {1}|{0} · version {1}|{0} · версия {1}|{0} · versión {1}|{0} · 第 {1} 版|{0} · versão {1}|{0} · Version {1}|{0} · verzija {1}|{0} · 버전 {1}
+freeze_n|第 {0} 版|Version {0}|Version {0}|Версия {0}|Versión {0}|第 {0} 版|Versão {0}|Version {0}|Verzija {0}|버전 {0}
+freeze_list_version|版本|Version|Version|Версия|Versión|版|Versão|Version|Verzija|버전
+freeze_list_by|冻结人|Frozen by|Figé par|Кем заморожено|Congelada por|凍結者|Congelada por|Fixiert von|Zamrznuo|동결한 사람
+freeze_list_when|时间|Time|Date et heure|Время|Fecha y hora|日時|Data e hora|Zeit|Vreme|시각
+freeze_list_scale|规模|Size|Taille|Размер|Tamaño|規模|Tamanho|Umfang|Veličina|규모
+freeze_list_digest|校验码|Checksum|Somme de contrôle|Контрольная сумма|Suma de comprobación|チェックサム|Soma de verificação|Prüfsumme|Kontrolna suma|체크섬
+freeze_prev|上一版|Previous version|Version précédente|Предыдущая версия|Versión anterior|前の版|Versão anterior|Vorherige Version|Prethodna verzija|이전 버전
+freeze_next|下一版|Next version|Version suivante|Следующая версия|Versión siguiente|次の版|Próxima versão|Nächste Version|Sledeća verzija|다음 버전
+compare_all|全部|All|Tous|Все|Todos|すべて|Todos|Alle|Sve|전체
+compare_same|两边选的是同一版。|Both sides are the same version.|Les deux côtés sont la même version.|С обеих сторон выбрана одна и та же версия.|Ambos lados son la misma versión.|両側で同じ版が選ばれています。|Os dois lados são a mesma versão.|Beide Seiten sind dieselbe Version.|Obe strane su ista verzija.|양쪽에 같은 버전이 선택되어 있습니다.
+adopt_all_title|要把全部一致的格子定为核对结果吗？|Accept all matching cells?|Accepter toutes les cellules concordantes ?|Принять все совпадающие ячейки?|¿Aceptar todas las celdas coincidentes?|一致しているセルをすべて採用しますか？|Aceitar todas as células coincidentes?|Alle übereinstimmenden Zellen übernehmen?|Prihvati sva poklapajuća polja?|일치하는 칸을 모두 채택할까요?
 compare|和另一版对比|Compare with another version|Comparer avec une autre version|Сравнить с другой версией|Comparar con otra versión|別の版と比較|Comparar com outra versão|Mit anderer Version vergleichen|Uporedi sa drugom verzijom|다른 버전과 비교
 compare_base|旧的一版|Earlier version|Version antérieure|Более ранняя версия|Versión anterior|古い版|Versão anterior|Frühere Version|Ranija verzija|이전 버전
 compare_head|新的一版|Later version|Version ultérieure|Более поздняя версия|Versión posterior|新しい版|Versão posterior|Spätere Version|Kasnija verzija|이후 버전

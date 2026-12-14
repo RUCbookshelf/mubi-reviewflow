@@ -1966,7 +1966,18 @@
     'coding_review.analysis.none': 'بدون',
     'coding_review.analysis.hint': 'يُسجّل التجميد في هذا التحليل كدليل على أن الترميز كان نهائيًا آنذاك؛ ولا يغيّر نتيجة الحساب.',
     'coding_review.analysis.option': '{0} · الإصدار {1} · {2}',
-    'coding_review.analysis.not_latest': 'يوجد إصدار أحدث {0} لهذا الاسم.'
+    'coding_review.analysis.not_latest': 'يوجد إصدار أحدث {0} لهذا الاسم.',
+    'coding_review.adopt_all_title': 'اعتماد كل الخانات المتطابقة؟',
+    'coding_review.freeze_n': 'الإصدار {0}',
+    'coding_review.freeze_list_version': 'الإصدار',
+    'coding_review.freeze_list_by': 'جمّده',
+    'coding_review.freeze_list_when': 'الوقت',
+    'coding_review.freeze_list_scale': 'الحجم',
+    'coding_review.freeze_list_digest': 'رمز التحقق',
+    'coding_review.freeze_prev': 'الإصدار السابق',
+    'coding_review.freeze_next': 'الإصدار التالي',
+    'coding_review.compare_all': 'الكل',
+    'coding_review.compare_same': 'الطرفان الإصدار نفسه.'
   })) window.RFArabic.set(k, v);
   if (window.RFLang?.get?.() === 'ar') window.RFLang.set?.('ar');
 })();
