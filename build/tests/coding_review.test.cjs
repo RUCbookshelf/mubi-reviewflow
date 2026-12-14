@@ -2059,3 +2059,33 @@ test('a desk that opens again starts without a search, and a search that was sti
   await pause(360);
   assert.equal(page.sent('cells').length, 3, 'and not once more when the pause is over');
 });
+
+test('while an input method is still putting the words together nothing is looked for; the whole words are looked for after the pause, and the Enter that ends the composition does not ask at once', async () => {
+  const page = await openDesk({cells: searched});
+  page.searchBox.dispatchEvent({type: 'compositionstart'});
+  for (const part of ['rep', 'repo', 'Report']) {
+    page.searchBox.value = part;
+    page.searchBox.dispatchEvent({type: 'input'});
+    await pause(320);
+  }
+  assert.equal(page.sent('cells').length, 1, 'the half words are not looked for, however long the pause');
+  page.searchBox.dispatchEvent({type: 'keydown', key: 'Enter', isComposing: true, preventDefault() {}});
+  await flush();
+  assert.equal(page.sent('cells').length, 1, 'the Enter that ends the composition does not ask at once');
+  page.searchBox.value = 'Report K1';
+  page.searchBox.dispatchEvent({type: 'compositionend'});
+  page.searchBox.dispatchEvent({type: 'input'});
+  await pause(360);
+  assert.deepEqual(page.sent('cells').map(request => request.path),
+    ['/api/tasks/T1/coding/review/cells?offset=0&limit=50', '/api/tasks/T1/coding/review/cells?offset=0&limit=50&q=Report+K1'],
+    'one request, after the pause, with the whole words');
+  assert.equal(page.detailHead.textContent, 'Report K1');
+  /* Some browsers tell the end of the composition after their last input event, some before it. */
+  const other = await openDesk({cells: searched});
+  other.searchBox.dispatchEvent({type: 'compositionstart'});
+  other.searchBox.value = 'Report K2';
+  other.searchBox.dispatchEvent({type: 'input'});
+  other.searchBox.dispatchEvent({type: 'compositionend'});
+  await pause(360);
+  assert.equal(other.sent('cells').at(-1).path, '/api/tasks/T1/coding/review/cells?offset=0&limit=50&q=Report+K2', 'looked for in that order too');
+});

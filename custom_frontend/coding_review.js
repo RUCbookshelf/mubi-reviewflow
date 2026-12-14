@@ -200,9 +200,11 @@
   let asking = 0;
   let opening = 0;
   let openedTask = null;
-  /* The search of the titles waits for a pause in the typing; a page that comes back after a
-     newer one was asked for is dropped. */
+  /* The search of the titles waits for a pause in the typing, and not while an input method is
+     still putting a word together; a page that comes back after a newer one was asked for is
+     dropped. */
   let searchTimer = null;
+  let composing = false;
   let readings = 0;
   let shown = null;
   /* How the desk is laid out now; the desk is drawn again only when the window changes it. */
@@ -1261,8 +1263,8 @@
     /* A desk that opens starts without a search; a search that was still waiting is not asked for. */
     clearTimeout(searchTimer);
     searchTimer = null;
+    composing = false;
     searchBox.value = '';
-    openedTask = taskId;
     layout = layoutOf(window.innerWidth);
     render();
     dialog.showModal();
@@ -1324,22 +1326,33 @@
     loadPage();
   });
   /* The search of the titles: the words trimmed of their spaces, with the filters; the server is
-     asked after a pause in the typing, not after every key. Enter asks at once. */
+     asked after a pause in the typing, not after every key. Enter asks at once. While an input
+     method is still putting a word together the words are not whole: the input events of the
+     composition start nothing, its end does (browsers differ on whether it comes before or after
+     the last input event), and the Enter that ends the composition is not the Enter that asks. */
   const searchNow = () => {
     clearTimeout(searchTimer);
     searchTimer = null;
     if (!dialog.open) return;
     loadPage();
   };
-  searchBox.addEventListener('input', () => {
+  const wordsChanged = () => {
     shown.q = searchBox.value.trim();
     shown.offset = 0;
     shown.message = null;
     clearTimeout(searchTimer);
     searchTimer = setTimeout(searchNow, SEARCH_PAUSE);
+  };
+  searchBox.addEventListener('compositionstart', () => { composing = true; });
+  searchBox.addEventListener('compositionend', () => {
+    composing = false;
+    wordsChanged();
+  });
+  searchBox.addEventListener('input', () => {
+    if (!composing) wordsChanged();
   });
   searchBox.addEventListener('keydown', event => {
-    if (event.key === 'Enter') {
+    if (event.key === 'Enter' && !event.isComposing) {
       event.preventDefault();
       searchNow();
     }
