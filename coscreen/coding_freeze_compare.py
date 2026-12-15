@@ -32,11 +32,11 @@ _INFO_KEYS = ("id", "name", "version", "created_at", "frozen_by")
 def _values_equal(left: Any, right: Any) -> bool:
     """按字段语义判值相同：多选按多重集合、数值按数值、其余原值相等。"""
     if isinstance(left, list) and isinstance(right, list):
-        if len(left) != len(right):
-            return False
         try:
-            return set(left) == set(right)
-        except TypeError:  # 选项里有不可哈希的值时退回按表现次序比
+            # 多重集合比：元素个数与各元素的份数都要一样（"a","a","b" 和
+            # "a","b","b" 不同），顺序不算（"a","b" 和 "b","a" 相同）。
+            return sorted(left) == sorted(right)
+        except TypeError:  # 选项里混着不可比的类型时退回按表现次序比
             return sorted(left, key=repr) == sorted(right, key=repr)
     if isinstance(left, bool) or isinstance(right, bool):
         return left == right

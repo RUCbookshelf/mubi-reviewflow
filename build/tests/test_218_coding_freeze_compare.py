@@ -293,6 +293,31 @@ class CodingFreezeCompareTests(unittest.TestCase):
         self.assertEqual(payload["total_changes"], 0)
         self.assertFalse(payload["truncated"])
 
+    def test2b_multiset_difference_counts_as_changed(self):
+        # 多选按多重集合比：份数不一样就是变了（["甲","甲","乙"] 对
+        # ["甲","乙","乙"]），顺序不算（["甲","乙"] 对 ["乙","甲"]）。重复
+        # 选项的值真实接口写不进去（规范校验挡住），所以这一格的判定直接
+        # 对纯函数钉（与本文件第 8 条同法）。
+        self.assertFalse(compare_mod._values_equal(["甲", "甲", "乙"],
+                                                   ["甲", "乙", "乙"]))
+        self.assertTrue(compare_mod._values_equal(["甲", "乙"], ["乙", "甲"]))
+
+        def freeze_of(value):
+            return {"id": 7, "name": "份数稿", "version": 1,
+                    "created_at": "2026-12-15T00:00:00Z", "frozen_by": OWNER,
+                    "previous_freeze_id": None,
+                    "records": [{"item_key": "KM", "field_key": "f",
+                                 "value": value, "rationale": "", "id": 1}]}
+
+        counted = compare_mod.compare_freeze_snapshots(
+            freeze_of(["甲", "甲", "乙"]), freeze_of(["甲", "乙", "乙"]))
+        self.assertEqual(counted["summary"]["changed"], 1)
+        self.assertEqual([c["change"] for c in counted["cells"]], ["changed"])
+        reordered = compare_mod.compare_freeze_snapshots(
+            freeze_of(["甲", "乙"]), freeze_of(["乙", "甲"]))
+        self.assertEqual(reordered["summary"]["unchanged"], 1)
+        self.assertEqual(reordered["cells"], [])
+
     def test3_rationale_only_change_counts_as_unchanged(self):
         old_r = self.cell("KR", self.dim_text, "同一个值", rationale="旧理由")
         new_r = self.cell("KR", self.dim_text, "同一个值", rationale="新理由")
