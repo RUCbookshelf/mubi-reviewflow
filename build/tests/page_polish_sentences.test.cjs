@@ -88,7 +88,7 @@ function page() {
   if (cached) return cached;
   const nodes = { '#confHead': element('tr'), '#mergeMetrics': element('div'), '#mergeCard': element('div') };
   const document = { createElement: tag => element(tag), querySelectorAll: () => [], getElementById: () => null,
-    documentElement: {}, body: element('body') };
+    documentElement: {}, body: element('body'), addEventListener() {} };
   const sandbox = { console, document, nodes, FormData, File };
   sandbox.window = sandbox;
   const context = vm.createContext(sandbox);
@@ -119,7 +119,7 @@ function page() {
     '    setLanguage(code) { languageIndex = languages.findIndex(([name]) => name === code); return languageIndex; } };'
   ].join('\n'), context, { filename: 'page.js' });
   /* The dictionary files in the order the page names them (the Arabic lines first, as the page loads them). */
-  const files = [...html.matchAll(/src="\.\/([a-z_]+_locale\.js)/g)].map(match => match[1]);
+  const files = [...html.matchAll(/src="\.\/([a-z0-9_]+_locale\.js)/g)].map(match => match[1]);
   for (const file of files) {
     try { vm.runInContext(read(file), context, { filename: 'custom_frontend/' + file }); }
     catch (error) { failures.push(file + ': ' + String(error.message).slice(0, 120)); }
@@ -190,11 +190,8 @@ const SENTENCES = {
 
 test('in the Arabic interface every sentence of this batch is Arabic, with nothing left in Chinese or English', { timeout: 20000 }, () => {
   const { engine, arabic, failures } = page();
-  /* The dictionary files these sentences sit in must have been read without an error. */
-  for (const file of ['arabic_locale.js', 'research_trace_locale.js', 'interface_locale.js', 'workflow_locale.js', 'analysis_reproduction_locale.js',
-    'import_library_locale.js', 'import_review_locale.js', 'import_guide_locale.js']) {
-    assert.equal(failures.some(item => item.startsWith(file + ':')), false, file + ' is read: ' + failures.find(item => item.startsWith(file + ':')));
-  }
+  /* Every dictionary file the page names must have been read without an error. */
+  assert.deepEqual(failures, [], 'dictionary files read: ' + failures.join(' | '));
   let count = 0;
   for (const [where, keys] of Object.entries(SENTENCES)) {
     for (const key of keys) {
