@@ -1524,7 +1524,12 @@ const cardTitleText = page => page.evaluate(() =>
       return problems;
     });
     const openReasonsPage = async (options, language) => {
-      const page = await openAs(browser, arbiter.token, options);
+      /* On a busy machine the first load of the page may run out of time: one more try. */
+      const attempt = () => openAs(browser, arbiter.token, options);
+      const page = await attempt().catch(error => {
+        if (!/Timeout 30000ms exceeded/.test(String(error && error.message))) throw error;
+        return attempt();
+      });
       if (language) await page.evaluate(value => RFLang.set(value), language);
       await pickTask(page, reasonsTask.task_id);
       await nav(page, 'arbitration');
@@ -1535,17 +1540,21 @@ const cardTitleText = page => page.evaluate(() =>
       /* On a narrow window the list starts collapsed. */
       if (!(await page.locator('.rf-reading-records .rf-reading-record').first().isVisible().catch(() => false))) {
         await page.locator('#arbitrationQueueToggle').click();
-        await waitFor(page, () => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === REASON_TITLES.length,
-          'the narrow list carries every conflict');
+        await waitFor(page, count => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === count,
+          'the narrow list carries every conflict', { arg: REASON_TITLES.length });
       }
       await page.locator('.rf-reading-records .rf-reading-record', { hasText: title }).click();
       await waitFor(page, wanted => (document.querySelector('#rf-arbitration-card .scr-title')?.textContent || '') === wanted,
         'the card shows the reference', { arg: title });
     };
     const reasonTexts = seen => seen.lines.map(line => line.reasons.map(reason => reason.text));
-    /* A reference the arbitrator has not concluded yet in this run is concluded from the card. */
+    /* A reference the arbitrator has not concluded yet in this run is concluded from the card; one
+       concluded before gets its panel with the answer of the reveal, which takes a moment. */
     const concludeIfWaiting = async page => {
-      if (!(await page.locator('#rf-arbitration-include').isVisible().catch(() => false))) return false;
+      if (!(await page.locator('#rf-arbitration-include').isVisible().catch(() => false))) {
+        await waitFor(page, () => !!document.getElementById('rf-arbitration-reveal'), 'the panel of a reference concluded before', { timeout: 20000 });
+        return false;
+      }
       await page.locator('#rf-arbitration-include').click();
       await waitFor(page, () => !!document.getElementById('rf-arbitration-reveal'), 'the panel of the original decisions', { timeout: 20000 });
       return true;
