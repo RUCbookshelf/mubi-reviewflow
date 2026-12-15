@@ -484,12 +484,23 @@ def _actor_participant(participants: list[dict], actor_user_id: int) -> dict:
 
 
 def _owner_catalog_revision(owner_conn: sqlite3.Connection) -> int:
-    """Read the owner's current revision, matching store.settings' 0 default."""
+    """Read the owner's current revision, matching store.settings' 0 default.
+
+    An owner library predating the ``catalog_revision`` column has no revision
+    to read: report the same 0 default settings() reports for a missing table.
+    The pre-write catalogue sync runs with that 0 and records it as the
+    member's sync marker, so the marker comparison below sees a matching pair;
+    once the owner library migrates, the real revision diverges from 0 and the
+    next sync refreshes the marker.
+    """
     try:
         table = owner_conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_state'"
         ).fetchone()
         if table is None:
+            return 0
+        columns = {row[1] for row in owner_conn.execute("PRAGMA table_info(workflow_state)")}
+        if "catalog_revision" not in columns:
             return 0
         row = owner_conn.execute(
             "SELECT catalog_revision FROM workflow_state WHERE singleton=1"

@@ -211,10 +211,15 @@ def _settings_on_conn(conn: sqlite3.Connection) -> dict:
     if has_table(conn, "workflow_state"):
         row = conn.execute("SELECT * FROM workflow_state WHERE singleton=1").fetchone()
         if row:
+            # 旧库的表没有目录修订号这一列时，保留 _default_settings 里的 0
+            # （读不到就当不知道），不让整个设置读取为一个缺列抛下标越界；
+            # 返回形状不变，所有键始终都在。
+            keys = row.keys()
             result.update(version=row["version"], stages=json.loads(row["stages_json"]),
                           evidence_required_field_ids=json.loads(row["evidence_json"]),
                           team_latched=bool(row["team_latched"]),
-                          catalog_revision=row["catalog_revision"])
+                          catalog_revision=row["catalog_revision"]
+                          if "catalog_revision" in keys else result["catalog_revision"])
     return result
 
 

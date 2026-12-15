@@ -1084,10 +1084,16 @@ class WorkflowRuntime:
         if ctx.owner is not None and not ctx.can_manage:
             from custom_backend.shared_corpus import (ReservedScreenerCollisionError,
                                                       sync_shared_articles)
+            # 修订号读不出来（旧库里没有那张表、缺那一列、文件读不出来）就当
+            # 不知道：传 None 照旧同步，不报错。与 main.py 文献列表处同一做法。
+            try:
+                owner_catalog_revision = store.catalog_revision(ctx.owner_db)
+            except (sqlite3.DatabaseError, KeyError, TypeError, ValueError, IndexError):
+                owner_catalog_revision = None
             try:
                 sync_shared_articles(ctx.info.dir, owner_username=ctx.owner["owner_username"],
                                      member_username=ctx.user["username"],
-                                     catalog_revision=store.catalog_revision(ctx.owner_db),
+                                     catalog_revision=owner_catalog_revision,
                                      initialize_member=lambda: self.screener_db(ctx.info, ctx.user["username"]))
             except ReservedScreenerCollisionError:
                 # r6 #29：升级前已存在的撞名授权成员的目录同步收敛为 409 撞名
