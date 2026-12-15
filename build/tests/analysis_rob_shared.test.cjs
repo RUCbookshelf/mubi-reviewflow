@@ -179,6 +179,103 @@ function registryPage() {
 const CATALOG = '/analysis/risk-of-bias/v2/shared/catalog';
 const RECORDS = '/analysis/risk-of-bias/v2/shared';
 const refusal = (status, code, message, params = {}) => Object.assign(new Error(message), {status, errorCode: code, messageKey: 'analysis.rob.' + code, params});
+/* The chart route, as the server answers it (custom_backend.rob_shared_api.shared_chart,
+ * coscreen.risk_of_bias_contract.build_chart_data): the references must be exact integers of results
+ * the catalog offers at that version, all in one result scope; a row per record of the one asked for
+ * that links the selected versions (made with the tool asked for), a row not recorded per result
+ * nobody judged when a row is a study, the records that could not be placed with why, the judgements
+ * per domain, and the exchange format of robvis. A study with several rows is refused when a row is
+ * a study. */
+const ROBVIS_WORDS = {'low': 'Low', 'some concerns': 'Some concerns', 'high': 'High', 'moderate': 'Moderate', 'serious': 'Serious',
+  'critical': 'Critical', 'no information': 'No information', 'unclear': 'Unclear'};
+function chartAnswer({url, body, catalog, records, legacy, writes, onWrite}) {
+  writes.push({method: 'POST', url, body});
+  const answer = onWrite?.({method: 'POST', url: RECORDS + '/chart', body});
+  if (answer) throw answer;
+  const refs = body.result_refs;
+  if (!Array.isArray(refs) || !refs.length || refs.some(ref => !Number.isInteger(ref.result_id) || !Number.isInteger(ref.effect_version_id))) {
+    throw refusal(400, 'invalid_result_ref', 'Invalid result reference.');
+  }
+  const effects = refs.map(ref => {
+    const stratum = (catalog?.strata || []).find(item => (item.results || []).some(row => row.result_id === ref.result_id && row.effect_version_id === ref.effect_version_id));
+    return stratum ? {result_id: ref.result_id, effect_version_id: ref.effect_version_id,
+      study_id: stratum.results.find(row => row.result_id === ref.result_id).study_id, ...scopeKeyParts(stratum)} : null;
+  });
+  if (effects.some(item => !item)) throw refusal(400, 'effect_version_unavailable', 'An exact result version is unavailable.');
+  if (new Set(effects.map(item => JSON.stringify([item.comparison, item.outcome, item.timepoint]))).size !== 1) {
+    throw refusal(400, 'mixed_result_strata', 'Chart one comparison, outcome, and time point at a time');
+  }
+  const mapping = (catalog?.mappings || []).find(item => toolKey(item) === toolKey(body));
+  const unit = body.statistical_unit, selector = body.selector || {}, mine = selector.kind === 'reviewer' ? selector.reviewer_id : selector.consensus_set_id;
+  const selected = new Set(refs.map(ref => ref.result_id + ':' + ref.effect_version_id));
+  const rows = [], pending = [];
+  for (const record of [...records, ...legacy]) {
+    const asked = selector.kind === 'reviewer' ? ['independent', 'legacy'].includes(record.record_kind) && record.reviewer_id === mine
+      : record.record_kind === 'consensus' && record.consensus_set_id === mine;
+    if (!asked || record.framework !== body.framework) continue;
+    const linked = [...selected].filter(key => (record.result_links || []).some(link => link.result_id + ':' + link.effect_version_id === key));
+    if (!linked.length) {
+      if ((record.result_links || []).some(link => refs.some(ref => ref.result_id === link.result_id))) {
+        pending.push({record_id: record.record_id, study_id: record.study_id, reason: 'result_version_mismatch'});
+      } else if (record.record_kind === 'legacy' && effects.some(item => item.study_id === record.study_id)) {
+        pending.push({record_id: record.record_id, study_id: record.study_id, reason: 'legacy_result_unbound'});
+      }
+      continue;
+    }
+    if ((record.mapping_status || 'supported') !== 'supported' || (record.mapping_id && mapping && record.mapping_id !== mapping.mapping_id)) {
+      pending.push({record_id: record.record_id, study_id: record.study_id, reason: record.mapping_status || 'mapping_mismatch'});
+      continue;
+    }
+    rows.push({record_id: record.record_id, assessment_status: 'recorded', revision: record.revision, study_id: record.study_id, linked,
+      domains: plain(record.domains), overall: record.overall ? plain(record.overall) : null});
+  }
+  if (unit === 'study') {
+    for (const effect of effects) if (!rows.some(row => row.linked.includes(effect.result_id + ':' + effect.effect_version_id))) {
+      rows.push({record_id: null, assessment_status: 'not_recorded', revision: null, study_id: effect.study_id, linked: [], domains: {}, overall: null});
+    }
+  }
+  rows.sort((a, b) => String(a.study_id).localeCompare(String(b.study_id)));
+  if (unit === 'study') {
+    const counts = {};
+    for (const row of rows) counts[row.study_id] = (counts[row.study_id] || 0) + 1;
+    const ambiguous = Object.keys(counts).filter(id => counts[id] > 1);
+    if (ambiguous.length) throw refusal(400, 'ambiguous_study_unit', 'Multiple assessments for a study; filter to one exact result or record', {study_ids: ambiguous});
+  }
+  const keys = mapping ? mapping.domains.map(domain => domain.key) : [];
+  const stateOf = value => value && value.status === 'recorded' ? 'recorded' : 'not_recorded';
+  const line = (key, values) => {
+    const counts = {};
+    for (const value of values) { const word = stateOf(value) === 'recorded' ? value.judgement : 'not_recorded'; counts[word] = (counts[word] || 0) + 1; }
+    return {key, counts, n_total: values.length, n_recorded: values.filter(value => stateOf(value) === 'recorded').length,
+      n_not_recorded: values.filter(value => stateOf(value) !== 'recorded').length};
+  };
+  const riskKeys = keys.filter(key => !key.startsWith('applicability')), applicabilityKeys = keys.filter(key => key.startsWith('applicability'));
+  const distributions = {statistical_unit: unit, weighting: 'equal', n_selected_results: refs.length,
+    n_unassessed_results: rows.filter(row => row.assessment_status === 'not_recorded').length, n_units: rows.length,
+    risk_of_bias: riskKeys.map(key => line(key, rows.map(row => row.domains[key]))),
+    applicability: applicabilityKeys.map(key => line(key, rows.map(row => row.domains[key])))};
+  if (mapping?.overall_supported) distributions.overall = line('overall', rows.map(row => row.overall));
+  const matrix = (spec, prefix, withOverall) => {
+    const hasOverall = withOverall && rows.length > 0 && rows.every(row => row.overall && row.overall.status === 'recorded');
+    const allRecorded = rows.every(row => spec.every(key => stateOf(row.domains[key]) === 'recorded'));
+    const unique = new Set(rows.map(row => row.study_id)).size === rows.length;
+    const limitations = [];
+    if (unit !== 'study' || !unique) limitations.push('robvis expects one row per study');
+    if (!allRecorded) limitations.push('not_recorded is preserved and is not a framework judgement');
+    if (withOverall && !hasOverall) limitations.push('overall is omitted; use overall=FALSE');
+    return {columns: [{key: 'Study', label: 'Study ID', type: 'study'}, ...spec.map((key, at) => ({key: prefix + (at + 1), label: key, type: 'domain'}))],
+      rows: rows.map(row => ({Study: row.study_id, ...Object.fromEntries(spec.map((key, at) => [prefix + (at + 1),
+        ROBVIS_WORDS[stateOf(row.domains[key]) === 'recorded' ? row.domains[key].judgement : 'not_recorded'] || 'not_recorded'])),
+        ...(hasOverall ? {Overall: ROBVIS_WORDS[row.overall.judgement]} : {})})),
+      overall: hasOverall, direct_import_possible: rows.length > 0 && unit === 'study' && unique && allRecorded, limitations};
+  };
+  return {schema_version: 'reviewflow.rob-chart/1',
+    mapping: {framework: body.framework, tool_version: body.tool_version, variant: body.variant, mapping_id: mapping?.mapping_id || null, overall_supported: !!mapping?.overall_supported},
+    selection: {selector, result_refs: refs, statistical_unit: unit, weighting: 'equal'}, rows, distributions, pending_reconciliation: pending,
+    robvis_interchange: {format: 'reviewflow.robvis-interchange/1', risk_of_bias: matrix(riskKeys, 'D', !!mapping?.overall_supported),
+      ...(applicabilityKeys.length ? {applicability: {...matrix(applicabilityKeys, 'A', false), judgement_labels: ['Low', 'Unclear', 'High']}} : {})}};
+}
+const scopeKeyParts = stratum => ({comparison: stratum.comparison, outcome: stratum.outcome, timepoint: stratum.timepoint});
 function serverFor({team = true, teamFails = false, me = null, ownerRole = null, refused = false, hold = () => null,
   catalog = null, records = [], legacy = [], onWrite = null, listFails = null} = {}) {
   const calls = [], writes = [];
@@ -206,6 +303,7 @@ function serverFor({team = true, teamFails = false, me = null, ownerRole = null,
       if (refused) throw refusal(403, 'rob_access_denied', 'Task RoB access denied.');
       return {me, required_assessors: 2, assessor_count: me?.can_reconcile ? 2 : 0, assessors: [], mappings: [], studies: [], strata: [], ...catalog};
     }
+    if (url.endsWith(RECORDS + '/chart')) return chartAnswer({url, body: plain(opts.body), catalog, records: state.records, legacy, writes, onWrite});
     if (!url.includes(RECORDS)) throw new Error('unexpected request ' + url);
     const method = (opts.method || 'GET').toUpperCase();
     if (method === 'GET') {
@@ -951,7 +1049,7 @@ function purePage() {
   vm.createContext(context);
   vm.runInContext(between("  /* ---------- the tab of one's own assessments: what follows from the data alone ----------\n",
     '  /* ---------- end of the block the page script tests cut out ---------- */', read('analysis_rob_shared.js')), context, {filename: 'rob-shared-functions.js'});
-  return vm.runInContext('({rowsOf, linkState, formOf, blankForm, linkOptions, missingOf, complaintOf, bodyOf, changesOf, fieldOfFailure, toolLabel, resultLabel, ownOf, toolOfKey, judgementLabel, progressOf, comparisonOf, changedSince, linksOf, toneOf, recordableOf, recordBlockOf, consensusFormOf, useSource, consensusMissingOf, consensusComplaintOf, consensusBodyOf, consensusesOf})', context);
+  return vm.runInContext('({rowsOf, linkState, formOf, blankForm, linkOptions, missingOf, complaintOf, bodyOf, changesOf, fieldOfFailure, toolLabel, resultLabel, ownOf, toolOfKey, judgementLabel, progressOf, comparisonOf, changedSince, linksOf, toneOf, recordableOf, recordBlockOf, consensusFormOf, useSource, consensusMissingOf, consensusComplaintOf, consensusBodyOf, consensusesOf, chartScopes, chartTools, chartWhos, chartBodyOf, chartOf, pendingLabel, robvisCsvOf, robvisLimitsOf, robvisFileNameOf, chartFileNameOf, consensusSetId})', context);
 }
 /* A new assessment of the study of a row, filled in as the one who assesses would (RoB 2, the
    assignment effect; the one report of the study is cited by the form itself). */
@@ -2362,3 +2460,271 @@ test('on an English interface the way to a consensus and its form speak English'
   await page.click(page.byId('anTeamRobConsensusCancel'));
   assert.equal(page.byId('anTeamRobConsensusNothing'), null, 'a consensus record is there: no empty sentence');
 });
+
+/* ---------- the chart ---------- */
+/* A result scope with four studies: two with a consensus of one set, one without any, one whose
+   consensus is linked to a version that is no longer current. */
+const CHART_THIRD = {...THIRD_SCOPE, results: [...THIRD_SCOPE.results, version(53, 'Late 2021', 1, 'MD', true), version(54, 'Old 2022', 1, 'MD', false), version(54, 'Old 2022', 2, 'MD', true)]};
+const CHART_DATA = {...PROGRESS_DATA, strata: [CHART_THIRD, SCOPE, OTHER_SCOPE],
+  studies: [...PROGRESS_DATA.studies, {study_id: 'Late 2021', label: 'Late study', reports: []}, {study_id: 'Old 2022', label: 'Old study', reports: []}]};
+const ROB2_TOOL = {framework: 'RoB 2', tool_version: '2019-08-22', variant: ASSIGN};
+const QUADAS_TOOL = {framework: 'QUADAS-2', tool_version: '2011', variant: 'standard'};
+const SET = 'consensus-RoB 2.2019-08-22.' + ASSIGN;
+const cellOf = (judgement, rationale) => ({type: 'risk_of_bias', status: 'recorded', judgement, rationale});
+const oldThen = record({record_id: 'z-old22', study_id: 'Old 2022', ...inStratum(CHART_THIRD), result_links: [{result_id: 54, effect_version_id: '1'}]});
+const oldLi = byLi({record_id: 'li-old22', study_id: 'Old 2022', ...inStratum(CHART_THIRD), result_links: [{result_id: 54, effect_version_id: '1'}]});
+/* Every record of the task as the chart tests see them: the assessments of the progress data, the
+   consensuses of the third result scope all in one set, an assessment of the owner's behind its
+   result version, and one of zhang's made with a variant the catalog does not know. */
+const CHART_RECORDS = [...PROGRESS_RECORDS.filter(item => item.record_kind !== 'consensus'),
+  consensusOf('c-done', 'Done 2019', [doneZhang, doneLi], {consensus_set_id: SET}),
+  consensusOf('c-stale', 'Stale 2020', [staleThen, staleLi], {consensus_set_id: SET,
+    domains: {...staleThen.domains, 'missing outcome data': cellOf('high', 'many dropped out')},
+    overall: {status: 'recorded', judgement: 'some concerns', rationale: 'one domain is high'}}),
+  oldThen, oldLi, consensusOf('c-old', 'Old 2022', [oldThen, oldLi], {consensus_set_id: SET}),
+  record({record_id: 'o-odd', reviewer_id: 'owner', created_by: 'owner', updated_by: 'owner', study_id: 'Old 2022', ...inStratum(CHART_THIRD),
+    result_links: [{result_id: 54, effect_version_id: '1'}]}),
+  record({record_id: 'z-odd', study_id: 'Stale 2020', ...inStratum(CHART_THIRD), variant: 'unknown_variant', mapping_status: 'unknown_variant', mapping_id: null,
+    result_links: [{result_id: 52, effect_version_id: '1'}]})];
+const CHART_LEGACY = [{record_id: 'legacy-1', record_kind: 'legacy', reviewer_id: 'owner', study_id: 'Done 2019', framework: 'RoB 2',
+  tool_version: '2019-08-22', variant: ASSIGN, mapping_id: null, mapping_status: 'unmapped', result_links: []}];
+const chartBody = (scope, tool, whose, unit) => ({result_refs: scope.results.filter(item => item.is_current).map(item => ({result_id: item.result_id, effect_version_id: item.effect_version_id})),
+  framework: tool.framework, tool_version: tool.tool_version, variant: tool.variant, selector: whose, statistical_unit: unit});
+
+test('the chart is asked for with the exact current results of one result scope, one tool, whose judgements and the unit of a row; every consensus made with one tool belongs to one set', () => {
+  const f = purePage();
+  assert.equal(f.consensusSetId(ROB2_TOOL), SET);
+  const scopes = plain(f.chartScopes(CHART_DATA));
+  assert.deepEqual(scopes.map(item => [item.key, item.refs]), [
+    [scopeKeyOf(CHART_THIRD), [{result_id: 51, effect_version_id: 1}, {result_id: 52, effect_version_id: 1}, {result_id: 53, effect_version_id: 1}, {result_id: 54, effect_version_id: 2}]],
+    [scopeKeyOf(SCOPE), [{result_id: 17, effect_version_id: 2}, {result_id: 18, effect_version_id: 1}, {result_id: 25, effect_version_id: 2}, {result_id: 31, effect_version_id: 1}]],
+    [scopeKeyOf(OTHER_SCOPE), [{result_id: 40, effect_version_id: 1}]]], 'the current version of every result of the scope, as integers');
+  assert.deepEqual(plain(f.chartScopes({strata: [{comparison: 'x', outcome: 'y', timepoint: 'z', results: [version(9, 'S', 1, 'MD', false)]}]})), [], 'a scope without a current result is no choice');
+  assert.deepEqual(plain(f.chartTools(CHART_RECORDS)).map(toolKey), [toolKey(QUADAS_TOOL), toolKey(ROB2_TOOL), toolKey({framework: 'RoB 2', tool_version: '2019-08-22', variant: 'unknown_variant'})],
+    'every tool of the task, legacy records aside, in the order of their names, a tool the catalog does not know included');
+  assert.deepEqual(plain(f.chartWhos(CHART_RECORDS, ROB2_TOOL)), [{kind: 'consensus', value: SET}, {kind: 'reviewer', value: 'li'}, {kind: 'reviewer', value: 'owner'}, {kind: 'reviewer', value: 'zhang'}],
+    'the consensus by the name of its set, then every assessor');
+  assert.deepEqual(plain(f.chartWhos([{...record(), record_kind: 'consensus', consensus_set_id: 'set-a'}, {...record(), record_kind: 'consensus', consensus_set_id: 'set-b'}], ROB2_TOOL)).filter(item => item.kind === 'consensus'),
+    [{kind: 'consensus', value: 'set-a'}, {kind: 'consensus', value: 'set-b'}], 'sets that exist are named as their records name them, one choice each');
+  assert.deepEqual(plain(f.chartWhos([], ROB2_TOOL)), [{kind: 'consensus', value: SET}], 'no consensus yet: the set the page will name');
+  assert.deepEqual(plain(f.chartBodyOf(scopes[2], ROB2_TOOL, {kind: 'consensus', value: SET}, 'study')),
+    {result_refs: [{result_id: 40, effect_version_id: 1}], framework: 'RoB 2', tool_version: '2019-08-22', variant: ASSIGN,
+      selector: {kind: 'consensus', consensus_set_id: SET}, statistical_unit: 'study'});
+  assert.deepEqual(plain(f.chartBodyOf(scopes[2], QUADAS_TOOL, {kind: 'reviewer', value: 'li'}, 'assessment_record')).selector, {kind: 'reviewer', reviewer_id: 'li'});
+  /* The robvis import table and the chart data carry the scope and the tool in their names. */
+  assert.equal(f.robvisFileNameOf(scopes[0].scope, ROB2_TOOL), 'robvis-A-vs-B-Pain-3-months-RoB-2-2019-08-22.csv');
+  assert.equal(f.chartFileNameOf(scopes[0].scope, QUADAS_TOOL), 'chart-A-vs-B-Pain-3-months-QUADAS-2-2011.json');
+});
+
+test('what the chart shows from one answer of the chart route: the rows judged, those left out with why, the records that could not be placed, the counts per domain, the robvis import table and what robvis would not take', () => {
+  const f = purePage();
+  const answer = chartAnswer({body: chartBody(CHART_THIRD, ROB2_TOOL, {kind: 'consensus', consensus_set_id: SET}, 'study'), catalog: CHART_DATA, records: CHART_RECORDS, legacy: CHART_LEGACY, writes: []});
+  const view = plain(f.chartOf(answer, MAPPINGS[2]));
+  assert.deepEqual([view.judged.map(row => row.study_id), view.left, view.pending, view.hasOverall, view.unit],
+    [['Done 2019', 'Stale 2020'], [{study_id: 'Late 2021', reason: 'none'}, {study_id: 'Old 2022', reason: 'none'}], [{study_id: 'Old 2022', record_id: 'c-old', reason: 'version'}], true, 'study'],
+    'a study without a consensus is left out (one whose consensus is behind its result version as well), and that consensus could not be placed');
+  assert.deepEqual(view.columns.map(column => column.key), ROB2_KEYS);
+  assert.deepEqual(view.lines.map(line => [line.key, line.parts.map(part => part.count), line.none, line.total]),
+    [...ROB2_KEYS.map(key => [key, key === 'missing outcome data' ? [1, 0, 1] : [2, 0, 0], 2, 4]), ['overall', [1, 1, 0], 2, 4]], 'every domain and the overall judgement, in the order of the tool, with what was not judged last, as the server counted');
+  /* The robvis import table: the columns of the exchange format, one row per study on screen, in the words of robvis; the study left out is not written. */
+  assert.equal(f.robvisCsvOf(answer),
+    'Study,D1,D2,D3,D4,D5,Overall\r\nDone 2019,Low,Low,Low,Low,Low,Low\r\nStale 2020,Low,Low,High,Low,Low,Some concerns\r\n');
+  assert.deepEqual(plain(f.robvisLimitsOf(answer)), [], 'robvis takes it as it is');
+  /* QUADAS-2: the applicability columns follow the risk-of-bias ones, there is no overall judgement; a
+     name with a comma or a quote is quoted. */
+  const quadas = {rows: [{record_id: 'q1', assessment_status: 'recorded', study_id: 'X, "the first"', domains: {}, overall: null}, {record_id: 'q2', assessment_status: 'recorded', study_id: 'Y\nline', domains: {}, overall: null}],
+    selection: {statistical_unit: 'study'}, mapping: {overall_supported: false},
+    robvis_interchange: {risk_of_bias: {columns: [{key: 'Study'}, {key: 'D1'}, {key: 'D2'}, {key: 'D3'}, {key: 'D4'}],
+      rows: [{Study: 'X, "the first"', D1: 'Low', D2: 'High', D3: 'Unclear', D4: 'Low'}, {Study: 'Y\nline', D1: 'Low', D2: 'Low', D3: 'Low', D4: 'Low'}]},
+      applicability: {columns: [{key: 'Study', type: 'study'}, {key: 'A1', type: 'applicability'}, {key: 'A2', type: 'applicability'}, {key: 'A3', type: 'applicability'}],
+        rows: [{Study: 'X, "the first"', A1: 'Low', A2: 'High', A3: 'Low'}, {Study: 'Y\nline', A1: 'Low', A2: 'Low', A3: 'Low'}]}}};
+  assert.equal(f.robvisCsvOf(quadas),
+    'Study,D1,D2,D3,D4,A1,A2,A3\r\n"X, ""the first""",Low,High,Unclear,Low,Low,High,Low\r\n"Y\nline",Low,Low,Low,Low,Low,Low,Low\r\n');
+  assert.equal(f.robvisCsvOf({}), '', 'no exchange format: nothing to write');
+  /* What robvis would not take. */
+  assert.deepEqual(plain(f.robvisLimitsOf(quadas)), []);
+  assert.deepEqual(plain(f.robvisLimitsOf({...quadas, selection: {statistical_unit: 'assessment_record'}})), ['robTeam.robvis_one_row']);
+  assert.deepEqual(plain(f.robvisLimitsOf({...quadas, rows: []})), ['robTeam.robvis_nothing']);
+  const unjudged = {...quadas, rows: [{record_id: 'q1', assessment_status: 'recorded', study_id: 'X', domains: {a: {status: 'not_recorded'}}, overall: null}]};
+  assert.deepEqual(plain(f.robvisLimitsOf(unjudged)), ['robTeam.robvis_all_judged']);
+  assert.deepEqual(plain(f.robvisLimitsOf({...unjudged, rows: [{record_id: 'q1', assessment_status: 'recorded', study_id: 'X', domains: {a: {status: 'recorded'}}, overall: null}], mapping: {overall_supported: true}})),
+    ['robTeam.robvis_overall']);
+  /* Why a study is not in the table, in the words of the page. */
+  assert.deepEqual(['none', 'version', 'legacy', 'mapping', 'unknown_variant'].map(reason => f.pendingLabel({reason}, 'consensus')),
+    ['还没有共识', '结果版本对不上', '旧版记录没有关联结果', '工具版本不认识', '工具版本不认识']);
+  assert.equal(f.pendingLabel({reason: 'none'}, 'reviewer'), '还没有这位评估者的评估');
+});
+
+/* What the chart tab shows: the table (the header and, per row, the tone class and the word of each
+   cell), the bars (per line: its label, its segments and their counts, the words), what could not be
+   charted, the downloads. */
+const chartShown = page => {
+  const box = page.host.querySelector('#anTeamRobChart');
+  const table = box.querySelector('table');
+  const cell = node => [node.className.replace('an-team-rob-light ', ''), [...node.children].map(item => item.textContent).join('')];
+  const bars = box.querySelector('#anTeamRobChartBars');
+  const text = id => box.querySelector('#' + id)?.textContent ?? null;
+  const option = id => box.querySelector('#' + id);
+  /* The hint that stands last in the body of the tab, a plain hint of its own, until the chart is asked for. */
+  const body = box.querySelector('#anTeamRobChartBody');
+  const last = body ? body.children[body.children.length - 1] : null;
+  const hint = last && !last.id && !/an-team-rob/.test(String(last.className)) ? last.textContent : null;
+  return {caption: text('anTeamRobChartCaption'), status: text('anTeamRobChartStatus'), hint,
+    head: table ? [...table.querySelector('thead').querySelectorAll('th')].map(th => th.textContent) : null,
+    rows: table ? [...table.querySelector('tbody').querySelectorAll('tr')].map(row => [row.children[0].textContent, [...row.querySelectorAll('td')].map(cell)]) : null,
+    scroll: table ? [table.parentElement.className, String(table.parentElement.tabIndex), table.parentElement.getAttribute('aria-label')] : null,
+    bars: bars ? [...bars.children].map(bar => ({label: bar.children[0].textContent, words: bar.children[2].textContent,
+      segments: [...bar.children[1].children].map(segment => [segment.getAttribute('data-an-team-judgement'), segment.getAttribute('data-an-team-count'), segment.className])})) : null,
+    pendingTitle: text('anTeamRobChartPendingTitle'), pending: [...(box.querySelector('#anTeamRobChartPending')?.children || [])].map(item => [item.children[0].textContent, item.children[1].textContent]),
+    left: text('anTeamRobChartLeft'), limit: text('anTeamRobRobvisLimit'), ambiguous: text('anTeamRobChartAmbiguous'),
+    csv: [option('anTeamRobRobvisCsv')?.textContent ?? null, option('anTeamRobRobvisCsv')?.disabled ?? null],
+    json: [option('anTeamRobChartJson')?.textContent ?? null, option('anTeamRobChartJson')?.disabled ?? null],
+    byRecord: option('anTeamRobChartByRecord')?.textContent ?? null, unit: option('anTeamRobChartUnit').value};
+};
+const choose = async (page, id, value) => { const pick = page.byId(id); pick.value = value; await pick.dispatchEvent({type: 'change'}); await flush(); };
+const CSV_BUTTON = ['下载 robvis 导入表（CSV）', false], JSON_BUTTON = ['下载图表数据（JSON）', false];
+const HINT = '选好范围、工具和看谁，点「出图」。';
+const optionsOf = (page, id) => [...page.byId(id).querySelectorAll('option')].map(option => [option.value, option.textContent]);
+const pickRob2 = async page => { await choose(page, 'anTeamRobChartTool', toolKey(ROB2_TOOL)); await flush(); };
+
+test('the adjudicator draws the chart of the consensus and of one assessor: one request with the exact references, the traffic-light table, the bars, what could not be charted and why, the two downloads; a changed choice gives the chart up until it is asked for again', async () => {
+  const page = await harness({me: ADJUDICATOR, catalog: CHART_DATA, records: CHART_RECORDS, legacy: CHART_LEGACY});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobTab-chart'));
+  assert.deepEqual(selectedTab(page), ['chart']);
+  /* Only the tools the catalog knows are offered, by their names; the first scope and the first tool are chosen, with the consensus and one row per study. */
+  assert.deepEqual(optionsOf(page, 'anTeamRobChartTool'), [[toolKey(QUADAS_TOOL), 'QUADAS-2 · 2011'], [toolKey(ROB2_TOOL), TOOL_NAME]]);
+  assert.deepEqual(['anTeamRobChartScope', 'anTeamRobChartTool', 'anTeamRobChartWhose', 'anTeamRobChartUnit'].map(id => page.byId(id).value),
+    [scopeKeyOf(CHART_THIRD), toolKey(QUADAS_TOOL), 'consensus:consensus-QUADAS-2.2011.standard', 'study']);
+  await pickRob2(page);
+  assert.equal(page.byId('anTeamRobChartWhose').value, 'consensus:' + SET, 'another tool: whose judgements are offered follows the tool');
+  assert.deepEqual(optionsOf(page, 'anTeamRobChartWhose'), [['consensus:' + SET, '共识'], ['reviewer:li', 'li'], ['reviewer:owner', 'owner'], ['reviewer:zhang', 'zhang']]);
+  assert.deepEqual([...page.byId('anTeamRobChartUnit').querySelectorAll('option')].map(option => option.textContent), ['一项研究一行', '一份评估一行']);
+  assert.equal(page.byId('anTeamRobChartGo').textContent, '出图');
+  assert.equal(chartShown(page).hint, HINT);
+  assert.deepEqual(page.writes, [], 'nothing is asked before the chart is asked for');
+  await page.click(page.byId('anTeamRobChartGo'));
+  assert.deepEqual(page.writes.map(write => [write.method, write.url]), [['POST', LIST + '/chart']]);
+  assert.deepEqual(page.writes[0].body, chartBody(CHART_THIRD, ROB2_TOOL, {kind: 'consensus', consensus_set_id: SET}, 'study'),
+    'one request: the exact current results of the scope as integers, the tool, the set of the consensus, the unit');
+  let shown = chartShown(page);
+  assert.deepEqual([shown.caption, shown.status, shown.hint], ['A vs B · Pain · 3 months · ' + TOOL_NAME + ' · 共识', '', null]);
+  /* The table: a row per study with a consensus, a column per domain, the overall judgement last; a
+     colour and a word in every cell; in the card's own scroll container, which can be focused and is named. */
+  assert.deepEqual(shown.head, ['研究', ...ROB2_KEYS.map(zhOf), '总体判定']);
+  assert.deepEqual(shown.rows, [
+    ['Done study', [...ROB2_KEYS.map(() => ['t-low', '低']), ['t-low', '低']]],
+    ['Stale study', [['t-low', '低'], ['t-low', '低'], ['t-high', '高'], ['t-low', '低'], ['t-low', '低'], ['t-mid', '有一些问题']]]]);
+  assert.deepEqual(shown.scroll, ['an-team-rob-scroll rf-table-scroll', '0', '表格可横向滚动']);
+  /* The bars: a line per domain and the overall judgement; a segment per judgement that has a count;
+     the studies without a consensus count as not judged, as the server counted them. */
+  assert.equal(shown.bars.length, 6);
+  assert.deepEqual([shown.bars[0].label, shown.bars[0].words, shown.bars[0].segments],
+    [zhOf(ROB2_KEYS[0]), '低 2 · 有一些问题 0 · 高 0 · 未评 2',
+      [['low', '2', 'an-team-rob-segment t-low'], ['not_recorded', '2', 'an-team-rob-segment t-none']]]);
+  assert.deepEqual([shown.bars[2].words, shown.bars[5].label, shown.bars[5].words], ['低 1 · 有一些问题 0 · 高 1 · 未评 2', '总体判定', '低 1 · 有一些问题 1 · 高 0 · 未评 2']);
+  /* What could not be charted, each with why: the study without a consensus; the study whose only
+     consensus is behind its result version, said both ways. */
+  assert.deepEqual([shown.left, shown.pendingTitle, shown.pending],
+    ['有 2 项研究还没有共识，先录共识才会进图。', '有 3 条记录没法进图', [['Late study', '还没有共识'], ['Old study', '还没有共识'], ['Old study', '结果版本对不上']]]);
+  assert.deepEqual([shown.limit, shown.csv, shown.json], [null, CSV_BUTTON, JSON_BUTTON], 'robvis takes the table as it is; both downloads are offered');
+  /* Another view: the chart gives way to the hint until it is asked for again. */
+  await choose(page, 'anTeamRobChartWhose', 'reviewer:owner');
+  assert.deepEqual([chartShown(page).rows, chartShown(page).hint, page.writes.length], [null, HINT, 1]);
+  /* The owner as an assessor: an assessment behind its result version and a legacy record, neither of which could be placed; every study is without an assessment in this view. */
+  await page.click(page.byId('anTeamRobChartGo'));
+  assert.deepEqual(page.writes[1].body.selector, {kind: 'reviewer', reviewer_id: 'owner'});
+  shown = chartShown(page);
+  assert.deepEqual([shown.rows, shown.caption, shown.bars.length], [null, 'A vs B · Pain · 3 months · ' + TOOL_NAME + ' · owner', 6]);
+  assert.deepEqual([shown.left, shown.pendingTitle, shown.pending],
+    ['有 4 项研究在这个视角下还没有评估，先把评估补齐。', '有 6 条记录没法进图',
+      [['Done study', '还没有这位评估者的评估'], ['Late study', '还没有这位评估者的评估'], ['Old study', '还没有这位评估者的评估'], ['Stale study', '还没有这位评估者的评估'],
+        ['Old study', '结果版本对不上'], ['Done study', '旧版记录没有关联结果']]]);
+  assert.deepEqual([shown.limit, shown.csv], ['这份数据不能直接导入 robvis：还没有能进图的行', ['下载 robvis 导入表（CSV）', true]], 'nothing to import: said, and the robvis table is not offered');
+  assert.equal(shown.bars[0].words, '低 0 · 有一些问题 0 · 高 0 · 未评 4');
+  assert.equal(shown.bars[5].words, '低 0 · 有一些问题 0 · 高 0 · 未评 4', 'the overall judgement is counted as the server counted it: every row without one');
+  /* An assessor with assessments, one made with a tool the catalog does not know, and a consensus behind its version. */
+  await choose(page, 'anTeamRobChartWhose', 'reviewer:zhang');
+  await page.click(page.byId('anTeamRobChartGo'));
+  shown = chartShown(page);
+  assert.deepEqual([shown.rows.map(row => row[0]), shown.pending, shown.pendingTitle, shown.left],
+    [['Done study', 'Stale study'],
+      [['Late study', '还没有这位评估者的评估'], ['Old study', '还没有这位评估者的评估'], ['Old study', '结果版本对不上'], ['Stale study', '工具版本不认识']],
+      '有 4 条记录没法进图', '有 2 项研究在这个视角下还没有评估，先把评估补齐。']);
+  assert.deepEqual([shown.bars[0].words, shown.bars[5].words], ['低 2 · 有一些问题 0 · 高 0 · 未评 2', '低 2 · 有一些问题 0 · 高 0 · 未评 2']);
+  /* The core data of the analysis page arrive: the chart stays, and the chart itself is not asked again. */
+  const asked = page.calls.length;
+  page.fire('reviewflow:analysis-core-loaded');
+  await flush();
+  assert.deepEqual([chartShown(page).rows.map(row => row[0]), page.writes.length], [['Done study', 'Stale study'], 3], 'the chart stays while the review is asked again, and after it');
+  assert.ok(page.calls.length > asked, 'the catalog and the records are asked again');
+});
+
+test('a study with several assessments in the view: one row per study is refused, the reason and the studies are said, and one row per assessment is offered and drawn; other refusals are said as they come; the owner draws the chart too and the coder has no chart', async () => {
+  const page = await harness({me: ADJUDICATOR, catalog: CHART_DATA, records: CHART_RECORDS});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobTab-chart'));
+  /* Chen 2021 has two results in the scope and one assessment of zhang's: one row is judged and one is not. */
+  await pickRob2(page);
+  await choose(page, 'anTeamRobChartScope', scopeKeyOf(SCOPE));
+  await choose(page, 'anTeamRobChartWhose', 'reviewer:zhang');
+  await page.click(page.byId('anTeamRobChartGo'));
+  assert.equal(page.writes[0].body.statistical_unit, 'study');
+  let shown = chartShown(page);
+  assert.deepEqual([shown.rows, shown.status, shown.ambiguous, shown.byRecord],
+    [null, '同一项研究在这个视角下有好几份评估，没法一项研究一行地出图。可以改成一份评估一行。', '涉及的研究：Chen 2021', '按记录出图']);
+  assert.deepEqual([shown.csv, shown.json, shown.limit], [[null, null], [null, null], null], 'nothing is drawn: no downloads, no word of robvis');
+  await page.click(page.byId('anTeamRobChartByRecord'));
+  assert.equal(page.writes.length, 2);
+  assert.deepEqual([page.writes[1].body.statistical_unit, chartShown(page).unit, page.writes[1].body.result_refs], ['assessment_record', 'assessment_record', page.writes[0].body.result_refs],
+    'the chart is asked for again with the same references, one row per assessment, and the control says so');
+  shown = chartShown(page);
+  assert.deepEqual([shown.rows.map(row => row[0]), shown.rows[0][1].slice(0, 5)], [['Chen 2021 · 第 2 版', 'Li 2020 · 第 2 版'], ROB2_KEYS.map(() => ['t-low', '低'])], 'a row per assessment, with its revision');
+  assert.deepEqual([shown.status, shown.ambiguous, shown.left, shown.limit], ['', null, null, '这份数据不能直接导入 robvis：robvis 要一项研究一行，这里同一项研究不止一行']);
+  /* Other refusals: the page's sentence for references of two result scopes, the server's words for anything else. */
+  const mixed = await harness({me: ADJUDICATOR, catalog: CHART_DATA, records: CHART_RECORDS, onWrite: () => refusal(400, 'mixed_result_strata', 'Chart one comparison, outcome, and time point at a time')});
+  await mixed.show(TOOL);
+  await mixed.click(mixed.byId('anTeamRobTab-chart'));
+  await mixed.click(mixed.byId('anTeamRobChartGo'));
+  assert.deepEqual([chartShown(mixed).status, chartShown(mixed).rows, chartShown(mixed).byRecord], ['一次只能给一个结果范围出图（比较、结局、时间点要相同）。', null, null]);
+  const broken = await harness({me: ADJUDICATOR, catalog: CHART_DATA, records: CHART_RECORDS, onWrite: () => refusal(503, 'analysis_source_changed', 'The server said this')});
+  await broken.show(TOOL);
+  await broken.click(broken.byId('anTeamRobTab-chart'));
+  await broken.click(broken.byId('anTeamRobChartGo'));
+  assert.equal(chartShown(broken).status, 'The server said this');
+  /* The owner who is an assessor and not an adjudicator reads everything: the chart is there, whole. */
+  const owner = await harness({me: {...OWNER_ASSESSOR, can_reconcile: false}, ownerRole: 'coder', catalog: CHART_DATA, records: CHART_RECORDS});
+  await owner.show(TOOL);
+  await owner.click(owner.byId('anTeamRobTab-chart'));
+  await pickRob2(owner);
+  await owner.click(owner.byId('anTeamRobChartGo'));
+  assert.deepEqual([chartShown(owner).rows.map(row => row[0]), owner.host.querySelector('#anTeamRobRecordWhy')],
+    [['Done study', 'Stale study'], null], 'the table is drawn, and nothing on this tab says the owner cannot do what the tab is for');
+  /* The coder: no chart tab, and no request to the chart route. */
+  const coder = await harness({me: CODER, catalog: CHART_DATA, records: CHART_RECORDS});
+  await coder.show(TOOL);
+  assert.deepEqual([coder.tabKeys(), coder.byId('anTeamRobTab-chart'), askedOfAdjudicator(coder.calls), coder.writes.filter(write => write.url.endsWith('/chart'))],
+    [['mine'], null, [], []]);
+});
+
+test('on an English interface the chart tab speaks English', async () => {
+  const page = await harness({me: ADJUDICATOR, catalog: CHART_DATA, records: CHART_RECORDS, language: 'en'});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobTab-chart'));
+  assert.deepEqual([page.byId('anTeamRobChartGo').textContent, chartShown(page).hint, [...page.byId('anTeamRobChartUnit').querySelectorAll('option')].map(option => option.textContent)],
+    ['Draw the chart', 'Choose the result scope, the tool and whose judgements, then draw the chart.', ['One row per study', 'One row per assessment']]);
+  assert.deepEqual(optionsOf(page, 'anTeamRobChartTool'), [[toolKey(QUADAS_TOOL), 'QUADAS-2 · 2011'], [toolKey(ROB2_TOOL), 'RoB 2 · 2019-08-22 · Assignment effect']]);
+  await pickRob2(page);
+  assert.deepEqual(optionsOf(page, 'anTeamRobChartWhose'), [['consensus:' + SET, 'Consensus'], ['reviewer:li', 'li'], ['reviewer:owner', 'owner'], ['reviewer:zhang', 'zhang']]);
+  await page.click(page.byId('anTeamRobChartGo'));
+  const shown = chartShown(page);
+  assert.equal(shown.caption, 'A vs B · Pain · 3 months · RoB 2 · 2019-08-22 · Assignment effect · Consensus');
+  assert.deepEqual(shown.head, ['Study', ...ROB2_KEYS, 'Overall judgment']);
+  assert.deepEqual(shown.rows[1][1].slice(2, 3), [['t-high', 'High']]);
+  assert.deepEqual([shown.bars[2].words, shown.bars[5].label], ['Low 1 · Some concerns 0 · High 1 · Not assessed 2', 'Overall judgment']);
+  assert.deepEqual([shown.left, shown.pendingTitle, shown.pending],
+    ['2 studies have no consensus yet; record one before they can be charted.', '3 records cannot be charted',
+      [['Late study', 'No consensus yet'], ['Old study', 'No consensus yet'], ['Old study', 'Result version does not match']]]);
+  assert.deepEqual([shown.limit, shown.csv, shown.json], [null, ['Download robvis import table (CSV)', false], ['Download chart data (JSON)', false]]);
+});
+

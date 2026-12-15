@@ -1752,7 +1752,10 @@ async function main() {
       await progressDrawn(consensusPage);
       const progress = await progressShown(consensusPage);
       note('the progress with a consensus behind its assessments', progress);
-      assert.deepEqual(progress.rows.map(row => [row.cells[0], row.cells.at(-3), row.cells.at(-2)]), [['River study', '—', '可以核对'], ['Mountain study', '第 1 版', '评估改过，共识要更新']]);
+      const stored = (await must(team.base + RECORDS, { token: adjudicator.token })).records.map(row => [row.record_kind, row.study_id, row.revision, row.reviewer_id || row.consensus_set_id]);
+      note('the records the server answers the adjudicator with a consensus behind its assessments', stored);
+      assert.deepEqual(progress.rows.map(row => [row.cells[0], row.cells.at(-3), row.cells.at(-2)]), [['River study', '—', '可以核对'], ['Mountain study', '第 1 版', '评估改过，共识要更新']],
+        'the records the server answers: ' + JSON.stringify(stored));
       assert.equal(progress.summary, '共 2 个研究范围；已共识 0 个；可以核对 1 个；还没评完 0 个。', 'a consensus behind its assessments is none of the three');
       assert.deepEqual(await wayShown(consensusPage.locator('#anTeamRobRecord-1')), ['修改共识', false, '']);
       await shot(consensusPage, 'team-rob-43-consensus-out-of-date');
@@ -1890,6 +1893,248 @@ async function main() {
       await listOnScreen(consensusPage);
     });
 
+    /* ---- The chart. The adjudicator draws the chart of the consensus: one request with the exact
+     * current results of the result scope, a traffic-light table with a colour and a word in every
+     * cell, the bars, what could not be charted with why, and as many rows as the progress counts as
+     * agreed. The chart of one coder, the focus kept on the control that changed, and the two
+     * downloads as files. The owner who is not an adjudicator draws the chart too. The same on an
+     * English interface, and on a narrow screen and in forced colours the words stay. Two consensus
+     * records of one study: one row per study is refused, said with the study, and one row per
+     * assessment is offered and drawn. The page of a coder asks nothing of the chart (the check
+     * after). Five checks. ---- */
+    const CHART_BOX = '#anTeamRobChart';
+    const chartShown = page => page.evaluate(selector => {
+      const box = document.querySelector(selector), table = box?.querySelector('table');
+      const text = id => document.getElementById(id)?.textContent || '';
+      const pick = id => { const node = document.getElementById(id); return node ? { value: node.value, options: [...node.querySelectorAll('option')].map(option => [option.value, option.textContent.trim()]) } : null; };
+      return { caption: text('anTeamRobChartCaption'), status: text('anTeamRobChartStatus'),
+        hint: [...(box?.querySelectorAll('#anTeamRobChartBody > p') || [])].map(node => node.textContent.trim()).find(value => /^选好范围|^Choose the result scope/.test(value)) || '',
+        head: table ? [...table.querySelectorAll('thead th')].map(cell => cell.textContent.trim()) : [],
+        rows: table ? [...table.querySelectorAll('tbody tr')].map(row => ({ study: row.querySelector('th').textContent.trim(),
+          cells: [...row.querySelectorAll('td')].map(cell => ({ tone: [...cell.classList].find(name => name.startsWith('t-')), word: cell.querySelector('.an-team-rob-word').textContent.trim() })) })) : [],
+        scroll: table ? [table.parentElement.tabIndex, table.parentElement.getAttribute('aria-label')] : null,
+        bars: [...(box?.querySelectorAll('#anTeamRobChartBars .an-team-rob-bar') || [])].map(bar => ({ label: bar.children[0].textContent.trim(), words: bar.children[2].textContent.trim(),
+          segments: [...bar.querySelectorAll('[data-an-team-count]')].map(node => [node.getAttribute('data-an-team-judgement'), Number(node.getAttribute('data-an-team-count'))]) })),
+        left: text('anTeamRobChartLeft'), pendingTitle: text('anTeamRobChartPendingTitle'),
+        pending: [...(box?.querySelectorAll('#anTeamRobChartPending li') || [])].map(item => [...item.children].map(node => node.textContent.trim()).join(' · ')),
+        limit: text('anTeamRobRobvisLimit'), ambiguous: text('anTeamRobChartAmbiguous'),
+        buttons: [...(box?.querySelectorAll('button') || [])].map(button => [button.id, button.textContent.trim(), button.disabled]),
+        picks: Object.fromEntries(['anTeamRobChartScope', 'anTeamRobChartTool', 'anTeamRobChartWhose', 'anTeamRobChartUnit'].map(id => [id, pick(id)])) };
+    }, CHART_BOX);
+    /* Every request of the page to the chart route: method and body. */
+    function watchChart(page) {
+      const sent = [];
+      page.on('request', request => {
+        if (!new URL(request.url()).pathname.endsWith(RECORDS + '/chart')) return;
+        sent.push({ method: request.method(), body: request.postData() ? JSON.parse(request.postData()) : null });
+      });
+      return sent;
+    }
+    const chartDrawn = (page, rows) => waitFor(page, count => document.querySelectorAll('#anTeamRobChart tbody tr').length === count, 'the traffic-light table with ' + rows + ' row(s)', { arg: rows });
+    const toChart = async page => { await page.locator('#anTeamRobTab-chart').click(); await waitFor(page, () => !!document.getElementById('anTeamRobChartGo'), 'the controls of the chart'); };
+    /* The part of a file name a label gives: what the page is expected to make of the scope and the tool. */
+    const fileNamePart = text => String(text).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+    const HINT_ZH = '选好范围、工具和看谁，点「出图」。', HINT_EN = 'Choose the result scope, the tool and whose judgements, then draw the chart.';
+    const ROBVIS_WORDS = /^(Low|Some concerns|High|Moderate|Serious|Critical|No information|Unclear)$/;
+
+    let chartPage, chartRefs, chartTool, chartStem, chartScope;
+    await check('the adjudicator draws the chart of the consensus: one request with the exact current results of the result scope, a traffic-light table with a colour and a word in every cell, the bars, and what could not be charted with why; the table has as many rows as the progress counts as agreed', async () => {
+      const asked = watchChart(chartPage = await open(browser, adjudicator.token));
+      pages.push(chartPage);
+      await pickTheTask(chartPage, team);
+      await learned(chartPage);
+      await review(chartPage);
+      await settled(chartPage, 'reconciler');
+      await progressDrawn(chartPage);
+      const summary = (await progressShown(chartPage)).summary;
+      const agreed = Number((summary.match(/已共识 (\d+) 个/) || [])[1]);
+      note('the summary of the progress when the chart is first drawn', summary);
+      const catalog = await must(team.base + RECORDS + '/catalog', { token: adjudicator.token });
+      const stratum = catalog.strata.find(item => [item.comparison, item.outcome, item.timepoint].join(' · ') === 'Treatment vs control · Mortality · 12 months');
+      const current = stratum.results.filter(item => item.is_current);
+      chartRefs = current.map(item => ({ result_id: item.result_id, effect_version_id: item.effect_version_id })).sort((a, b) => a.result_id - b.result_id);
+      const consensus = await consensusTo(adjudicator.token, 'consensus');
+      assert.ok(consensus, 'a consensus of the Mountain study was recorded by the check before');
+      await toChart(chartPage);
+      let shown = await chartShown(chartPage);
+      const reviewers = [coder.username, other.username, owner.username].sort((a, b) => a.localeCompare(b));
+      chartScope = shown.picks.anTeamRobChartScope.options[0][1];
+      chartTool = shown.picks.anTeamRobChartTool.options[0][1];
+      chartStem = fileNamePart(chartScope) + '-' + fileNamePart(chartTool);
+      assert.deepEqual([chartScope, shown.picks.anTeamRobChartScope.options.length, shown.picks.anTeamRobChartTool.options.length], ['Treatment vs control · Mortality · 12 months', 1, 1], 'the one result scope of the review, and one tool');
+      assert.match(chartTool, /^RoB 2 · 2019-08-22/);
+      assert.deepEqual(shown.picks.anTeamRobChartWhose.options.map(option => option[1]), ['共识', ...reviewers], 'the consensus, then everyone who assessed with the tool');
+      assert.deepEqual([shown.picks.anTeamRobChartUnit.value, shown.picks.anTeamRobChartUnit.options.map(option => option[1]), shown.picks.anTeamRobChartWhose.value],
+        ['study', ['一项研究一行', '一份评估一行'], 'consensus:' + consensus.consensus_set_id], 'one row per study and the consensus are chosen; the set is named as its records name it');
+      assert.deepEqual([shown.hint, shown.status, shown.rows, asked.length, shown.buttons], [HINT_ZH, '', [], 0, [['anTeamRobChartGo', '出图', false]]], 'a hint alone, and nothing asked');
+      await shot(chartPage, 'team-rob-50-chart-before-drawing', { whole: true });
+      await chartPage.locator('#anTeamRobChartGo').click();
+      await chartDrawn(chartPage, 1);
+      assert.equal(asked.length, 1, 'one request');
+      const body = asked[0].body;
+      assert.deepEqual([asked[0].method, Object.keys(body).sort()], ['POST', ['framework', 'result_refs', 'selector', 'statistical_unit', 'tool_version', 'variant']]);
+      assert.deepEqual(body.result_refs, chartRefs, 'every current result of the scope, at its current version');
+      for (const ref of body.result_refs) assert.ok(Number.isInteger(ref.result_id) && Number.isInteger(ref.effect_version_id), 'integers, as the server asks');
+      assert.deepEqual([body.framework, body.tool_version, body.variant, body.selector, body.statistical_unit],
+        [consensus.framework, consensus.tool_version, consensus.variant, { kind: 'consensus', consensus_set_id: consensus.consensus_set_id }, 'study']);
+      shown = await chartShown(chartPage);
+      assert.deepEqual([shown.caption, shown.status, shown.hint], [chartScope + ' · ' + chartTool + ' · 共识', '', '']);
+      /* The table: the study with a consensus is one row; a column per domain, the overall judgement last; a colour and a word in every cell. */
+      assert.deepEqual([shown.head.length, shown.head[0], shown.head.at(-1), shown.rows.map(row => row.study), shown.rows[0].cells.length], [7, '研究', '总体判定', ['Mountain study'], 6]);
+      for (const cell of shown.rows[0].cells) {
+        assert.match(cell.tone, /^t-(low|mid|high|mute)$/, 'a colour');
+        assert.ok(cell.word, 'and a word');
+      }
+      assert.deepEqual(shown.scroll, [0, '表格可横向滚动'], 'in the card\'s own scroll container, which can be focused and is named');
+      /* The bars: a line per domain and the overall judgement; what was not judged has its count. */
+      assert.equal(shown.bars.length, 6);
+      for (const bar of shown.bars) assert.equal(bar.segments.reduce((sum, segment) => sum + segment[1], 0), 2, bar.label);
+      assert.deepEqual([shown.bars.at(-1).label, shown.bars[0].words.includes('未评 1')], ['总体判定', true], 'the study without a consensus counts as not judged');
+      /* What could not be charted, and why: the study without a consensus. As many rows as the progress counts as agreed. */
+      assert.deepEqual([shown.left, shown.pendingTitle, shown.pending, shown.limit], ['有 1 项研究还没有共识，先录共识才会进图。', '有 1 条记录没法进图', ['River study · 还没有共识'], '']);
+      assert.deepEqual([agreed, shown.rows.length], [1, 1], 'the table has as many rows as the progress counts as agreed');
+      assert.deepEqual(shown.buttons, [['anTeamRobChartGo', '出图', false], ['anTeamRobRobvisCsv', '下载 robvis 导入表（CSV）', false], ['anTeamRobChartJson', '下载图表数据（JSON）', false]]);
+      assert.deepEqual(await focusOn(chartPage), { id: 'anTeamRobChartGo', field: '' }, 'the focus is back on the button that asked');
+      await shot(chartPage, 'team-rob-51-chart-consensus', { whole: true });
+    });
+
+    await check('the chart of one coder has a row per study the coder assessed; a changed choice gives the chart up and keeps the focus on the control, and nothing is asked until the chart is asked for again; the two downloads are files of their own, with the columns robvis takes', async () => {
+      const asked = watchChart(chartPage);
+      await chartPage.locator('#anTeamRobChartWhose').focus();
+      await chartPage.locator('#anTeamRobChartWhose').selectOption({ label: coder.username });
+      await waitFor(chartPage, () => document.querySelectorAll('#anTeamRobChart tbody tr').length === 0, 'the chart gives way to the hint');
+      let shown = await chartShown(chartPage);
+      assert.deepEqual([shown.hint, shown.caption, asked.length, shown.buttons], [HINT_ZH, '', 0, [['anTeamRobChartGo', '出图', false]]]);
+      assert.deepEqual(await focusOn(chartPage), { id: 'anTeamRobChartWhose', field: '' }, 'the focus stays on the control that changed');
+      await chartPage.locator('#anTeamRobChartGo').click();
+      await chartDrawn(chartPage, 2);
+      shown = await chartShown(chartPage);
+      assert.deepEqual([asked.length, asked[0].body.selector, asked[0].body.statistical_unit, asked[0].body.result_refs], [1, { kind: 'reviewer', reviewer_id: coder.username }, 'study', chartRefs]);
+      assert.deepEqual([shown.caption, shown.rows.map(row => row.study), shown.left, shown.pendingTitle, shown.limit, shown.pending],
+        [chartScope + ' · ' + chartTool + ' · ' + coder.username, ['River study', 'Mountain study'], '', '', '', []], 'every study the coder assessed is a row, and nothing is left out');
+      assert.deepEqual(await focusOn(chartPage), { id: 'anTeamRobChartGo', field: '' }, 'the focus is back on the button that asked');
+      await shot(chartPage, 'team-rob-52-chart-one-coder', { whole: true });
+      /* The two downloads: names of their own, a table with the columns robvis takes and robvis' words, and the answer of the server as it came. */
+      const [csv] = await Promise.all([chartPage.waitForEvent('download'), chartPage.locator('#anTeamRobRobvisCsv').click()]);
+      const table = fs.readFileSync(await csv.path(), 'utf8');
+      note('the robvis import table as it came', table);
+      assert.equal(csv.suggestedFilename(), 'robvis-' + chartStem + '.csv');
+      assert.ok(table.startsWith('\ufeffStudy,D1,D2,D3,D4,D5,Overall\r\n'), 'the columns of robvis, after the mark of UTF-8');
+      const lines = table.slice(1).split('\r\n');
+      assert.deepEqual([lines[0], lines.at(-1)], ['Study,D1,D2,D3,D4,D5,Overall', '']);
+      assert.deepEqual(lines.slice(1, -1).map(line => line.split(',')[0]), ['TR-S1', 'TR-S2'], 'a row per study assessed, by its id, as robvis takes it');
+      for (const line of lines.slice(1, -1)) assert.deepEqual(line.split(',').slice(1).length, 6, 'a word per domain and the overall judgement');
+      for (const line of lines.slice(1, -1)) for (const word of line.split(',').slice(1)) assert.match(word, ROBVIS_WORDS);
+      const [json] = await Promise.all([chartPage.waitForEvent('download'), chartPage.locator('#anTeamRobChartJson').click()]);
+      const answer = JSON.parse(fs.readFileSync(await json.path(), 'utf8'));
+      assert.equal(json.suggestedFilename(), 'chart-' + chartStem + '.json');
+      assert.deepEqual([answer.schema_version, answer.selection.selector.reviewer_id, answer.selection.statistical_unit, answer.rows.length, answer.rows.every(row => row.assessment_status === 'recorded')],
+        ['reviewflow.rob-chart/1', coder.username, 'study', 2, true], 'the answer of the chart route, whole');
+    });
+
+    await check('the owner who is not an adjudicator draws the chart too: the tab is there with the whole table, and nothing on the tab says the owner cannot', async () => {
+      const page = await open(browser, owner.token);
+      pages.push(page);
+      const asked = watchChart(page);
+      await pickTheTask(page, team);
+      await learned(page);
+      await review(page);
+      await settled(page, 'owner');
+      const banner = await page.locator('#anTeamRobBanner').textContent;
+      await toChart(page);
+      assert.deepEqual(await page.locator(CHART_BOX + ' #anTeamRobRecordWhy, ' + CHART_BOX + ' .an-team-rob-error').count(), 0, 'nothing on the tab says the owner cannot do what the tab is for');
+      await page.locator('#anTeamRobChartGo').click();
+      await chartDrawn(page, 1);
+      const shown = await chartShown(page);
+      assert.deepEqual([asked.length, shown.rows.map(row => row.study), shown.pending], [1, ['Mountain study'], ['River study · 还没有共识']]);
+      note('the banner of the owner on the tab of the chart', banner);
+      assert.deepEqual(await focusOn(page), { id: 'anTeamRobChartGo', field: '' }, 'the focus is back on the button that asked; active: ' + JSON.stringify(await page.evaluate(() => [document.activeElement?.tagName, document.activeElement?.id])));
+      await shot(page, 'team-rob-53-chart-owner', { whole: true });
+    });
+
+    await check('on an English interface the chart tab speaks English; on a narrow screen and in forced colours the words of the cells stay', async () => {
+      await comeBack(english, 'reconciler');
+      await toChart(english);
+      let shown = await chartShown(english);
+      assert.deepEqual([shown.hint, shown.buttons, shown.picks.anTeamRobChartUnit.options.map(option => option[1])], [HINT_EN, [['anTeamRobChartGo', 'Draw the chart', false]], ['One row per study', 'One row per assessment']]);
+      await english.locator('#anTeamRobChartGo').click();
+      await chartDrawn(english, 1);
+      shown = await chartShown(english);
+      assert.deepEqual([shown.caption, shown.head[0], shown.head.at(-1), shown.scroll, shown.bars.at(-1).label],
+        [chartScope + ' · RoB 2 · 2019-08-22 · Assignment effect · Consensus', 'Study', 'Overall judgment', [0, 'Scrollable table'], 'Overall judgment']);
+      assert.deepEqual([shown.left, shown.pendingTitle, shown.pending, shown.limit],
+        ['1 studies have no consensus yet; record one before they can be charted.', '1 records cannot be charted', ['River study · No consensus yet'], '']);
+      assert.deepEqual(shown.buttons.slice(1), [['anTeamRobRobvisCsv', 'Download robvis import table (CSV)', false], ['anTeamRobChartJson', 'Download chart data (JSON)', false]]);
+      for (const cell of shown.rows[0].cells) assert.match(cell.word, ROBVIS_WORDS);
+      assert.deepEqual([shown.bars[0].words.includes('Not assessed 1'), shown.picks.anTeamRobChartUnit.options.map(option => option[1])], [true, ['One row per study', 'One row per assessment']]);
+      await shot(english, 'team-rob-54-chart-english', { whole: true });
+      /* A narrow screen: the controls stack, the bars one per line, and nothing runs out of the card sideways. */
+      const narrow = await open(browser, adjudicator.token, { width: 600, height: 900 });
+      pages.push(narrow);
+      await pickTheTask(narrow, team);
+      await learned(narrow);
+      await review(narrow);
+      await settled(narrow, 'reconciler');
+      await toChart(narrow);
+      await narrow.locator('#anTeamRobChartGo').click();
+      await chartDrawn(narrow, 1);
+      const layout = await narrow.evaluate(selector => {
+        const box = document.querySelector(selector);
+        const bars = box.querySelector('#anTeamRobChartBars');
+        return { width: window.innerWidth, page: document.documentElement.scrollWidth, box: box.getBoundingClientRect().width,
+          barsTop: [...bars.children].map(bar => Math.round(bar.getBoundingClientRect().top)),
+          headHeight: Math.round(box.querySelector('tbody th').getBoundingClientRect().height),
+          words: [...box.querySelectorAll('.an-team-rob-word')].map(node => node.getBoundingClientRect().width) };
+      }, CHART_BOX);
+      note('the chart on a narrow screen', { ...layout, words: layout.words.length });
+      assert.deepEqual([layout.width, layout.page <= layout.width, new Set(layout.barsTop).size, layout.words.every(width => width > 0), layout.headHeight <= 40],
+        [600, true, 6, true, true], 'one bar per line, every word on screen, the name of a study on one line, nothing wider than the screen');
+      await shot(narrow, 'team-rob-55-chart-narrow', { whole: true });
+      /* Forced colours: the colour of a cell is taken away, its word and its square stay. */
+      await narrow.emulateMedia({ forcedColors: 'active' });
+      await narrow.waitForTimeout(300);
+      const forced = await narrow.evaluate(selector => [...document.querySelectorAll(selector + ' .an-team-rob-light')].map(cell => ({
+        word: cell.querySelector('.an-team-rob-word').getBoundingClientRect().width > 0,
+        border: getComputedStyle(cell.querySelector('.an-team-rob-square')).borderTopStyle })), CHART_BOX);
+      assert.equal(forced.length, 6);
+      assert.deepEqual([forced.every(cell => cell.word), new Set(forced.map(cell => cell.border))], [true, new Set(['solid'])], 'in forced colours every cell keeps its word and a square with a border');
+      await shot(narrow, 'team-rob-56-chart-forced-colours', { whole: true });
+    });
+
+    await check('two consensus records of one study in one set: the server refuses one row per study, the page says why and names the study, and offers one row per assessment, which is drawn with the revision of each record; robvis would not take it', async () => {
+      /* A second consensus of the Mountain study, made through the API as the adjudicator, in the set of the first. */
+      const first = await consensusTo(adjudicator.token, 'consensus');
+      const kept = ['record_id', 'revision', 'reviewer_id', 'created_by', 'updated_by', 'reconciled_by', 'source_record_ids', 'source_assessments', 'created_at', 'updated_at'];
+      const assessment = Object.fromEntries(Object.entries(first).filter(([key]) => !kept.includes(key)));
+      assessment.consensus_rationale = 'A second consensus of the same study, made to see the chart refuse one row per study.';
+      await must(team.base + RECORDS + '/consensus', { method: 'POST', token: adjudicator.token, body: { assessment, source_record_ids: first.source_record_ids } });
+      const ofStudy = (await must(team.base + RECORDS, { token: adjudicator.token })).records.filter(row => row.record_kind === 'consensus' && row.study_id === first.study_id);
+      assert.deepEqual(ofStudy.map(row => row.revision).sort((a, b) => a - b), [1, 3], 'two consensus records of the study in one set');
+      await comeBack(chartPage, 'reconciler');
+      await toChart(chartPage);
+      await chartPage.locator('#anTeamRobChartWhose').selectOption({ label: '共识' });
+      const asked = watchChart(chartPage);
+      await chartPage.locator('#anTeamRobChartGo').click();
+      await waitFor(chartPage, () => (document.getElementById('anTeamRobChartAmbiguous')?.textContent || '').includes('Mountain study'), 'the page says the study cannot be charted one row per study');
+      let shown = await chartShown(chartPage);
+      assert.deepEqual([asked.length, asked[0].body.statistical_unit, asked[0].body.selector.kind, asked[0].body.result_refs], [1, 'study', 'consensus', chartRefs]);
+      assert.deepEqual([shown.status, shown.ambiguous, shown.rows, shown.buttons],
+        ['同一项研究在这个视角下有好几份评估，没法一项研究一行地出图。可以改成一份评估一行。', '涉及的研究：Mountain study', [],
+          [['anTeamRobChartGo', '出图', false], ['anTeamRobChartByRecord', '按记录出图', false]]]);
+      await shot(chartPage, 'team-rob-57-chart-one-row-per-study-refused', { whole: true });
+      await chartPage.locator('#anTeamRobChartByRecord').click();
+      await chartDrawn(chartPage, 2);
+      shown = await chartShown(chartPage);
+      assert.deepEqual([asked.length, asked[1].body.statistical_unit, asked[1].body.result_refs, asked[1].body.selector], [2, 'assessment_record', chartRefs, asked[0].body.selector],
+        'asked again with the same references, one row per assessment');
+      assert.deepEqual([shown.rows.map(row => row.study).sort(), shown.status, shown.ambiguous, shown.limit, shown.picks.anTeamRobChartUnit.value, shown.caption],
+        [['Mountain study · 第 1 版', 'Mountain study · 第 3 版'].sort(), '', '', '这份数据不能直接导入 robvis：robvis 要一项研究一行，这里同一项研究不止一行', 'assessment_record', chartScope + ' · ' + chartTool + ' · 共识'],
+        'a row per record with its revision, and why robvis would not take it');
+      for (const row of shown.rows) for (const cell of row.cells) assert.match(cell.tone, /^t-(low|mid|high|mute)$/);
+      assert.deepEqual(await focusOn(chartPage), { id: 'anTeamRobChartGo', field: '' }, 'the button that offered one row per assessment is gone with the body: the button of the chart has the focus');
+      await shot(chartPage, 'team-rob-58-chart-one-row-per-assessment', { whole: true });
+    });
+
     await check('after all of this the page of a coder asked nothing of the consensus and has no way to it; the note of the consensus is nowhere on it', async () => {
       const network = watchAnswers(pageB);
       const sent = watchConsensus(pageB);
@@ -1921,11 +2166,14 @@ async function main() {
     await check('the page of a coder keeps the one tab of the coder\'s own assessments and asks the catalog and the list and no other route of the review', async () => {
       recordA = recordA || await listedTo(coder.token, 'TR-S2', coder.username);
       const network = watchAnswers(pageB);
+      const asked = watchChart(pageB);
       await comeBack(pageB, 'coder');
       await waitFor(pageB, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the second coder');
       assert.deepEqual((await pageB.locator(TABS).allTextContents()).map(text => text.trim()), [SENTENCES.zh.mine],
         'no tab of the progress or of the comparison');
       assert.equal(await pageB.locator(OVERVIEW + ', ' + COMPARE + ', #anTeamRobTab-overview, #anTeamRobTab-compare').count(), 0);
+      /* The chart: no tab and nothing of it on the page, and while the page was asked again not one request to the chart route. */
+      assert.deepEqual([await pageB.locator('#anTeamRobTab-chart, #anTeamRobChart').count(), asked], [0, []], 'no chart, and nothing asked of it');
       await network.settle();
       const routes = [...new Set(network.answers.map(answer => answer.method + ' ' + sharedRoute(answer.route)))].sort();
       note('the routes of the review the second coder\'s page was answered by', routes);

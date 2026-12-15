@@ -187,6 +187,7 @@
     showEveryone = false; compareKey = null; onlyDiff = false;
     /* A consensus form on screen goes with what the card held of the task. */
     cform = null; cbase = null; copener = ''; cinvalid = new Set(); cnote = {text: '', reload: false};
+    chartPick = null; chartData = null; chartBusy = false; chartNote = {text: '', studies: [], byRecord: false, error: false};
   }
   function selectTab(key, focus = false) {
     const keys = tabKeys();
@@ -207,7 +208,7 @@
      said who the one who asks is. */
   const tabKeys = () => teamEntry() && (known || me) && !loading && !failure ? tabsFor(roleOf(me)) : [];
   /* The tabs whose content is drawn again in place. */
-  const TABLE_TABS = {overview: 'anTeamRobOverview', compare: 'anTeamRobCompare', consensus: 'anTeamRobConsensus'};
+  const TABLE_TABS = {overview: 'anTeamRobOverview', compare: 'anTeamRobCompare', consensus: 'anTeamRobConsensus', chart: 'anTeamRobChart'};
   /* The control inside the panel that has the focus: its id, or (a control of the consensus form,
      which is named and not numbered) the name it gives its field ("" when the focus is elsewhere).
      A field name always holds a colon; an id never does. */
@@ -242,6 +243,7 @@
     else if (active === 'overview') drawOverview();
     else if (active === 'compare') drawCompare();
     else if (active === 'consensus') drawConsensus();
+    else if (active === 'chart') drawChart();
     else panel.append(el('p', {class: 'hint', text: T('robTeam.empty')}));
     /* The focus comes back to the control that had it: the one found before the panel was emptied,
        or (when it was emptied on the way and the focus fell to the body) the one remembered from
@@ -652,8 +654,10 @@
     if (field === 'consensus_rationale') return T('robTeam.consensus_required');
     return complaintOf(field.replace(/^c(?=source|domain:|rationale:|overall)/, ''));
   }
-  /* A new name for a new set of sources and their consensus. */
-  const newSetId = () => 'consensus-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  /* The name of the set a consensus belongs to: every consensus made with one tool shares it, for
+     the chart of the consensus is asked for by that name (a new consensus with other sources is
+     another record of the same set; a revision keeps the set of the record it revises). */
+  const consensusSetId = tool => 'consensus-' + [tool.framework, tool.tool_version, tool.variant].join('.');
   /* The body that records a consensus or revises one: exactly an assessment and the ids of its
      sources, in their order (a revision must name them in the order the consensus keeps). The
      assessment says it is a consensus and names its set, and carries nothing the storage assigns: no
@@ -662,7 +666,7 @@
      judgement. sources: the source records, in the order of the form. */
   function consensusBodyOf(form, mapping, sources) {
     const trimmed = value => String(value ?? '').trim(), first = sources[0] || {};
-    const assessment = {record_kind: 'consensus', consensus_set_id: form.set || newSetId(),
+    const assessment = {record_kind: 'consensus', consensus_set_id: form.set || consensusSetId(mapping),
       study_id: String(first.study_id ?? ''), comparison: first.comparison ?? '', outcome: first.outcome ?? '', timepoint: first.timepoint ?? '',
       framework: mapping.framework, tool_version: mapping.tool_version, variant: mapping.variant,
       source: {report_id: form.report_id, locator: trimmed(form.locator)},
@@ -682,6 +686,138 @@
   function consensusesOf(view, folded, username) {
     return view.rows.filter(row => row.consensus && (!folded || !row.assessments.some(item => item.reviewer_id === username)));
   }
+  /* ---------- the chart: what follows from the data alone ---------- */
+  const CHART = '/analysis/risk-of-bias/v2/shared/chart';
+  /* The result scopes the chart can be drawn for: those of the catalog with a result at its current
+     version, each with the exact result references the chart is asked for. */
+  function chartScopes(catalog) {
+    return (catalog?.strata || []).map(stratum => ({key: scopeKey(stratum),
+      scope: {comparison: stratum.comparison, outcome: stratum.outcome, timepoint: stratum.timepoint},
+      refs: (stratum.results || []).filter(item => item.is_current)
+        .map(item => ({result_id: Number(item.result_id), effect_version_id: Number(item.effect_version_id)}))}))
+      .filter(item => item.refs.length);
+  }
+  /* The tools the chart can be drawn with: every tool an assessment or a consensus of the task was
+     made with, in the order of their names. */
+  function chartTools(records) {
+    const tools = new Map();
+    for (const record of Array.isArray(records) ? records : []) {
+      if (!isIndependent(record) && !isConsensus(record)) continue;
+      const key = toolKey(record);
+      if (!tools.has(key)) tools.set(key, {framework: record.framework, tool_version: record.tool_version, variant: record.variant});
+    }
+    return [...tools.values()].sort((a, b) => toolLabel(a).localeCompare(toolLabel(b)));
+  }
+  /* Whose judgements the chart can be drawn of, for one tool: the consensus, by the name of its set
+     (a set that exists is named as its records name it, one choice per set), then every assessor with
+     an assessment made with the tool, in the order of their names. kind and value are what the chart
+     is asked with. */
+  function chartWhos(records, tool) {
+    const mine = (Array.isArray(records) ? records : []).filter(record => toolKey(record) === toolKey(tool));
+    const sets = [...new Set(mine.filter(isConsensus).map(record => record.consensus_set_id).filter(Boolean))];
+    const whos = (sets.length ? sets : [consensusSetId(tool)]).map(set => ({kind: 'consensus', value: set}));
+    const names = [...new Set(mine.filter(isIndependent).map(record => record.reviewer_id).filter(Boolean))]
+      .sort((a, b) => String(a).localeCompare(String(b)));
+    return whos.concat(names.map(name => ({kind: 'reviewer', value: name})));
+  }
+  /* The body the chart is asked with: the exact result references of the scope, the tool, whose
+     judgements, and whether a row is a study or an assessment record. */
+  const chartBodyOf = (scope, tool, whose, unit) => ({result_refs: scope.refs, framework: tool.framework,
+    tool_version: tool.tool_version, variant: tool.variant,
+    selector: whose.kind === 'consensus' ? {kind: 'consensus', consensus_set_id: whose.value} : {kind: 'reviewer', reviewer_id: whose.value},
+    statistical_unit: unit});
+  /* Why a record could not be placed, as the page says it. */
+  const PENDING_REASONS = {result_version_mismatch: 'version', legacy_result_unbound: 'legacy'};
+  /* What the chart shows, from the answer of the chart route and the mapping of its tool. judged:
+     the rows that are judged (the traffic-light table), one per study or per record. left: the
+     results of the scope nobody judged in this view (a study without a consensus, or without an
+     assessment of the assessor asked for). pending: the records the server could not place, with
+     why. columns: the domains of the tool in its order; lines: the distribution of every domain and
+     of the overall judgement, with the judgements in the order of the tool and what was not judged
+     last. */
+  function chartOf(answer, mapping) {
+    const rows = Array.isArray(answer?.rows) ? answer.rows : [];
+    const judged = rows.filter(row => row.assessment_status === 'recorded');
+    const left = rows.filter(row => row.assessment_status !== 'recorded').map(row => ({study_id: row.study_id, reason: 'none'}));
+    const pending = (Array.isArray(answer?.pending_reconciliation) ? answer.pending_reconciliation : [])
+      .map(row => ({study_id: row.study_id, record_id: row.record_id, reason: PENDING_REASONS[row.reason] || 'mapping'}));
+    const distributions = answer?.distributions || {};
+    const line = (item, judgements) => {
+      const counts = item.counts || {};
+      const parts = (judgements || []).map(value => ({value, count: counts[value] || 0}));
+      const none = item.n_not_recorded ?? 0;
+      return {key: item.key, label: item.key === 'overall' ? T('robEditor.overall') : T(item.key), parts,
+        none, total: parts.reduce((sum, part) => sum + part.count, 0) + none, recorded: item.n_recorded ?? 0};
+    };
+    const columns = [...(distributions.risk_of_bias || []), ...(distributions.applicability || [])]
+      .map(item => ({key: item.key, label: T(item.key)}));
+    const lines = [...(distributions.risk_of_bias || []).map(item => line(item, mapping?.judgements?.domain)),
+      ...(distributions.applicability || []).map(item => line(item, mapping?.judgements?.domain))];
+    const overall = distributions.overall ? line({key: 'overall', ...distributions.overall}, mapping?.judgements?.overall) : null;
+    if (overall) lines.push(overall);
+    return {judged, left, pending, columns, lines, hasOverall: !!overall, robvis: answer?.robvis_interchange || null,
+      unit: answer?.selection?.statistical_unit || '', framework: answer?.mapping?.framework || ''};
+  }
+  /* The sentence that says why a study is not in the traffic-light table. */
+  const pendingLabel = (item, kind) => T({none: kind === 'consensus' ? 'robTeam.pending_no_consensus' : 'robTeam.pending_no_assessment',
+    version: 'robTeam.pending_version', legacy: 'robTeam.pending_legacy', mapping: 'robTeam.pending_mapping'}[item.reason] || 'robTeam.pending_mapping');
+  /* The robvis import table as CSV text: one header row with the columns of the exchange format
+     (Study, D1, …, A1, …; Overall last when the tool has an overall judgement and every row written
+     has one), then one row per study judged on screen (the rows that are not judged are left out, so
+     robvis gets no "not_recorded"). The values are robvis' own words (Low, Some concerns, High …) as
+     the exchange format spells them; the overall judgement is spelled as the domains of the answer
+     spell the same judgement. A field is quoted when it holds a comma, a quote or a line end; lines
+     end with CRLF. */
+  function robvisCsvOf(answer) {
+    const risk = answer?.robvis_interchange?.risk_of_bias, applicability = answer?.robvis_interchange?.applicability || null;
+    if (!risk) return '';
+    const quote = value => { const text = String(value ?? ''); return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text; };
+    const rows = Array.isArray(answer.rows) ? answer.rows : [];
+    const judged = row => row.assessment_status === 'recorded';
+    const riskColumns = (risk.columns || []).map(column => column.key);
+    const applicabilityColumns = applicability ? (applicability.columns || []).filter(column => column.type !== 'study').map(column => column.key) : [];
+    /* robvis' word for a judgement: robvis' own spelling of the judgements (the spelling of the
+       exchange format), and what the cells of the answer call it. */
+    const words = {low: 'Low', 'some concerns': 'Some concerns', high: 'High', moderate: 'Moderate', serious: 'Serious',
+      critical: 'Critical', 'no information': 'No information', unclear: 'Unclear'};
+    const learn = (cell, word) => { if (cell?.status === 'recorded' && cell.judgement && word && word !== 'not_recorded') words[cell.judgement] = word; };
+    const riskKeys = (answer.distributions?.risk_of_bias || []).map(item => item.key);
+    const applicabilityKeys = (answer.distributions?.applicability || []).map(item => item.key);
+    rows.forEach((row, at) => {
+      riskKeys.forEach((key, index) => learn(row.domains?.[key], risk.rows?.[at]?.['D' + (index + 1)]));
+      applicabilityKeys.forEach((key, index) => learn(row.domains?.[key], applicability?.rows?.[at]?.['A' + (index + 1)]));
+    });
+    const written = rows.filter(judged);
+    const overallLast = !!answer.mapping?.overall_supported && written.length > 0 && !riskColumns.includes('Overall')
+      && written.every(row => row.overall?.status === 'recorded' && !!row.overall.judgement);
+    const columns = [...riskColumns, ...applicabilityColumns, ...(overallLast ? ['Overall'] : [])];
+    const lines = [columns.map(quote).join(',')];
+    rows.forEach((row, at) => {
+      if (!judged(row)) return;
+      const cells = risk.rows?.[at] || {};
+      const values = [...riskColumns.map(key => cells[key] ?? ''), ...applicabilityColumns.map(key => applicability?.rows?.[at]?.[key] ?? '')];
+      if (overallLast) values.push(words[row.overall.judgement] || row.overall.judgement);
+      lines.push(values.map(quote).join(','));
+    });
+    return lines.join('\r\n') + '\r\n';
+  }
+  /* Why the robvis import table of this chart cannot go into robvis as it is: the sentences of the
+     page for what robvis does not take (nothing judged; not one row per study; a cell without a
+     judgement; no overall judgement where the tool has one). Empty when it can. */
+  function robvisLimitsOf(answer) {
+    const judged = (Array.isArray(answer?.rows) ? answer.rows : []).filter(row => row.assessment_status === 'recorded');
+    const limits = [];
+    if (!judged.length) limits.push('robTeam.robvis_nothing');
+    if (answer?.selection?.statistical_unit !== 'study' || new Set(judged.map(row => String(row.study_id))).size !== judged.length) limits.push('robTeam.robvis_one_row');
+    if (judged.some(row => Object.values(row.domains || {}).some(cell => cell?.status !== 'recorded'))) limits.push('robTeam.robvis_all_judged');
+    if (answer?.mapping?.overall_supported && judged.some(row => row.overall?.status !== 'recorded')) limits.push('robTeam.robvis_overall');
+    return limits;
+  }
+  /* The names of the two downloads carry the scope and the tool, in the characters every system
+     takes in a file name. */
+  const fileSlug = text => String(text ?? '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'chart';
+  const robvisFileNameOf = (scope, tool) => ['robvis', fileSlug(scopeLabel(scope)), fileSlug(toolLabel(tool))].join('-') + '.csv';
+  const chartFileNameOf = (scope, tool) => ['chart', fileSlug(scopeLabel(scope)), fileSlug(toolLabel(tool))].join('-') + '.json';
   /* ---------- end of the block the page script tests cut out ---------- */
 
   /* ---------- the tab of one's own assessments ---------- */
@@ -693,6 +829,11 @@
      about and the button to come back to. Only an adjudicator opens it. */
   let cform = null, cbase = null, copener = '';
   let cinvalid = new Set(), cnote = {text: '', reload: false};
+  /* The chart: what the controls ask it with (kept while the card holds the task), the answer on
+     screen (null when the controls changed since), the note under it, and whether a request is on
+     its way. */
+  let chartPick = null, chartData = null, chartBusy = false;
+  let chartNote = {text: '', studies: [], byRecord: false, error: false};
   const mayRecord = () => roleOf(me) === 'reconciler';
   const cdirty = () => !!cform && JSON.stringify(cform) !== JSON.stringify(cbase);
   /* The fields found wrong (by the page or by the server): marked red while the form is on screen. */
@@ -1543,6 +1684,223 @@
     for (const name of cinvalid) markC(name);
     paintCNote(cnote);
     paintCSaving();
+  }
+
+  /* ---------- the chart: the traffic-light table, the judgements per domain, what could not be
+     charted and why, and the two downloads. The data comes from the chart route only; the page asks
+     for it with the exact result references of one result scope, one tool, whose judgements are
+     charted (the consensus, or one assessor) and whether a row is a study or an assessment record.
+     Only an adjudicator and the owner have this tab. ---------- */
+  const chartStudyLabel = study_id => studyOf(catalog, study_id)?.label || String(study_id ?? '');
+  /* What the controls ask the chart with right now: null when one of its parts is gone. */
+  function chartAsk() {
+    const scope = chartScopes(catalog).find(item => item.key === chartPick?.scope) || null;
+    const tool = chartTools(everyone).find(item => toolKey(item) === chartPick?.tool) || null;
+    const split = String(chartPick?.whose || '').split(':');
+    const whose = tool ? chartWhos(everyone, tool).find(item => item.kind === split[0] && item.value === split.slice(1).join(':')) || null : null;
+    return scope && tool && whose ? {scope, tool, whose, unit: chartPick.unit || 'study'} : null;
+  }
+  /* The status line of the chart and its button, as the state of the card says. */
+  function paintChartNote() {
+    const line = byId('anTeamRobChartStatus');
+    if (!line) return;
+    line.replaceChildren();
+    const text = chartBusy ? T('robTeam.loading') : chartNote.text;
+    if (text) line.append(el('span', {class: chartBusy ? '' : chartNote.error ? 'an-team-rob-error' : '', text}));
+    line.hidden = !text;
+  }
+  /* The button of the chart while the chart is on its way: not disabled (a button that is disabled
+     lets the focus go); the ask itself does not start twice. */
+  const paintChartGo = () => { const button = byId('anTeamRobChartGo'); if (button) button.setAttribute('aria-busy', String(chartBusy)); };
+  /* A text as a file the browser downloads. */
+  function download(name, text, mime, bom = false) {
+    if (typeof Blob === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) return false;
+    const url = URL.createObjectURL(new Blob([new TextEncoder().encode((bom ? '\ufeff' : '') + text)], {type: mime}));
+    const link = el('a', {href: url, download: name});
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  }
+  /* Ask for the chart with what the controls say. The answer is drawn; a refusal is said: a study
+     with several assessments in this view cannot be charted one row per study, and the way to chart
+     one row per assessment is offered; anything else is said as it came. */
+  async function askChart() {
+    const ask = chartAsk();
+    if (!ask || chartBusy) return false;
+    const id = taskId();
+    /* The control that asked keeps the focus when the body is drawn again (the button that offered
+       one row per assessment goes with the body: the button of the chart takes its place). */
+    const focused = document.activeElement?.id || '';
+    chartBusy = true; chartNote = {text: '', studies: [], byRecord: false, error: false};
+    paintChartNote(); paintChartGo();
+    let answer = null, wrong = null;
+    try {
+      answer = await api(taskApi() + CHART, {method: 'POST', body: chartBodyOf(ask.scope, ask.tool, ask.whose, ask.unit)});
+      if (id !== taskId()) return true;
+    } catch (error) {
+      if (id !== taskId()) return false;
+      wrong = error;
+    } finally { chartBusy = false; }
+    if (wrong) {
+      const code = wrong?.errorCode || '';
+      chartData = null;
+      chartNote = code === 'ambiguous_study_unit'
+        ? {text: T('robTeam.chart_ambiguous'), studies: Array.isArray(wrong.params?.study_ids) ? wrong.params.study_ids : [], byRecord: ask.unit === 'study', error: true}
+        : {text: code === 'mixed_result_strata' ? T('robTeam.chart_mixed') : errorText(wrong), studies: [], byRecord: false, error: true};
+    } else chartData = answer;
+    renderChart();
+    if (focused) (byId(focused) || byId('anTeamRobChartGo'))?.focus();
+    return !wrong;
+  }
+  /* A cell of the traffic-light table: a colour and the word (the word is there in every mode). */
+  function lightOf(value) {
+    const judged = value?.status === 'recorded' && !!value.judgement;
+    const cell = el('td', {class: 'an-team-rob-light t-' + (judged ? toneOf(value.judgement) || 'mute' : 'none')},
+      el('span', {class: 'an-team-rob-square', 'aria-hidden': 'true'}), el('span', {class: 'an-team-rob-word', text: judged ? judgementLabel(value.judgement) : T('robTeam.not_assessed')}));
+    /* The reason of the judgement is said to the one who points at the cell or lets a reader read it. */
+    if (judged && value.rationale) { cell.title = value.rationale; cell.setAttribute('aria-description', value.rationale); }
+    return cell;
+  }
+  /* The counts of one line of the distribution in words: every judgement of the tool, then what was not judged. */
+  const lineSummary = lineItem => lineItem.parts.map(part => judgementLabel(part.value) + ' ' + part.count)
+    .concat(lineItem.none ? [T('robTeam.not_assessed') + ' ' + lineItem.none] : []).join(' · ');
+  /* The body of the chart tab, drawn again in place: the controls above it stay as they are. */
+  function renderChart() {
+    const ask = chartAsk();
+    const body = el('div', {id: 'anTeamRobChartBody'});
+    body.append(el('p', {class: 'hint an-team-rob-note', id: 'anTeamRobChartStatus', role: 'status', 'aria-live': 'polite'}));
+    /* A study with several assessments: said, with the studies and the way to chart one row per assessment. */
+    if (chartNote.byRecord) {
+      if (chartNote.studies.length) body.append(el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobChartAmbiguous', text: T('robTeam.chart_ambiguous_list', chartNote.studies.map(chartStudyLabel).join(' · '))}));
+      const byRecord = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobChartByRecord', text: T('robTeam.chart_by_record')});
+      byRecord.addEventListener('click', () => {
+        chartPick.unit = 'assessment_record';
+        const unit = byId('anTeamRobChartUnit'); if (unit) unit.value = 'assessment_record';
+        askChart();
+      });
+      body.append(byRecord);
+    } else if (chartData && ask) {
+      const view = chartOf(chartData, mappingOf(catalog, ask.tool));
+      body.append(el('p', {class: 'hint an-team-rob-caption', id: 'anTeamRobChartCaption', text: scopeLabel(ask.scope.scope) + ' · ' + toolLabel(ask.tool) + ' · '
+        + (ask.whose.kind === 'consensus' ? T('robTeam.view_consensus') : ask.whose.value)}));
+      /* The traffic-light table: a row per study judged (per assessment when asked so), a column per
+         domain of the tool, the overall judgement last. */
+      if (view.judged.length) {
+        const head = el('tr', {}, el('th', {scope: 'col', text: T('robEditor.study_id')}));
+        for (const column of view.columns) head.append(el('th', {scope: 'col', text: column.label}));
+        if (view.hasOverall) head.append(el('th', {scope: 'col', text: T('robEditor.overall')}));
+        const listed = el('tbody');
+        for (const row of view.judged) {
+          const cells = [el('th', {scope: 'row', translate: 'no', text: chartStudyLabel(row.study_id)
+            + (view.unit === 'assessment_record' ? ' · ' + T('robTeam.revision', row.revision) : '')})];
+          for (const column of view.columns) cells.push(lightOf(row.domains?.[column.key]));
+          if (view.hasOverall) cells.push(lightOf(row.overall));
+          listed.append(el('tr', {class: 'an-team-rob-line', 'data-an-team-row': row.record_id || String(row.study_id)}, ...cells));
+        }
+        body.append(scrollOf(el('table', {class: 'an-team-rob-traffic'}, el('thead', {}, head), listed)));
+      }
+      /* The judgements per domain: a bar per domain, one segment per judgement sized by its count. */
+      if (view.judged.length || view.left.length) {
+        body.append(el('b', {text: T('robTeam.chart_distribution')}));
+        const bars = el('div', {class: 'an-team-rob-bars', id: 'anTeamRobChartBars'});
+        for (const lineItem of view.lines) {
+          const bar = el('div', {class: 'an-team-rob-bar'});
+          bar.append(el('span', {class: 'an-team-rob-bar-label', text: lineItem.label}));
+          const track = el('span', {class: 'an-team-rob-track', role: 'img', 'aria-label': lineSummary(lineItem)});
+          for (const part of [...lineItem.parts, {value: 'not_recorded', count: lineItem.none}]) {
+            if (!part.count) continue;
+            const segment = el('span', {class: 'an-team-rob-segment t-' + (part.value === 'not_recorded' ? 'none' : toneOf(part.value) || 'mute'),
+              'data-an-team-judgement': part.value, 'data-an-team-count': String(part.count)});
+            /* A segment is as wide as its count is great. */
+            if (segment.style) segment.style.flexGrow = String(part.count);
+            track.append(segment);
+          }
+          bar.append(track, el('span', {class: 'an-team-rob-bar-words', text: lineSummary(lineItem)}));
+          bars.append(bar);
+        }
+        body.append(bars);
+      }
+      /* What could not be charted, each with why: a study without a consensus (or without an
+         assessment of the assessor asked for), a record linked to another result version, a legacy
+         record not linked to a result, a record made with a tool the chart does not know. */
+      const out = [...view.left, ...view.pending];
+      if (view.left.length) body.append(el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobChartLeft', text: T(ask.whose.kind === 'consensus' ? 'robTeam.chart_left_consensus' : 'robTeam.explain_missing', view.left.length)}));
+      if (out.length) {
+        body.append(el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobChartPendingTitle', text: T('robTeam.pending_title', out.length)}));
+        const items = el('ul', {class: 'an-team-rob-pending', id: 'anTeamRobChartPending'});
+        for (const item of out) items.append(el('li', {}, el('span', {translate: 'no', text: chartStudyLabel(item.study_id)}),
+          el('span', {class: 'an-team-rob-reason', text: pendingLabel(item, ask.whose.kind)})));
+        body.append(items);
+      }
+      /* The two downloads. The robvis import table is made on the page from the exchange format of
+         the answer, for the rows on screen; why robvis would not take it is said. */
+      const limits = robvisLimitsOf(chartData);
+      if (limits.length) body.append(el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobRobvisLimit', text: T('robTeam.robvis_limit', limits.map(key => T(key)).join(' / '))}));
+      const csv = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobRobvisCsv', text: T('robTeam.robvis_csv')});
+      csv.disabled = !view.judged.length;
+      csv.addEventListener('click', () => download(robvisFileNameOf(ask.scope.scope, ask.tool), robvisCsvOf(chartData), 'text/csv;charset=utf-8', true));
+      const json = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobChartJson', text: T('robTeam.chart_json')});
+      json.addEventListener('click', () => download(chartFileNameOf(ask.scope.scope, ask.tool), JSON.stringify(chartData, null, 2), 'application/json'));
+      body.append(el('div', {class: 'an-team-rob-actions'}, csv, json));
+    } else if (!chartNote.text && !chartBusy) body.append(el('p', {class: 'hint', text: T('robTeam.chart_hint')}));
+    const shown = byId('anTeamRobChartBody') || byId('anTeamRobChart')?.querySelector('#anTeamRobChartBody');
+    if (shown) shown.replaceWith(body); else byId('anTeamRobChart')?.append(body);
+    paintChartNote(); paintChartGo();
+  }
+  /* The chart tab: the controls (the result scope, the tool, whose judgements, and whether a row is
+     a study or an assessment record) and the body below them. What the controls say is kept in the
+     state of the card; when one of them changes the chart on screen gives way to a hint until the
+     chart is asked for again. Only the tools the catalog knows are offered: a record made with
+     another one is said among what could not be charted. */
+  function drawChart() {
+    const node = el('div', {class: 'an-team-rob-side', id: 'anTeamRobChart'});
+    const scopes = chartScopes(catalog), tools = chartTools(everyone).filter(tool => mappingOf(catalog, tool));
+    if (!scopes.length || !tools.length) node.append(el('p', {class: 'hint', id: 'anTeamRobChartNothing', text: T('robTeam.empty')}));
+    else {
+      const whosFor = tool => chartWhos(everyone, tool);
+      if (!chartPick || !scopes.some(item => item.key === chartPick.scope)) chartPick = {scope: scopes[0].key, tool: '', whose: '', unit: 'study'};
+      if (!tools.some(item => toolKey(item) === chartPick.tool)) chartPick.tool = toolKey(tools[0]);
+      let whos = whosFor(toolOfKey(chartPick.tool));
+      if (!whos.some(item => item.kind + ':' + item.value === chartPick.whose)) chartPick.whose = whos[0].kind + ':' + whos[0].value;
+      const field = (control, key, text) => el('label', {class: 'an-team-rob-field'}, el('span', {text: T(key)}), control);
+      const scopePick = el('select', {class: 'input', id: 'anTeamRobChartScope'});
+      for (const item of scopes) scopePick.append(el('option', {value: item.key, text: scopeLabel(item.scope)}));
+      scopePick.value = chartPick.scope;
+      scopePick.addEventListener('change', () => { chartPick.scope = scopePick.value; chartData = null; renderChart(); });
+      const toolPick = el('select', {class: 'input', id: 'anTeamRobChartTool'});
+      for (const item of tools) toolPick.append(el('option', {value: toolKey(item), text: toolLabel(item)}));
+      toolPick.value = chartPick.tool;
+      const whosePick = el('select', {class: 'input', id: 'anTeamRobChartWhose'});
+      const fillWhos = () => {
+        whosePick.replaceChildren();
+        const sets = whos.filter(item => item.kind === 'consensus');
+        for (const item of whos) whosePick.append(el('option', {value: item.kind + ':' + item.value, translate: 'no',
+          text: item.kind === 'consensus' ? T('robTeam.view_consensus') + (sets.length > 1 ? ' · ' + item.value.slice(-8) : '') : item.value}));
+        whosePick.value = chartPick.whose;
+      };
+      fillWhos();
+      toolPick.addEventListener('change', () => {
+        chartPick.tool = toolPick.value;
+        whos = whosFor(toolOfKey(chartPick.tool));
+        chartPick.whose = whos[0].kind + ':' + whos[0].value;
+        fillWhos(); chartData = null; renderChart();
+      });
+      whosePick.addEventListener('change', () => { chartPick.whose = whosePick.value; chartData = null; renderChart(); });
+      const unitPick = el('select', {class: 'input', id: 'anTeamRobChartUnit'});
+      unitPick.append(el('option', {value: 'study', text: T('robTeam.unit_study')}), el('option', {value: 'assessment_record', text: T('robTeam.unit_record')}));
+      unitPick.value = chartPick.unit || 'study';
+      unitPick.addEventListener('change', () => { chartPick.unit = unitPick.value; chartData = null; renderChart(); });
+      const go = el('button', {class: 'btn b-inc sm', type: 'button', id: 'anTeamRobChartGo', text: T('robTeam.chart_go')});
+      go.addEventListener('click', askChart);
+      const controls = el('div', {class: 'an-team-rob-controls'});
+      controls.append(field(scopePick, 'robTeam.result_scope'), field(toolPick, 'robTeam.tool_version'), field(whosePick, 'robTeam.view_whose'),
+        field(unitPick, 'robTeam.chart_unit'), go);
+      node.append(controls, el('div', {id: 'anTeamRobChartBody'}));
+    }
+    const shown = byId('anTeamRobChart');
+    if (shown) shown.replaceWith(node); else panel.append(node);
+    /* Nothing to ask with: the empty sentence alone. */
+    if (byId('anTeamRobChartGo')) renderChart();
   }
 
   /* ---------- what the page tells ---------- */

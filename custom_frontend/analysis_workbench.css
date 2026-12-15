@@ -395,3 +395,45 @@ body[data-workspace="analysis"] #whoName {min-width:0;overflow-wrap:anywhere}
 .page[data-p="analysis"] .an-team-rob-consensus-list .an-team-rob-act {white-space:normal}
 .page[data-p="analysis"] .an-team-rob-consensus-list .an-team-rob-act .btn {display:block;width:max-content;margin:0 0 4px}
 .page[data-p="analysis"] .an-team-rob-consensus-list .an-team-rob-act .btn + .btn {margin-left:0}
+/* The chart (analysis_rob_shared.js): the controls, the traffic-light table (a colour and the word
+   in every cell: the colour is a second signal only, the word says the judgement), the bars of the
+   judgements per domain, the list of what could not be charted, and the two downloads. */
+.page[data-p="analysis"] .an-team-rob-controls {display:flex;flex-wrap:wrap;gap:10px 16px;align-items:flex-end;margin-bottom:12px}
+.page[data-p="analysis"] .an-team-rob-controls .an-team-rob-field {margin:0;max-width:none;min-width:190px;flex:1 1 auto}
+.page[data-p="analysis"] .an-team-rob-caption {margin:0 0 8px}
+.page[data-p="analysis"] .an-team-rob-traffic {width:100%;border-collapse:collapse;font-size:13px}
+.page[data-p="analysis"] .an-team-rob-traffic th,
+.page[data-p="analysis"] .an-team-rob-traffic td {text-align:left;padding:6px 10px;border-bottom:1px solid var(--border);vertical-align:middle;white-space:nowrap}
+.page[data-p="analysis"] .an-team-rob-light {white-space:nowrap}
+.page[data-p="analysis"] .an-team-rob-square {display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px;border:1px solid var(--border)}
+.page[data-p="analysis"] .an-team-rob-light.t-low .an-team-rob-square {background:var(--primary);border-color:var(--primary)}
+.page[data-p="analysis"] .an-team-rob-light.t-mid .an-team-rob-square {background:var(--accent);border-color:var(--accent)}
+.page[data-p="analysis"] .an-team-rob-light.t-high .an-team-rob-square {background:var(--danger);border-color:var(--danger)}
+.page[data-p="analysis"] .an-team-rob-light.t-none .an-team-rob-square {background:transparent}
+.page[data-p="analysis"] .an-team-rob-light.t-mute .an-team-rob-square {background:var(--muted);border-color:var(--muted)}
+.page[data-p="analysis"] .an-team-rob-light.t-low .an-team-rob-word {color:var(--primary);font-weight:600}
+.page[data-p="analysis"] .an-team-rob-light.t-mid .an-team-rob-word {color:var(--accent);font-weight:600}
+.page[data-p="analysis"] .an-team-rob-light.t-high .an-team-rob-word {color:var(--danger);font-weight:600}
+.page[data-p="analysis"] .an-team-rob-light.t-none .an-team-rob-word {color:var(--muted)}
+.page[data-p="analysis"] .an-team-rob-bars {margin:8px 0 12px}
+.page[data-p="analysis"] .an-team-rob-bar {display:grid;grid-template-columns:minmax(120px,200px) minmax(160px,1fr) auto;gap:4px 12px;align-items:center;padding:4px 0;font-size:13px}
+.page[data-p="analysis"] .an-team-rob-track {display:flex;height:14px;border-radius:3px;overflow:hidden;border:1px solid var(--border);min-width:160px}
+.page[data-p="analysis"] .an-team-rob-segment.t-low {background:var(--primary)}
+.page[data-p="analysis"] .an-team-rob-segment.t-mid {background:var(--accent)}
+.page[data-p="analysis"] .an-team-rob-segment.t-high {background:var(--danger)}
+.page[data-p="analysis"] .an-team-rob-segment.t-none,
+.page[data-p="analysis"] .an-team-rob-segment.t-mute {background:var(--muted)}
+.page[data-p="analysis"] .an-team-rob-bar-words {color:var(--muted);font-size:12px;white-space:nowrap}
+.page[data-p="analysis"] .an-team-rob-pending {margin:4px 0 12px;padding-left:20px}
+.page[data-p="analysis"] .an-team-rob-pending li .an-team-rob-reason {display:inline;margin:0;min-width:0}
+.page[data-p="analysis"] .an-team-rob-pending li .an-team-rob-reason::before {content:" · "}
+@media (max-width:720px) {
+  .page[data-p="analysis"] .an-team-rob-controls .an-team-rob-field {flex-basis:100%}
+  .page[data-p="analysis"] .an-team-rob-bar {grid-template-columns:1fr;gap:2px}
+  .page[data-p="analysis"] .an-team-rob-bar-words {white-space:normal}
+}
+@media (forced-colors:active) {
+  /* The colour of a cell is lost here: the word stays, and the square keeps a visible edge. */
+  .page[data-p="analysis"] .an-team-rob-square {border:1px solid CanvasText}
+  .page[data-p="analysis"] .an-team-rob-segment {border-right:1px solid CanvasText}
+}
