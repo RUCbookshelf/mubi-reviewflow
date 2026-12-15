@@ -749,10 +749,18 @@ async function synthesisOn(page, task) {
   await quiet(page);
   await page.waitForTimeout(800);
 }
-/* What the desk saw and what went wrong while it dressed the panels of the analysis, and whether
-   the saving of a synthesis passes through the desk (the gate notes it: nothing is swallowed). */
+/* What the desk saw and what went wrong while it dressed the panels of the analysis; whether the
+   saving of a synthesis and the request helper of the page pass through the desk (the gate notes
+   it: nothing is swallowed). */
 const deskSeen = page => page.evaluate(() => ({ looks: window.RFCodingReview.looks(), faults: window.RFCodingReview.faults(),
-  synthesisPassesThrough: String(window.anRunSynthesis).includes('chosenCitation') }));
+  synthesisPassesThrough: String(window.anRunSynthesis).includes('chosenCitation'),
+  requestHelperPassesThrough: String(window.api).includes('provenance') }));
+/* Waits until the desk has looked at the preview of ``run`` on screen: it says what the run cites
+   (and the row is there), or that it cites nothing, or that something went wrong. */
+const deskSettled = (page, run) => waitFor(page, id => {
+  const faults = window.RFCodingReview.faults();
+  return faults.length ? 'fault: ' + faults.join(' | ') : (window.RFCodingReview.looks().find(line => line.includes(id)) || null);
+}, 'the desk has looked at the preview of the saved run', { arg: run, timeout: 60000 });
 /* Opens the panel that saves the synthesis and waits until its save button is free (the choice of
    the frozen version is there by then, or there is none). The page can still be settling after a
    synthesis — in the first check of a run a late word from the page closed the panel a moment
@@ -806,8 +814,13 @@ async function saveFromPanel(page) {
     if (content.querySelector('dl.analysis-r-facts')) return 'preview';
     const alert = content.querySelector('p[role="alert"]');
     return alert ? 'the panel says: ' + alert.textContent : null;
-  }, 'the preview of the saved run is on screen', { arg: PANEL, timeout: 30000 });
+  }, 'the preview of the saved run is on screen', { arg: PANEL, timeout: 60000 });
   if (shown !== 'preview') throw new Error('the save from the panel: ' + shown + ' (status ' + response.status() + ')');
+  /* The desk says what it saw for this run before the facts are read: the row is there by then,
+     or the run cites nothing, or something went wrong. */
+  const settled = await deskSettled(page, answer?.run_id);
+  note('what the desk says about the saved run', settled);
+  assert.doesNotMatch(settled, /^fault:/, 'nothing went wrong while the preview was dressed');
   const facts = await page.evaluate(selector => [...document.querySelector(selector + ' dl.analysis-r-facts').children]
     .map(node => [node.localName, node.textContent, node.getAttribute('translate')]), PANEL);
   return { status: response.status(), body, runId: answer?.run_id, facts,
@@ -2259,6 +2272,7 @@ function keysLine(selector) {
       const saved = await saveFromPanel(english);
       note('what went to the server to save the synthesis without a version', saved);
       assert.equal(saved.body && 'coding_freeze_id' in saved.body, false, 'no number of a version goes with the save');
+      assert.match(saved.looks.at(-1), /cites no frozen version: no row$/, 'the desk looked at the run and found nothing cited');
       assert.equal(saved.facts.some(([tag, text]) => text === CITED_WORDS.en.cited), false, 'the preview has no fact of a version');
       const preview = await must(coded.base + '/analysis/runs/' + encodeURIComponent(saved.runId) + '/reproduction?language=r', { token: owner.token });
       assert.equal(preview.provenance?.coding_freeze ?? null, null, 'the run on the server cites no version');
