@@ -232,7 +232,7 @@ rule_i2_mid|异质性 I² 为 50%–75%，保守降级|I² is 50%–75%; conserv
 rule_i2_high|异质性 I² 高于 75%|Heterogeneity I² above 75%|Hétérogénéité I² supérieure à 75 %|Гетерогенность I² выше 75%|Heterogeneidad I² superior al 75 %|異質性 I² が 75% 超|Heterogeneidade I² superior a 75%|Heterogenität I² über 75 %|Хетерогеност I² изнад 75%|이질성 I²가 75% 초과
 high_risk_count|高风险研究数|High-risk studies|Études à haut risque|Исследования с высоким риском|Estudios de alto riesgo|高リスク研究数|Estudos de alto risco|Studien mit hohem Risiko|Студије високог ризика|고위험 연구 수
 study_count|研究总数|Total studies|Total des études|Всего исследований|Total de estudios|研究総数|Total de estudos|Studien insgesamt|Укупно студија|전체 연구 수
-affected_count|涉及研究数|Affected studies|Études concernées|Затронутые исследования|Estudios afectados|該当研究数|Estudos afetados|Betroffene Studien|Обухваћене студије|해당 연구 수
+affected_count|涉及研究数|Affected studies|Études concernées|Затронутые исследования|Estudios afectados|該当研究数|Estudos afetados|Betroffene Studien|Број обухваћених студија|해당 연구 수
 ci_ratio|置信区间宽度比|Confidence interval width ratio|Rapport de largeur de l’intervalle de confiance|Отношение ширины доверительного интервала|Razón de amplitud del intervalo de confianza|信頼区間の幅の比|Razão da largura do intervalo de confiança|Verhältnis der Konfidenzintervallbreite|Однос ширине интервала поверења|신뢰구간 너비 비율
 ci_low|置信区间下限|Lower confidence limit|Limite de confiance inférieure|Нижняя доверительная граница|Límite inferior de confianza|信頼区間の下限|Limite inferior de confiança|Untere Konfidenzgrenze|Доња граница поверења|신뢰구간 하한
 ci_high|置信区间上限|Upper confidence limit|Limite de confiance supérieure|Верхняя доверительная граница|Límite superior de confianza|信頼区間の上限|Limite superior de confiança|Obere Konfidenzgrenze|Горња граница поверења|신뢰구간 상한

@@ -374,14 +374,14 @@
   [
     "诊断研究", "Diagnostic study", "Étude diagnostique", "Диагностическое исследование", "Estudio diagnóstico", "診断研究", "Estudo diagnóstico", "Diagnosestudie", "Дијагностичка студија", "진단 연구"
   ],
-  ["待评价试验", "index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index test"],
+  ["待评价试验", "index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index тест", "Index test"],
   [
     "目标疾病或状况", "Target condition", "Affection cible", "Целевое заболевание или состояние", "Afección de interés", "対象とする疾患または状態", "Condição-alvo", "Zielerkrankung oder Zielzustand", "Циљна болест или стање", "대상 질환 또는 상태"
   ],
   [
     "阈值及单位", "Threshold and unit", "Seuil et unité", "Порог и единица измерения", "Umbral y unidad", "閾値と単位", "Limiar e unidade", "Schwellenwert und Einheit", "Праг и јединица мере", "임계값 및 단위"
   ],
-  ["参考标准", "reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard"],
+  ["参考标准", "reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Референце стандард", "Reference standard"],
   [
     "来源页码、表格或图号",
     "Source page, table or figure",
@@ -460,7 +460,7 @@
   [
     "结局数据缺失", "missing outcome data", "Données de résultat manquantes", "Отсутствующие данные об исходах", "Datos de desenlace faltantes", "アウトカムデータの欠測", "Dados de desfecho ausentes", "Fehlende Ergebnisdaten", "Недостајући подаци о исходима", "결과 자료 결측"
   ],
-  ["结局测量", "measurement of outcomes", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome"],
+  ["结局测量", "measurement of outcomes", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "меасуремент оф оутцоме", "measurement of outcome"],
   [
     "已报告结果的选择", "selection of reported result", "Sélection du résultat rapporté", "Выбор представленного результата", "Selección del resultado comunicado", "報告結果の選択", "Seleção do resultado relatado", "Auswahl des berichteten Ergebnisses", "Избор пријављеног резултата", "보고된 결과의 선택"
   ],
@@ -476,12 +476,12 @@
   [
     "数据缺失", "missing data", "Données manquantes", "Отсутствующие данные", "Datos faltantes", "欠測データ", "Dados ausentes", "Fehlende Daten", "Недостајући подаци", "결측 자료"
   ],
-  ["结局测量", "measurement of outcomes", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome"],
+  ["结局测量", "measurement of outcomes", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "measurement of outcome", "меасуремент оф оутцоме", "measurement of outcome"],
   [
     "受试者选择", "patient selection", "Sélection des patients", "Отбор пациентов", "Selección de pacientes", "患者選択", "Seleção de pacientes", "Patientenauswahl", "Избор пацијената", "환자 선택"
   ],
-  ["待评价试验", "index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index test"],
-  ["参考标准", "reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard"],
+  ["待评价试验", "index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index test", "Index тест", "Index test"],
+  ["参考标准", "reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Reference standard", "Референце стандард", "Reference standard"],
   [
     "研究流程与时序", "flow and timing", "Déroulement et calendrier", "Ход исследования и сроки", "Flujo y calendario", "研究の流れとタイミング", "Fluxo e cronologia", "Ablauf und zeitlicher Verlauf", "Ток и временски распоред", "연구 흐름 및 시점"
   ],
@@ -574,11 +574,11 @@
   [
     "事件数来源", "event-count source", "Source du nombre d’événements", "Источник числа событий", "Fuente del recuento de eventos", "イベント数の出典", "Fonte da contagem de eventos", "Quelle der Ereigniszahl", "Извор броја догађаја", "사건 수 출처"
   ],
-  ["报告的事件数", "reported events", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count"],
+  ["报告的事件数", "reported events", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Репортед евент цоунт", "Reported event count"],
   [
     "以 n/2 近似事件数（敏感性分析）", "Approximate events as n/2 (sensitivity)", "Approximer le nombre d’événements par n/2 (analyse de sensibilité)", "Приблизить число событий как n/2 (анализ чувствительности)", "Aproximar los eventos por n/2 (análisis de sensibilidad)", "イベント数を n/2 と近似（感度分析）", "Aproximar o número de eventos por n/2 (análise de sensibilidade)", "Ereigniszahl näherungsweise als n/2 ansetzen (Sensitivitätsanalyse)", "Приближно узети број догађаја као n/2 (анализа осетљивости)", "사건 수를 n/2로 근사(민감도 분석)"
   ],
-  ["报告的事件数", "reported events", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count"],
+  ["报告的事件数", "reported events", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Reported event count", "Репортед евент цоунт", "Reported event count"],
   [
     "请填写所有可见字段，并明确选择假设和事件数来源。", "Complete all visible fields and explicitly choose assumptions and event sources.", "Renseignez tous les champs visibles et indiquez explicitement les hypothèses et la source des nombres d’événements.", "Заполните все видимые поля и явно укажите допущения и источники числа событий.", "Complete todos los campos visibles e indique explícitamente los supuestos y la fuente de los eventos.", "表示されているすべての項目を入力し、仮定とイベント数の出典を明示的に選択してください。", "Preencha todos os campos visíveis e indique explicitamente as suposições e a fonte dos eventos.", "Füllen Sie alle sichtbaren Felder aus und wählen Sie Annahmen und Ereignisquellen ausdrücklich aus.", "Попуните сва видљива поља и изричито изаберите претпоставке и изворе броја догађаја.", "표시된 모든 항목을 입력하고 가정과 사건 수 출처를 명시적으로 선택하세요."
   ],
@@ -1238,7 +1238,7 @@
     "正在准备报告…已等待 {0} 秒。", "Preparing report… {0} s elapsed.", "Préparation du rapport… {0} s écoulées.", "Подготовка отчёта… прошло {0} с.", "Preparando el informe… {0} s transcurridos.", "レポートを準備中… {0} 秒経過。", "Preparando o relatório… {0} s decorridos.", "Bericht wird vorbereitet… {0} s vergangen.", "Припрема извештаја… прошло је {0} с.", "보고서 준비 중… {0}초 경과."
   ],
   [
-    "正在合并二分类结局…已等待 {0} 秒。", "Calculating binary pooling… {0} s elapsed.", "Calcul de la méta-analyse des critères binaires… {0} s écoulées.", "Calculating binary pooling… {0} s elapsed.", "Calculando la combinación de resultados binarios… {0} s transcurridos.", "二値アウトカムを統合中… {0} 秒経過。", "Calculando a metanálise de desfechos binários… {0} s decorridos.", "Calculating binary pooling… {0} s elapsed.", "Calculating binary pooling… {0} s elapsed.", "이분형 결과 통합 중… {0}초 경과."
+    "正在合并二分类结局…已等待 {0} 秒。", "Calculating binary pooling… {0} s elapsed.", "Calcul de la méta-analyse des critères binaires… {0} s écoulées.", "Calculating binary pooling… {0} s elapsed.", "Calculando la combinación de resultados binarios… {0} s transcurridos.", "二値アウトカムを統合中… {0} 秒経過。", "Calculando a metanálise de desfechos binários… {0} s decorridos.", "Calculating binary pooling… {0} s elapsed.", "Цалцулатинг binary поолинг… {0} с елапсед.", "이분형 결과 통합 중… {0}초 경과."
   ],
   [
     "正在计算 Peters 回归…已等待 {0} 秒。", "Calculating Peters regression… {0} s elapsed.", "Calcul de la régression de Peters… {0} s écoulées.", "Расчёт регрессии Петерса… прошло {0} с.", "Calculando la regresión de Peters… {0} s transcurridos.", "Peters 回帰を計算中… {0} 秒経過。", "Calculando a regressão de Peters… {0} s decorridos.", "Regression nach Peters wird berechnet… {0} s vergangen.", "Израчунавање Петерс регресије… прошло је {0} с.", "Peters 회귀 계산 중… {0}초 경과."
@@ -1294,7 +1294,7 @@
   [
     "研究平均阈值处的敏感度为 {0}，特异度为 {1}。", "Sensitivity {0}; specificity {1} at the mean study threshold.", "Sensibilité {0} ; spécificité {1} au seuil moyen des études.", "Чувствительность {0}; специфичность {1} при среднем пороге исследований.", "Sensibilidad {0}; especificidad {1} en el umbral medio de los estudios.", "研究の平均閾値における感度 {0}、特異度 {1}。", "Sensibilidade {0}; especificidade {1} no limiar médio dos estudos.", "Sensitivität {0}; Spezifität {1} am mittleren Schwellenwert der Studien.", "Осетљивост {0}; специфичност {1} на просечном прагу студија.", "연구 평균 임계값에서 민감도 {0}, 특이도 {1}."
   ],
-  ["研究来源：{0}", "Study source: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}"],
+  ["研究来源：{0}", "Study source: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study соурцес: {0}", "Study sources: {0}"],
   [
     "{0}（{1}；阈值 {2}）", "{0} ({1}; threshold {2})", "{0} ({1} ; seuil {2})", "{0} ({1}; порог {2})", "{0} ({1}; umbral {2})", "{0}（{1}；閾値 {2}）", "{0} ({1}; limiar {2})", "{0} ({1}; Schwellenwert {2})", "{0} ({1}; праг {2})", "{0}({1}; 임계값 {2})"
   ],
@@ -1351,7 +1351,7 @@
   [
     "按每 {0} 计算的发生率：治疗组 {1}，对照组 {2}。无穷界限显示为 ∞，并在 JSON 记录中保留为明确字符串。", "Rates per {0}: treatment {1}, control {2}. Infinite bounds are shown as ∞ and preserved as explicit strings in the JSON record.", "Taux pour chaque {0} : groupe traité {1}, groupe témoin {2}. Les bornes infinies sont affichées comme ∞ et conservées sous forme de chaînes explicites dans l’enregistrement JSON.", "Частоты на {0}: лечение {1}, контроль {2}. Бесконечные границы отображаются как ∞ и сохраняются в JSON как явные строки.", "Tasas por {0}: tratamiento {1}, control {2}. Los límites infinitos se muestran como ∞ y se conservan como cadenas explícitas en el registro JSON.", "{0} あたりの発生率：治療群 {1}、対照群 {2}。無限の限界は ∞ と表示し、JSON レコードには明示的な文字列として保持します。", "Taxas por {0}: tratamento {1}, controle {2}. Limites infinitos são exibidos como ∞ e mantidos como cadeias explícitas no registro JSON.", "Raten je {0}: Behandlung {1}, Kontrolle {2}. Unendliche Grenzen werden als ∞ angezeigt und im JSON-Datensatz als explizite Zeichenfolgen gespeichert.", "Стопе на {0}: терапијска група {1}, контролна група {2}. Бесконачне границе приказују се као ∞ и чувају као изричите текстуалне вредности у JSON запису.", "{0}당 발생률: 치료군 {1}, 대조군 {2}. 무한 한계는 ∞로 표시하고 JSON 레코드에는 명시적인 문자열로 보존합니다."
   ],
-  ["研究来源：{0}", "Study source: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}"],
+  ["研究来源：{0}", "Study source: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study sources: {0}", "Study соурцес: {0}", "Study sources: {0}"],
   [
     "已在先前任务 {0} 中保存生存效应。", "Saved a survival effect in the earlier task {0}.", "Un effet de survie a été enregistré dans la tâche précédente {0}.", "В предыдущей задаче {0} сохранён эффект выживаемости.", "Se guardó un efecto de supervivencia en la tarea anterior {0}.", "前のタスク {0} で生存効果を保存しました。", "Um efeito de sobrevida foi salvo na tarefa anterior {0}.", "In der vorherigen Aufgabe {0} wurde ein Überlebenseffekt gespeichert.", "Ефекат преживљавања је сачуван у претходном задатку {0}.", "이전 작업 {0}에서 생존 효과를 저장했습니다."
   ],
@@ -5940,7 +5940,7 @@
     ["团队的数据现在读不出来，稍后再看。", "The team data cannot be read right now; look again later.", "Les données de l’équipe ne peuvent pas être lues pour le moment ; réessayez plus tard.", "Данные команды сейчас не удаётся прочитать; посмотрите позже.", "Los datos del equipo no se pueden leer ahora mismo; mire de nuevo más tarde.", "チームのデータを今は読み取れません。しばらくしてからもう一度ご確認ください。", "Os dados da equipe não podem ser lidos agora; veja de novo mais tarde.", "Die Teamdaten lassen sich gerade nicht lesen; sehen Sie später noch einmal nach.", "Податке тима се сада не могу прочитати; погледајте поново касније.", "지금은 팀 데이터를 읽을 수 없습니다. 잠시 후 다시 확인하세요."],
     ["去暂停筛选", "Go to pause screening", "Aller à la pause du triage", "Перейти к приостановке скрининга", "Ir a pausar el cribado", "選別の一時停止へ移動", "Ir para pausar a triagem", "Zum Pausieren des Screenings gehen", "Иди на паузирање прегледа", "선별 일시 중지하러 가기"],
     ["标签", "Tags", "Étiquettes", "Теги", "Etiquetas", "タグ", "Etiquetas", "Tags", "Тагови", "태그"],
-    ["撤销刚才的修改", "Undo the last change", "Annuler ce que je viens de modifier", "Отменить только что сделанное изменение", "Deshacer el último cambio", "直前の編集を取り消す", "Desfazer a última alteração", "Letzte Änderung rückgängig machen", "Poništi upravo napravljenu izmenu", "마지막 변경 취소"],
+    ["撤销刚才的修改", "Undo the last change", "Annuler ce que je viens de modifier", "Отменить только что сделанное изменение", "Deshacer el último cambio", "直前の編集を取り消す", "Desfazer a última alteração", "Letzte Änderung rückgängig machen", "Поништи управо направљену измену", "마지막 변경 취소"],
     ["未打标签", "No tag", "Sans étiquette", "Без тега", "Sin etiqueta", "タグなし", "Sem etiqueta", "Ohne Tag", "Без тага", "태그 없음"],
     ["已停用", "Deactivated", "Désactivée", "Отключено", "Desactivada", "無効", "Desativada", "Stillgelegt", "Деактивиран", "사용 중지"],
     ["标签没有保存，已改回原来的样子。", "The tags were not saved and were changed back.", "Les étiquettes ne sont pas enregistrées et sont rétablies comme avant.", "Теги не сохранились и возвращены как было.", "Las etiquetas no se guardaron y se volvieron a cambiar.", "タグは保存されず、元に戻しました。", "As etiquetas não foram salvas e foram repostas como estavam.", "Die Tags wurden nicht gespeichert und zurückgeändert.", "Тагови нису сачувани и враћени су какви су били.", "태그가 저장되지 않아 원래대로 되돌렸습니다."],

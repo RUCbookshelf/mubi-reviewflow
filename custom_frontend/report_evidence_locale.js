@@ -55,7 +55,7 @@
  ['综合前核对','Pre-synthesis checks','Vérifications avant synthèse','Проверка перед синтезом','Verificación previa','統合前の確認','Verificações pré-síntese','Prüfung vor Synthese','Провера пре синтезе','합성 전 점검'],
  ['证据置信度','Confidence in evidence','Confiance dans les preuves','Уверенность в данных','Confianza en evidencia','根拠の確信度','Confiança nas evidências','Vertrauen in die Evidenz','Поузданост доказа','근거 확신도'],
  ['定性研究评价','Qualitative study appraisal','Évaluation des études qualitatives','Оценка качественных исследований','Evaluación de estudios cualitativos','定性研究の評価','Avaliação de estudos qualitativos','Bewertung qualitativer Studien','Оцена квалитативних студија','질적 연구 평가'],
- ['参考报告','Source report','Rapport source','Отчёт-источник','Informe fuente','参照報告','Relatório de origem','Quellenbericht','Изворни извештај','출처 보고서'],
+ ['参考报告','Source report','Rapport source','Отчёт-источник','Informe fuente','参照報告','Relatório de origem','Quellenbericht','Извештај извора','출처 보고서'],
  ['评价工具','Appraisal tool','Outil d’évaluation','Инструмент оценки','Herramienta de evaluación','評価ツール','Ferramenta de avaliação','Bewertungsinstrument','Алат за оцену','평가 도구'],
  ['判断','Judgment','Jugement','Суждение','Juicio','判断','Julgamento','Bewertung',"Оцена",'판단'],
  ['判断依据','Rationale','Justification','Обоснование','Justificación','判断の根拠','Justificativa','Begründung','Образложење','판단 근거'],
