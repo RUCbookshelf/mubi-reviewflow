@@ -306,6 +306,24 @@ class UnreadableFollowupTests(unittest.TestCase):
             self.assert_refused_with_libraries(answered, [owner_name])
             self.assert_file_untouched(owner_path, b"")
 
+    # -- 修 2 的底层一道：快照不把空文件当新库初始化 ---------------------------
+
+    def test_sqlite_snapshot_refuses_an_empty_source_file(self):
+        from custom_backend.task_package_api import _snapshot_sqlite
+        workdir = Path(tempfile.mkdtemp(prefix="rf_snapshot_zero_"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(workdir, ignore_errors=True))
+        source = workdir / "empty.db"
+        source.write_bytes(b"")
+        with self.assertRaises(Exception) as caught:
+            _snapshot_sqlite(source, workdir, "empty.db",
+                             allowed_roots=[workdir.resolve()])
+        self.assertIn("package_member_invalid", str(caught.exception), caught.exception)
+        snapshots = workdir / "snapshots"
+        if snapshots.is_dir():
+            self.assertEqual(list(snapshots.iterdir()), [],
+                             "空文件不该被 backup 成一间新库")
+        self.assert_file_untouched(source, b"", "source stays empty")
+
     # -- 修 3：几个入口遇坏库说实话 -------------------------------------------
 
     def test_generic_entries_report_a_damaged_owner_library_honestly(self):
