@@ -1173,6 +1173,7 @@ class RememberedTeamStateTests(_TeamTask):
         def syncing(*args, **kwargs):
             span = task_writes.current()
             seen.append(None if span is None else span.task_id)
+            return 1                                     # 真同步了：往成员的库里写了属主的目录
 
         full = mock.patch.object(team_progress, "_count_domains", wraps=team_progress._count_domains)
         with full as counted, mock.patch.object(shared_corpus, "sync_shared_articles", syncing):
@@ -1183,6 +1184,21 @@ class RememberedTeamStateTests(_TeamTask):
             self.assertEqual(seen, [self.task_id])       # 同步成员库的那一段声明在这个任务上
             self._domains()
             self.assertEqual(counted.call_count, 2)      # 所以下一次读取整个重算
+
+    def test_a_skipped_catalogue_sync_is_not_counted_as_a_write(self):
+        from custom_backend import shared_corpus
+
+        def skipping(*args, **kwargs):
+            return None                                  # 同步自己说跳过了（属主的目录没变）
+
+        full = mock.patch.object(team_progress, "_count_domains", wraps=team_progress._count_domains)
+        with full as counted, mock.patch.object(shared_corpus, "sync_shared_articles", skipping):
+            self._domains()
+            self.assertEqual(counted.call_count, 1)
+            opened = self.client.get(f"/api/tasks/{self.task_id}/articles", headers=self._auth("tsqb"))
+            self.assertEqual(opened.status_code, 200, opened.text)
+            self._domains()
+            self.assertEqual(counted.call_count, 1)      # 什么也没写：下一次读取照用记住的结果
 
     def test_opening_the_trace_settings_declares_its_default_write(self):
         from custom_backend import research_trace_api
