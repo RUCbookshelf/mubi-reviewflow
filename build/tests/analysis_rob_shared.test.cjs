@@ -169,7 +169,10 @@ function registryPage() {
  * refused: the catalog answers 403 (an account with no role).
  * catalog: the rest of the catalog's answer (mappings, studies, strata). records: what the list of
  * the records answers at first (every record, whoever's it is; the route answers a coder the coder's
- * own only, so a test that is not the owner puts only the coder's in). A record the page saves is
+ * own only, so a test that is not the owner puts only the coder's in). legacy: what the list
+ * answers as legacy_pending (the owner's records of the personal tool; the route gives a coder an
+ * empty list, so a test of a coder may pass some all the same to see that the page shows none of
+ * them). A record the page saves is
  * kept as the storage keeps it (coscreen.rob_storage.save_record, coscreen.risk_of_bias_contract:
  * revision 1 when it is created, the next revision when it is revised, the expected revision wrong
  * → 409 revision_conflict). What was sent is in writes. */
@@ -177,7 +180,7 @@ const CATALOG = '/analysis/risk-of-bias/v2/shared/catalog';
 const RECORDS = '/analysis/risk-of-bias/v2/shared';
 const refusal = (status, code, message, params = {}) => Object.assign(new Error(message), {status, errorCode: code, messageKey: 'analysis.rob.' + code, params});
 function serverFor({team = true, teamFails = false, me = null, ownerRole = null, refused = false, hold = () => null,
-  catalog = null, records = [], onWrite = null, listFails = null} = {}) {
+  catalog = null, records = [], legacy = [], onWrite = null, listFails = null} = {}) {
   const calls = [], writes = [];
   const state = {ownerRole, records: plain(records), ids: records.length};
   const kept = body => ({
@@ -207,7 +210,7 @@ function serverFor({team = true, teamFails = false, me = null, ownerRole = null,
     const method = (opts.method || 'GET').toUpperCase();
     if (method === 'GET') {
       if (listFails) throw listFails();
-      return {records: state.records.map(row => plain(row)), legacy_pending: []};
+      return {records: state.records.map(row => plain(row)), legacy_pending: plain(legacy)};
     }
     const body = plain(opts.body);
     writes.push({method, url, body});
@@ -1469,4 +1472,144 @@ test('on an English interface the list and the form speak English', async () => 
   assert.equal(page.formNote(), 'Choose a judgment for randomization process.', 'the first empty field is said in English');
   assert.equal(page.byId('anTeamRobSave').textContent, 'Save');
   assert.equal(page.byId('anTeamRobCancel').textContent, 'Cancel');
+});
+
+/* ---------- the blind review: one coder's assessment is nowhere on the page of another coder ---------- */
+/* Every word the card shows and everything its fields hold. */
+const heldOn = root => [root.textContent,
+  ...[...root.querySelectorAll('input'), ...root.querySelectorAll('textarea')].map(node => String(node.value || ''))].join('\n');
+/* The routes of the adjudicator: the chart, the consensus, the sensitivity analysis, the saved
+ * analyses and what hangs on them. */
+const ADJUDICATOR_ROUTES = ['/chart', '/consensus', '/sensitivity', '/runs'];
+const askedOfAdjudicator = calls => calls.filter(url => url.includes(RECORDS + '/'))
+  .map(url => url.slice(url.indexOf(RECORDS) + RECORDS.length))
+  .filter(route => ADJUDICATOR_ROUTES.some(name => route === name || route.startsWith(name + '/')));
+/* What the browser storage of the tab holds. */
+const keptIn = storage => [...storage.values()].join('\n');
+
+test('a consensus record and a legacy record are nobody\'s own assessment, whatever name they carry; another coder\'s independent record is that coder\'s', () => {
+  const f = purePage();
+  const said = {type: 'risk_of_bias', status: 'recorded', judgement: 'high', rationale: 'the word Quokka-7f3a9c'};
+  const listed = {records: [record(),
+    record({record_id: 'x9', reviewer_id: 'li', study_id: 'Wang 2019', domains: {...record().domains, 'randomization process': said}}),
+    {record_id: 'c1', record_kind: 'consensus', reviewer_id: null, study_id: 'Chen 2021', domains: {...record().domains, 'missing outcome data': said}},
+    {record_id: 'legacy:9d1f', record_kind: 'legacy', reviewer_id: 'zhang', study_id: 'Chen 2021', domains: {'randomization process': said}}]};
+  assert.deepEqual(plain(f.ownOf(listed, 'zhang')).map(row => row.record_id), ['r1'], 'the consensus made from zhang\'s assessment and a legacy record under zhang\'s name are not zhang\'s assessments');
+  assert.deepEqual(plain(f.ownOf(listed, 'li')).map(row => row.record_id), ['x9']);
+  assert.deepEqual(plain(f.ownOf(listed, 'owner')), [], 'nobody\'s consensus is anyone\'s assessment');
+  assert.deepEqual(plain(f.ownOf({records: listed.records, legacy_pending: [{record_id: 'legacy:9d1f'}]}, 'zhang')).map(row => row.record_id), ['r1'],
+    'the legacy records of the answer are not read as records');
+});
+
+test('the page of a coder holds nothing of another coder\'s assessment, of a consensus or of a legacy record, though the answers held them all', async () => {
+  const secret = 'Quokka-7f3a9c';
+  const said = {type: 'risk_of_bias', status: 'recorded', judgement: 'high', rationale: 'the other coder\'s reason ' + secret};
+  const others = [
+    record({record_id: 'x9', reviewer_id: 'li', study_id: 'Wang 2019', result_links: [{result_id: 25, effect_version_id: '2'}],
+      source: {report_id: 'PMC3', locator: 'p. 9'}, domains: {...record().domains, 'randomization process': said},
+      overall: {status: 'recorded', judgement: 'high', rationale: secret}}),
+    {record_id: 'c1', revision: 1, record_kind: 'consensus', reviewer_id: null, consensus_set_id: 'set-1', source_record_ids: ['r1', 'x9'],
+      study_id: 'Chen 2021', comparison: 'A vs B', outcome: 'Death', timepoint: '12 months', framework: 'RoB 2', tool_version: '2019-08-22', variant: ASSIGN,
+      result_links: [{result_id: 17, effect_version_id: '2'}], source: {report_id: 'PMC1', locator: ''},
+      domains: {...record().domains, 'missing outcome data': said}, consensus_rationale: 'agreed on ' + secret,
+      overall: {status: 'recorded', judgement: 'some concerns', rationale: 'agreed on ' + secret}}];
+  const legacy = [{record_id: 'legacy:9d1f', revision: null, record_kind: 'legacy', reviewer_id: 'owner', study_id: 'Wang 2019',
+    comparison: 'A vs B', outcome: 'Death', timepoint: '12 months', framework: 'RoB 2', tool_version: 'unknown', variant: 'unknown',
+    result_links: [], source: {report_id: 'PMC3', locator: 'p. 2'}, legacy_record: {reviewer: 'owner'},
+    domains: {'randomization process': {judgement: 'low', rationale: 'the owner\'s old reason ' + secret}},
+    overall: {status: 'recorded', judgement: 'low', rationale: secret}}];
+  const page = await harness({me: CODER, catalog: DATA, records: [record(), ...others], legacy});
+  await page.show(TOOL);
+  assert.deepEqual(page.tabKeys(), ['mine'], 'a coder has no tab where anyone else\'s assessment would be shown');
+  assert.deepEqual(page.rows().map(row => [row.study, row.state]), [['Chen 2021', '第 2 版'], ['Wang 2019', '未评'], ['Li 2020', '未评']],
+    'Wang 2019 is not assessed as far as this page shows, though another coder assessed it');
+  assert.equal(heldOn(page.host).includes(secret), false, 'nothing on the card holds the word');
+  assert.equal(keptIn(page.storage).includes(secret), false, 'nothing kept in the browser storage holds the word');
+  /* Every form this page can open: the revision of the coder's own assessment, and a new one for the
+     study the other coder assessed. */
+  await page.click(page.byId('anTeamRobAct-0-edit'));
+  assert.equal(page.control('rationale:randomization process').value, 'because', 'the coder\'s own words');
+  assert.equal(heldOn(page.byId('anTeamRobForm')).includes(secret), false, 'the form of the coder\'s own revision holds nothing of the consensus made from it');
+  await page.click(page.byId('anTeamRobCancel'));
+  await page.click(page.byId('anTeamRobAct-1-start'));
+  assert.equal(page.byId('anTeamRobAct-1-clash'), null, 'the other coder\'s assessment is no clash for this coder');
+  assert.deepEqual(page.control('source').querySelectorAll('option').map(option => option.textContent), ['请选择', 'Wang report (PMC3)']);
+  assert.equal(heldOn(page.byId('anTeamRobForm')).includes(secret), false, 'the new form holds nothing of the other coder\'s assessment');
+  await page.fill('tool', toolKey(MAPPINGS[2]));
+  await page.fill('rationale:randomization process', 'typed by zhang');
+  assert.equal(JSON.stringify([...page.storage.values()]).includes(secret), false, 'the draft of this coder holds nothing of anyone else\'s');
+  /* The card left and come back to, the language changed, the role of someone in the team changed:
+     each time the page asks again, and each time nothing of the others reaches it. */
+  await page.show('studies');
+  await page.show(TOOL);
+  page.fire('reviewflow:language-changed');
+  page.fire('reviewflow:team-role-changed');
+  await flush();
+  assert.equal(heldOn(page.host).includes(secret), false);
+  assert.equal(keptIn(page.storage).includes(secret), false);
+  assert.deepEqual(page.tabKeys(), ['mine']);
+  assert.deepEqual(askedOfAdjudicator(page.calls), [], 'the page of a coder asks nothing of the chart, the consensus, the sensitivity analysis or the saved analyses');
+  const routes = [...new Set(page.calls.filter(url => url.includes(RECORDS)).map(url => url.slice(url.indexOf(RECORDS) + RECORDS.length).replace(/\?.*$/, '')))].sort();
+  assert.deepEqual(routes, ['', '/catalog'], 'the catalog and the list of the records, nothing else of the review');
+});
+
+test('the card asks the catalog and the list of the records and nothing of the routes of the adjudicator, whoever asks and whatever is done on the card', async () => {
+  /* A coder through the whole of the coder's ways: record, revise, update the links to the current
+     version, read the list again after a conflict. */
+  const coder = await harness({me: CODER, catalog: DATA, records: [record({result_links: [{result_id: 17, effect_version_id: '1'}]})]});
+  await coder.show(TOOL);
+  await coder.click(coder.byId('anTeamRobAct-0-relink'));
+  await fillNew(coder, 1);
+  await coder.click(coder.byId('anTeamRobSave'));
+  await coder.click(coder.byId('anTeamRobAct-1-edit'));
+  await coder.fill('rationale:randomization process', 'changed');
+  await coder.click(coder.byId('anTeamRobSave'));
+  coder.served.records[0].revision = 9;
+  await coder.click(coder.byId('anTeamRobAct-0-edit'));
+  await coder.fill('rationale:randomization process', 'typed');
+  await coder.click(coder.byId('anTeamRobSave'));
+  assert.equal(coder.formNote(), '这条评估已经在别处改过，请重新载入。重新载入');
+  await coder.click(coder.byId('anTeamRobFormStatusReload'));
+  await coder.show('studies');
+  await coder.show(TOOL);
+  assert.deepEqual(coder.writes.map(write => write.method), ['PATCH', 'POST', 'PATCH', 'PATCH'], 'the coder\'s ways were gone');
+  assert.deepEqual(askedOfAdjudicator(coder.calls), []);
+  /* The adjudicator: every tab on the card, and the card left and come back to. The tabs have no
+     content yet (the progress, the comparison, the consensus, the chart, the sensitivity analysis and
+     the export are later segments), so nothing of them is asked for. */
+  const adjudicator = await harness({me: {user_id: 8, username: 'li', is_owner: false, can_submit: false, can_reconcile: true}, catalog: DATA});
+  await adjudicator.show(TOOL);
+  for (const key of VIEW) await adjudicator.click(adjudicator.byId('anTeamRobTab-' + key));
+  adjudicator.fire('reviewflow:language-changed');
+  await adjudicator.show('studies');
+  await adjudicator.show(TOOL);
+  assert.deepEqual(adjudicator.tabKeys(), VIEW);
+  assert.deepEqual(adjudicator.calls.filter(url => url.includes(RECORDS)).map(url => url.slice(url.indexOf(RECORDS) + RECORDS.length)), ['/catalog', '/catalog'],
+    'the adjudicator\'s card is asked the catalog only until its tabs have content');
+});
+
+test('a draft is kept for its own account: on the same browser storage, another account is shown nothing of it', async () => {
+  const storage = new Map();
+  const secret = 'Quokka-7f3a9c';
+  const zhang = await harness({me: CODER, catalog: DATA, storage});
+  await zhang.show(TOOL);
+  await zhang.click(zhang.byId('anTeamRobAct-1-start'));
+  await zhang.fill('tool', toolKey(MAPPINGS[2]));
+  await zhang.fill('rationale:randomization process', 'typed by zhang ' + secret);
+  assert.deepEqual(zhang.drafts(), [DRAFT_KEY], 'kept under the task and the account of the one who typed it');
+  /* Another account of the team on the same tab of the same browser. */
+  const li = await harness({me: {user_id: 9, username: 'li', is_owner: false, can_submit: true, can_reconcile: false}, catalog: DATA, storage});
+  await li.show(TOOL);
+  assert.equal(li.byId('anTeamRobForm').hidden, true, 'no form is put back for another account');
+  assert.equal(li.mineNote(), '', 'and nothing is said of a draft');
+  assert.equal(heldOn(li.host).includes(secret), false, 'nothing on the card of the other account holds the word');
+  assert.deepEqual(li.rows().map(row => [row.study, row.state]), [['Chen 2021', '未评'], ['Wang 2019', '未评'], ['Li 2020', '未评']]);
+  await li.click(li.byId('anTeamRobAct-1-start'));
+  assert.equal(heldOn(li.byId('anTeamRobForm')).includes(secret), false, 'a form the other account opens is empty');
+  assert.equal(li.control('rationale:randomization process'), null, 'no tool was chosen for it');
+  assert.deepEqual(li.drafts(), [DRAFT_KEY], 'the draft of the first account is where it was: kept, not shown to the other');
+  /* Back as the first account: the draft is put back on screen. */
+  const again = await harness({me: CODER, catalog: DATA, storage});
+  await again.show(TOOL);
+  assert.equal(again.control('rationale:randomization process')?.value, 'typed by zhang ' + secret);
 });
