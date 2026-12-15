@@ -1673,28 +1673,24 @@
      need: the choice of a version above the save button, and the version a saved run cites among
      the facts of the run. Nothing is asked while the switch is off, and nothing is added when the
      server does not let this account cite a version, or when there is no version: the save is
-     then as it was. */
+     then as it was. The request helper of the page is not wrapped: what the panel shows is read
+     again by the desk itself. */
   /* The versions read for the choice, by their number: the moment of a version is looked up here. */
   let cited = new Map();
-  /* The frozen version cited by the saved run whose preview was read last. */
-  let previewed = null;
   /* The choice of the panel that is open; the synthesis is saved with what it holds. */
   let citeSelect = null;
-  const pageApi = typeof window.api === 'function' ? window.api : null;
-  if (pageApi) {
-    window.api = async (path, options) => {
-      const answer = await pageApi(path, options);
-      if (typeof path === 'string' && /\/analysis\/[^?#]*\/reproduction/.test(path)) {
-        previewed = answer?.provenance?.coding_freeze ?? null;
-      }
-      return answer;
-    };
-  }
   /* The synthesis is saved from that panel: the version chosen there goes with the save. */
   const pageSynthesis = typeof window.anRunSynthesis === 'function' ? window.anRunSynthesis : null;
   if (pageSynthesis) {
     window.anRunSynthesis = (saveRun, ...rest) => pageSynthesis(saveRun, saveRun ? chosenCitation() : null, ...rest);
   }
+  /* What went wrong while a panel of the analysis was dressed, and what the desk saw there: the
+     last few of each, read from the page by the browser gate. Nothing is swallowed without a word. */
+  const faults = [];
+  const looks = [];
+  const keep = (list, text) => { list.push(text); if (list.length > 30) list.shift(); };
+  const fault = (what, error) => keep(faults, what + ': ' + String(error?.message ?? error));
+  const looked = what => keep(looks, what);
   /* The number of the version chosen in the panel that is open; nothing for "none". */
   const chosenCitation = () => {
     const value = citeSelect ? Number(citeSelect.value) : 0;
@@ -1707,8 +1703,12 @@
     if (!switchedOn || !taskId) return [];
     const base = taskApi();
     const verdict = await api(base + '/coding/review/access');
-    if (!(verdict?.team === true && verdict?.can_reference_in_analysis === true)) return [];
+    if (!(verdict?.team === true && verdict?.can_reference_in_analysis === true)) {
+      looked('no choice: this account may not cite a frozen version here');
+      return [];
+    }
     const rows = await readVersions(base);
+    if (!rows.length) looked('no choice: the task has no frozen version');
     cited = new Map(rows.map(row => [String(row.id), row]));
     return rows;
   }
@@ -1754,31 +1754,53 @@
      elements: a look at ``tag`` alone finds nothing there. */
   const tagOf = node => String(node?.localName ?? node?.tag ?? '').toLowerCase();
   /* The version a saved run cites, as the last fact of its preview: its name, its number and the
-     moment it was frozen (its digest when the moment cannot be known). The moment is not in the
-     preview: it is looked for among the versions when they were not read. */
-  function citeRow(facts) {
-    const freeze = previewed;
+     moment it was frozen (its digest when the moment cannot be known). The preview the page read
+     is not handed over by the script that made the panel: the desk reads it once more for the run
+     on screen (the run is the first fact of the list). The moment is not in the preview: it is
+     looked for among the versions when they were not read. */
+  async function citeRow(facts) {
     const titled = node => tagOf(node) === 'dt' && node.textContent === label('analysis.freeze');
-    if (!switchedOn || !freeze || dressing.has(facts) || [...facts.children].some(titled)) return false;
-    const text = row => label('analysis.option', String(row?.name ?? freeze.name ?? ''), freeze.version,
-      row ? moment(row.created_at) : shortDigest(freeze.content_sha256));
-    const add = known => facts.append(el('dt', {text: label('analysis.freeze')}), el('dd', {translate: 'no', text: text(known)}));
-    const known = cited.get(String(freeze.id));
-    if (known) {
-      add(known);
-      return true;
+    const runOf = () => ([...facts.children].find(node => tagOf(node) === 'dd')?.textContent || '').trim();
+    if (!switchedOn || dressing.has(facts)) return false;
+    if ([...facts.children].some(titled)) return false;
+    const base = taskApi();
+    const run = runOf();
+    if (!run) {
+      looked('a preview without its run: no row');
+      return false;
     }
     dressing.add(facts);
-    return readVersions(taskApi()).then(rows => {
-      cited = new Map(rows.map(row => [String(row.id), row]));
-      return rows;
-    }, () => []).then(rows => {
-      dressing.delete(facts);
-      /* The panel went on to something else while the server answered. */
-      if (previewed !== freeze || !facts.parentElement) return false;
-      add(rows.find(row => String(row.id) === String(freeze.id)));
-      return true;
-    });
+    let freeze = null;
+    try {
+      const preview = await api(base + '/analysis/runs/' + encodeURIComponent(run) + '/reproduction?language=r');
+      freeze = preview?.provenance?.coding_freeze ?? null;
+    } catch (error) {
+      fault('the saved run ' + run + ' could not be read for the frozen version it cites', error);
+    }
+    if (freeze && !cited.has(String(freeze.id))) {
+      try {
+        const rows = await readVersions(base);
+        cited = new Map(rows.map(row => [String(row.id), row]));
+      } catch (error) {
+        fault('the versions could not be read for the moment of version ' + freeze.id, error);
+      }
+    }
+    dressing.delete(facts);
+    /* The panel went on to something else while the server answered. */
+    if (!facts.parentElement || runOf() !== run) {
+      looked('the run ' + run + ': the panel went on before its version was known');
+      return false;
+    }
+    if (!freeze) {
+      looked('the run ' + run + ' cites no frozen version: no row');
+      return false;
+    }
+    const known = cited.get(String(freeze.id));
+    facts.append(el('dt', {text: label('analysis.freeze')}),
+      el('dd', {translate: 'no', text: label('analysis.option', String(known?.name ?? freeze.name ?? ''), freeze.version,
+        known ? moment(known.created_at) : shortDigest(freeze.content_sha256))}));
+    looked('the run ' + run + ' cites version ' + freeze.id + ': the row was added');
+    return true;
   }
   /* What the panel of the analysis on screen still needs, and whether something was added. The
      save button waits while it is found out whether a version can be cited. */
@@ -1793,27 +1815,43 @@
     if (!save || added()) return false;
     save.disabled = true;
     let rows = [];
-    try { rows = await citationsOf(); } catch (error) { rows = []; }
+    try {
+      rows = await citationsOf();
+    } catch (error) {
+      fault('the choice of a frozen version could not be made', error);
+    }
     save.disabled = false;
     /* The panel went, or was filled otherwise, while the server answered. */
     if (!save.parentElement || added()) return false;
     if (!rows.length) return false;
     save.remove();
     content.append(citeBlock(rows), save);
+    looked('the choice of ' + rows.length + ' frozen versions was added above the save button');
     return true;
   }
   /* The panel is looked for whenever one is put on the page; its content is watched for changing
-     (the save gives way to the preview of the saved run). */
+     (the save gives way to the preview of the saved run). What goes wrong in there is kept, not
+     swallowed: the browser gate reads it from the page. */
   if (typeof MutationObserver === 'function') {
-    const dress = panel => { dressReproduction(panel).catch(() => {}); };
-    new MutationObserver(changes => {
-      for (const change of changes) for (const node of change.addedNodes) {
-        if (node.nodeType === 1 && node.matches('dialog.analysis-r-dialog')) {
-          dress(node);
-          new MutationObserver(() => dress(node)).observe(node, {childList: true, subtree: true});
+    const dress = panel => {
+      dressReproduction(panel).catch(error => fault('the panel of the analysis could not be dressed', error));
+    };
+    try {
+      new MutationObserver(changes => {
+        try {
+          for (const change of changes) for (const node of change.addedNodes) {
+            if (node.nodeType === 1 && node.matches('dialog.analysis-r-dialog')) {
+              dress(node);
+              new MutationObserver(() => dress(node)).observe(node, {childList: true, subtree: true});
+            }
+          }
+        } catch (error) {
+          fault('a panel of the analysis came and could not be watched', error);
         }
-      }
-    }).observe(document.body, {childList: true});
+      }).observe(document.body, {childList: true});
+    } catch (error) {
+      fault('the panel of the analysis is not watched', error);
+    }
   }
 
   /* ---------- opening ---------- */
@@ -2034,8 +2072,10 @@
     worklistButton: close => { closeWorklist = close; return worklistButton; },
     openAt,
     /* What the panel of the analysis on screen still needs (it is dressed by the script; the page
-       tests call it on a panel of their own). */
+       tests call it on a panel of their own), and what the desk saw and what went wrong there. */
     dressReproduction,
+    looks: () => looks.slice(),
+    faults: () => faults.slice(),
     /* The states of a cell and the cells that wait for a review, as the list shows them. */
     needsReview,
     valueText,

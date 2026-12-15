@@ -356,6 +356,8 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang 
   const context = vm.createContext(page);
   if (worklist) vm.runInContext(read('coding_worklist.js'), context, {filename: 'coding_worklist.js'});
   vm.runInContext(locale, context, {filename: 'coding_review_locale.js'});
+  /* The request helper of the page as the page made it: the desk must leave it as it is. */
+  const ownApi = page.api;
   vm.runInContext(script, context, {filename: 'coding_review.js'});
   /* The worklist's dialog comes first into the body; the desk's dialogs are the others (the desk
      borrows the class of the worklist's dialog for its looks). */
@@ -404,6 +406,7 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang 
     S: page.S, calls, requests, toasts, answers, failures, hold, desk: page.RFCodingReview, dictionary, numbers, document, saves,
     /* The page's request helper and its way of running a synthesis, as they are now (the desk wraps them). */
     api: (...args) => page.api(...args), anRunSynthesis: (...args) => page.anRunSynthesis(...args),
+    requestHelperUntouched: () => page.api === ownApi,
     entry: document.getElementById('rfCodingReviewEntry'),
     dialog, title: headRow.children[0], close: headRow.children[1], notice: dialog.children[1],
     coders: dialog.children[2], body: bodyBox, status: dialog.children[4],
@@ -2512,7 +2515,17 @@ const citeParts = content => {
 };
 const optionsOf = select => select.children.filter(child => child.tag === 'option').map(child => child.attrs.value + '=' + child.textContent);
 const choose = async (select, value) => { select.value = value; select.dispatchEvent({type: 'change'}); await flush(); };
-const lastFact = facts => plain(facts.children.slice(-2).map(node => [node.tag, node.textContent, node.attrs.translate]));
+/* The last two nodes of a list of facts, as a real page names a tag (``localName``) or a node of
+   the fake page (``tag``). */
+const lastFact = facts => plain(facts.children.slice(-2).map(node => [node.tag ?? node.localName, node.textContent, node.attrs.translate]));
+/* Nodes as a real page has them: the tag sits in ``localName`` and there is no ``tag`` at all. */
+const live = item => {
+  for (const node of [item, ...all(item, () => true)]) {
+    Object.defineProperty(node, 'localName', {value: node.tag, enumerable: false});
+    delete node.tag;
+  }
+  return item;
+};
 
 test('saving a synthesis offers the frozen versions above the save button: "none", then the names by the version frozen last in each, the newest of a name first; the version frozen last of all is chosen to begin with', async () => {
   const page = await openPage({freezes: LISTED, synthesis: true});
@@ -2637,73 +2650,142 @@ test('no choice is added, and the save goes on as before, when the server does n
   assert.deepEqual(page.calls, []);
 });
 
-test('the preview of a saved run ends with the frozen version it cites: name, number and the moment it was frozen (the digest when the moment cannot be known); nothing without a version, or with the switch off', async () => {
-  const cited = {run_id: 'run-1', provenance: {coding_freeze: {id: 12, name: 'Final', version: 2, content_sha256: 'abcdef123456'}}};
-  /* After the choice was made the versions are known: the row is there at once. */
+test('the preview of a saved run ends with the frozen version it cites: the desk reads the run (the first fact of the list) once more for it — name, number and the moment it was frozen (the digest when the moment cannot be known); nothing without a version, or with the switch off', async () => {
+  const cited = {run_id: 'run-9', provenance: {coding_freeze: {id: 12, name: 'Final', version: 2, content_sha256: 'abcdef123456'}}};
+  const RUN = [['run', 'run-9'], ['studies', '4']];
+  const ROW = [['dt', '依据的编码冻结', null], ['dd', 'Final · 第 2 版 · 12-10 08:00', 'no']];
+  /* After the choice was made the versions are known: the row is there as soon as the run was read. */
   const page = await openPage({reproduction: cited, freezes: LISTED, synthesis: true});
   await page.desk.dressReproduction(savePanel(page).dialog);
-  await page.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
-  const panel = factsPanel();
+  const asked = page.calls.length;
+  const panel = factsPanel(RUN);
   assert.equal(await page.desk.dressReproduction(panel.dialog), true, 'the row was added');
-  assert.deepEqual(lastFact(panel.facts), [['dt', '依据的编码冻结', null], ['dd', 'Final · 第 2 版 · 12-10 08:00', 'no']]);
+  assert.deepEqual(page.calls.slice(asked), ['/api/tasks/T1/analysis/runs/run-9/reproduction?language=r'],
+    'the preview is read once more, for the run the list names');
+  assert.deepEqual(lastFact(panel.facts), ROW);
   assert.equal(panel.facts.children.length, 6, 'the four facts of the run and the two of the version');
   assert.equal(await page.desk.dressReproduction(panel.dialog), false, 'dressing again adds no second row');
-  assert.equal(panel.facts.children.length, 6);
+  assert.equal(page.calls.length, asked + 1, 'and reads nothing more');
+  assert.deepEqual(plain(page.desk.looks()).slice(-2),
+    ['the choice of 4 frozen versions was added above the save button', 'the run run-9 cites version 12: the row was added']);
+  assert.deepEqual(plain(page.desk.faults()), []);
   /* The moment is not in the preview. When the versions were not read for this page (a run opened
      from the history) they are read for the row: nothing is shown until they came, and a second look
      in the meantime adds nothing. */
   let release = null;
   const slow = await openPage({reproduction: cited, freezes: LISTED, hold: {freezes: () => new Promise(resolve => { release = resolve; })}});
-  await slow.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
-  const waiting = factsPanel();
+  const waiting = factsPanel(RUN);
   const pending = slow.desk.dressReproduction(waiting.dialog);
   await flush();
   assert.equal(waiting.facts.children.length, 4, 'no row while the versions are on their way');
   assert.equal(await slow.desk.dressReproduction(waiting.dialog), false, 'a second look in the meantime adds nothing');
   release();
   assert.equal(await pending, true);
-  assert.deepEqual(lastFact(waiting.facts), [['dt', '依据的编码冻结', null], ['dd', 'Final · 第 2 版 · 12-10 08:00', 'no']]);
-  /* A list that cannot be read leaves the digest; the panel says nothing about it. */
+  assert.deepEqual(lastFact(waiting.facts), ROW);
+  /* A list that cannot be read leaves the digest; the panel says nothing about it, and what went
+     wrong is kept where the page can read it. */
   const refused = await openPage({reproduction: cited, failures: {freezes: Object.assign(new Error('denied'), {status: 403})}});
-  await refused.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
-  const digest = factsPanel();
+  const digest = factsPanel(RUN);
   assert.equal(await refused.desk.dressReproduction(digest.dialog), true);
   assert.deepEqual(lastFact(digest.facts), [['dt', '依据的编码冻结', null], ['dd', 'Final · 第 2 版 · abcdef…', 'no']]);
   assert.deepEqual(refused.toasts, []);
+  assert.deepEqual(plain(refused.desk.faults()), ['the versions could not be read for the moment of version 12: denied']);
   /* The panel went on to something else while the versions were on their way: no row is put anywhere. */
   let letGo = null;
   const gone = await openPage({reproduction: cited, freezes: LISTED, hold: {freezes: () => new Promise(resolve => { letGo = resolve; })}});
-  await gone.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
-  const left = factsPanel();
+  const left = factsPanel(RUN);
   const late = gone.desk.dressReproduction(left.dialog);
+  /* The run was read and the versions are on their way. */
+  await flush();
+  assert.equal(typeof letGo, 'function', 'the versions are asked for');
   left.facts.remove();
   letGo();
   assert.equal(await late, false);
   assert.equal(left.facts.children.length, 4);
-  /* A run that cites no version, and a panel while the switch is off, get no row. */
-  const plainRun = await openPage({reproduction: {run_id: 'run-1', provenance: {}}});
-  await plainRun.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
-  const nothing = factsPanel();
+  /* A run whose preview cannot be read: no row, nothing said, and what went wrong is kept. */
+  const unreadable = await openPage({failures: {reproduction: Object.assign(new Error('lost'), {status: 500})}});
+  const lost = factsPanel();
+  assert.equal(await unreadable.desk.dressReproduction(lost.dialog), false);
+  assert.equal(lost.facts.children.length, 4);
+  assert.deepEqual(plain(unreadable.desk.faults()), ['the saved run run-1 could not be read for the frozen version it cites: lost']);
+  assert.deepEqual(unreadable.toasts, []);
+  /* A run that cites no version, and a panel while the switch is off, get no row (and the switch
+     reads nothing). */
+  const plainRun = await openPage({reproduction: {run_id: 'run-9', provenance: {}}});
+  const nothing = factsPanel(RUN);
   assert.equal(await plainRun.desk.dressReproduction(nothing.dialog), false);
   assert.equal(nothing.facts.children.length, 4);
+  assert.equal(plain(plainRun.desk.looks()).at(-1), 'the run run-9 cites no frozen version: no row');
   const page2 = await openPage({reproduction: cited, freezes: LISTED});
-  await page2.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
   page2.desk.setSwitch(false);
-  assert.equal(await page2.desk.dressReproduction(factsPanel().dialog), false);
+  const before = page2.calls.length;
+  assert.equal(await page2.desk.dressReproduction(factsPanel(RUN).dialog), false);
+  assert.equal(page2.calls.length, before, 'nothing is read while the switch is off');
   /* The row speaks the language of the interface. */
   const english = await openPage({reproduction: cited, freezes: LISTED, lang: 1});
-  await english.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
-  const other = factsPanel();
+  const other = factsPanel(RUN);
   await english.desk.dressReproduction(other.dialog);
   assert.deepEqual(lastFact(other.facts), [['dt', 'Coding freeze cited', null], ['dd', 'Final · version 2 · 12-10 08:00', 'no']]);
 });
 
-test('the page still gets what the server answers: the wrapper of the request helper passes every answer on and only keeps what a preview says about the cited version', async () => {
-  const page = await openPage({cells: DESK, reproduction: {run_id: 'run-1', provenance: {coding_freeze: {id: 12, name: 'Final', version: 2}}}});
+test('the panel is made of real elements, whose tag sits in localName and not in tag: the choice is added above the save button and the row of the version at the end of the facts', async () => {
+  const cited = {run_id: 'run-1', provenance: {coding_freeze: {id: 22, name: 'Pilot', version: 2, content_sha256: 'abcdef123456'}}};
+  const page = await openPage({reproduction: cited, freezes: LISTED, synthesis: true});
+  const panel = savePanel(page);
+  live(panel.dialog);
+  assert.equal('tag' in panel.save, false, 'the nodes carry no tag of their own, as the elements of a real page');
+  assert.equal(panel.save.localName, 'button');
+  assert.equal(await page.desk.dressReproduction(panel.dialog), true, 'the choice was added on real elements');
+  const {select, note} = citeParts(panel.content);
+  assert.equal(select.value, '22');
+  assert.equal(note.hidden, true);
+  assert.equal(page.saves.length, 0);
+  panel.save.listeners.click.forEach(handler => handler({currentTarget: panel.save}));
+  await flush();
+  assert.deepEqual(page.saves, [[true, 22]], 'the save on a real button takes the version chosen');
+  const facts = factsPanel();
+  live(facts.dialog);
+  assert.equal(facts.facts.localName, 'dl');
+  assert.equal(await page.desk.dressReproduction(facts.dialog), true, 'the row was added on real elements');
+  assert.deepEqual(lastFact(facts.facts), [['dt', '依据的编码冻结', null], ['dd', 'Pilot · 第 2 版 · 12-13 09:30', 'no']]);
+  assert.equal(await page.desk.dressReproduction(facts.dialog), false, 'a second look adds no second row');
+  assert.equal(facts.facts.children.length, 6);
+  /* A real panel of the history (a list of runs, no facts and no save button) is left alone. */
+  const history = live(el('dialog', {class: 'analysis-r-dialog'}, el('div', {class: 'analysis-r-content'}, el('ul', {}, el('li', {}, el('strong', {text: 'run-1'}))))));
+  assert.equal(await page.desk.dressReproduction(history), false);
+  assert.deepEqual(plain(page.desk.faults()), []);
+});
+
+test('the desk wraps neither the request helper nor anything else of the page: only the saving of a synthesis passes through it, and every call reaches the page', async () => {
+  const page = await openPage({cells: DESK, synthesis: true});
+  assert.equal(page.requestHelperUntouched(), true, 'the request helper of the page is the one the page made');
   const cells = await page.api('/api/tasks/T1/coding/review/cells?offset=0&limit=50');
   assert.equal(cells.total, DESK.total, 'the answer of a route of the desk comes back as it is');
-  const preview = await page.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
-  assert.equal(preview.run_id, 'run-1', 'the preview comes back as it is');
+  await page.anRunSynthesis();
+  await page.anRunSynthesis(false);
+  await page.anRunSynthesis(true);
+  assert.deepEqual(page.saves, [[undefined, null], [false, null], [true, null]],
+    'every call reaches the page, with a version or nothing as its second argument');
+});
+
+test('what goes wrong while a panel of the analysis is dressed is kept where the page can read it, and nothing is said to the user', async () => {
+  const page = await openPage({failures: {verdict: Object.assign(new Error('boom'), {status: 500})}, synthesis: true});
+  const panel = savePanel(page);
+  assert.equal(await page.desk.dressReproduction(panel.dialog), false);
+  assert.equal(panel.save.disabled, false, 'the save button is free again');
+  assert.deepEqual(plain(page.desk.looks()), []);
+  assert.deepEqual(plain(page.desk.faults()), ['the choice of a frozen version could not be made: boom']);
+  assert.deepEqual(page.toasts, []);
+  assert.equal(await page.desk.dressReproduction({children: []}), false, 'a node that is no panel');
+  assert.equal(await page.desk.dressReproduction(null), false);
+  assert.equal(plain(page.desk.faults()).length, 1, 'nothing else went wrong');
+  /* Why there is no choice is kept too, for the one who looks. */
+  const owner = await openPage({verdict: OWNER, synthesis: true});
+  await owner.desk.dressReproduction(savePanel(owner).dialog);
+  assert.deepEqual(plain(owner.desk.looks()), ['no choice: this account may not cite a frozen version here']);
+  const bare = await openPage({synthesis: true});
+  await bare.desk.dressReproduction(savePanel(bare).dialog);
+  assert.deepEqual(plain(bare.desk.looks()), ['no choice: the task has no frozen version']);
 });
 
 /* ---------- the shared mode of the coding worklist ---------- */
