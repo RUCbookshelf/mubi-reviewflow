@@ -193,7 +193,13 @@
     load();
   });
   trigger.id = 'rfCodingWorklist';
-  anchor.after(trigger);
+  /* This button and the one of the coding review desk (coding_review.js puts it right after this
+     one) lead elsewhere; they sit together in one group at the end of the save row, so that a panel
+     too narrow for the whole row wraps them together onto a line of their own and the button of
+     the desk never stands alone. */
+  const elsewhere = el('span', {class: 'rf-coding-elsewhere'});
+  anchor.after(elsewhere);
+  elsewhere.append(trigger);
   relabel();
   kind.addEventListener('change', () => { relabel(); load(); });
   filter.addEventListener('change', () => load());

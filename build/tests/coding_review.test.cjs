@@ -3047,10 +3047,54 @@ const openWorklist = async page => {
 };
 const rowNamed = (page, title) => find(page.worklist.rows, child => child.tag === 'button' && child.textContent === title);
 
+test('the button of the worklist and the button of the desk are one group at the end of the save row: a narrow panel wraps them together, the desk button never alone', async () => {
+  const page = await openPage({worklist: QUEUE});
+  const group = page.worklistTrigger.parentElement;
+  assert.equal(group.tag, 'span');
+  assert.equal(group.className, 'rf-coding-elsewhere', 'the group is marked for the style sheet');
+  const row = group.parentElement;
+  assert.deepEqual(plain(row.children.slice(0, 2).map(item => item.id || item.tag)), ['cbNext', 'span'],
+    'the group comes right after the "next" button, inside the row of the save bar');
+  assert.deepEqual(plain(group.children.map(item => item.id)), ['rfCodingWorklist', 'rfCodingReviewEntry'],
+    'the two ways elsewhere are the only ones in the group, the desk after the worklist');
+  assert.equal(page.entry.parentElement, group);
+  assert.equal(page.worklistTrigger.nextElementSibling, page.entry, 'the desk button follows the worklist button');
+  assert.equal(page.worklistTrigger.className, 'btn b-out sm');
+  assert.equal(page.entry.className, 'btn b-out sm', 'the button looks like the one next to it');
+  /* Both still open what they open. */
+  page.S.page = 'bench';
+  await enter(page);
+  assert.equal(page.entry.hidden, false);
+  await page.click(page.worklistTrigger);
+  assert.equal(page.worklist.dialog.open, true, 'the worklist opens');
+  page.worklist.dialog.close();
+  await page.click(page.entry);
+  assert.equal(page.dialog.open, true, 'the desk opens');
+});
+
+test('the style sheet keeps the two ways elsewhere of the coding page as one piece that wraps as a whole and never runs past the row', () => {
+  const css = read('workspace_layouts.css');
+  const rule = css.split('\n').find(line => line.startsWith('.rf-coding-savebar .rf-coding-elsewhere{'));
+  assert.ok(rule, 'the rule of the group is there');
+  assert.match(rule, /display:inline-flex/, 'the two buttons sit side by side');
+  assert.match(rule, /flex-wrap:wrap/, 'a phone narrower than the group wraps it inside, it does not run past the row');
+  assert.match(rule, /max-width:100%/, 'the group is never wider than the row');
+  assert.match(rule, /min-width:0/, 'the group may be made narrower');
+  assert.doesNotMatch(rule, /flex:none|flex-shrink:0|white-space:nowrap/, 'the group is not kept at its whole width whatever the row');
+  const words = css.split('\n').find(line => line.startsWith('.rf-coding-savebar .rf-coding-elsewhere .btn{'));
+  assert.ok(words, 'the rule of the words of the two buttons is there');
+  assert.match(words, /white-space:nowrap/, 'the name of a button is not broken in the middle');
+  const phone = css.split('\n').find(line => /^@media\(max-width:760px\)\{\.rf-coding-savebar \.rf-coding-elsewhere\{display:contents\}\}$/.test(line));
+  assert.ok(phone, 'a phone keeps its footer as it was: the group is not a box there');
+  const html = fs.readFileSync(path.join(root, 'custom_frontend', 'index.html'), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(html, /\.\/workspace_layouts\.css\?v=\d{8}-[a-z0-9-]+/, 'the style sheet is loaded with a version token');
+  assert.match(html, /\.\/coding_worklist\.js\?v=\d{8}-[a-z0-9-]+/, 'the worklist script is loaded with a version token');
+});
+
 test('the coding worklist offers its shared mode to whom the desk opens, seats the button of the desk in that mode, and a record clicked opens the desk on that record', async () => {
   const page = await openPage({worklist: QUEUE});
-  assert.deepEqual(plain(page.worklistTrigger.parentElement.children.slice(0, 3).map(item => item.id)),
-    ['cbNext', 'rfCodingWorklist', 'rfCodingReviewEntry'], 'the desk puts its button after the worklist\'s, as before');
+  assert.deepEqual(plain(page.worklistTrigger.parentElement.children.map(item => item.id)),
+    ['rfCodingWorklist', 'rfCodingReviewEntry'], 'the desk puts its button after the worklist\'s, as before');
   assert.equal(page.worklist.openDesk.id, 'rf-coding-review-open', 'the button of the desk was seated when the desk said it is there');
   assert.deepEqual(page.worklist.order, ['h3', 'label', 'label', 'button.btn b-out sm', 'div', 'div.row'], 'under the two selects');
   await openWorklist(page);
