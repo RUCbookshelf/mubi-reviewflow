@@ -25308,7 +25308,7 @@
     },
     "/api/tasks/{task_id}/coding/review/cells": {
       "get": {
-        "description": "One page of the per-item cell table for the review console.",
+        "description": "One page of the per-item cell table for the review console.\n\n``q``（可省略）按题名包含过滤：去掉首尾空白后非空才生效，不分大小写、\n题名为空的文献不算命中；过滤顺序是先状态和来源、再题名、最后分页，\n``total`` 是搜到的篇数。不带或空白时和从前完全一样。",
         "operationId": "coding_review_cells_page_api_tasks__task_id__coding_review_cells_get",
         "parameters": [
           {
@@ -25384,6 +25384,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -25421,6 +25437,60 @@
           }
         },
         "summary": "Coding Review Cells Page"
+      }
+    },
+    "/api/tasks/{task_id}/coding/review/keys": {
+      "get": {
+        "description": "The whole coding queue as bare item keys and titles.\n\nSame queue source as the snapshot's whole-queue branch\n(``runtime.queue(task_id, user, \"coding\")``); no cell table is read.",
+        "operationId": "coding_review_keys_api_tasks__task_id__coding_review_keys_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Coding Review Keys"
       }
     },
     "/api/tasks/{task_id}/coding/review/latest-consensus": {
@@ -27308,6 +27378,22 @@
                 }
               ],
               "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "catalog_revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Catalog Revision"
             }
           },
           {
@@ -31571,6 +31657,118 @@
           }
         },
         "summary": "Put Assist Settings"
+      }
+    },
+    "/api/tasks/{task_id}/library-compaction": {
+      "get": {
+        "operationId": "library_compaction_status_api_tasks__task_id__library_compaction_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Library Compaction Status Api Tasks  Task Id  Library Compaction Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Library Compaction Status"
+      },
+      "post": {
+        "operationId": "library_compaction_start_api_tasks__task_id__library_compaction_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Library Compaction Start Api Tasks  Task Id  Library Compaction Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Library Compaction Start"
       }
     },
     "/api/tasks/{task_id}/living-review/check-now": {
@@ -40473,6 +40671,22 @@
                 }
               ],
               "title": "Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "catalog_revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Catalog Revision"
             }
           },
           {
