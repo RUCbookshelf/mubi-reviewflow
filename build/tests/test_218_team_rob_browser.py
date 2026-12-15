@@ -43,6 +43,19 @@ up; the same on an English interface. The studies and the results are made
 through the API as the owner: the catalog of the review reads the owner's
 library.
 
+The blind review (the third segment of the page, a hard gate): a second coder is invited to the
+team; the first coder records an assessment whose rationale holds a word of its own; on the page
+of the second coder neither that word nor that record is to be found (not in the card, not in
+what the fields hold, not in the browser storage of the tab, not in the answers the review routes
+gave the page), the list of the records answers the second coder the second coder's own
+assessment and nobody else's with an empty list of legacy records (the owner keeps one, so the
+empty list is a real answer), the page asks the catalog and the list and no other route of the
+review, and there is no tab of the adjudicator; in the second coder's own session (the token of
+that page) the first coder's record, the chart, the consensus, the sensitivity analysis, the
+saved analyses and their export all answer 403; the adjudicator's session is answered the first
+coder's assessment with the word. The list of the records itself is answered to a coder with the
+coder's own assessments only (the route filters; it does not refuse). Four checks.
+
 The second test starts the instance with the switch really off
 (REVIEWFLOW_TEAM_ROB_PAGE=off) and runs the two checks the .cjs has for that:
 nothing of the review is offered on a team task and its address leads to the
@@ -68,10 +81,11 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_team_rob_browser.cjs"
 SERVER_PORT = 19791
 READY_TIMEOUT = 90.0
-# Four accounts are registered and the limit of five a minute is waited out when it is met: the
-# gate is given twenty minutes before it counts as hung.
+# Four accounts are registered up front and a fifth (the second coder of the blind review) some
+# minutes later; the limit of five a minute is waited out when it is met: the gate is given twenty
+# minutes before it counts as hung.
 GATE_TIMEOUT = 1200
-EXPECTED_CHECKS = 23
+EXPECTED_CHECKS = 27
 EXPECTED_CHECKS_SWITCH_OFF = 2
 
 
@@ -146,6 +160,13 @@ class TeamRobBrowserTests(unittest.TestCase):
                 if time.monotonic() > deadline:
                     self.fail(f"the isolated instance was not ready within {READY_TIMEOUT}s (port {port})")
                 time.sleep(0.3)
+            # Another suite may be starting an instance on the same range of ports at the same
+            # moment: when one of them won the port, this process could not bind and left. A healthy
+            # answer alone would then be the other suite's instance, and the gate would write its
+            # synthetic accounts and tasks there.
+            time.sleep(1.0)
+            self.assertIsNone(server.poll(),
+                               f"the isolated instance of this run left port {port} (another instance answers there?)")
             env = {**os.environ,
                    "REVIEWFLOW_TEAM_ROB_URL": f"http://127.0.0.1:{port}",
                    "REVIEWFLOW_TEAM_ROB_DATA": str(data_dir),

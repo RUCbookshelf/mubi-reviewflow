@@ -18,6 +18,12 @@
  *    (revision 2, which the adjudicator's account is answered), one assessment per result scope and
  *    tool, the mark of an older version of the result and the update to the current one, the draft
  *    put back after a reload, the same on an English interface.
+ *  - the blind review: the first coder records an assessment whose rationale holds a word of its
+ *    own; on the page of a second coder neither that word nor that record is to be found (not in
+ *    what the card shows, not in what the browser storage keeps, not in the answers the review
+ *    routes gave the page), the second coder has no tab of the adjudicator, and in the second
+ *    coder's own session every route of the adjudicator answers 403; the adjudicator's session is
+ *    answered the first coder's assessment with the word.
  *
  * With REVIEWFLOW_TEAM_ROB_OFF=1 (the instance was started with the switch off): nothing of the
  * review is offered on a team task and the address leads to the personal tool.
@@ -289,9 +295,46 @@ async function catalog(page) {
     tools: window.RFNavigation.tools.length,
   }));
 }
+/* Waits until the card is settled: it says the role the server gave to the one who asks (words in
+ * the banner are not enough: the card is drawn again once its own role is known, and in between the
+ * banner is empty for a moment), and the analysis page finished loading its core data (when they
+ * arrive the card is drawn once more, so what was read before may be on its way out). */
+/* Waits until the card says the role the server gave to the one who asks. */
+const roleIs = (page, role) => waitFor(page, role => window.AnalysisRobShared.role() === role, 'the role the server gave', { arg: role });
+async function settled(page, role) {
+  await roleIs(page, role);
+  await waitFor(page, () => document.getElementById('anLoadStatus')?.hidden === true
+    && document.querySelector('.page[data-p="analysis"]')?.getAttribute('aria-busy') !== 'true',
+    'the analysis page finished loading its core data');
+  await roleIs(page, role);
+}
 async function closePages(pages) {
   for (const opened of pages) await opened.context().close().catch(() => {});
 }
+/* What the review routes answered a page, as the network panel of the browser shows it: method,
+ * route, status and the text of the answer. settle() waits until every answer sent was read. */
+function watchAnswers(page) {
+  const answers = [], pending = new Set();
+  page.on('response', response => {
+    const route = new URL(response.url()).pathname;
+    if (!route.includes('/risk-of-bias/v2/shared')) return;
+    const job = (async () => {
+      let text;
+      try { text = await response.text(); } catch (error) { text = 'not read: ' + error.message; }
+      answers.push({ method: response.request().method(), route, status: response.status(), text });
+    })();
+    pending.add(job);
+    job.finally(() => pending.delete(job));
+  });
+  return { answers, settle: async () => { while (pending.size) await Promise.all([...pending]); } };
+}
+/* Is a word anywhere on the page: in its markup, in what its fields hold, in what the browser
+ * storage of this tab keeps. */
+const wordOnPage = (page, word) => page.evaluate(word => ({
+  markup: document.documentElement.innerHTML.includes(word),
+  fields: [...document.querySelectorAll('input, textarea')].some(node => String(node.value || '').includes(word)),
+  storage: Object.keys(sessionStorage).some(key => String(sessionStorage.getItem(key) || '').includes(word)),
+}), word);
 
 /* ---------- the checks ---------- */
 async function main() {
@@ -781,6 +824,192 @@ async function main() {
       assert.equal(list.count, `共 ${list.tools} 个方法入口`);
       const seen = await review(older);
       assert.equal(seen.banner, SENTENCES.zh.coder);
+    });
+
+    /* ---- the blind review: what one coder wrote is nowhere for another coder ----
+     * A second coder is invited to the team. The first coder (``coder``) records an assessment whose
+     * rationale holds a word of its own; the second coder records one of the second coder's own with
+     * another word. Then: on the second coder's page neither the first coder's word nor the first
+     * coder's record is to be found, the answers the review routes gave that page hold the second
+     * coder's own assessment and nothing of anyone else's, and there is no tab of the adjudicator. In
+     * the second coder's own session (the token of that page) every route of the adjudicator refuses
+     * the coder. The adjudicator's session is answered the first coder's assessment with the word. */
+    const other = Object.assign(await account('team-coder2' + run), { business: 'coder' });
+    const wordOf = name => name + '-' + hex(6);
+    const wordA = wordOf('Aurora'), wordB = wordOf('Borealis');
+    await must(team.base + '/collaboration/invite', { method: 'POST', token: owner.token, body: { username: other.username, role: 'coder' } });
+    await must(team.base + '/collaboration/business-role/' + other.userId, { method: 'PUT', token: owner.token, body: { business_role: 'coder' } });
+    await must('/api/tasks?include_archived=true', { token: other.token });
+    await must(team.base + '/team-progress', { token: other.token });
+    /* The word of a run is put in the rationale of one domain and in the basis of the overall judgement. */
+    async function fillWithWord(page, word) {
+      await page.locator(field('tool')).selectOption({ label: 'RoB 2 · 2019-08-22 · 分配效应' });
+      for (const key of DOMAINS) {
+        await page.locator(field('domain:' + key)).selectOption('low');
+        await page.locator(field('rationale:' + key)).fill('Judged on the coder\'s own reading of the report.');
+      }
+      await page.locator(field('rationale:missing outcome data')).fill('Outcome data were complete in both arms; see ' + word + '.');
+      await page.locator(field('overall')).selectOption('low');
+      await page.locator(field('overall_rationale')).fill('No domain raises a concern (' + word + ').');
+    }
+    const startSecondStudy = async page => {
+      await settled(page, 'coder');
+      await page.locator('#anTeamRobAct-1-start').click();
+      await waitFor(page, () => !document.getElementById('anTeamRobForm').hidden, 'the form of the assessment');
+      assert.equal(await page.locator(field('study')).inputValue(), 'TR-S2', 'the form is for the study of the second row');
+    };
+    const secondSaved = page => waitFor(page, () => document.getElementById('anTeamRobForm').hidden
+      && document.querySelector('#anTeamRobMine tbody tr:nth-child(2) .an-team-rob-state').textContent === '第 1 版',
+      'the assessment of the Mountain study is saved and listed as revision 1');
+
+    let recordA;
+    await check('the first coder records an assessment whose rationale holds a word of its own', async () => {
+      await review(mine);
+      await settled(mine, 'coder');
+      await waitFor(mine, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the coder\'s own assessments');
+      await startSecondStudy(mine);
+      await fillWithWord(mine, wordA);
+      const sent = sentWrites(mine);
+      await mine.locator('#anTeamRobSave').click();
+      await secondSaved(mine);
+      assert.deepEqual(sent, ['POST'], 'one request records it');
+      const own = await must(team.base + RECORDS, { token: coder.token });
+      recordA = own.records.find(row => row.study_id === 'TR-S2');
+      assert.ok(recordA, 'the assessment is in the list its own coder is answered');
+      assert.ok(JSON.stringify(recordA).includes(wordA), 'with the word');
+      await shot(mine, 'team-rob-22-blind-first-coder-word');
+    });
+
+    let pageB, recordB;
+    await check('the second coder\'s page holds nothing of the first coder\'s assessment: not the word, not the record in the answers the page got, and no tab of the adjudicator', async () => {
+      /* The owner keeps a legacy personal record of the same result scope: the adjudicator's answer
+       * has it, so a coder's empty list of legacy records is a real answer and not an empty task. */
+      const legacy = await must(team.base + '/analysis/risk-of-bias', { method: 'PUT', token: owner.token, body: {
+        study_id: 'TR-S2', comparison: 'Treatment vs control', outcome: 'Mortality', timepoint: '12 months', framework: 'RoB 2',
+        domains: Object.fromEntries(DOMAINS.map(key => [key, {judgement: 'low', rationale: 'The owner\'s legacy personal record.'}])),
+        overall: 'low', overall_rationale: 'The owner\'s legacy personal record.', source_key: seeded.keys[1] } });
+      assert.equal(legacy.assessments.length, 1, 'the owner\'s legacy record is kept');
+      pageB = await open(browser, other.token);
+      pages.push(pageB);
+      const network = watchAnswers(pageB);
+      await pickTheTask(pageB, team);
+      await learned(pageB);
+      const seen = await review(pageB);
+      await settled(pageB, 'coder');
+      note('the second coder sees', seen);
+      assert.equal(seen.banner, SENTENCES.zh.coder);
+      assert.deepEqual(seen.tabs, [SENTENCES.zh.mine],
+        'no tab of the adjudicator: no progress, comparison, consensus, chart, sensitivity analysis or export');
+      await waitFor(pageB, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the second coder\'s own assessments');
+      assert.deepEqual(await listRows(pageB), [['River study', '—', '未评'], ['Mountain study', '—', '未评']],
+        'the first coder\'s assessment of the Mountain study is not a row of the second coder\'s list');
+      await shot(pageB, 'team-rob-23-blind-second-coder-list');
+      /* The second coder records an assessment of the same study, with a word of the second coder's own,
+       * and the page is opened again as after a while. */
+      await startSecondStudy(pageB);
+      await fillWithWord(pageB, wordB);
+      await pageB.locator('#anTeamRobSave').click();
+      await secondSaved(pageB);
+      await openAgain(pageB, team);
+      await settled(pageB, 'coder');
+      await waitFor(pageB, () => document.querySelector('#anTeamRobMine tbody tr:nth-child(2) .an-team-rob-state')?.textContent === '第 1 版', 'the list of the second coder after the reload');
+      await pageB.locator('#anTeamRobAct-1-edit').click();
+      await waitFor(pageB, () => !document.getElementById('anTeamRobForm').hidden, 'the form of the second coder\'s own assessment');
+      await network.settle();
+      /* The word of the first coder is nowhere; the second coder's own word is where it belongs (in the
+       * form of the second coder's own assessment), so the search is a real one. */
+      const nowhere = await wordOnPage(pageB, wordA), ownWord = await wordOnPage(pageB, wordB);
+      note('the words on the page of the second coder', {firstCodersWord: nowhere, secondCodersWord: ownWord});
+      assert.deepEqual(nowhere, {markup: false, fields: false, storage: false}, 'the word of the first coder is nowhere on the page');
+      assert.deepEqual(ownWord, {markup: false, fields: true, storage: false}, 'the second coder\'s own word is in the second coder\'s own form');
+      /* What the review routes answered this page. */
+      const routes = [...new Set(network.answers.map(answer => answer.route.slice(answer.route.indexOf('/risk-of-bias/v2/shared') + '/risk-of-bias/v2/shared'.length)))].sort();
+      note('the routes of the review the second coder\'s page was answered by', routes);
+      assert.deepEqual(routes, ['', '/catalog'], 'the page of a coder asks the catalog and the list of the records, and no other route of the review');
+      const listed = network.answers.filter(answer => answer.method === 'GET' && answer.route.endsWith(RECORDS));
+      assert.ok(listed.length >= 2, 'the list was asked for before the assessment and again after the reload');
+      const last = JSON.parse(listed.at(-1).text);
+      note('what the list of the records answered the second coder', last.records.map(row => [row.reviewer_id, row.study_id, row.revision]));
+      assert.deepEqual(last.records.map(row => [row.reviewer_id, row.study_id, row.revision]), [[other.username, 'TR-S2', 1]],
+        'the second coder\'s own assessment, and nobody else\'s');
+      recordB = last.records[0];
+      assert.ok(last.records[0].domains['missing outcome data'].rationale.includes(wordB), 'with the second coder\'s own word');
+      assert.deepEqual(last.legacy_pending, [], 'no legacy record is given to a coder');
+      for (const answer of network.answers) {
+        assert.equal(answer.text.includes(wordA), false, `the answer of ${answer.method} ${answer.route.slice(-24)} holds the word of the first coder`);
+        assert.equal(answer.text.includes(recordA.record_id), false, `the answer of ${answer.method} ${answer.route.slice(-24)} holds the first coder\'s record`);
+      }
+      const catalogAnswer = JSON.parse(network.answers.filter(answer => answer.route.endsWith('/catalog')).at(-1).text);
+      assert.equal(catalogAnswer.me.can_submit, true);
+      assert.equal(catalogAnswer.me.can_reconcile, false, 'the catalog tells the coder the coder may not read everything');
+      assert.deepEqual(catalogAnswer.assessors, [], 'a coder is not told who the assessors are');
+      assert.equal(catalogAnswer.assessor_count, 2, 'only how many there are');
+      await shot(pageB, 'team-rob-24-blind-second-coder-own-form');
+    });
+
+    await check('the second coder, in the coder\'s own session, is refused by every route of the adjudicator: 403 on the first coder\'s record, the chart, the consensus, the sensitivity analysis and the saved analyses', async () => {
+      const tried = await pageB.evaluate(async ({ taskId, record, own, word }) => {
+        const call = async (route, options = {}) => {
+          const response = await fetch('/api/tasks/' + taskId + '/analysis/risk-of-bias/v2/shared' + route, { ...options,
+            headers: { Authorization: 'Bearer ' + sessionStorage.getItem('rf_token'), 'Content-Type': 'application/json' } });
+          let body = null;
+          try { body = await response.json(); } catch (_) {}
+          /* A refusal carries its code under "detail", as the host wraps every HTTPException. */
+          return { status: response.status, code: body?.error_code || body?.detail?.error_code || null, body };
+        };
+        const copy = value => JSON.parse(JSON.stringify(value));
+        const post = body => ({ method: 'POST', body: JSON.stringify(body) });
+        const ref = { result_id: own.result_links[0].result_id, effect_version_id: Number(own.result_links[0].effect_version_id) };
+        const scope = { study_id: own.study_id, comparison: own.comparison, outcome: own.outcome, timepoint: own.timepoint,
+          framework: own.framework, tool_version: own.tool_version, variant: own.variant };
+        const domains = copy(record.domains);
+        domains['missing outcome data'].rationale = 'Rewritten by another coder (' + word + ').';
+        const assessment = { record_kind: 'consensus', consensus_set_id: 'tried-by-a-coder', consensus_rationale: 'tried by a coder',
+          ...scope, result_links: copy(own.result_links), domains: copy(own.domains), overall: copy(own.overall) };
+        return {
+          list: await call(''),
+          firstCodersRecord: await call('/' + encodeURIComponent(record.record_id) + '?expected_revision=' + record.revision,
+            { method: 'PATCH', body: JSON.stringify({ domains }) }),
+          chart: await call('/chart', post({ ...scope, result_refs: [ref], selector: { kind: 'consensus', consensus_set_id: 'none' }, statistical_unit: 'study' })),
+          consensus: await call('/consensus', post({ source_record_ids: [record.record_id, own.record_id], assessment })),
+          consensusRevision: await call('/consensus/none?expected_revision=1', { method: 'PATCH',
+            body: JSON.stringify({ source_record_ids: [record.record_id, own.record_id], assessment }) }),
+          sensitivity: await call('/sensitivity', post({ ...scope, result_refs: [ref], selector: { kind: 'consensus', consensus_set_id: 'none' },
+            judgement_target: 'overall', exclude_judgements: ['high'], model: 'random', ci_method: 'normal' })),
+          savedAnalyses: await call('/runs'),
+          savedAnalysis: await call('/runs/none'),
+          export: await call('/runs/none/export?format=csv'),
+        };
+      }, { taskId: team.taskId, record: recordA, own: recordB, word: wordB });
+      note('what the routes answer the second coder', Object.fromEntries(Object.entries(tried).map(([name, answer]) => [name, answer.status + ' ' + answer.code])));
+      assert.equal(tried.list.status, 200, 'the list is answered to a coder');
+      assert.deepEqual(tried.list.body.records.map(row => row.reviewer_id), [other.username], 'with the coder\'s own assessments only: the read of everyone\'s records is filtered, not refused');
+      assert.equal(JSON.stringify(tried.list.body).includes(wordA), false);
+      assert.equal(tried.firstCodersRecord.status, 403, 'another coder\'s record cannot be revised');
+      assert.equal(tried.firstCodersRecord.code, 'reviewer_forbidden');
+      for (const name of ['chart', 'consensus', 'consensusRevision', 'sensitivity', 'savedAnalyses', 'savedAnalysis', 'export']) {
+        assert.equal(tried[name].status, 403, name + ' is refused to a coder');
+        assert.equal(tried[name].code, 'rob_access_denied', name + ' is refused before anything is read');
+      }
+    });
+
+    await check('the adjudicator\'s session is answered the first coder\'s assessment with its word, the second coder\'s, and the legacy record of the owner', async () => {
+      const answered = await adjudicatorPage.evaluate(async taskId => {
+        const response = await fetch('/api/tasks/' + taskId + '/analysis/risk-of-bias/v2/shared',
+          { headers: { Authorization: 'Bearer ' + sessionStorage.getItem('rf_token') } });
+        return { status: response.status, body: await response.json() };
+      }, team.taskId);
+      assert.equal(answered.status, 200);
+      const by = name => answered.body.records.filter(row => row.reviewer_id === name);
+      note('what the list of the records answers the adjudicator', answered.body.records.map(row => [row.reviewer_id, row.study_id, row.revision]));
+      assert.ok(by(coder.username).some(row => row.record_id === recordA.record_id && JSON.stringify(row).includes(wordA)),
+        'the first coder\'s assessment, with the word');
+      assert.ok(by(other.username).some(row => row.record_id === recordB.record_id && JSON.stringify(row).includes(wordB)),
+        'the second coder\'s assessment, with its word');
+      assert.equal(answered.body.legacy_pending.length, 1, 'and the legacy record of the owner');
+      await review(adjudicatorPage);
+      await settled(adjudicatorPage, 'reconciler');
+      await shot(adjudicatorPage, 'team-rob-25-blind-adjudicator');
     });
     await check('no script error on the way either', async () => {
       for (const opened of pages) assert.deepEqual(opened.pageErrors, [], opened.pageErrors.join('\n'));
