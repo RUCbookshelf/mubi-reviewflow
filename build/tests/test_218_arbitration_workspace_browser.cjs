@@ -71,6 +71,12 @@
  *    prove: the browser's own throttling of a real background tab is not
  *    measured (headless timers keep running); an operating-system-level
  *    background tab could behave differently in ways this setup cannot see;
+ *  - the team appraisal card of the appraisal workspace, drawn for the owner,
+ *    says by itself that the task moved on under it when the server reports
+ *    another member's write, in Chinese and in English, and runs past no edge
+ *    (the version move itself is made in the page, the way the page scripts
+ *    make it: the live page only moves the version when it switches tasks,
+ *    and that switch clears the workspace before any card is compared);
  *  - no uncaught page error.
  */
 const fs = require('node:fs');
@@ -385,6 +391,21 @@ async function seed() {
   return { arbiter, screenerA, screenerB, second, taskId, keys };
 }
 
+/* A small team task whose coder can save one screening vote while the card is
+   on screen: the screening vote is a real member write that the server tells
+   the whole team about (the task-workflow-changed event). */
+async function seedVoteTask(arbiter, screener, label) {
+  const task = await must('/api/tasks', { method: 'POST', token: arbiter.token, body: { name: label } });
+  const taskId = task.task_id;
+  const ris = ['Vote reference one', 'Vote reference two'].map((title, index) =>
+    `TY  - JOUR\nTI  - ${title}\nAU  - Vote Author\nDO  - 10.9999/arbws.w${index + 1}\nPY  - 2022\nER  -\n`).join('\n');
+  await importReferences(arbiter.token, taskId, ris, 'arbws-vote.ris');
+  const keys = await articleKeys(arbiter.token, taskId, 2);
+  await businessRole(arbiter.token, taskId, arbiter.user_id, 'reconciler');
+  await inviteCoders(arbiter.token, taskId, [screener]);
+  return { taskId, keys };
+}
+
 /* ---------- browser helpers ---------- */
 async function waitFor(page, predicate, label, { timeout = 25000, interval = 150, arg } = {}) {
   const deadline = Date.now() + timeout;
@@ -422,7 +443,10 @@ async function openAs(browser, token, { viewport = { width: 1440, height: 1000 }
       return send.apply(this, arguments);
     };
   });
-  await page.goto(SERVER + '/#workspace/home');
+  /* Three browser gates share this machine tonight: give the first navigation
+     room to finish its load event under that load; everything after it waits
+     on the page's own state anyway. */
+  await page.goto(SERVER + '/#workspace/home', { timeout: 90000 });
   await page.waitForFunction(() => typeof S !== 'undefined' && typeof loadTasks === 'function', null, { timeout: 25000 });
   await waitFor(page, () => !!S.user && Array.isArray(S.tasks) && S.tasks.length > 0,
     'the session and the task list are loaded');
@@ -1625,6 +1649,71 @@ const cardTitleText = page => page.evaluate(() =>
         }
         await page.context().close();
       }
+    });
+
+    /* The team appraisal card of the appraisal workspace answers for the task
+       version it was drawn under. The page scripts pin the sentence
+       (frontend_page_hints.test.cjs); here it is driven in a real browser on
+       the real data chain: a team task, the card drawn for the owner in the
+       appraisal workspace, and the page told by the server's
+       task-workflow-changed event of a real write of a member (a screener
+       saves a screening vote over the API, the write the server broadcasts to
+       the team), in Chinese and in English, and nothing runs past an edge.
+       The live page moves its task version only when it switches tasks, and
+       that same switch clears the workspace before any card is compared - so,
+       exactly like the page scripts, the version is moved in the page itself. */
+    await check('the team appraisal card the task moved on under says so by itself when the server reports a write, in Chinese and in English, and runs past no edge', async () => {
+      const zhVote = await seedVoteTask(arbiter, screenerA, 'arbws-appraisal-zh-gate');
+      const enVote = await seedVoteTask(arbiter, screenerA, 'arbws-appraisal-en-gate');
+      const zh = '任务已更新，请刷新';
+      const en = 'The task was updated. Refresh the page.';
+      const errorsBefore = pageErrors.length;
+      const article = (await must(`/api/tasks/${taskId}/articles`, { token: arbiter.token })).articles[0];
+      const looks = [
+        { name: 'Chinese', language: null, heading: '团队评价结果', sentence: zh, vote: zhVote },
+        { name: 'English', language: 'en', heading: 'Team appraisal results', sentence: en, vote: enVote },
+      ];
+      for (const look of looks) {
+        /* One page per language: each page holds its own task version, so the
+           two passes stay independent of each other. */
+        const page = await openAs(browser, arbiter.token);
+        if (look.language) await page.evaluate(code => RFLang.set(code), look.language);
+        await pickTask(page, taskId);
+        await page.evaluate(() => go('bench'));
+        await waitFor(page, () => S.page === 'bench' && !document.getElementById('cbForms').hidden,
+          'the coding page is shown');
+        await page.evaluate(item => {
+          window.AppraisalWorkspace.setArticle(item, 'personal');
+          window.AppraisalWorkspace.open();
+          window.__appraisalCardStatus = wanted => {
+            const card = Array.from(document.querySelectorAll('#rfAppraisal section.card'))
+              .find(node => node.querySelector('h3')?.textContent === wanted);
+            return card ? (card.querySelector('[role="status"]')?.textContent || '') : null;
+          };
+          return true;
+        }, article);
+        await waitFor(page, () => !!document.querySelector('#rfAppraisal [data-appraisal-focus="tool"]'),
+          'the appraisal workspace is drawn');
+        await page.locator('#rfAppraisal [data-appraisal-focus="tool"]').selectOption('rob2');
+        await waitFor(page, wanted => window.__appraisalCardStatus(wanted) !== null,
+          'the team appraisal card is drawn', { arg: look.heading });
+        assert.equal(await page.evaluate(wanted => window.__appraisalCardStatus(wanted), look.heading), '',
+          'the fresh card says nothing yet');
+        await page.evaluate(() => { S.taskVersion += 1; });
+        /* The write whose event the server sends the team: the screener saves
+           one screening vote on the little task (a member_vote commit, which
+           is broadcast to every participant as task-workflow-changed). */
+        await decideAll(screenerA.token, look.vote.taskId, [look.vote.keys[0]], '/decisions', 'include');
+        await waitFor(page, ([wanted, sentence]) => window.__appraisalCardStatus(wanted) === sentence,
+          `the card says the task moved on (${look.name})`, { arg: [look.heading, look.sentence], timeout: 30000 });
+        assert.ok(await page.evaluate(() =>
+          document.documentElement.scrollWidth <= document.documentElement.clientWidth + 0.5),
+          `no horizontal scrolling (${look.name})`);
+        await shot(page, `arbws-appraisal-card-${look.name.toLowerCase()}`);
+        await page.context().close();
+      }
+      assert.equal(pageErrors.length, errorsBefore,
+        'no script error on the way: ' + pageErrors.slice(errorsBefore).join('\n'));
     });
   } finally {
     await browser.close();

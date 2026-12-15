@@ -35,7 +35,13 @@ save reloads the page and the typed reason is shown on it; screenshots are
 kept; a page made to believe it is in the background (its own visibility and
 focus answers replaced, since headless Chromium cannot be talked out of
 focus) sends no team-progress for a full asking interval and asks again on
-its own when it believes it is back; no uncaught page error; and before the
+its own when it believes it is back; the team card of the appraisal
+workspace, drawn for the owner, says by itself that the task moved on under
+it when the server reports another member's write, in Chinese and in
+English and running past no edge (the version move itself is made in the
+page, the way the page scripts make it: the live page only moves the
+version when it switches tasks, and that switch clears the workspace before
+any card is compared); no uncaught page error; and before the
 arbitrator decides, nothing of
 the two screeners is on the page.
 """
@@ -55,9 +61,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_arbitration_workspace_browser.cjs"
-SERVER_PORT = 19783
+SERVER_PORT = 19920
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 26
+EXPECTED_CHECKS = 27
 
 
 def _node_exe() -> str | None:
