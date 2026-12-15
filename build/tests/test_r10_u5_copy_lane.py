@@ -92,6 +92,13 @@ function register(pairs){
     const previous=dictionary.get(zh)||dictionary.get(en);
     const row=[];
     for(let i=0;i<10;i+=1) row.push(entry[i]||(previous&&previous[i])||en);
+    /* 只按别名登记的行（aliasOnly）：真引擎只登记别名，句子本身不进任何语言的键。
+       少了这一步，只按别名登记的短行（比如「编码员 | Coder」）会盖掉别的页面
+       同一个英文词的全局行。 */
+    if(entry.aliasOnly){
+      for(const alias of entry.aliases||[]) dictionary.set(alias,row);
+      continue;
+    }
     for(const value of row) if(value) dictionary.set(value,row);
     dictionary.set(zh,row); dictionary.set(en,row);
     for(const alias of entry.aliases||[]) dictionary.set(alias,row);
