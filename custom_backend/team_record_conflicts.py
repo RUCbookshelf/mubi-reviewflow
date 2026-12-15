@@ -478,6 +478,7 @@ def resolve_record_conflicts(runtime: object, info: object, user: Mapping,
                 extra_paths.add(Path(getattr(info, "dir")) / f"{holder['library']}.db")
     extra_paths = sorted(extra_paths)
     voided: list[dict] = []
+    member_conns: list = []
     kept_rows = [{ "stage": item["row"]["stage"], "item_key": item["row"]["item_key"],
                    "seal_id": item["keep"]} for item in prepared]
     result_payload: dict | None = None
@@ -518,9 +519,11 @@ def resolve_record_conflicts(runtime: object, info: object, user: Mapping,
                         old, kept_seal_id=target["keep"], holders=[holder_name],
                         reason=reason.strip(), actor_uid=actor_id, request_id=request_id))
                 if path != collab_path:
-                    # 写窗收尾只提交 target（公共柜）、回滚其余预订连接；作废要留在
-                    # 成员库里，所以这里显式提交（窗仍锁着这些库，不与别人交错）。
-                    conn.commit()
+                    member_conns.append(conn)
+            # 回执先写上（还没提交）：回执里有被作废记录的全文，是这条记录唯一
+            # 的留痕，写它失败时必须什么都不落盘——写窗收尾把各间库回滚得和
+            # 动手之前一个字节一样。回执写好之后作废才留在成员库里（窗仍锁着
+            # 这些库，不与别人交错），公共柜最后由写窗收尾提交。
             receipt = append_receipt_on(inputs.target_conn, {
                 "schema": "team_flow_receipt.v1",
                 "task_instance_id": instance,
@@ -548,6 +551,8 @@ def resolve_record_conflicts(runtime: object, info: object, user: Mapping,
                 "source_registration_id": None,
                 "source_generation": None,
             })
+            for conn in member_conns:
+                conn.commit()
             result_payload = {
                 "outcome": "committed",
                 "changed": True,
