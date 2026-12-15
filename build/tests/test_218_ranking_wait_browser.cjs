@@ -6,7 +6,10 @@
  *  - when the new order arrives, the card being read stays on the screen and is
  *    not drawn again (the exclusion reason just picked is still there);
  *  - while the page keeps waiting, the "updating the ranking" line above the
- *    card stays up (it is not taken down and put up again at every answer);
+ *    card stays up (it is not taken down and put up again at every answer),
+ *    and while only the front of the cluster order is in, the sentence about
+ *    the rest is really on the screen (Playwright visibility, not only the
+ *    hidden flag);
  *  - after a save the next item is requested before the queue is refreshed
  *    (screening page and full-text page);
  *  - an order that arrives during the "saved" animation does not disturb the flow;
@@ -649,6 +652,13 @@ const cardState = page => page.evaluate(() => ({
       assert.ok(said.slice(1).every(text => text === '排序更新中… | ' + clusterLine), JSON.stringify(said));
       if (frontStillThere) {
         const state = await cardState(clusterPage);
+        /* The sentence is really on the screen, judged by the layout engine
+           (Playwright visibility), not only by the hidden flag the observer
+           above filtered on: a child that hides with CSS or with zero size
+           would pass that filter and fail here. */
+        const sentenceLine = clusterPage.locator('.rf-screen-ranking *').filter({hasText: clusterLine}).last();
+        assert.equal(await sentenceLine.count() > 0 && await sentenceLine.isVisible(), true,
+          'the sentence about the rest of the order is on the screen');
         assert.equal(said[said.length - 1], '排序更新中… | ' + clusterLine, JSON.stringify(said));
         assert.equal(state.strategy, 'cluster');
         assert.equal(state.indicators.length, 1, 'the line stays where it is; a sentence is added to it');

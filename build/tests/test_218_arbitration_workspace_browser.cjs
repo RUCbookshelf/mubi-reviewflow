@@ -57,6 +57,20 @@
  *    the authors row with the words and the hover text of the screening page
  *    once the switch is turned on in another window, gone again when it is
  *    turned off (screenshots);
+ *  - a page that believes it is in the background asks no team-progress for a
+ *    full asking interval and asks again at once when it believes it is back.
+ *    How the page is put "in the background": headless Chromium cannot be
+ *    talked out of focus (a second page in front and the CDP focus emulation
+ *    both leave document.hasFocus() true and visibilityState "visible" — the
+ *    independent review measured 2 asks in 16.5 s that way), so the check
+ *    replaces exactly what the page itself reads — document.visibilityState,
+ *    document.hidden and document.hasFocus() — with the background answers and
+ *    dispatches visibilitychange and blur. What this proves: the page's own
+ *    background guards (the ones a real browser runs this code against) hold
+ *    the asks back, and the way-back path asks on its own. What it does not
+ *    prove: the browser's own throttling of a real background tab is not
+ *    measured (headless timers keep running); an operating-system-level
+ *    background tab could behave differently in ways this setup cannot see;
  *  - no uncaught page error.
  */
 const fs = require('node:fs');
@@ -805,13 +819,12 @@ const cardTitleText = page => page.evaluate(() =>
         document.querySelector('#rf-arbitration-card .scr-authors')?.textContent || '');
       assert.ok(authors.length > 0, 'the authors row carries the authors');
       /* The retraction slot is on the card and stays out of sight without a
-         recorded finding (findings come from a retraction run). */
-      const slot = await page.evaluate(() => {
-        const node = document.querySelector('#rf-arbitration-card .rf-retraction-slot');
-        return node ? {hidden: node.hidden, badge: !!node.querySelector('.rf-retraction-badge')} : null;
-      });
-      assert.ok(slot, 'the retraction slot is on the card');
-      assert.equal(slot.hidden, true, 'no warning badge without a recorded finding');
+         recorded finding (findings come from a retraction run). The judgment
+         is Playwright's own visibility (the layout engine, the same judgment
+         the rest of this file makes), not the hidden flag. */
+      const slot = page.locator('#rf-arbitration-card .rf-retraction-slot');
+      assert.equal(await slot.count(), 1, 'the retraction slot is on the card');
+      assert.ok(await slot.isHidden(), 'no warning badge without a recorded finding');
       /* The design badge renders only while a classification exists for the
          key. Every conflict here was already screened, so the classifier has
          nothing for them and the badge stays away (no placeholder) - the
@@ -1387,6 +1400,78 @@ const cardTitleText = page => page.evaluate(() =>
         assert.ok(!/跳过/.test(label), 'no skip button exists');
       }
       await shot(other, 'arbws-place-keyboard');
+    });
+
+    /* A headless page cannot be talked out of focus: bringToFront on a second
+       page and the CDP focus emulation both leave document.hasFocus() true and
+       visibilityState "visible", so the unfocused page cannot be observed that
+       way (the independent review measured 2 asks in 16.5 s while "unfocused").
+       This check does the next truest thing and says so: it makes the page
+       itself believe it is in the background by replacing exactly the three
+       things the page's own guards read — document.visibilityState,
+       document.hidden and document.hasFocus() — with the background answers,
+       then dispatching visibilitychange and blur. Proven: the page's own
+       guards, running as real browser code on a real page, hold the asks of
+       the team progress back for a full asking interval, and the way-back path
+       (visibilitychange/focus) asks again on its own. Not proven: the
+       browser's own throttling of a really backgrounded tab (headless timers
+       keep running) and anything an operating system does to a hidden window. */
+    await check('a page that believes it is in the background asks no team-progress and asks again at once when it is back', async () => {
+      const page = await openArbitration(browser);
+      await waitFor(page, () => document.querySelectorAll('.rf-reading-records .rf-reading-record').length > 0,
+        'the first stage list is drawn');
+      /* Count every ask of the team progress from here on (the reader's own
+         asking and the shell's team poll both go through fetch). */
+      await page.evaluate(() => {
+        window.__teamProgressAt = [];
+        const send = window.fetch;
+        window.fetch = function (input, init) {
+          try {
+            const url = typeof input === 'string' ? input : (input && input.url) || '';
+            if (String(url).includes('/team-progress')) window.__teamProgressAt.push(Date.now());
+          } catch (_) { /* recording must never break the page */ }
+          return send.apply(this, arguments);
+        };
+      });
+      /* Into the background, in the same page turn as the counter went up, so
+         no ask can slip in between the two steps. */
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+        Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+        document.hasFocus = () => false;
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('blur'));
+      });
+      const state = await page.evaluate(() => ({
+        believes: document.visibilityState === 'hidden' && document.hidden === true && !document.hasFocus(),
+        asks: window.__teamProgressAt.length,
+      }));
+      assert.equal(state.believes, true, 'the page itself now reports the background');
+      await page.waitForTimeout(16500);          // one full asking interval (15 s) plus margin
+      const during = await page.evaluate(() => ({
+        asks: window.__teamProgressAt.length,
+        held: document.visibilityState === 'hidden' && !document.hasFocus(),
+      }));
+      assert.equal(during.held, true, 'the page stayed in the background the whole time');
+      assert.equal(during.asks, state.asks,
+        `no team-progress went out while the page believed itself unfocused (was ${state.asks}, now ${during.asks})`);
+      /* Back to the foreground: put the real answers back (the replacements
+         are own properties shadowing the prototypes) and tell the page. */
+      const asksBefore = await page.evaluate(() => {
+        delete document.visibilityState;
+        delete document.hidden;
+        delete document.hasFocus;
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('focus'));
+        return window.__teamProgressAt.length;
+      });
+      await waitFor(page, from => window.__teamProgressAt.length > from,
+        'the page asks about the team progress again on its own', { arg: asksBefore, timeout: 12000 });
+      const resume = await page.evaluate(from => ({
+        asked: window.__teamProgressAt.length > from,
+        visible: document.visibilityState === 'visible',
+      }), asksBefore);
+      assert.equal(resume.visible, true, 'the page reports the foreground again');
     });
   } finally {
     await browser.close();

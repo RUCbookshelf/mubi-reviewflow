@@ -32,7 +32,11 @@ its input, the row of the reference that took effect says whose doing it was,
 the counts follow and the save afterwards goes through with the whole reason;
 when the reference being typed on is the one that took effect, the refused
 save reloads the page and the typed reason is shown on it; screenshots are
-kept; no uncaught page error; and before the arbitrator decides, nothing of
+kept; a page made to believe it is in the background (its own visibility and
+focus answers replaced, since headless Chromium cannot be talked out of
+focus) sends no team-progress for a full asking interval and asks again on
+its own when it believes it is back; no uncaught page error; and before the
+arbitrator decides, nothing of
 the two screeners is on the page.
 """
 from __future__ import annotations
@@ -51,9 +55,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_arbitration_workspace_browser.cjs"
-SERVER_PORT = 19900
+SERVER_PORT = 19783
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 23
+EXPECTED_CHECKS = 24
 
 
 def _node_exe() -> str | None:

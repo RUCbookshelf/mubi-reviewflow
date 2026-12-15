@@ -26,7 +26,16 @@ in it) fills the table and the next look-up goes out without a version; a
 decided report's title corrected on the server (import review: identity
 confirmed with the held report as keeper, incoming metadata accepted) brings
 the whole list back on the next look-up with the new title on the page and
-settles into "not changed" again after that; no script error on the way.
+settles into "not changed" again after that; the catalog-unreadable answer
+shape (intercepted, since the server-side read failure cannot be reached over
+HTTP alone) keeps the table as the same object and the held catalog token, and
+the next look-up goes out with only the version; asking with only the version
+brings the whole list back with the fresh titles of a second corrected report;
+a second account (invited with the coder business role) holds its own table
+and its own pair and borrows nothing from the first account; on a narrow
+window in Arabic (390 and 800 wide) the overlay of all decided references
+opens through the folded-away decision history with every row of the account,
+in Arabic, without running past the edge; no script error on the way.
 """
 from __future__ import annotations
 
@@ -44,9 +53,9 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_decisions_fetch_page_browser.cjs"
-SERVER_PORT = 19860
+SERVER_PORT = 19782
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 5
+EXPECTED_CHECKS = 9
 
 
 def _node_exe() -> str | None:
