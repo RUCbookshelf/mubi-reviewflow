@@ -834,9 +834,10 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
                               ("corarbza",))
         tid = task["task_id"]
         owner_uid = self.users["corowner"]["user_id"]
-        self._vote(tid, "corowner", KEY_A, "include")
+        # Distinct vote contents: identical packages are refused at the merge.
+        self._vote(tid, "corowner", KEY_A, "include", reason="OWN-LATE")
         self._vote(tid, "cormemba", KEY_A, "exclude", reason="SECRET-LATE")
-        self._vote(tid, "cormembb", KEY_A, "include")
+        self._vote(tid, "cormembb", KEY_A, "include", reason="MEMB-LATE")
         self._seal_one(task, KEY_A, "corarbza", reason="LOOK-LATE",
                        decision="include")
         # The sealing arbitrator leaves; a later-joined arbitrator keeps
