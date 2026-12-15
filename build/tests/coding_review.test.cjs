@@ -2210,7 +2210,10 @@ const listedVersions = {freezes: () => ({freezes: VERSIONS, total: VERSIONS.leng
 const groupsOf = page => page.recordsTable.children.slice(1);
 const rowButton = row => find(row, child => child.tag === 'button');
 const versionRows = page => page.versionTable.children[1].children;
-const differences = page => page.compareTable.children[0]?.children || [];
+/* The rows of the differences: the body of the table (its head, when there is one, is the first child). */
+const differences = page => find(page.compareTable, child => child.tag === 'tbody')?.children || [];
+/* The names of the columns of the differences: null while there is no difference on show. */
+const differenceHead = page => texts(find(page.compareTable, child => child.tag === 'thead')?.children[0] || {children: []});
 
 test('the list of the frozen versions groups them by name with the newest first, marks the latest of each name, says which version superseded the others, and shows every number and word of a row as the server gave them', async () => {
   const page = await openDesk(listedVersions);
@@ -2372,12 +2375,24 @@ test('the version on screen is compared with the one before it under the same na
   assert.deepEqual(texts(differences(page)[1]), ['新增', 'Report K1 · arm', '—', '→', 'Control', 'New cell.'], 'a field the queue no longer has is named by its key');
   assert.deepEqual(texts(differences(page)[2]), ['去掉', 'Report K2 · Study design', 'RCT', '→', '—', ''], 'a removed cell has no new value and no reason of its own');
   assert.deepEqual(texts(differences(page)[3]), ['改了', 'Report K2 · Sample size', '6', '→', '12', 'Counted twice.'], 'the report by its title, the field by its name of now');
+  assert.deepEqual(differenceHead(page), ['种类', '文献 · 字段', '旧值', '', '新值', '理由'],
+    'a head names the columns: the kind, the report and the field, the old value, the new one and the reason (the arrow has no name)');
+  assert.deepEqual(find(page.compareTable, child => child.tag === 'thead').children[0].children.map(cell => [cell.tag, cell.attrs?.scope ?? null]),
+    [['th', 'col'], ['th', 'col'], ['th', 'col'], ['th', null], ['th', 'col'], ['th', 'col']], 'the cells of the head are heads of columns');
+  assert.deepEqual(differences(page).map(row => row.children[5].attrs?.['data-label']), ['理由', '理由', '理由', '理由'],
+    'the reason of every difference carries its word, which the card of a phone shows in front of it');
   assert.equal(page.comparePager.hidden, true, 'one page: no pager');
   assert.equal(page.recordsStatus.textContent, '');
   assert.match(page.style, /\.rf-coding-review-diff td:nth-child\(1\),\.rf-coding-review-diff td:nth-child\(n\+3\):nth-child\(-n\+5\)\{white-space:nowrap;overflow-wrap:normal\}/,
     'the kind and the two values of a difference are never broken in the middle');
   assert.match(page.style, /\.rf-coding-review-diff td:nth-child\(6\)\{overflow-wrap:normal\}/, 'the reason wraps at its spaces only');
   assert.match(page.style, /\.rf-coding-review-diff\{min-width:560px\}/, 'on a phone the table of the differences keeps the width it needs');
+  assert.match(page.style, /@media\(max-width:700px\)\{\.rf-coding-review-diff\{min-width:0\}\.rf-coding-review-diff thead\{display:none\}\.rf-coding-review-diff tbody\{display:block\}\.rf-coding-review-diff tbody tr\{display:grid;grid-template-columns:minmax\(0,1fr\) auto minmax\(0,1fr\)/,
+    'narrower than 700px a difference is a card of its own with the old value, the arrow and the new value on one line, and nothing scrolls sideways');
+  assert.match(page.style, /\.rf-coding-review-diff td:nth-child\(-n\+2\),\.rf-coding-review-diff td:nth-child\(6\)\{grid-column:1\/-1\}/,
+    'the kind, the report and the field, and the reason take the whole width of the card');
+  assert.match(page.style, /\.rf-coding-review-diff td:nth-child\(6\)::before\{content:attr\(data-label\) " ";color:var\(--muted\)\}/,
+    'the card says "reason" in front of the sentence');
   await page.change(page.compareKind, 'added');
   assert.equal(differences(page).length, 1);
   assert.deepEqual(texts(differences(page)[0]), ['新增', 'Report K1 · arm', '—', '→', 'Control', 'New cell.']);

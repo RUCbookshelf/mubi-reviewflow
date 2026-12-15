@@ -111,6 +111,11 @@
        phone the table keeps the width it needs and scrolls sideways inside the dialog instead. */
     '.rf-coding-review-diff td:nth-child(6){overflow-wrap:normal}',
     '.rf-coding-review-diff{min-width:560px}',
+    /* Narrower than 700px the differences do not scroll sideways: each one is a card of its own.
+       The kind, then the report and the field, take the whole width; the old value, the arrow and
+       the new value share one line (from right to left the old value stands on the right, as in
+       the table); the reason comes last with its word in front of it. */
+    '@media(max-width:700px){.rf-coding-review-diff{min-width:0}.rf-coding-review-diff thead{display:none}.rf-coding-review-diff tbody{display:block}.rf-coding-review-diff tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:4px 8px;border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin:0 0 10px}.rf-coding-review-diff tbody td{display:block;min-width:0;border:0!important;padding:0!important;white-space:normal!important;overflow-wrap:anywhere!important}.rf-coding-review-diff td:nth-child(-n+2),.rf-coding-review-diff td:nth-child(6){grid-column:1/-1}.rf-coding-review-diff td:nth-child(1){font-weight:600}.rf-coding-review-diff td:nth-child(4){text-align:center}.rf-coding-review-diff td:nth-child(6)::before{content:attr(data-label) " ";color:var(--muted)}}',
     /* The block that chooses a frozen version in the panel that saves an analysis (a dialog of
        another script, watched for and dressed at run time). */
     '.rf-coding-review-cite{margin:10px 0 12px}',
@@ -1652,11 +1657,17 @@
     /* In a page read from right to left the old value stands on the right and the new one on the
        left, so the arrow points the other way. */
     const arrow = document.documentElement?.dir === 'rtl' ? '←' : '→';
-    compareTable.replaceChildren(el('tbody', {}, ...shown.map(cell => el('tr', {},
+    /* The head names the columns: the kind of a difference, the report and the field, the old
+       value, the new one (the column of the arrow between them has no name) and the reason. */
+    const head = shown.length ? el('thead', {}, el('tr', {},
+      ['diff_kind', 'diff_report_field', 'diff_old', '', 'diff_new', 'reason'].map(key =>
+        el('th', key ? {scope: 'col', text: label(key)} : {text: ''})))) : null;
+    compareTable.replaceChildren(...(head ? [head] : []), el('tbody', {}, ...shown.map(cell => el('tr', {},
       el('td', {text: label('change.' + cell.change)}),
       el('td', {dir: 'auto', text: titleOf(cell.item_key, titles) + ' · ' + (names.get(String(cell.field_key)) || String(cell.field_key ?? ''))}),
       el('td', {dir: 'auto', text: sideValue(cell.base)}), el('td', {text: arrow}), el('td', {dir: 'auto', text: sideValue(cell.head)}),
-      el('td', {dir: 'auto', text: String(cell.head?.rationale ?? '')})))));
+      /* On a phone the card of a difference says "reason" in front of the sentence. */
+      el('td', {dir: 'auto', 'data-label': label('reason'), text: String(cell.head?.rationale ?? '')})))));
     recordsStatus.textContent = '';
   }
 

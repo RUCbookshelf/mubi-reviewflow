@@ -2243,7 +2243,8 @@ function keysLine(selector) {
         `没变 ${third.n_records - 1} 格 · 改了 1 格 · 新增 0 格 · 去掉 0 格`);
       const differences = await tableTexts(page, '.rf-coding-review-diff');
       note('the differences', differences);
-      assert.deepEqual(differences, [['改了', `${title} · Sample size`, was, '→', '121', 'Counted again.']]);
+      assert.deepEqual(differences, [['种类', '文献 · 字段', '旧值', '', '新值', '理由'],
+        ['改了', `${title} · Sample size`, was, '→', '121', 'Counted again.']], 'a head names the columns, then the difference');
       await shot(page, 'coding-review-31c-compare-zh');
       /* Another version on the earlier side: compared again with it. */
       await page.locator(RECORDS + ' .rf-coding-review-filters select').nth(0).selectOption({ label: 'Final cut · 第 1 版' });
@@ -2286,8 +2287,9 @@ function keysLine(selector) {
       assert.equal(compared.spoken, '', 'nothing left in Chinese in the comparison, but the reasons the coders wrote');
       assert.match(compared.text, /Unchanged \d+ · changed 1 · added 0 · removed 0/);
       const differences = await tableTexts(english, '.rf-coding-review-diff');
-      assert.equal(differences.length, 1);
-      assert.deepEqual(differences[0], ['Changed', `${comparedCell.title} · Sample size`, comparedCell.was, '→', '121', 'Counted again.']);
+      assert.equal(differences.length, 2, 'the head and the one difference');
+      assert.deepEqual(differences[0], ['Kind', 'Report · field', 'Old value', '', 'New value', 'Reason'], 'the head speaks English');
+      assert.deepEqual(differences[1], ['Changed', `${comparedCell.title} · Sample size`, comparedCell.was, '→', '121', 'Counted again.']);
       await shot(english, 'coding-review-32c-compare-en');
       await closeRecords(english);
       await closeDesk(english);
@@ -2325,9 +2327,21 @@ function keysLine(selector) {
       assert.equal(compared.spoken, '', 'nothing left in Chinese in the comparison, but the reasons the coders wrote');
       const differences = await tableTexts(arabic, '.rf-coding-review-diff');
       note('the differences in Arabic', differences);
-      assert.equal(differences.length, 1);
-      assert.equal(differences[0][0], 'تغيّرت');
-      assert.equal(differences[0][3], '←', 'from right to left the arrow points from the old value to the new one');
+      assert.equal(differences.length, 2, 'the head and the one difference');
+      assert.deepEqual(differences[0].slice(0, 5), ['النوع', 'التقرير · الحقل', 'القيمة السابقة', '', 'القيمة الجديدة'], 'the head speaks Arabic, with the word of the desk for a report');
+      assert.equal(/[A-Za-z]/.test(differences[0][5]), false, 'the word of the reason speaks Arabic too: ' + differences[0][5]);
+      assert.equal(differences[1][0], 'تغيّرت');
+      assert.equal(differences[1][3], '←', 'from right to left the arrow points from the old value to the new one');
+      /* From right to left the head reads from the right: the old value is the third column from
+         the right and the new value the third from the left, as the cells of the difference. */
+      const columns = await arabic.evaluate(selector => {
+        const row = document.querySelector(selector + ' .rf-coding-review-diff tbody tr');
+        const head = document.querySelector(selector + ' .rf-coding-review-diff thead tr');
+        const middle = cell => { const box = cell.getBoundingClientRect(); return (box.left + box.right) / 2; };
+        const cells = [...row.querySelectorAll('td')], heads = [...head.querySelectorAll('th')];
+        return [middle(heads[2]) > middle(heads[4]), middle(cells[2]) > middle(cells[4])];
+      }, RECORDS);
+      assert.deepEqual(columns, [true, true], 'the old value stands on the right in the head and in the difference');
       /* The reason is the user's own words: on a page read from right to left it keeps its own
          direction, so a Latin sentence keeps its full stop on its right. */
       const reason = arabic.locator(RECORDS + ' .rf-coding-review-diff tbody tr td').nth(5);
@@ -2363,17 +2377,96 @@ function keysLine(selector) {
       await inside('the comparison');
       assert.equal(await phone.locator(RECORDS + ' .rf-coding-review-diff tbody tr').count(), 1);
       await shot(phone, 'coding-review-34c-compare-phone-390');
-      /* In how many lines the text of each cell is set: the table keeps the width it needs (it
-         scrolls sideways inside the dialog), so nothing is broken in the middle of a word. */
-      const lines = await phone.evaluate(selector => [...document.querySelectorAll(selector + ' .rf-coding-review-diff tbody tr:first-child td')]
-        .map(cell => { const range = document.createRange(); range.selectNodeContents(cell); return range.getClientRects().length; }), RECORDS);
-      const scroll = await phone.evaluate(selector => { const grid = document.querySelector(selector + ' .rf-coding-review-diff').parentElement; return [grid.scrollWidth, grid.clientWidth]; }, RECORDS);
-      note('the lines of the cells of the difference on the phone, and the width of the table and of its frame', { lines, scroll });
-      assert.deepEqual(lines, [1, 1, 1, 1, 1, 1], 'every cell of the difference is written on one line');
-      assert.ok(scroll[0] > scroll[1], 'the table is wider than its frame and scrolls inside it: ' + scroll.join(' > '));
+      /* Narrower than 700px a difference is a card of its own: nothing scrolls sideways, the
+         old value, the arrow and the new value share one line (the old one first), the reason
+         comes last behind its word. */
+      const card = await phone.evaluate(selector => {
+        const row = document.querySelector(selector + ' .rf-coding-review-diff tbody tr');
+        const cells = [...row.querySelectorAll('td')].map(cell => { const box = cell.getBoundingClientRect(); return {top: Math.round(box.top), left: Math.round(box.left), right: Math.round(box.right), width: Math.round(box.width)}; });
+        const box = row.getBoundingClientRect();
+        const grid = document.querySelector(selector + ' .rf-coding-review-diff').parentElement;
+        return {cells, row: [Math.round(box.left), Math.round(box.right)], scroll: [grid.scrollWidth, grid.clientWidth], layout: getComputedStyle(row).display,
+          reasonWord: getComputedStyle(row.querySelectorAll('td')[5], '::before').content,
+          headShown: getComputedStyle(document.querySelector(selector + ' .rf-coding-review-diff thead')).display};
+      }, RECORDS);
+      note('the card of the difference on the phone', card);
+      assert.equal(card.layout, 'grid', 'a difference is laid out as a card, not as a row of a table');
+      assert.equal(card.headShown, 'none', 'the head of the table is not shown on a phone');
+      assert.ok(card.scroll[0] <= card.scroll[1] + 1, 'nothing scrolls sideways: ' + card.scroll.join(' / '));
+      assert.ok(card.row[0] >= -0.5 && card.row[1] <= 390.5, 'the card stays inside the window: ' + card.row.join('..'));
+      assert.ok(Math.abs(card.cells[2].top - card.cells[4].top) <= 1 && card.cells[2].right <= card.cells[3].left && card.cells[3].right <= card.cells[4].left,
+        'the old value, the arrow and the new value share one line, the old one first: ' + JSON.stringify(card.cells.slice(2, 5)));
+      assert.ok(card.cells[5].top >= card.cells[4].top + 8, 'the reason comes under the line of the values');
+      assert.ok(card.reasonWord.includes('理由'), 'the card says the word of the reason in front of the sentence: ' + card.reasonWord);
+      /* The same card from right to left: the old value stands on the right and the new one on
+         the left, the arrow points from the old to the new, the word of the reason is Arabic. */
+      await phone.evaluate(() => RFLang.set('ar'));
+      await waitFor(phone, selector => (document.querySelector(selector + ' h3')?.textContent || '') === 'المقارنة مع إصدار آخر',
+        'the comparison speaks Arabic', { arg: RECORDS });
+      const fromRight = await phone.evaluate(selector => {
+        const row = document.querySelector(selector + ' .rf-coding-review-diff tbody tr');
+        const cells = [...row.querySelectorAll('td')].map(cell => { const box = cell.getBoundingClientRect(); return {left: Math.round(box.left), top: Math.round(box.top)}; });
+        const grid = document.querySelector(selector + ' .rf-coding-review-diff').parentElement;
+        return {cells, arrow: row.querySelectorAll('td')[3].textContent, direction: getComputedStyle(row).direction,
+          word: getComputedStyle(row.querySelectorAll('td')[5], '::before').content, scroll: [grid.scrollWidth, grid.clientWidth]};
+      }, RECORDS);
+      note('the card of the difference from right to left on the phone', fromRight);
+      assert.equal(await phone.evaluate(() => document.documentElement.dir), 'rtl');
+      assert.equal(fromRight.direction, 'rtl', 'the card is laid out from right to left');
+      assert.equal(fromRight.arrow, '←', 'the arrow points from the old value to the new one');
+      assert.ok(Math.abs(fromRight.cells[2].top - fromRight.cells[4].top) <= 1 && fromRight.cells[2].left > fromRight.cells[4].left,
+        'the old value on the right and the new one on the left, on one line: ' + JSON.stringify(fromRight.cells.slice(2, 5)));
+      assert.ok(fromRight.scroll[0] <= fromRight.scroll[1] + 1, 'nothing scrolls sideways from right to left: ' + fromRight.scroll.join(' / '));
+      assert.ok(fromRight.word.includes('السبب'), 'the word of the reason speaks Arabic: ' + fromRight.word);
+      await shot(phone, 'coding-review-34d-compare-phone-arabic');
       await closeRecords(phone);
       await closeDesk(phone);
       assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
+    });
+
+    /* ---------- the extraction panel of the coding page ---------- */
+
+    await check('on the coding page the four inputs of the diagnostic template are on screen under that template only: what the panel hides is out of sight', async () => {
+      const page = await open(browser, owner.token);
+      pages.push(page);
+      await codingPage(page, coded);
+      const head = page.locator('.rf-extract-head');
+      await head.waitFor({ state: 'visible', timeout: 15000 });
+      if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
+      await waitFor(page, () => document.querySelectorAll('#rfXTpl option').length > 1, 'the templates of the panel are listed', { timeout: 15000 });
+      /* The row of the four inputs of the diagnostic template is found by what it holds. */
+      await page.evaluate(() => {
+        for (const row of document.querySelectorAll('#rfExtractPanel .rf-x-row')) {
+          const marks = [...row.querySelectorAll('input')].map(input => input.getAttribute('placeholder') || '');
+          if (marks.length === 4 && marks.some(text => /index_test/.test(text))) row.id = 'gate-extract-dta-row';
+        }
+      });
+      const row = page.locator('#gate-extract-dta-row');
+      assert.equal(await row.count(), 1, 'the row of the four inputs of the diagnostic template is there');
+      const templates = await page.locator('#rfXTpl option').evaluateAll(nodes => nodes.map(node => node.value).filter(Boolean));
+      note('the templates of the extraction panel', templates);
+      assert.ok(templates.includes('diagnostic_2x2') && templates.length >= 4, 'the four templates are offered: ' + JSON.stringify(templates));
+      for (const value of templates) {
+        await page.evaluate(wanted => {
+          const select = document.getElementById('rfXTpl');
+          select.value = wanted;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        }, value);
+        await page.waitForTimeout(400);
+        /* Seen or not seen, as a visitor would: the box of each input, never the attribute alone. */
+        const shown = [];
+        for (let index = 0; index < 4; index += 1) shown.push(await row.locator('input').nth(index).isVisible());
+        if (value === 'diagnostic_2x2') assert.deepEqual(shown, [true, true, true, true], 'under the diagnostic template the four inputs are on screen');
+        else assert.deepEqual(shown, [false, false, false, false], `under ${value} the inputs of the diagnostic template are out of sight`);
+      }
+      /* Everything else the panel hides is out of sight too. */
+      const laidOut = await page.evaluate(() => [...document.querySelectorAll('#rfExtractPanel [hidden]')]
+        .filter(node => { const box = node.getBoundingClientRect(); return getComputedStyle(node).display !== 'none' && (box.width > 0 || box.height > 0); })
+        .map(node => node.tagName.toLowerCase() + '.' + [...node.classList].join('.')));
+      assert.deepEqual(laidOut, [], 'nothing that carries "hidden" holds a place on the page');
+      await page.locator('.rf-extract-head').click();
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
+      await page.context().close();
     });
 
     /* ---------- the fifth part ---------- */
@@ -2424,51 +2517,6 @@ function keysLine(selector) {
       note('the choice with a version that is not the newest', noted.note);
       assert.equal(noted.noteHidden, false);
       assert.equal(noted.note, CITED_WORDS.zh.newer(offer.latestOfSuperseded.version));
-    /* ---------- the extraction panel of the coding page ---------- */
-
-    await check('on the coding page the four inputs of the diagnostic template are on screen under that template only: what the panel hides is out of sight', async () => {
-      const page = await open(browser, owner.token);
-      pages.push(page);
-      await codingPage(page, coded);
-      const head = page.locator('.rf-extract-head');
-      await head.waitFor({ state: 'visible', timeout: 15000 });
-      if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
-      await waitFor(page, () => document.querySelectorAll('#rfXTpl option').length > 1, 'the templates of the panel are listed', { timeout: 15000 });
-      /* The row of the four inputs of the diagnostic template is found by what it holds. */
-      await page.evaluate(() => {
-        for (const row of document.querySelectorAll('#rfExtractPanel .rf-x-row')) {
-          const marks = [...row.querySelectorAll('input')].map(input => input.getAttribute('placeholder') || '');
-          if (marks.length === 4 && marks.some(text => /index_test/.test(text))) row.id = 'gate-extract-dta-row';
-        }
-      });
-      const row = page.locator('#gate-extract-dta-row');
-      assert.equal(await row.count(), 1, 'the row of the four inputs of the diagnostic template is there');
-      const templates = await page.locator('#rfXTpl option').evaluateAll(nodes => nodes.map(node => node.value).filter(Boolean));
-      note('the templates of the extraction panel', templates);
-      assert.ok(templates.includes('diagnostic_2x2') && templates.length >= 4, 'the four templates are offered: ' + JSON.stringify(templates));
-      for (const value of templates) {
-        await page.evaluate(wanted => {
-          const select = document.getElementById('rfXTpl');
-          select.value = wanted;
-          select.dispatchEvent(new Event('change', { bubbles: true }));
-        }, value);
-        await page.waitForTimeout(400);
-        /* Seen or not seen, as a visitor would: the box of each input, never the attribute alone. */
-        const shown = [];
-        for (let index = 0; index < 4; index += 1) shown.push(await row.locator('input').nth(index).isVisible());
-        if (value === 'diagnostic_2x2') assert.deepEqual(shown, [true, true, true, true], 'under the diagnostic template the four inputs are on screen');
-        else assert.deepEqual(shown, [false, false, false, false], `under ${value} the inputs of the diagnostic template are out of sight`);
-      }
-      /* Everything else the panel hides is out of sight too. */
-      const laidOut = await page.evaluate(() => [...document.querySelectorAll('#rfExtractPanel [hidden]')]
-        .filter(node => { const box = node.getBoundingClientRect(); return getComputedStyle(node).display !== 'none' && (box.width > 0 || box.height > 0); })
-        .map(node => node.tagName.toLowerCase() + '.' + [...node.classList].join('.')));
-      assert.deepEqual(laidOut, [], 'nothing that carries "hidden" holds a place on the page');
-      await page.locator('.rf-extract-head').click();
-      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
-      await page.context().close();
-    });
-
       await shot(page, 'coding-review-35b-analysis-not-latest-zh');
       await page.locator(CITE + ' select').selectOption(offer.chosen);
       assert.equal(await page.locator(CITE + ' p[role="note"]').isHidden(), true, 'the note is gone for the newest version');
