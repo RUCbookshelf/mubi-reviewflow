@@ -11,8 +11,10 @@ apply_keeper_fill / decide_metadata / import_review_undo）造一个任务：
   记录状态、补空后的工作副本、_candidate_merged_members、decide_candidate
   的返回与身份事件、public_record 给出的内容；
 - 暂存的记录（还没激活）两列不动，照旧从列里读；
-- 导入/裁决路径上「读这两列」的取数是批量的：统一入口整批一次，不是每条
-  记录查一次；
+- 导入/裁决路径上「读这两列」的取数走统一入口：大库快速路开着时，pending
+  清单不为清单整批取副本，要比对的全文按编号一条一条回读，回读条数跟着
+  命中走、不随记录数增长；快速路关着时 pending 的补空整批一次；被合并成员
+  一批一次；
 - _record_identity_decision 对两列已清空、有文献行的记录取现建内容；确实
   建不出来（没有文献行）才照原来的退路当空；坏行（列里有内容但不是合法
   JSON）照旧当空。
@@ -430,9 +432,10 @@ class ImportModuleReads(unittest.TestCase):
                 self.assertEqual(store.dumps(copy), stored[rid][0],
                                  'staged record %s must read its stored column' % rid)
 
-    # -- 导入/裁决路径上的取数是批量的 ---------------------------------------
+    # -- 导入/裁决路径上的取数走统一入口：快速路按命中逐条回读，老路整批一次 --
 
-    def test_03_fetches_are_batched_on_import_and_review_paths(self):
+    def _counted_scenario(self, name, blank, lean):
+        """在指定开关状态下跑一遍场景，返回（阶段, 份数）的取数清单和各步输出。"""
         phases = {'current': None}
         calls = []
         real = store.record_copies
@@ -444,13 +447,21 @@ class ImportModuleReads(unittest.TestCase):
             return real(conn, record_ids, **options)
 
         store.record_copies = counting
-        self.addCleanup(setattr, store, 'record_copies', real)
-        cap = run_scenario(self._db('count-blank'), blank=True, phases=phases)
-        # pending 的补空：整批一次（一条语句带上全部空列编号），不是每条一次查询。
+        try:
+            with mock.patch.object(runtime_switches, 'IMPORT_PREPARE_LEAN', lean):
+                cap = run_scenario(self._db(name), blank=blank, phases=phases)
+        finally:
+            store.record_copies = real
+        return calls, cap
+
+    def test_03_fetches_are_batched_on_import_and_review_paths(self):
+        # 快速路关着（整库清单的老路）：pending 的补空整批一次（一条语句带上
+        # 全部空列编号），不是每条一次查询。
+        calls, cap = self._counted_scenario('count-lean-off', blank=True, lean=False)
         for batch in ('b2', 'b3'):
             blanks = cap['blanks-%s' % batch]
-            phase = 'prepare-%s' % batch
-            fills = [size for name, size in calls if name == phase and size == blanks]
+            fills = [size for name, size in calls
+                     if name == 'prepare-%s' % batch and size == blanks]
             self.assertEqual(fills, [blanks],
                              'pending copies on %s must come from one batch call' % batch)
             self.assertGreater(blanks, 10, batch)
@@ -458,15 +469,44 @@ class ImportModuleReads(unittest.TestCase):
         merged = [size for name, size in calls if name == 'merged']
         self.assertEqual(merged, [1],
                          'merged member copies must come from one batch call')
-        # 两列都存着时（今天的世界）：补空一条语句都不发。
-        calls.clear()
-        cap2 = run_scenario(self._db('count-stored'), blank=False, phases=phases)
+        # 两列都存着时（老路）：补空一条语句都不发。
+        calls, cap = self._counted_scenario('count-lean-off-stored', blank=False, lean=False)
         for batch in ('b2', 'b3'):
-            blanks = cap2['blanks-%s' % batch]
+            blanks = cap['blanks-%s' % batch]
             self.assertEqual(blanks, 0, batch)
             self.assertEqual([size for name, size in calls
                               if name == 'prepare-%s' % batch and size == blanks], [],
                              'no copy fetch is expected while every column is stored')
+        # 快速路开着（默认）：pending 清单只读判定要用的几列，不为清单整批取
+        # 副本；要比对的全文按编号经同一统一入口一条一条回读，回读条数跟着
+        # 命中走，不随记录数增长（空列 12 条只回读 4 次、27 条只回读 1 次）。
+        calls, cap = self._counted_scenario('count-lean-on', blank=True, lean=True)
+        for batch in ('b2', 'b3'):
+            blanks = cap['blanks-%s' % batch]
+            sizes = [size for name, size in calls if name == 'prepare-%s' % batch]
+            self.assertTrue(sizes, batch)
+            self.assertNotIn(blanks, sizes,
+                             'pending copies on %s must not come from one whole-batch '
+                             'call: the pending list itself reads no copies' % batch)
+            self.assertEqual(set(sizes), {1},
+                             'every full-text read-back on %s must go through the '
+                             'shared entry one record at a time' % batch)
+            self.assertLess(len(sizes), blanks,
+                            'read-backs on %s must follow comparison hits, not the '
+                            'record count' % batch)
+        merged = [size for name, size in calls if name == 'merged']
+        self.assertEqual(merged, [1],
+                         'merged member copies must come from one batch call')
+        # 两列都存着时快速路同样按命中回读：读的条数不随列存不存变。
+        stored_calls, _ = self._counted_scenario('count-lean-on-stored', blank=False, lean=True)
+        for batch in ('b2', 'b3'):
+            stored_sizes = [size for name, size in stored_calls
+                            if name == 'prepare-%s' % batch]
+            blank_sizes = [size for name, size in calls
+                           if name == 'prepare-%s' % batch]
+            self.assertEqual(stored_sizes, blank_sizes,
+                             'read-back count on %s must not depend on whether the '
+                             'columns are stored' % batch)
 
     # -- 身份判定：空列现建，建不出来才当空 ----------------------------------
 
