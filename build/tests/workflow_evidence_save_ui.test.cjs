@@ -85,3 +85,38 @@ for(const mode of ['personal','coding_submission_evidence'])test(`empty ${mode} 
   assert.equal(requests.filter(request=>request.options?.method==='POST').length,0);
   await E.render();assert.equal(E.dirty(),false,'returning to the empty schema stays clean');
 });
+/* A coding form that is read-only (the stage is paused, or the policy or the source scope does not allow
+   saving) starts with a lead-in. It is asked from the dictionary under its Chinese sentence, the way the
+   read-only card of the screening pages asks; the English sentence used to be the key, so only the
+   Chinese and the English interface had words for it. */
+test('the lead-in of a read-only coding form is asked from the dictionary by its Chinese sentence',async()=>{
+  const makeNode=(tag,attrs={})=>({tag,attrs,dataset:{},textContent:attrs.text||'',children:[],open:false,
+    classList:{toggle(){}},setAttribute(name,value){this.attrs[name]=value;},addEventListener(){},append(...children){this.children.push(...children);},
+    prepend(...children){this.children.unshift(...children);},replaceChildren(...children){this.children=children;},
+    querySelector(){return null;},querySelectorAll(){return [];}});
+  const elements=Object.fromEntries(['cbForms','cbSave','cbLabel','cbTitle','cbStatus','wf-coding-entry'].map(id=>[id,makeNode('div')]));
+  const asked=[];
+  const LEAD='只读：当前策略或来源范围不允许保存。',WORDS='Translated lead-in of the read-only form';
+  const dictionary={[LEAD]:WORDS};
+  const field={id:'1',name:'Design',dtype:'text'};
+  const item={article:{zotero_key:'R1'},writable:false,reason:'task_read_only',policy_version:1,evidence:{},dimensions:[field]};
+  const sandbox={
+    WorkflowControls:{scope:()=> 'task|owner',renderAllowed:()=>true,refreshing:()=>false,version:()=>1,settings:()=>({}),item:async()=>item,
+      reason:value=>'REASON '+value,savedWorkChecklist:()=>null,errorText:error=>error.message},
+    S:{cbQueue:[{zotero_key:'R1'}],cbIdx:0,codingFormReady:true,taskVersion:1,screener:'owner',dims:[field]},
+    $:selector=>elements[selector.slice(1)]||null,$$:()=>[],
+    T:text=>{asked.push(text);return dictionary[text]||text;},el:makeNode,document:{addEventListener(){},dispatchEvent(){}},
+    URL:{revokeObjectURL(){}},localStorage:{getItem:()=>null,setItem(){}},Event:class{constructor(type){this.type=type;}},openBenchPdf(){},
+    api:async(url,options)=>item
+  };
+  sandbox.window=sandbox;vm.runInNewContext(original,sandbox);
+  const E=sandbox.WorkflowEvidence;E.setContext('personal');
+  await E.render();
+  const leadIn=elements.cbForms.children.find(child=>child.attrs.class==='wf-readonly');
+  assert.ok(leadIn,'the read-only form starts with the lead-in: '+JSON.stringify(elements.cbForms.children.map(child=>[child.tag,child.attrs.class,child.textContent])));
+  assert.equal(leadIn.textContent,WORDS,'the words the dictionary of the interface language has for the sentence');
+  assert.ok(asked.includes(LEAD),'the sentence is asked for by its Chinese wording');
+  assert.equal(asked.includes('Read-only: current policy or source scope does not allow saving.'),false,'the English sentence is no longer the key');
+  assert.equal(elements.cbForms.children[1].textContent,'REASON task_read_only','under it, why this report is read-only');
+  assert.equal(E.dirty(),false);
+});
