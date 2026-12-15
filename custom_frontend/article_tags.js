@@ -324,7 +324,9 @@
         if (error.errorCode === 'article_tags_tag_unavailable') reread();
         if (state.key !== key) return;
         rollback?.();
-        state.status.textContent = (rollback ? T('标签没有保存，已改回原来的样子。') + ' ' : '') + error.message;
+        /* 服务器对只读任务的拒绝只带代号（task_read_only），没有一句话：这时不说状态码，说这件事。 */
+        state.status.textContent = (rollback ? T('标签没有保存，已改回原来的样子。') + ' ' : '')
+          + (error.code === 'task_read_only' ? T('任务现在是只读的，改不了标签。') : error.message);
         state.status.hidden = false;
       } finally {
         state.busy--;

@@ -2031,5 +2031,10 @@
     '这个任务还没有负责人记录，目前无法在服务器上管理。': 'لا يوجد مالك مسجل لهذه المهمة، فلا يمكن إدارتها على الخادم بعد.',
     '维度名称已存在：{name}（请改用其他名称）': 'اسم البُعد مستخدم بالفعل: {name}. اختر اسمًا آخر.'
   })) window.RFArabic.set(k, v);
+  /* The tags block when the task is read-only and the server's refusal carries no sentence of its
+     own (article_tags.js): asked for by its Chinese wording, like the other sentences of the block. */
+  for (const [k, v] of Object.entries({
+    '任务现在是只读的，改不了标签。': 'المهمة للقراءة فقط الآن، لا يمكن تغيير وسومها.'
+  })) window.RFArabic.set(k, v);
   if (window.RFLang?.get?.() === 'ar') window.RFLang.set?.('ar');
 })();

@@ -261,7 +261,7 @@ async function openPage({switch: on = true, groups = GROUPS(), refuse = () => fa
     const key = url.split('/article-tags/marks/')[1];
     if (method === 'GET') return {available: true, article_key: key,
       tags: (marks[key] || []).map(tag_id => ({tag_id, name: WORDS[tag_id]}))};
-    if (refuse(init.body)) throw Object.assign(new Error('服务器拒绝了这一次。'), {errorCode: refuse.errorCode});
+    if (refuse(init.body)) throw Object.assign(new Error(refuse.message || '服务器拒绝了这一次。'), {errorCode: refuse.errorCode, code: refuse.code, status: refuse.status});
     const before = [...marks[key]];
     for (const id of init.body.remove || []) marks[key].splice(marks[key].indexOf(id), 1);
     for (const id of init.body.add || []) if (!marks[key].includes(id)) marks[key].push(id);
@@ -498,6 +498,31 @@ test('a tick is saved at once; a refusal puts the box back and says why', async 
   assert.equal(status.hidden, true, 'the message of the refusal goes away with the next tick');
   same(view.workspace.map(call => call.slice(0, 3)), [['tagsChanged', 'screen', 'K1']]);
   same(view.workspace[0][3].map(tag => tag.name), ['队列'], 'the list is told the tags in the order of the task');
+});
+
+/* The server refuses the save on a task that is read-only with its code alone (task_read_only) and no
+   sentence, so the request helper of the page says only the status number. The block says what happened. */
+test('a refusal because the task is read-only, answered with its code and no sentence: the block says so, not the status number', async () => {
+  const refuse = body => body.add.includes('key');
+  refuse.code = 'task_read_only';
+  refuse.status = 409;
+  refuse.message = '请求失败（409）';
+  const view = await openPage({refuse});
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+  await tick(view.box('重点'), true);
+  assert.equal(view.box('重点').checked, false, 'the box is back');
+  const status = view.block().querySelector('.rf-tags-status');
+  assert.equal(status.hidden, false);
+  assert.equal(status.textContent, '标签没有保存，已改回原来的样子。 任务现在是只读的，改不了标签。');
+  same(view.picked().querySelectorAll('.chip'), [], 'nothing picked under the title');
+  /* The sentence is in the dictionary of the ten languages and in the Arabic one, under its Chinese wording. */
+  const words = '任务现在是只读的，改不了标签。';
+  const row = read('interface_locale.js').split('\n').find(line => line.trim().startsWith(`["${words}",`));
+  assert.ok(row, 'a row of the ten languages');
+  assert.equal(vm.runInNewContext(`[${row.trim().replace(/,$/, '')}]`)[0].length, 10);
+  const window = {RFLang: {register() {}, get: () => 'zh-CN', set() {}}};
+  vm.runInNewContext(read('arabic_locale.js'), {window}, {filename: 'arabic_locale.js'});
+  assert.equal(typeof Object.fromEntries(window.RFArabic.entries())[words], 'string');
 });
 
 test('a one-choice group swaps its tick in one request', async () => {

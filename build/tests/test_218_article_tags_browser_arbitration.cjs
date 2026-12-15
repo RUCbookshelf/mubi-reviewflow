@@ -760,8 +760,10 @@ async function finish(browser) {
         await boxOf(page, REVIEW).click();
         for (const deadline = Date.now() + 15000; !held && Date.now() < deadline;) await page.waitForTimeout(100);
         assert.deepEqual(held, { method: 'PUT', body: { stage: 'arbitration', add: [ids[REVIEW]], remove: [] } }, 'the one save request was held');
-        const seen = await readWhen(page, one => unticked(one) && one.status.startsWith('标签没有保存，已改回原来的样子。'),
-          'the tick went back, the block says why');
+        /* The server answers a task that is read-only with its code alone, no sentence: the block
+         says what happened in its own words, not the status number. */
+        const seen = await readWhen(page, one => unticked(one) && one.status === '标签没有保存，已改回原来的样子。 任务现在是只读的，改不了标签。',
+          'the tick went back, the block says the task is read-only');
         note('the words of the block after the refusal', seen.status);
         assert.deepEqual(rowOf(seen, CONFLICTS[2]).tags, [], 'the row did not learn the refused tick');
         await shot(page, 'arb-tags-refused-1280');
