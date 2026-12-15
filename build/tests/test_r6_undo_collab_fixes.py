@@ -380,8 +380,9 @@ class StaticGuardTests(unittest.TestCase):
         # 冲突裁决页页脚「暂未生效」那一条改成只说数（新句子）；和集成线合并后令牌上调到 20261213-arbws8-count-sentence 并重新钉对。
         # the task library tidying sentences joined the interface dictionary
         # The import page says how a tidying pass that blocked the import ended (finished, stopped, stopped halfway)
-        pinned_token = '20261214-import-tidying-ended'
-        pinned_sha256 = '30c2a421062bf0cca796594aa5667254912f7409a3296df9bc53198358d8f55b'
+        # Serbian columns of the interface dictionary written in Cyrillic; the pair was re-pinned after the two changes met on the line
+        pinned_token = '20261215-srfix13'
+        pinned_sha256 = 'fa3118e3244285826908333e996e7e6452f12fcb1cabde5b1b0bd53f7f807882'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')
