@@ -61,7 +61,20 @@ phone. The effects the synthesis needs are made through the API (two studies,
 one mean difference each). Then the shared mode of the coding worklist: the
 adjudicator is offered it with the button that opens the desk, a record of
 its second page opens the desk on that record, the button opens the desk; a
-coder of the team and a task that is not a team task have neither.
+coder of the team and a task that is not a team task have neither. The sixth
+part: the panels that save the two models taking effects with a design (the
+dependent GLS and the multilevel model) offer the frozen versions right above
+the row of their save button, the run saved cites the version chosen (in
+Chinese) or nothing when "None" is chosen (in English); the choice speaks
+Arabic from right to left and stays inside a phone's window. Then the role
+of the reviewer is taken away while a panel is open with its choice: the
+save that cites a version is refused with 403 and the choice goes from the
+panel, the same save goes on without a version, and nothing of the desk is
+offered any more — for a member, the entry button, the desk, the shared mode
+of the worklist and the choice on the analysis page are not visible; for the
+owner, the button is marked read-only, the desk has nothing to write, the
+shared mode stays and there is no choice on the analysis page. The effects
+with a design are made through the API (three studies, two outcomes each).
 
 The second test starts the instance with the switch really off
 (REVIEWFLOW_CODING_REVIEW_PAGE=off) and runs the two checks the .cjs has for
@@ -92,7 +105,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_coding_freeze_browser.cjs"
 SERVER_PORT = 19761
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 40
+EXPECTED_CHECKS = 46
 EXPECTED_CHECKS_SWITCH_OFF = 2
 
 

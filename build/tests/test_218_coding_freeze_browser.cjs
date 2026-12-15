@@ -733,11 +733,16 @@ async function synthesisOn(page, task) {
   const onResponse = response => { if (new URL(response.url()).pathname.endsWith('/analysis/synthesis')) answered = response.status(); };
   page.on('response', onResponse);
   await page.locator('#anSynthesize').click();
-  const ran = await waitFor(page, () => {
-    if (!document.getElementById('anSynthesisOverview').hidden) return 'ran';
-    const text = document.getElementById('anSynthesisResult').textContent;
-    return /请先选择|未完成|失败|错误|Error|error|failed|choose|cannot|invalid|not found|No /i.test(text) && !/已等待/.test(text) ? 'the page says: ' + text.slice(0, 400) : null;
-  }, 'the synthesis ran on the analysis page', { timeout: 40000 });
+  let ran = null;
+  try {
+    ran = await waitFor(page, () => {
+      if (!document.getElementById('anSynthesisOverview').hidden) return 'ran';
+      const text = document.getElementById('anSynthesisResult').textContent;
+      return /请先选择|未完成|失败|错误|Error|error|failed|choose|cannot|invalid|not found|No /i.test(text) && !/已等待/.test(text) ? 'the page says: ' + text.slice(0, 400) : null;
+    }, 'the synthesis ran on the analysis page', { timeout: 40000 });
+  } catch (error) {
+    ran = 'the page says nothing of it within the time: ' + error.message;
+  }
   page.off('response', onResponse);
   if (ran !== 'ran') {
     const seen = await page.evaluate(() => ({ result: document.getElementById('anSynthesisResult').textContent.slice(0, 300),
@@ -852,6 +857,167 @@ const benchOf = async (browser, task, token, options) => {
   await codingPage(opened, task);
   return opened;
 };
+
+/* ---------- the sixth part: the two models that take effects with a design; the role of the reviewer taken away ---------- */
+/* The cards of the two models on the analysis page, by the name of the model the panel saves. */
+const MODEL_VIEW = { 'dependent-gls': 'dependent-effects', 'multilevel-reml': 'multilevel' };
+/* The save button of the panel of one of the two models: the last row of its form. */
+const saveOfModel = PANEL + ' fieldset.analysis-run-form div.row > button.b-go';
+const panelStatus = page => page.locator(PANEL + ' .analysis-run-status').textContent();
+/* Effects with a design, as the two models need them, made through the API as ``who``: the two
+   effects of the synthesis (two studies, one outcome each) and four more (a second outcome for each
+   of them, and a third study with both), every effect of a study in the cluster of its study. The
+   effects are returned as the panel of the two models reads them. */
+async function designedEffects(coded, who) {
+  const token = who.token;
+  await analysisEffects(coded, token);
+  const studies = (await must(coded.base + '/analysis/studies', { token })).studies;
+  if (!studies.some(study => study.id === 'GATE-S3')) {
+    await must(coded.base + '/analysis/studies', { method: 'POST', token, body: { id: 'GATE-S3', label: 'Study three', reports: [coded.keys[2]] } });
+  }
+  const effects = (await must(coded.base + '/analysis/effects', { token })).effects;
+  for (const [id, at, estimate] of [['GATE-S1', 0, 1.0], ['GATE-S2', 1, 1.5], ['GATE-S3', 2, 2.0]]) {
+    for (const [outcome, bump] of [['O', 0], ['O2', 0.1]]) {
+      if (effects.some(effect => effect.study_id === id && effect.outcome === outcome)) continue;
+      await must(coded.base + '/analysis/effects', { method: 'POST', token, body: { study_id: id, comparison: 'C', outcome, timepoint: 'T',
+        measure: 'MD', estimate: estimate + bump, se: 0.2, source_key: coded.keys[at], effect_direction: 'first_vs_second' } });
+    }
+  }
+  const inputs = coded.base + '/analysis/complex-run-inputs?comparison=C&measure=MD';
+  for (const row of (await must(inputs, { token })).effects) {
+    if (row.design) continue;
+    await must(coded.base + '/analysis/effects/' + row.result_id + '/design', { method: 'PUT', token, body: { cluster_id: row.study_id,
+      sample_id: row.study_id, structure_note: 'One sample for the outcomes of a study', expected_revision: 0 } });
+  }
+  return (await must(inputs, { token })).effects;
+}
+/* Whether the form of the model is shown and its save button is free: by then the choice of the
+   frozen version is there, or there is none. */
+const modelReady = page => waitFor(page, selector => {
+  const save = document.querySelector(selector);
+  return !!save && !save.disabled && !save.closest('fieldset').hidden;
+}, 'the form of the model is shown and its save button is free', { arg: saveOfModel });
+/* The analysis page of the task with its scope chosen (comparison C, outcome O, time point T,
+   measure MD) and the view of the pooled effect shown. No synthesis is run, and the settings of
+   the model are not touched: a member may not change them. */
+async function scopeOn(page, coded) {
+  await pickTheTask(page, coded);
+  await nav(page, 'analysis');
+  await waitFor(page, () => {
+    const section = document.querySelector('.page[data-p="analysis"]');
+    const measure = document.getElementById('anMeasure');
+    return !!(section && section.classList.contains('on') && !section.inert && measure && !measure.disabled);
+  }, 'the analysis page has loaded and knows its measures');
+  await page.evaluate(() => window.RFWorkspaceShell.navigate({ page: 'analysis', group: 'synthesis', tool: 'pooled-effect' }));
+  await page.locator('#anComparison').waitFor({ state: 'visible', timeout: 6000 });
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await pageScope(page);
+    await quiet(page);
+    await page.waitForTimeout(700);
+    /* The page fills its boxes again while it settles: the scope is its own when it stayed. */
+    if (await page.evaluate(() => anValue('anComparison') === 'C' && anValue('anMeasure') === 'MD')) return;
+  }
+  throw new Error('the scope did not stay on the analysis page: ' + JSON.stringify(await page.evaluate(() => [anValue('anComparison'), anValue('anOutcome'), anValue('anTimepoint'), anValue('anMeasure')])));
+}
+/* Writes the scope into the boxes of the synthesis page, the way the page takes it. */
+async function pageScope(page) {
+  for (const [id, value] of [['anComparison', 'C'], ['anOutcome', 'O'], ['anTimepoint', 'T']]) {
+    await page.locator('#' + id).fill(value);
+    await page.locator('#' + id).dispatchEvent('change');
+  }
+  await page.locator('#anMeasure').selectOption('MD');
+}
+/* The panel of one of the two models, open on the analysis page of the task: the scope is chosen
+   on the synthesis page, the card of the model is shown, its button is pressed, and the panel is
+   waited for until its effects are read. The panel takes the scope from the boxes of the page and
+   asks nothing while a box is empty: the scope is looked at again once the card is shown, and
+   written once more when the page had emptied a box on the way. */
+async function complexPanelOn(page, coded, model) {
+  await scopeOn(page, coded);
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    await page.evaluate(tool => window.RFWorkspaceShell.navigate({ page: 'analysis', group: 'synthesis', tool }), MODEL_VIEW[model]);
+    /* The card of the multilevel model is a closed details until its summary is pressed. */
+    if (model === 'multilevel-reml' && !(await page.locator('#anMultilevelPanel').evaluate(node => node.open))) await page.locator('#anMultilevelPanel > summary').click();
+    if (!(await page.evaluate(() => anValue('anComparison') && anValue('anMeasure')))) {
+      await page.evaluate(() => window.RFWorkspaceShell.navigate({ page: 'analysis', group: 'synthesis', tool: 'pooled-effect' }));
+      await page.locator('#anComparison').waitFor({ state: 'visible', timeout: 6000 });
+      await scopeOn(page, coded);
+      continue;
+    }
+    const read = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/analysis/complex-run-inputs'), { timeout: 20000 });
+    await page.locator('[data-analysis-complex-run="' + model + '"]').click();
+    await page.locator(PANEL + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+    await read;
+    try {
+      await modelReady(page);
+    } catch (error) {
+      /* What the panel and the desk say, to tell a panel without effects from a choice on its way. */
+      note('the panel of the model that did not get ready', await page.evaluate(() => {
+        const panel = document.querySelector('dialog.analysis-r-dialog');
+        const save = panel.querySelector('fieldset.analysis-run-form div.row > button.b-go');
+        return { text: panel.textContent.slice(0, 600), hidden: panel.querySelector('fieldset').hidden, disabled: save.disabled,
+          looks: window.RFCodingReview.looks(), faults: window.RFCodingReview.faults() };
+      }));
+      throw error;
+    }
+    await page.waitForTimeout(700);
+    return;
+  }
+  throw new Error('the scope of the analysis page did not reach the panel of the model');
+}
+/* Closes the panel of the analysis that is open. */
+async function closePanel(page) {
+  await page.keyboard.press('Escape');
+  await waitFor(page, selector => !document.querySelector(selector + '[open]'), 'the panel is closed', { arg: PANEL });
+}
+/* The versions of the task as ``who`` lists them, with at least a name that has two: by hand,
+   without the checks before, two versions are made through the API as that account. */
+async function versionsOf(coded, who) {
+  let listed = await versions(coded, who.token);
+  if (!listed.freezes.some(row => listed.freezes.some(other => other !== row && other.name === row.name))) {
+    await freezeThroughApi(coded, who.token, 'Gate pass');
+    await freezeThroughApi(coded, who.token, 'Gate pass');
+    listed = await versions(coded, who.token);
+  }
+  return listed;
+}
+/* Saves from the panel of one of the two models: every effect that has a version is ticked, the
+   construct is said to be confirmed and the covariance is set to independent; then the save button
+   is pressed. Returns the status, what went to the server, the number of the run (when there is
+   one), what the panel says once it has answered, and what the desk saw and what went wrong there. */
+async function saveFromModel(page, model) {
+  const boxes = page.locator(PANEL + ' .analysis-run-effects input[type="checkbox"]:not([disabled])');
+  for (let at = 0, count = await boxes.count(); at < count; at += 1) {
+    if (!(await boxes.nth(at).isChecked())) await boxes.nth(at).check();
+  }
+  const confirmed = page.locator(PANEL + ' fieldset.analysis-run-form > label > input[type="checkbox"]');
+  if (!(await confirmed.isChecked())) await confirmed.check();
+  await page.locator(PANEL + ' fieldset.analysis-run-form > label > select').selectOption('independent');
+  await modelReady(page);
+  const posted = page.waitForResponse(response => response.request().method() === 'POST'
+    && new URL(response.url()).pathname.endsWith('/analysis/' + model + '/runs'), { timeout: 90000 });
+  await page.locator(saveOfModel).click();
+  const response = await posted;
+  let answer = null;
+  try { answer = await response.json(); } catch { /* not JSON */ }
+  let body = null;
+  try { body = response.request().postDataJSON(); } catch { /* no body */ }
+  /* The page has had its answer and has said what came of it in the status line of the panel. */
+  await quiet(page);
+  await page.waitForTimeout(500);
+  return { status: response.status(), body, runId: answer?.run_id, said: await panelStatus(page),
+    looks: await page.evaluate(() => window.RFCodingReview.looks()), faults: await page.evaluate(() => window.RFCodingReview.faults()) };
+}
+/* What the panel of a model places around its save button: the class of what stands right above
+   the row of the button, whether that row is the last of the form, and where the one ends and the
+   other begins. */
+function aboveTheSave() {
+  const save = document.querySelector('dialog.analysis-r-dialog fieldset.analysis-run-form div.row > button.b-go');
+  const row = save.parentElement;
+  const above = row.previousElementSibling;
+  return { aboveClass: above.className, last: save.closest('fieldset').lastElementChild === row,
+    aboveBottom: Math.round(above.getBoundingClientRect().bottom), rowTop: Math.round(row.getBoundingClientRect().top) };
+}
 
 /* ---------- the instance with the switch off ---------- */
 async function offRun(browser) {
@@ -2400,6 +2566,247 @@ function keysLine(selector) {
         await shot(opened, 'coding-review-40-worklist-' + (who === member ? 'coder' : 'personal') + '-zh');
         await opened.context().close().catch(() => {});
       }
+    });
+
+    /* ---------- the sixth part ---------- */
+
+    await check('in Chinese: the panel that saves the dependent GLS offers the frozen versions right above the row of its save button, the version frozen last of all is chosen to begin with, and the run it saves cites that version', async () => {
+      const effects = await designedEffects(coded, owner);
+      note('the effects with a design the panel of the two models reads', effects.map(row => [row.result_id, row.study_id, row.outcome, !!row.design]));
+      const listed = await versionsOf(coded, owner);
+      const offer = offerOf(listed.freezes, 'zh');
+      page = await open(browser, owner.token);
+      pages.push(page);
+      await complexPanelOn(page, coded, 'dependent-gls');
+      assert.deepEqual(await page.evaluate(() => window.RFCodingReview.faults()), []);
+      const shown = await page.evaluate(citeShown);
+      note('the choice of the frozen version in the panel of the dependent GLS, in Chinese', shown);
+      assert.equal(shown.exists, true, 'the choice is in the panel: ' + shown.content);
+      assert.equal(shown.title, CITED_WORDS.zh.cited);
+      assert.equal(shown.hint, CITED_WORDS.zh.hint);
+      assert.deepEqual(shown.options, offer.options);
+      assert.equal(shown.chosen, offer.chosen, 'the newest version of a name is chosen to begin with');
+      assert.equal(await page.locator(CITE + ' select').isVisible(), true);
+      assert.equal(await page.locator(CITE + ' p[role="note"]').isVisible(), false, 'nothing is said about the version chosen to begin with');
+      const place = await page.evaluate(aboveTheSave);
+      note('what stands right above the row of the save button of the dependent GLS', place);
+      assert.equal(place.aboveClass, 'rf-coding-review-cite', 'the choice is right above the row of the save button');
+      assert.equal(place.last, true, 'the row of the save button is still the last one of the form');
+      assert.ok(place.aboveBottom <= place.rowTop + 1, 'nothing stands between the choice and the row of the button');
+      await shot(page, 'coding-review-41a-gls-cite-zh');
+      /* A version that is not the newest of its name says which one is. */
+      assert.ok(offer.superseded, 'the task has a version that is not the newest of its name');
+      await page.locator(CITE + ' select').selectOption(String(offer.superseded.id));
+      assert.equal(await page.locator(CITE + ' p[role="note"]').isVisible(), true);
+      assert.equal(await page.locator(CITE + ' p[role="note"]').textContent(), CITED_WORDS.zh.newer(offer.latestOfSuperseded.version));
+      await page.locator(CITE + ' select').selectOption(offer.chosen);
+      assert.equal(await page.locator(CITE + ' p[role="note"]').isVisible(), false, 'nothing is said for the newest version');
+      /* Saved with the version chosen: its number goes with the request of the model, and the run
+         on the server cites it. */
+      const saved = await saveFromModel(page, 'dependent-gls');
+      note('what went to the server to save the dependent GLS, and what the panel says', { status: saved.status, body: saved.body, said: saved.said });
+      assert.ok(saved.status >= 200 && saved.status < 300, 'the save went through: ' + saved.status + ' ' + saved.said);
+      assert.equal(saved.body.coding_freeze_id, Number(offer.chosen), 'the number of the version chosen goes with the save');
+      assert.deepEqual(Object.keys(saved.body).sort(), ['coding_freeze_id', 'construct_confirmed', 'design_columns', 'design_effect_ids',
+        'design_matrix', 'effect_refs', 'expected_design_revisions', 'measure', 'working_covariance'].sort(), 'nothing else is added to the request of the model');
+      assert.equal(saved.body.effect_refs.length, effects.length, 'every effect read is saved');
+      const preview = await must(coded.base + '/analysis/runs/' + encodeURIComponent(saved.runId) + '/reproduction?language=r', { token: owner.token });
+      note('what the server keeps of the saved run of the dependent GLS', { run: saved.runId, freeze: preview.provenance?.coding_freeze });
+      assert.equal(preview.provenance?.coding_freeze?.id, Number(offer.chosen), 'the run on the server cites the version');
+      assert.deepEqual(saved.faults, [], 'nothing went wrong while the panel was dressed');
+      await shot(page, 'coding-review-41b-gls-saved-zh');
+      await closePanel(page);
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
+    });
+
+    await check('in English: the panel that saves the multilevel model speaks English, and saving with "None" saves without a version: the run cites nothing', async () => {
+      await designedEffects(coded, owner);
+      const listed = await versionsOf(coded, owner);
+      const offer = offerOf(listed.freezes, 'en');
+      const english = await open(browser, owner.token, { language: 'en' });
+      pages.push(english);
+      await complexPanelOn(english, coded, 'multilevel-reml');
+      const shown = await english.evaluate(citeShown);
+      note('the choice of the frozen version in the panel of the multilevel model, in English', shown);
+      assert.equal(shown.exists, true, 'the choice is in the panel: ' + shown.content);
+      assert.equal(shown.title, CITED_WORDS.en.cited);
+      assert.deepEqual(shown.options, offer.options);
+      assert.equal(shown.chosen, offer.chosen);
+      assert.equal(shown.chinese, '', 'nothing is left in Chinese in the choice');
+      await shot(english, 'coding-review-42a-multilevel-cite-en');
+      await english.locator(CITE + ' select').selectOption('');
+      assert.equal(await english.locator(CITE + ' p[role="note"]').isHidden(), true, '"None" cites nothing, so nothing is said');
+      const saved = await saveFromModel(english, 'multilevel-reml');
+      note('what went to the server to save the multilevel model without a version', { status: saved.status, body: saved.body, said: saved.said });
+      assert.ok(saved.status >= 200 && saved.status < 300, 'the save went through: ' + saved.status + ' ' + saved.said);
+      assert.equal(saved.body && 'coding_freeze_id' in saved.body, false, 'no number of a version goes with the save');
+      assert.deepEqual(Object.keys(saved.body).sort(), ['construct_confirmed', 'effect_refs', 'expected_design_revisions', 'measure', 'working_covariance'].sort());
+      const preview = await must(coded.base + '/analysis/runs/' + encodeURIComponent(saved.runId) + '/reproduction?language=r', { token: owner.token });
+      assert.equal(preview.provenance?.coding_freeze, null, 'the run on the server cites nothing');
+      assert.deepEqual(saved.faults, []);
+      await shot(english, 'coding-review-42b-multilevel-saved-en');
+      await closePanel(english);
+      assert.deepEqual(english.pageErrors, [], english.pageErrors.join('\n'));
+    });
+
+    await check('in Arabic, from right to left: the choice in the panel of the dependent GLS speaks Arabic with nothing left in Chinese, and a version that is not the newest says so in Arabic', async () => {
+      await designedEffects(coded, owner);
+      const listed = await versionsOf(coded, owner);
+      const offer = offerOf(listed.freezes, 'ar');
+      const arabic = await open(browser, owner.token, { language: 'ar' });
+      pages.push(arabic);
+      await complexPanelOn(arabic, coded, 'dependent-gls');
+      const shown = await arabic.evaluate(citeShown);
+      note('the choice of the frozen version in the panel of the dependent GLS, in Arabic', shown);
+      assert.equal(shown.exists, true, 'the choice is in the panel: ' + shown.content);
+      assert.equal(shown.direction, 'rtl', 'the panel reads from right to left');
+      assert.equal(shown.title, CITED_WORDS.ar.cited);
+      assert.deepEqual(shown.options, offer.options);
+      assert.equal(shown.chinese, '', 'nothing is left in Chinese in the choice');
+      assert.ok(offer.superseded, 'the task has a version that is not the newest of its name');
+      await arabic.locator(CITE + ' select').selectOption(String(offer.superseded.id));
+      assert.equal(await arabic.locator(CITE + ' p[role="note"]').isVisible(), true);
+      assert.equal(await arabic.locator(CITE + ' p[role="note"]').textContent(), CITED_WORDS.ar.newer(offer.latestOfSuperseded.version));
+      await shot(arabic, 'coding-review-43-gls-cite-ar');
+      await closePanel(arabic);
+      assert.deepEqual(arabic.pageErrors, [], arabic.pageErrors.join('\n'));
+    });
+
+    await check('on a window 390 pixels wide: the choice in the panel of the multilevel model stays inside the panel and the window', async () => {
+      await designedEffects(coded, owner);
+      const phone = await open(browser, owner.token, { width: 390, height: 844 });
+      pages.push(phone);
+      await complexPanelOn(phone, coded, 'multilevel-reml');
+      const shown = await phone.evaluate(citeShown);
+      note('the choice of the frozen version in the panel of the multilevel model, on a phone', shown);
+      assert.equal(shown.exists, true, 'the choice is in the panel: ' + shown.content);
+      assert.ok(shown.block.width > 0 && shown.block.left >= 0 && shown.block.left + shown.block.width <= shown.viewport.width + 1,
+        'the choice is inside the window: ' + JSON.stringify(shown.block));
+      assert.ok(shown.select.width > 0 && shown.select.left >= 0 && shown.select.left + shown.select.width <= shown.viewport.width + 1,
+        'the dropdown is inside the window: ' + JSON.stringify(shown.select));
+      assert.equal(await phone.locator(CITE + ' select').isVisible(), true);
+      await shot(phone, 'coding-review-44-multilevel-cite-390');
+      await closePanel(phone);
+      assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
+    });
+
+    await check('a member who was given the role of the reviewer loses it: the save from the panel that still offers the choice is refused with 403 and the choice goes from the panel; the entry button, the desk, the shared mode of the worklist and the choice on the analysis page are not visible any more', async () => {
+      await must(coded.base + '/collaboration/business-role/' + second.userId, { method: 'PUT', token: owner.token, body: { business_role: 'reconciler' } });
+      await designedEffects(coded, second);
+      const listed = await versionsOf(coded, second);
+      const offer = offerOf(listed.freezes, 'zh');
+      const theirs = await open(browser, second.token);
+      pages.push(theirs);
+      await complexPanelOn(theirs, coded, 'dependent-gls');
+      const before = await theirs.evaluate(citeShown);
+      note('the choice of the frozen version for the member who is a reviewer', before);
+      assert.equal(before.exists, true, 'the member with the role of the reviewer is offered the choice');
+      assert.equal(await theirs.locator(CITE + ' select').isVisible(), true);
+      await shot(theirs, 'coding-review-45a-member-reviewer-zh');
+      /* The role is taken away while the panel is open with its choice. */
+      await must(coded.base + '/collaboration/business-role/' + second.userId, { method: 'PUT', token: owner.token, body: { business_role: 'coder' } });
+      const verdict = await must(coded.base + ACCESS, { token: second.token });
+      note('the entry verdict of the member after the role was taken away', verdict);
+      assert.equal(verdict.can_reference_in_analysis, false);
+      const refused = await saveFromModel(theirs, 'dependent-gls');
+      note('the save that still cited a version, refused', { status: refused.status, body: refused.body, said: refused.said, looks: refused.looks });
+      assert.equal(refused.status, 403, 'the save that cites a version is refused: ' + refused.said);
+      assert.equal(refused.body.coding_freeze_id, Number(offer.chosen), 'the request still carried the version chosen before');
+      assert.ok(refused.said.length > 0, 'the panel says what the server said');
+      assert.equal(await theirs.locator(CITE).count(), 0, 'the choice is gone from the panel');
+      assert.equal(await theirs.locator(CITE).isVisible(), false, 'the choice is not visible any more');
+      assert.match(refused.looks.at(-1), /the choice of a frozen version was taken away/, JSON.stringify(refused.looks));
+      assert.deepEqual(refused.faults, [], 'nothing went wrong while that happened');
+      await shot(theirs, 'coding-review-45b-member-refused-zh');
+      /* The same save goes on without a version. */
+      const plain = await saveFromModel(theirs, 'dependent-gls');
+      note('the save without a version, after the refusal', { status: plain.status, body: plain.body, said: plain.said });
+      assert.ok(plain.status >= 200 && plain.status < 300, 'the save without a version went through: ' + plain.status + ' ' + plain.said);
+      assert.equal(plain.body && 'coding_freeze_id' in plain.body, false);
+      await closePanel(theirs);
+      /* The analysis page opened again offers no choice. */
+      await complexPanelOn(theirs, coded, 'multilevel-reml');
+      assert.equal(await theirs.locator(CITE).count(), 0, 'no choice in a panel opened after the role was taken away');
+      assert.deepEqual(await theirs.evaluate(() => window.RFCodingReview.looks()).then(lines => lines.slice(-1)),
+        ['no choice: this account may not cite a frozen version here']);
+      await closePanel(theirs);
+      /* The coding page: no entry button, and no shared mode in the worklist. */
+      const seen = await codingPage(theirs, coded);
+      assert.equal(seen.verdict.can_open, false, JSON.stringify(seen.verdict));
+      assert.equal(await theirs.locator('#rfCodingReviewEntry').isVisible(), false, 'the entry button is not visible');
+      assert.equal(await deskOpen(theirs), false, 'no desk is open');
+      await openWorklist(theirs);
+      const worklist = await theirs.evaluate(worklistShown);
+      note('the coding worklist of the member after the role was taken away', worklist);
+      assert.deepEqual(worklist.options, ['coding=数据提取与编码', 'appraisal=文献评价'], 'no shared mode is offered');
+      assert.equal(await theirs.locator(WORKLIST + ' #rf-coding-review-open').isVisible(), false, 'no button of the desk');
+      await shot(theirs, 'coding-review-45c-member-worklist-zh');
+      await theirs.keyboard.press('Escape');
+      await waitFor(theirs, selector => !document.querySelector(selector + '[open]'), 'the worklist is closed', { arg: WORKLIST });
+      assert.deepEqual(theirs.pageErrors, [], theirs.pageErrors.join('\n'));
+    });
+
+    await check('the owner loses the role of the reviewer: the save that cites a version is refused with 403 and the choice goes; the owner keeps the entry button marked read-only, a desk with nothing to write, the shared mode of the worklist, and gets no choice on the analysis page', async () => {
+      await designedEffects(coded, owner);
+      const listed = await versionsOf(coded, owner);
+      const offer = offerOf(listed.freezes, 'zh');
+      page = await open(browser, owner.token);
+      pages.push(page);
+      await complexPanelOn(page, coded, 'dependent-gls');
+      assert.equal(await page.locator(CITE + ' select').isVisible(), true, 'the owner who is a reviewer is offered the choice');
+      /* The role is taken away while the panel is open with its choice. */
+      await must(coded.base + '/collaboration/business-role/' + owner.userId, { method: 'PUT', token: owner.token, body: { business_role: 'coder' } });
+      const verdict = await must(coded.base + ACCESS, { token: owner.token });
+      note('the entry verdict of the owner after the role was taken away', verdict);
+      assert.equal(verdict.can_open, true, 'the owner may still look');
+      assert.equal(verdict.can_write, false);
+      assert.equal(verdict.can_reference_in_analysis, false);
+      const refused = await saveFromModel(page, 'dependent-gls');
+      note('the save of the owner that still cited a version, refused', { status: refused.status, body: refused.body, said: refused.said, looks: refused.looks });
+      assert.equal(refused.status, 403, 'the save that cites a version is refused: ' + refused.said);
+      assert.equal(refused.body.coding_freeze_id, Number(offer.chosen));
+      assert.equal(await page.locator(CITE).count(), 0, 'the choice is gone from the panel');
+      assert.equal(await page.locator(CITE).isVisible(), false, 'the choice is not visible any more');
+      assert.deepEqual(refused.faults, []);
+      await shot(page, 'coding-review-46a-owner-refused-zh');
+      await closePanel(page);
+      /* The panel that saves the synthesis, opened after: no choice. */
+      await synthesisOn(page, coded);
+      await openSavePanel(page);
+      assert.equal(await page.locator(CITE).count(), 0, 'no choice in the panel that saves the synthesis');
+      assert.equal(await page.locator(CITE).isVisible(), false);
+      assert.equal(await page.locator(PANEL + ' .analysis-r-content > button.b-go').isVisible(), true, 'the save button is there, as before the desk');
+      await shot(page, 'coding-review-46b-owner-synthesis-no-choice-zh');
+      await closePanel(page);
+      /* The coding page: the button is marked read-only; the desk opens with nothing to write. */
+      const seen = await codingPage(page, coded);
+      assert.equal(seen.verdict.can_open, true, JSON.stringify(seen.verdict));
+      assert.equal(await page.locator('#rfCodingReviewEntry').isVisible(), true, 'the entry button is there for the owner');
+      assert.equal(await page.locator('#rfCodingReviewEntry').textContent(), '编码核对台（只读）');
+      await shot(page, 'coding-review-46c-owner-entry-readonly-zh');
+      const desk = await openDesk(page);
+      note('the desk of the owner who is not a reviewer any more', desk);
+      assert.equal(desk.readOnly, true);
+      assert.equal(desk.noticeHidden, false, 'the sentence for the owner is said');
+      for (const [selector, what] of [['#rf-coding-review-fetch', 'the fetch button'], ['#rf-coding-review-adopt', 'taking every agreed cell'],
+        ['#rf-coding-review-freeze', 'the freeze button']]) {
+        assert.equal(await page.locator(DESK + ' ' + selector).isVisible(), false, what + ' is not visible');
+      }
+      assert.equal(await page.locator(DESK + ' #rf-coding-review-records').isVisible(), true, 'the frozen versions can still be looked at');
+      await shot(page, 'coding-review-46d-owner-desk-readonly-zh');
+      await closeDesk(page);
+      /* The worklist: the shared mode is still offered to the owner, who may read the shared list. */
+      await openWorklist(page);
+      const worklist = await page.evaluate(worklistShown);
+      note('the coding worklist of the owner after the role was taken away', worklist);
+      assert.deepEqual(worklist.options, ['coding=数据提取与编码', 'appraisal=文献评价', 'shared=' + CITED_WORDS.zh.shared], 'the owner is still offered the shared mode');
+      await page.locator(WORKLIST + ' select').first().selectOption('shared');
+      await worklistListed(page);
+      assert.equal(await page.locator(WORKLIST + ' #rf-coding-review-open').isVisible(), true, 'the button of the desk shows in the shared mode');
+      await shot(page, 'coding-review-46e-owner-worklist-shared-zh');
+      await page.keyboard.press('Escape');
+      await waitFor(page, selector => !document.querySelector(selector + '[open]'), 'the worklist is closed', { arg: WORKLIST });
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
     });
 
     await check('no script error on the way, on every page that was opened', async () => {
