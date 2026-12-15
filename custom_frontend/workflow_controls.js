@@ -423,7 +423,7 @@
     draftBaseline=draftSignature(payload);
     settingsDirty=JSON.stringify(payload.stages)!==JSON.stringify(draft.stages)||JSON.stringify(payload.evidence_required_field_ids)!==JSON.stringify(draft.evidence_required_field_ids);
     if(result.version!=null)draft.version=result.version;
-    await W.refresh('saved');$('#wf-settings-notice').textContent=T('Saved.');return !settingsDirty;
+    await W.refresh('saved');if(current!==scope())return false;$('#wf-settings-notice').textContent=T('Saved.');return !settingsDirty;
     }catch(error){if(current===scope())$('#wf-settings-notice').textContent=W.errorText(error);throw error;}
     finally{savingSettings=false;buttons.forEach((button,index)=>button.disabled=states[index]);}
   };
@@ -1075,5 +1075,5 @@
   window.addEventListener('focus',()=>run(()=>W.refresh('focus')));
   setInterval(()=>{if(!document.hidden&&S.user&&S.task)run(()=>W.refresh());},30000);
   window.addEventListener('beforeunload',event=>{if(W.anyDirty()||!!window.RFSaveQueue?.pending()||window.WorkflowEvidence?.uploading()||window.WorkflowExtraction?.saving()){event.preventDefault();event.returnValue='';}});
-  window.addEventListener('load',()=>run(async()=>{if(!S.task)return;await W.refresh('bootstrap',false);const stage={bench:'coding'}[S.page]||S.page;if(stages.includes(stage))await automaticReload(stage,{scope:scope(),page:S.page,ticket:refreshTicket,revision:editRevision});}));
+  window.addEventListener('load',()=>run(async()=>{if(!S.task)return;const requested=scope();await W.refresh('bootstrap',false);if(requested!==scope())return;const stage={bench:'coding'}[S.page]||S.page;if(stages.includes(stage))await automaticReload(stage,{scope:scope(),page:S.page,ticket:refreshTicket,revision:editRevision});}));
 })();

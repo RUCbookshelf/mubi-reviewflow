@@ -508,3 +508,14 @@ test('a read that ends well for the task the page is still in gives the settings
   f.release();
   assert.equal(await read, f.page.settings);
 });
+
+/* Two places of the page act right after a refresh returned. When the page left its task meanwhile
+   the refresh now returns quietly, so those places must not go on with the task the page is in now:
+   the queue open at the load of the page is not reloaded, and "Saved." is not said. */
+test('after a refresh that came back on another task nothing more is done for that other task', () => {
+  const load = controls.slice(controls.indexOf("window.addEventListener('load',"));
+  assert.ok(load.includes('await W.refresh(\'bootstrap\',false);if(requested!==scope())return;'),
+    'the queue open at the load of the page is reloaded only while the page is still in the same task');
+  assert.ok(controls.includes('await W.refresh(\'saved\');if(current!==scope())return false;'),
+    '"Saved." is said only for the task whose settings were saved');
+});
