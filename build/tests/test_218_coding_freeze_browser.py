@@ -92,17 +92,18 @@ from __future__ import annotations
 
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+TESTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(TESTS_DIR))
+
+import _gate_instance  # noqa: E402
+
 CJS = REPO / "build" / "tests" / "test_218_coding_freeze_browser.cjs"
 SERVER_PORT = 19761
 READY_TIMEOUT = 90.0
@@ -117,38 +118,6 @@ EXPECTED_CHECKS_SWITCH_OFF = 2
 def _node_exe() -> str | None:
     found = shutil.which("node")
     return found if found and Path(found).is_file() else None
-
-
-def _free_port(start: int) -> int:
-    for port in range(start, start + 9):
-        with socket.socket() as probe:
-            try:
-                probe.bind(("127.0.0.1", port))
-            except OSError:
-                continue
-            return port
-    raise unittest.SkipTest(f"{start}-{start + 8} has no free port (another suite may be running)")
-
-
-def _healthy(port: int) -> bool:
-    try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2) as resp:
-            return resp.status == 200
-    except (urllib.error.URLError, OSError):
-        return False
-
-
-def _spawn(port: int, data_dir: Path, server_env: dict | None = None) -> subprocess.Popen:
-    env = {**os.environ, "COBOOKSHELF_DATA_DIR": str(data_dir),
-           "REVIEWFLOW_MODE": "server", "PYTHONDONTWRITEBYTECODE": "1", **(server_env or {})}
-    launch = (
-        "import sys; sys.path.insert(0, %r)\n"
-        "import uvicorn\n"
-        "from build.launcher import build_app\n"
-        "uvicorn.run(build_app(), host='127.0.0.1', port=%d, log_level='warning')\n"
-    ) % (str(REPO), port)
-    return subprocess.Popen([sys.executable, "-c", launch], cwd=str(REPO), env=env,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 
 
 def _stop(proc: subprocess.Popen) -> None:
@@ -176,17 +145,16 @@ class CodingReviewBrowserTests(unittest.TestCase):
             self.skipTest("node is not available")
         data_dir = Path(tempfile.mkdtemp(prefix="rf_218_coding_review_server_"))
         artifacts = Path(tempfile.mkdtemp(prefix="rf_218_coding_review_artifacts_"))
-        port = _free_port(SERVER_PORT)
-        server = _spawn(port, data_dir, server_env)
+        # The port is claimed for this gate alone (no other process can bind it) and the bound
+        # socket is the one the instance serves on: the instance answered here is our own.
+        sock, port = _gate_instance.claim_port(SERVER_PORT)
+        server = _gate_instance.spawn(REPO, sock, data_dir, server_env)
         try:
-            deadline = time.monotonic() + READY_TIMEOUT
-            while not _healthy(port):
-                if server.poll() is not None:
-                    err = server.stderr.read().decode("utf-8", "replace")[-2500:] if server.stderr else ""
-                    self.fail(f"the isolated instance exited early (port {port}):\n{err}")
-                if time.monotonic() > deadline:
-                    self.fail(f"the isolated instance was not ready within {READY_TIMEOUT}s (port {port})")
-                time.sleep(0.3)
+            try:
+                _gate_instance.wait_healthy(server, port, READY_TIMEOUT,
+                                            read_error=lambda: server.stderr.read().decode("utf-8", "replace")[-2500:] if server.stderr else "")
+            except RuntimeError as failure:
+                self.fail(str(failure))
             env = {**os.environ,
                    "REVIEWFLOW_CODING_REVIEW_URL": f"http://127.0.0.1:{port}",
                    "REVIEWFLOW_CODING_REVIEW_DATA": str(data_dir),
@@ -204,6 +172,7 @@ class CodingReviewBrowserTests(unittest.TestCase):
                           f"all {expected_checks} browser checks must run:\n" + output[-4000:])
         finally:
             _stop(server)
+            sock.close()
             shutil.rmtree(data_dir, ignore_errors=True)
             shutil.rmtree(artifacts, ignore_errors=True)
 
