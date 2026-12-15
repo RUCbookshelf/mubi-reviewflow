@@ -1120,8 +1120,7 @@ def register_article_tag_routes(
         add_ids = _id_list(body.get("add"), "add")
         remove_ids = _id_list(body.get("remove"), "remove")
         if set(add_ids) & set(remove_ids):
-            raise _error("article_tags_body_invalid", "article_tags.body_invalid",
-                         message="同一个标签不能既打上又去掉。")
+            raise _error("article_tags_body_invalid", "article_tags.mark_conflict")
         runtime = _runtime()
         _require_in_team_domain(runtime, task_id, user, key)
         if stage == "arbitration":
