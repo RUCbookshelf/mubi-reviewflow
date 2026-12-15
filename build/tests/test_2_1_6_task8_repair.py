@@ -485,8 +485,9 @@ class TestPlanStability:
         # 60 since the article tags of the conflict page suite joined it;
         # 61 since the coding review desk page script suite joined it;
         # 63 since the success toast said after the server confirmed the save joined it;
-        # 64 since the page polish sentences suite joined it.
-        assert len(set(node_suites)) == len(node_suites) == 64
+        # 64 since the page polish sentences suite joined it;
+        # 65 since the narrow analysis bar suite joined it.
+        assert len(set(node_suites)) == len(node_suites) == 65
         assert "build/tests/coding_review.test.cjs" in node_suites
         assert "build/tests/analysis_rob_shared.test.cjs" in node_suites
         assert "build/tests/test_218_success_toast_after_confirm.test.cjs" in node_suites
