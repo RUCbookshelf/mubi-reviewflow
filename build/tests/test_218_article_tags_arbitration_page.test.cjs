@@ -654,6 +654,28 @@ test('before the conclusion no reveal is asked; after it each screener line carr
   same(view.rowKeys(), [], 'the quick search does not find the tags of the screeners');
 });
 
+test('under each screener line of the panel stands the reason that screener wrote, as their own words; none when they gave none', async () => {
+  const view = await openPage();
+  /* A waiting report: no panel, and no reason of a screener anywhere on the page. */
+  await view.openRow('Conflict one');
+  assert.equal(document.getElementById('rf-arbitration-reveal'), null, 'no panel before the conclusion');
+  assert.equal(view.wholePageText().includes('筛选员的排除理由'), false, 'no screener reason before the conclusion');
+  await view.openRow('Conflict three');
+  const panel = document.getElementById('rf-arbitration-reveal');
+  assert.ok(panel, 'the panel of a report concluded before is on show');
+  const lines = panel.querySelectorAll('li');
+  const reasons = line => [...line.children].filter(child => child.className === 'rf-arbitration-screener-reason');
+  /* The answer: the first screener included without a reason, the second excluded with one. */
+  same(lines.map(line => reasons(line).map(node => node.textContent)), [[], ['筛选员的排除理由']],
+    'one reason line under the second screener only, with the reason as it was written');
+  const reason = reasons(lines[1])[0];
+  same(reason.tag, 'p', 'the reason is a line of its own under the line of the name');
+  same(lines[1].children[0].className, 'rf-arbitration-screener', 'the line of the name and the decision stays first');
+  assert.notEqual(reason.getAttribute('data-rf-verbatim'), null, 'the reason is marked as the words of its writer: the page does not translate it');
+  same(lines[1].children.map(child => child.className), ['rf-arbitration-screener', 'rf-arbitration-screener-reason'],
+    'the line holds the name line and then the reason line, nothing else');
+});
+
 /* ---------- a report in effect ---------- */
 
 test('a report whose arbitration is in effect is read-only: no box on its card, the line under the title shows the arbitrator tags', async () => {

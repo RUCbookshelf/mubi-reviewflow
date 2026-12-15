@@ -1473,6 +1473,150 @@ const cardTitleText = page => page.evaluate(() =>
       }), asksBefore);
       assert.equal(resume.visible, true, 'the page reports the foreground again');
     });
+
+    /* ----- the reasons of the two screeners in the panel of the original decisions ----- */
+    /* A fourth task of the same arbitrator: four conflicts. The first screener includes, with
+       a reason on the first two, without one on the third, and with a sentence the dictionary
+       of the page knows on the fourth; the second excludes every one with a reason. */
+    const REASON_TITLES = [1, 2, 3, 4].map(index => `Workspace reason ${index}`);
+    const INCLUDE_REASON = '随机对照试验，和研究问题一致，样本量也够';
+    const DICTIONARY_REASON = '关闭';
+    const reasonsTask = await must('/api/tasks', { method: 'POST', token: arbiter.token, body: { name: 'arbws-reasons-gate' } });
+    await importReferences(arbiter.token, reasonsTask.task_id, REASON_TITLES.map((title, index) =>
+      `TY  - JOUR\nTI  - ${title}\nAU  - Author ${index}\nDO  - 10.9999/arbws.r${index + 1}\nPY  - 2021\nER  -\n`).join('\n'),
+      'arbws-reasons.ris');
+    const reasonKeys = await articleKeys(arbiter.token, reasonsTask.task_id, REASON_TITLES.length);
+    await businessRole(arbiter.token, reasonsTask.task_id, arbiter.user_id, 'reconciler');
+    await inviteCoders(arbiter.token, reasonsTask.task_id, [screenerA, screenerB]);
+    /* The reason of the first screener goes with the title of the reference, not with the place
+       of its key in the list. */
+    const listedReasons = await must(`/api/tasks/${reasonsTask.task_id}/articles`, { token: arbiter.token });
+    const keyOfReasonTitle = Object.fromEntries((listedReasons.articles || [])
+      .filter(item => REASON_TITLES.includes(item.title)).map(item => [item.title, item.zotero_key]));
+    assert.deepEqual(Object.keys(keyOfReasonTitle).sort(), [...REASON_TITLES].sort(), 'every reference is found by its title');
+    const reasonOfFirst = title => title === REASON_TITLES[2] ? '' : title === REASON_TITLES[3] ? DICTIONARY_REASON : INCLUDE_REASON;
+    for (const title of REASON_TITLES) {
+      await must(`/api/tasks/${reasonsTask.task_id}/decisions`, { method: 'POST', token: screenerA.token,
+        body: { zotero_key: keyOfReasonTitle[title], decision: 'include', notes: '', reason: reasonOfFirst(title) } });
+    }
+    await decideAll(screenerB.token, reasonsTask.task_id, reasonKeys, '/decisions', 'exclude', EXCLUDE_REASON);
+    await stageModes(arbiter.token, reasonsTask.task_id, 'paused');
+    const reasonsSession = await must(`/api/tasks/${reasonsTask.task_id}/screening-arbitrations/session?stage=stage1`,
+      { token: arbiter.token });
+    assert.equal((reasonsSession.items || []).length, REASON_TITLES.length, 'every reference is a conflict');
+    const reasonLines = page => page.evaluate(() => ({
+      panel: !!document.getElementById('rf-arbitration-reveal'),
+      heading: document.querySelector('#rf-arbitration-reveal h3')?.textContent || '',
+      lines: Array.from(document.querySelectorAll('#rf-arbitration-reveal > ul > li')).map(line => ({
+        head: line.querySelector('.rf-arbitration-screener > span')?.textContent || '',
+        reasons: Array.from(line.querySelectorAll('.rf-arbitration-screener-reason')).map(node =>
+          ({ text: node.textContent, own: node.hasAttribute('data-rf-verbatim') })),
+        children: Array.from(line.children).map(child => child.className) })) }));
+    /* Nothing of the panel runs past an edge of the window or overflows sideways. */
+    const reasonsFit = page => page.evaluate(() => {
+      const problems = [];
+      for (const node of document.querySelectorAll('#rf-arbitration-reveal, #rf-arbitration-reveal .rf-arbitration-screener-reason')) {
+        const box = node.getBoundingClientRect();
+        if (box.width === 0) continue;
+        if (box.right > window.innerWidth + 0.5 || box.left < -0.5) problems.push(`${node.className || node.id} runs past the window`);
+        if (node.scrollWidth > node.clientWidth + 1) problems.push(`${node.className || node.id} overflows sideways`);
+      }
+      return problems;
+    });
+    const openReasonsPage = async (options, language) => {
+      const page = await openAs(browser, arbiter.token, options);
+      if (language) await page.evaluate(value => RFLang.set(value), language);
+      await pickTask(page, reasonsTask.task_id);
+      await nav(page, 'arbitration');
+      await waitFor(page, () => !!document.querySelector('#rf-arbitration-card'), 'the reader card is shown', { timeout: 30000 });
+      return page;
+    };
+    const openReasonRow = async (page, title) => {
+      /* On a narrow window the list starts collapsed. */
+      if (!(await page.locator('.rf-reading-records .rf-reading-record').first().isVisible().catch(() => false))) {
+        await page.locator('#arbitrationQueueToggle').click();
+        await waitFor(page, () => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === REASON_TITLES.length,
+          'the narrow list carries every conflict');
+      }
+      await page.locator('.rf-reading-records .rf-reading-record', { hasText: title }).click();
+      await waitFor(page, wanted => (document.querySelector('#rf-arbitration-card .scr-title')?.textContent || '') === wanted,
+        'the card shows the reference', { arg: title });
+    };
+    const reasonTexts = seen => seen.lines.map(line => line.reasons.map(reason => reason.text));
+    /* A reference the arbitrator has not concluded yet in this run is concluded from the card. */
+    const concludeIfWaiting = async page => {
+      if (!(await page.locator('#rf-arbitration-include').isVisible().catch(() => false))) return false;
+      await page.locator('#rf-arbitration-include').click();
+      await waitFor(page, () => !!document.getElementById('rf-arbitration-reveal'), 'the panel of the original decisions', { timeout: 20000 });
+      return true;
+    };
+
+    await check('before the conclusion there is no panel; after it each screener stands with the reason they wrote, and none when they gave none', async () => {
+      const page = await openReasonsPage();
+      await openReasonRow(page, REASON_TITLES[0]);
+      assert.equal((await reasonLines(page)).panel, false, 'no panel before the conclusion');
+      const waiting = await page.evaluate(() => document.querySelector('#rf-arbitration-reader').textContent);
+      for (const secret of [screenerA.username, screenerB.username, INCLUDE_REASON, EXCLUDE_REASON]) {
+        assert.equal(waiting.includes(secret), false, `nothing of the screeners is on the page before the conclusion: ${secret}`);
+      }
+      await page.locator('#rf-arbitration-include').click();
+      await waitFor(page, () => !!document.getElementById('rf-arbitration-reveal'), 'the panel of the original decisions', { timeout: 20000 });
+      const decided = await reasonLines(page);
+      assert.equal(decided.heading, '原筛选决定', 'the panel is the one of the original decisions');
+      assert.deepEqual(decided.lines.map(line => line.head), [screenerA.username + ' · 纳入', screenerB.username + ' · 排除'],
+        'each screener with their decision, the first one first');
+      assert.deepEqual(reasonTexts(decided), [[INCLUDE_REASON], [EXCLUDE_REASON]],
+        'under each screener the reason they wrote');
+      assert.ok(decided.lines.every(line => line.reasons.every(reason => reason.own)),
+        'the reasons are marked as the words of their writers');
+      assert.deepEqual(decided.lines.map(line => line.children),
+        [['rf-arbitration-screener', 'rf-arbitration-screener-reason'], ['rf-arbitration-screener', 'rf-arbitration-screener-reason']],
+        'each line holds the line of the name and then the line of the reason');
+      assert.deepEqual(await reasonsFit(page), [], 'nothing runs past an edge');
+      await shot(page, 'arbws-reasons-zh-desktop');
+      /* The third conflict: the first screener included without a reason, so their line has none. */
+      await openReasonRow(page, REASON_TITLES[2]);
+      assert.equal((await reasonLines(page)).panel, false, 'no panel before the conclusion of the third conflict');
+      await page.locator('#rf-arbitration-include').click();
+      await waitFor(page, () => !!document.getElementById('rf-arbitration-reveal'), 'the panel of the third conflict', { timeout: 20000 });
+      const oneReason = await reasonLines(page);
+      assert.deepEqual(reasonTexts(oneReason), [[], [EXCLUDE_REASON]], 'no reason line for the screener who gave none');
+      assert.deepEqual(oneReason.lines.map(line => line.children), [['rf-arbitration-screener'], ['rf-arbitration-screener', 'rf-arbitration-screener-reason']]);
+      await shot(page, 'arbws-reasons-one-zh-desktop');
+      await page.context().close();
+    });
+
+    await check('the reasons of the screeners stay as they wrote them in English and in Arabic from right to left, on a wide and a narrow window', async () => {
+      const looks = [
+        { name: 'en', language: 'en', viewport: { width: 1440, height: 1000 }, direction: 'ltr' },
+        { name: 'ar', language: 'ar', viewport: { width: 1440, height: 1000 }, direction: 'rtl' },
+        { name: 'en-narrow', language: 'en', viewport: { width: 390, height: 844 }, direction: 'ltr' },
+        { name: 'ar-narrow', language: 'ar', viewport: { width: 390, height: 844 }, direction: 'rtl' }];
+      for (const look of looks) {
+        const page = await openReasonsPage({ viewport: look.viewport }, look.language);
+        await openReasonRow(page, REASON_TITLES[0]);
+        await concludeIfWaiting(page);
+        const seen = await reasonLines(page);
+        assert.ok(seen.panel, `${look.name}: the panel of the concluded reference is on show`);
+        assert.equal(await page.evaluate(() => document.documentElement.dir), look.direction, look.name);
+        assert.deepEqual(reasonTexts(seen), [[INCLUDE_REASON], [EXCLUDE_REASON]], `${look.name}: the reasons stay as written`);
+        assert.deepEqual(seen.lines.map(line => line.head), [screenerA.username + ' · ' + (look.language === 'en' ? 'Included' : 'مدرج'),
+          screenerB.username + ' · ' + (look.language === 'en' ? 'Excluded' : 'مستبعد')], `${look.name}: the page itself speaks its language`);
+        assert.deepEqual(await reasonsFit(page), [], `${look.name}: nothing runs past an edge`);
+        await shot(page, `arbws-reasons-${look.name}`);
+        if (look.name === 'en') {
+          /* The fourth conflict: the first screener wrote a sentence the dictionary knows. In
+             English the page would say "Close" for it anywhere else; here it stays as written. */
+          await openReasonRow(page, REASON_TITLES[3]);
+          await concludeIfWaiting(page);
+          await waitFor(page, () => !!document.getElementById('rf-arbitration-reveal'), 'the panel of the fourth conflict', { timeout: 20000 });
+          const dictionary = await reasonLines(page);
+          assert.deepEqual(reasonTexts(dictionary), [[DICTIONARY_REASON], [EXCLUDE_REASON]],
+            'a reason that is a sentence of the dictionary is not translated with the interface');
+        }
+        await page.context().close();
+      }
+    });
   } finally {
     await browser.close();
   }

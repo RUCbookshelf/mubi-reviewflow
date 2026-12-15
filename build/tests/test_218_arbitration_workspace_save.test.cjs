@@ -409,7 +409,6 @@ test('the original screening decisions appear only after the conclusion, with ea
   for (const shown of [SCREENER_A, '纳入', SCREENER_B, '排除']) {
     assert.ok(text.includes(shown), `the reveal panel is missing: ${shown}`);
   }
-  assert.ok(!text.includes(SCREENER_REASON), 'the screener reason must not travel through this reveal');
   /* Each screener of the answer carries their own tags (what the panel shows
      of them is the tags task's business — this page only must not show them
      before a conclusion). */
@@ -417,4 +416,11 @@ test('the original screening decisions appear only after the conclusion, with ea
   assert.deepEqual(saved.screeners.map(screener => [screener.name, screener.decision, screener.tags]),
     [[SCREENER_A, 'include', [SCREENER_TAG_A]], [SCREENER_B, 'exclude', [SCREENER_TAG_B]]],
     'the reveal of the saved row carries each screener own tags');
+  /* The reason a screener wrote is drawn under their line once the conclusion is made;
+     the first screener included without one, so their line has none. */
+  const lines = reveal.querySelectorAll('li');
+  assert.equal(lines[1].querySelector('.rf-arbitration-screener-reason').textContent, SCREENER_REASON,
+    'the reason of the second screener is on its own line under their name');
+  assert.equal(lines[0].querySelector('.rf-arbitration-screener-reason'), null,
+    'no reason line for a screener who gave none');
 });

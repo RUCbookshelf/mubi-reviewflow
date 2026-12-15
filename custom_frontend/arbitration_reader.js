@@ -499,8 +499,14 @@
     const words = [screener.name, decisionLabel(screener.decision)].filter(Boolean).join(' · ');
     const tags = window.RFArticleTags?.chips?.(screener.tags, screener.name) || null;
     /* 每一行同一个样子（都带列表的圆点）：先这位筛选员的名字和决定，标签片跟在后面，放不下时折到下一行。 */
-    return el('li', {'data-rf-verbatim':''},
+    const line = el('li', {'data-rf-verbatim':''},
       el('span', {class:'rf-arbitration-screener'}, literal('span', words), tags));
+    /* 这位筛选员当时写的理由，放在名字那一行下面；纳入时可以不填理由，没有就不画这一行。
+       理由是筛选员自己写的字：照原样显示，标成不翻（data-rf-verbatim），页面不自动翻译它。
+       这一行跟着页面的方向排（从右到左的界面里也从右边起），里面的字按自己的文字方向读。 */
+    const reason = String(screener.reason ?? '');
+    if (reason.trim()) line.append(literal('p', reason, {class:'rf-arbitration-screener-reason'}));
+    return line;
   }
   function renderReveal(session, item, card) {
     const reveal = session.reveal;

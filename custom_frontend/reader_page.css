@@ -282,6 +282,18 @@ body[data-workspace="arbitration"] > .footer {
   margin-block: 4px 10px;
 }
 
+/* The reason a screener wrote at the time, under their line of the "original screening
+   decisions" panel: the screener's own words, kept as written, wrapped inside the panel
+   whatever language they are in (a long word or a language without spaces too). The margin
+   and the rule are on the side the line starts from, so they follow a right-to-left page. */
+.rf-arbitration-screener-reason {
+  margin: 2px 0 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* The count of archived adjudications that have not taken effect yet is one
    control (arbitration_pending.js): it keeps the server's sentence as its label
    and opens the references grouped by reason underneath. */
