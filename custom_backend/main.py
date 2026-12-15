@@ -7367,7 +7367,10 @@ def _multi_merge_payload(merged: pd.DataFrame, finalized: dict | None = None) ->
         for (a, b), res in pair_results.items()
     ]
     rows = _frame_rows(merged, limit=len(merged))
-    if finalized and runtime_switches.ARBITRATION_MERGE_PAGE_DATA:
+    # 开关打开就恒带这份数据（整队一条生效裁决都没有时是空字典）：用
+    # ``is not None`` 判，没有生效裁决的行也要有 ``finalized: false``，
+    # 与接口说明一致；开关关着或不带数据时行和从前完全一样。
+    if finalized is not None and runtime_switches.ARBITRATION_MERGE_PAGE_DATA:
         for row in rows:
             sealed = finalized.get(str(row.get("zotero_key")))
             row["finalized"] = sealed is not None

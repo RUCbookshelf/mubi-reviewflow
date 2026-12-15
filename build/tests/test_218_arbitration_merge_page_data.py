@@ -716,3 +716,29 @@ class ArbitrationMergePageDataTests(unittest.TestCase):
         self.assertEqual(data["conflicts"],
                          {"count": 0, "vote_conflicts": 4, "in_effect": 4})
         self.assertIn("no_conflicts", data["missing"])
+
+    # ------------------------------------------------------------------
+    def test_13_zero_seals_still_mark_every_row_not_finalized(self):
+        """Nothing is in effect for the whole team: rows still say finalized: false."""
+        label = "zeroseal"
+        self._conflict_team(label)          # votes on every key, nothing adjudicated
+        with self._switch(True):
+            rows = self._merge(label).json()["merged"]
+            self.assertEqual({row["zotero_key"] for row in rows},
+                             set(self.keys[label]))
+            for row in rows:
+                self.assertFalse(row["finalized"])
+                self.assertNotIn("finalized_decision", row)
+            # The upload merge marks the same rows when the page says the task.
+            for row in self._upload_merge(
+                    task_label=label, stage="stage1").json()["merged"]:
+                self.assertFalse(row["finalized"])
+                self.assertNotIn("finalized_decision", row)
+        # The old upload shape (no task) and the switch off carry neither key.
+        for row in self._upload_merge().json()["merged"]:
+            self.assertNotIn("finalized", row)
+            self.assertNotIn("finalized_decision", row)
+        with self._switch(False):
+            for row in self._merge(label).json()["merged"]:
+                self.assertNotIn("finalized", row)
+                self.assertNotIn("finalized_decision", row)
