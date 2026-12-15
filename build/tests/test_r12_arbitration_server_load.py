@@ -220,8 +220,18 @@ class ArbitrationServerLoadTests(unittest.TestCase):
         server_rows = {row["zotero_key"]: row for row in server_data["merged"]}
         csv_rows = {row["zotero_key"]: row for row in csv_data["merged"]}
         self.assertEqual(set(server_rows), set(csv_rows))
-        self.assertEqual(set(next(iter(server_rows.values()))),
-                         set(next(iter(csv_rows.values()))))
+        # 两路共有的键逐行逐个比。服务器那一路的行额外带「已生效」标记
+        # finalized：开关打开时 server-merge 恒为每行写它（还没落任何生效
+        # 裁决，所以全部为假，也没有结论键 finalized_decision）。本测试的
+        # 上传不带 task_id，走的是无「已生效」概念的老调用（端点只在带了
+        # task_id 时才读生效裁决），行里没有这个键。
+        for zotero_key, server_row in server_rows.items():
+            csv_row = csv_rows[zotero_key]
+            self.assertEqual(set(csv_row), set(server_row) - {"finalized"},
+                             (zotero_key,))
+            self.assertFalse(server_row["finalized"],
+                             "未落任何生效裁决前每一行都不该标已生效")
+            self.assertNotIn("finalized_decision", server_row)
         for key in SOCIAL_KEYS:
             for row in (server_rows[key], csv_rows[key]):
                 self.assertEqual(row["status"], "conflict" if key != "K3" else "agree")
