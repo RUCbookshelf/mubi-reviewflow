@@ -362,3 +362,21 @@ body[data-workspace="analysis"] #whoName {min-width:0;overflow-wrap:anywhere}
   .page[data-p="analysis"] .an-team-rob-compare tr.an-team-rob-diff,
   .page[data-p="analysis"] .an-team-rob-differs {outline:1px solid CanvasText;outline-offset:-1px}
 }
+/* The consensus records and the form that records or revises one (analysis_rob_shared.js): the way
+   to take a source's judgement under its reason, and the consensus of a domain (a choice over a
+   reason) in the last column. */
+.page[data-p="analysis"] .an-team-rob-given > .btn {display:block;margin-top:4px}
+.page[data-p="analysis"] .an-team-rob-consensus td > .input {display:block;min-width:150px;max-width:200px;margin-bottom:4px}
+.page[data-p="analysis"] .an-team-rob-consensus td > .ta {display:block;width:100%;min-width:240px}
+/* The list of the consensus records has seven columns in the width of the card: a long note or a
+   long account name may break anywhere, the lines under a cell bring no width of their own (the
+   comparison table gives them one), and the state stays on one line, so the ways of the last
+   column stay in view. */
+.page[data-p="analysis"] .an-team-rob-consensus-list td {overflow-wrap:anywhere}
+.page[data-p="analysis"] .an-team-rob-consensus-list .an-team-rob-reason {min-width:0}
+.page[data-p="analysis"] .an-team-rob-consensus-list .an-team-rob-state > span {white-space:nowrap}
+.page[data-p="analysis"] .an-team-rob-consensus-list td.an-team-rob-study {min-width:150px}
+/* The two ways of a row sit one under the other, so the last column is as wide as one button. */
+.page[data-p="analysis"] .an-team-rob-consensus-list .an-team-rob-act {white-space:normal}
+.page[data-p="analysis"] .an-team-rob-consensus-list .an-team-rob-act .btn {display:block;width:max-content;margin:0 0 4px}
+.page[data-p="analysis"] .an-team-rob-consensus-list .an-team-rob-act .btn + .btn {margin-left:0}

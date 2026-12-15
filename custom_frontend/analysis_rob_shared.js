@@ -185,6 +185,8 @@
     note = {text: '', reload: false}; formNote = {text: '', reload: false};
     /* The owner who is an assessor sees the others' assessments folded again; the row on screen in the comparison is not kept. */
     showEveryone = false; compareKey = null; onlyDiff = false;
+    /* A consensus form on screen goes with what the card held of the task. */
+    cform = null; cbase = null; copener = ''; cinvalid = new Set(); cnote = {text: '', reload: false};
   }
   function selectTab(key, focus = false) {
     const keys = tabKeys();
@@ -204,18 +206,28 @@
   /* The tabs there are: none while the review may not be shown on this task or the server has not
      said who the one who asks is. */
   const tabKeys = () => teamEntry() && (known || me) && !loading && !failure ? tabsFor(roleOf(me)) : [];
-  /* The tabs whose table is drawn again in place. */
-  const TABLE_TABS = {overview: 'anTeamRobOverview', compare: 'anTeamRobCompare'};
-  /* The control inside the panel that has the focus, by its id ("" when the focus is elsewhere). */
-  const heldInPanel = () => document.activeElement?.id && panel.querySelector('#' + document.activeElement.id) ? document.activeElement.id : '';
-  /* The control of the progress or the comparison that had the focus when the review was asked
-     again, or when the panel was emptied on the way: the focus goes back to it once the panel is
-     drawn, unless somebody else took the focus meanwhile. Found by its id: it is a new node then. */
+  /* The tabs whose content is drawn again in place. */
+  const TABLE_TABS = {overview: 'anTeamRobOverview', compare: 'anTeamRobCompare', consensus: 'anTeamRobConsensus'};
+  /* The control inside the panel that has the focus: its id, or (a control of the consensus form,
+     which is named and not numbered) the name it gives its field ("" when the focus is elsewhere).
+     A field name always holds a colon; an id never does. */
+  const heldInPanel = () => {
+    const node = document.activeElement;
+    if (!node || node === document.body) return '';
+    if (node.id && panel.querySelector('#' + node.id)) return node.id;
+    const name = node.getAttribute?.('data-an-team-field');
+    return name && panel.querySelector('[data-an-team-field="' + name + '"]') ? name : '';
+  };
+  const controlOfToken = token => token.includes(':') ? panel.querySelector('[data-an-team-field="' + token + '"]') : byId(token);
+  /* The control of the progress, the comparison or the consensus that had the focus when the review
+     was asked again, or when the panel was emptied on the way: the focus goes back to it once the
+     panel is drawn, unless somebody else took the focus meanwhile. Found again by its id or its
+     field name: it is a new node then. */
   let resumeFocus = '';
   function drawPanel() {
     /* While the review is asked again (the core data of the analysis page arrived), what the
-       progress or the comparison shows stays on screen until the answer comes: only a card that
-       holds nothing of the task yet (entered just now, or left and come back to) is emptied. */
+       progress, the comparison or the consensus shows stays on screen until the answer comes: only a
+       card that holds nothing of the task yet (entered just now, or left and come back to) is emptied. */
     const kept = TABLE_TABS[active];
     if (loading && kept && catalog && byId(kept)) { resumeFocus = heldInPanel() || resumeFocus; return; }
     const focused = kept ? heldInPanel() : '';
@@ -229,12 +241,14 @@
     if (active === 'mine') drawMine();
     else if (active === 'overview') drawOverview();
     else if (active === 'compare') drawCompare();
+    else if (active === 'consensus') drawConsensus();
     else panel.append(el('p', {class: 'hint', text: T('robTeam.empty')}));
-    /* The focus comes back to the control of the table that had it: the one found before the panel
-       was emptied, or (when it was emptied on the way and the focus fell to the body) the one
-       remembered from before that. A control that is gone gets nothing. */
+    /* The focus comes back to the control that had it: the one found before the panel was emptied,
+       or (when it was emptied on the way and the focus fell to the body) the one remembered from
+       before that. A control that is gone gets nothing. */
     const back = focused || (document.activeElement === document.body ? resumeFocus : '');
-    if (back && byId(back)) byId(back).focus();
+    const control = back ? controlOfToken(back) : null;
+    if (control) control.focus();
     resumeFocus = '';
   }
   function draw() {
@@ -252,7 +266,8 @@
       keys.forEach(key => {
         const tab = el('button', {class: 'an-team-rob-tab', type: 'button', id: 'anTeamRobTab-' + key, role: 'tab',
           'data-an-team-tab': key, 'aria-controls': 'anTeamRobPanel', text: T(TABS[key])});
-        tab.addEventListener('click', () => selectTab(key));
+        /* A consensus form with what was not saved on screen gives it up only on the owner's word. */
+        tab.addEventListener('click', () => tabTo(key));
         tabs.append(tab);
       });
     }
@@ -268,7 +283,7 @@
     if (event.key === 'ArrowLeft') next = keys[(at - 1 + keys.length) % keys.length];
     if (event.key === 'Home') next = keys[0];
     if (event.key === 'End') next = keys[keys.length - 1];
-    if (next) { event.preventDefault(); selectTab(next, true); }
+    if (next) { event.preventDefault(); tabTo(next, true); }
   });
 
   /* ---------- the tab of one's own assessments: what follows from the data alone ----------
@@ -571,6 +586,102 @@
   /* The tone of a judgement chip: the colour is a second signal only, the word says it. */
   const toneOf = value => /^(high|serious|critical)$/.test(String(value)) ? 'high'
     : /^(some concerns|moderate)$/.test(String(value)) ? 'mid' : value === 'low' ? 'low' : '';
+  /* ---------- the consensus: what follows from the data alone ---------- */
+  /* May a consensus be recorded for a row of the progress, and if not, why. The one who asks must be
+     an adjudicator (the owner is one only with that role); at least the number of people the catalog
+     asks for must have assessed the row; and their assessments must be comparable (one tool, the same
+     result versions). sources: the assessments a consensus may be made of, in the order of the
+     assessors' names. reason: owner, people, tool or version. */
+  function recordableOf(row, mayRecord) {
+    if (!mayRecord) return {ok: false, reason: 'owner', sources: [], count: row ? row.people : 0};
+    if (!row || row.people < row.needed) return {ok: false, reason: 'people', sources: [], count: row ? row.people : 0};
+    if (row.apart) return {ok: false, reason: row.apart, sources: [], count: row.people};
+    return {ok: true, reason: '', count: row.people,
+      sources: [...row.assessments].sort((a, b) => String(a.reviewer_id).localeCompare(String(b.reviewer_id)))};
+  }
+  /* What is said of why a consensus cannot be recorded for a row. */
+  const recordBlockOf = why => ({owner: T('robTeam.owner_cannot_record'), people: T('robTeam.need_two', why.count),
+    tool: T('robTeam.not_comparable_tool'), version: T('robTeam.not_comparable')})[why.reason] || '';
+  /* The values of the consensus form of a row. picked: the sources the adjudicator keeps (all at
+     first; at least two must stay). base: a record whose judgements and reasons the form starts from
+     (a source when the adjudicator asks for a draft, the consensus itself when it is revised).
+     editing: the consensus record revised (null for a new one): its set and its revision are kept. */
+  function consensusFormOf(row, sources, base = null, editing = null) {
+    const judged = value => ({judgement: value?.status === 'recorded' ? value.judgement || '' : '', rationale: value?.rationale || ''});
+    return {key: row.key, editing: editing ? editing.record_id : null, revision: editing ? editing.revision : 0,
+      set: editing ? editing.consensus_set_id : '',
+      picked: sources.map(item => item.record_id),
+      report_id: base?.source?.report_id || '', locator: base?.source?.locator || '',
+      domains: Object.fromEntries(Object.entries(base?.domains || {}).map(([key, value]) => [key, judged(value)])),
+      overall: judged(base?.overall), note: editing ? editing.consensus_rationale || '' : ''};
+  }
+  /* The judgements and reasons of a form become those of one source, for one assessment domain
+     ("overall" for the overall judgement). */
+  function useSource(form, record, key) {
+    const got = key === 'overall'
+      ? {judgement: record.overall?.status === 'recorded' ? record.overall.judgement || '' : '', rationale: record.overall?.rationale || ''}
+      : {judgement: record.domains?.[key]?.status === 'recorded' ? record.domains[key].judgement || '' : '', rationale: record.domains?.[key]?.rationale || ''};
+    if (key === 'overall') form.overall = got; else form.domains = {...form.domains, [key]: got};
+    return form;
+  }
+  /* What the consensus form leaves empty, in the order the form is laid out: the sources (csources),
+     then "cdomain:<assessment domain>" and "crationale:<assessment domain>" for every domain, then
+     coverall and coverall_rationale, then the report (csource), then the consensus note. The names
+     are those the form gives its controls, each with a c before the name of the field of an
+     assessment. */
+  function consensusMissingOf(form, mapping) {
+    const absent = [];
+    if ((form.picked || []).length < 2) absent.push('csources');
+    for (const domain of mapping?.domains || []) {
+      const value = form.domains?.[domain.key] || {};
+      if (!value.judgement) absent.push('cdomain:' + domain.key);
+      if (!String(value.rationale || '').trim()) absent.push('crationale:' + domain.key);
+    }
+    if (mapping?.overall_supported) {
+      if (!form.overall?.judgement) absent.push('coverall');
+      if (!String(form.overall?.rationale || '').trim()) absent.push('coverall_rationale');
+    }
+    if (!form.report_id) absent.push('csource');
+    if (!String(form.note || '').trim()) absent.push('consensus_rationale');
+    return absent;
+  }
+  /* What is said about an empty field of the consensus form: the rest is as for the assessment form,
+     whose names these carry a c before. */
+  function consensusComplaintOf(field, form) {
+    if (field === 'csources') return T('robTeam.need_two', (form?.picked || []).length);
+    if (field === 'consensus_rationale') return T('robTeam.consensus_required');
+    return complaintOf(field.replace(/^c(?=source|domain:|rationale:|overall)/, ''));
+  }
+  /* A new name for a new set of sources and their consensus. */
+  const newSetId = () => 'consensus-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  /* The body that records a consensus or revises one: exactly an assessment and the ids of its
+     sources, in their order (a revision must name them in the order the consensus keeps). The
+     assessment says it is a consensus and names its set, and carries nothing the storage assigns: no
+     record_id, revision, reviewer_id, created_by, updated_by, reconciled_by, source_record_ids or
+     source_assessments. Every assessment domain of the mapping is given; QUADAS-2 has no overall
+     judgement. sources: the source records, in the order of the form. */
+  function consensusBodyOf(form, mapping, sources) {
+    const trimmed = value => String(value ?? '').trim(), first = sources[0] || {};
+    const assessment = {record_kind: 'consensus', consensus_set_id: form.set || newSetId(),
+      study_id: String(first.study_id ?? ''), comparison: first.comparison ?? '', outcome: first.outcome ?? '', timepoint: first.timepoint ?? '',
+      framework: mapping.framework, tool_version: mapping.tool_version, variant: mapping.variant,
+      source: {report_id: form.report_id, locator: trimmed(form.locator)},
+      result_links: [...(first.result_links || [])].sort((a, b) => Number(a.result_id) - Number(b.result_id))
+        .map(link => ({result_id: link.result_id, effect_version_id: String(link.effect_version_id)})),
+      domains: {}, overall: null, consensus_rationale: trimmed(form.note)};
+    for (const domain of mapping.domains) {
+      const value = form.domains?.[domain.key] || {};
+      assessment.domains[domain.key] = {status: 'recorded', judgement: value.judgement, rationale: trimmed(value.rationale)};
+    }
+    if (mapping.overall_supported) assessment.overall = {judgement: form.overall.judgement, rationale: trimmed(form.overall.rationale)};
+    return {assessment, source_record_ids: form.picked.slice()};
+  }
+  /* The consensus records shown to the one who asks: the owner who is an assessor as well, with the
+     others' assessments folded, is shown those of the rows the owner did not assess (a consensus is
+     made of the others' assessments of its row). */
+  function consensusesOf(view, folded, username) {
+    return view.rows.filter(row => row.consensus && (!folded || !row.assessments.some(item => item.reviewer_id === username)));
+  }
   /* ---------- end of the block the page script tests cut out ---------- */
 
   /* ---------- the tab of one's own assessments ---------- */
@@ -578,6 +689,12 @@
   /* The owner who is an assessor sees everyone's assessments only after asking for them; which row
      the comparison shows and whether it shows only the lines that differ. */
   let showEveryone = false, compareKey = null, onlyDiff = false;
+  /* The consensus form on screen (cform) and what it was when it was opened (cbase); the row it is
+     about and the button to come back to. Only an adjudicator opens it. */
+  let cform = null, cbase = null, copener = '';
+  let cinvalid = new Set(), cnote = {text: '', reload: false};
+  const mayRecord = () => roleOf(me) === 'reconciler';
+  const cdirty = () => !!cform && JSON.stringify(cform) !== JSON.stringify(cbase);
   /* The fields found wrong (by the page or by the server): marked red while the form is on screen. */
   let invalid = new Set();
   /* What the status lines say; reload: a conflict was met, so a button to read the list again is offered. */
@@ -997,6 +1114,14 @@
         /* The way to the comparison of this row; the tab opens on it. */
         const button = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobCompare-' + index, text: T('robTeam.tab_compare')});
         button.addEventListener('click', () => { compareKey = row.key; onlyDiff = false; selectTab('compare', true); });
+        /* The way to record a consensus for this row, or (a consensus is recorded) to revise it: grey,
+           with the reason said, when it cannot be done. */
+        const why = recordableOf(row, mayRecord()), settled = row.state === 'done' || row.state === 'stale';
+        const record = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobRecord-' + index,
+          text: T(settled ? 'robTeam.revise_consensus' : 'robTeam.record_consensus')});
+        record.disabled = !why.ok;
+        if (!why.ok) { record.title = recordBlockOf(why); record.setAttribute('aria-description', record.title); }
+        record.addEventListener('click', () => settled ? reviseConsensus(row.consensus, 'anTeamRobRecord-' + index) : openConsensus(row, 'anTeamRobRecord-' + index));
         const cells = [el('td', {class: 'an-team-rob-study', translate: 'no', text: row.label}),
           el('td', {translate: 'no', text: scopeLabel(row.scope)}), el('td', {text: row.tool ? toolLabel(row.tool) : '—'})];
         for (const name of names) {
@@ -1005,13 +1130,15 @@
             text: T(own ? 'robTeam.assessed' : 'robTeam.not_assessed')}));
         }
         cells.push(el('td', {class: 'an-team-rob-consensus', text: row.consensus ? T('robTeam.revision', row.consensus.revision) : '—'}),
-          el('td', {class: 'an-team-rob-state', text: stateText(row)}), el('td', {class: 'an-team-rob-act'}, button));
+          el('td', {class: 'an-team-rob-state', text: stateText(row)}), el('td', {class: 'an-team-rob-act'}, button, record));
         body.append(el('tr', {class: 'an-team-rob-row', 'data-an-team-state': row.state, 'data-an-team-row': row.key}, ...cells));
       });
       /* The table sits in the page's own scroll wrapper (rf-table-scroll): the analysis interface
          wraps every other table once it is on screen, and moving it would drop the focus of a
          control inside it. */
       node.append(el('div', {class: 'an-team-rob-scroll rf-table-scroll'}, el('table', {class: 'an-team-rob-list an-team-rob-progress'}, el('thead', {}, head), body)));
+      /* The owner who is not an adjudicator is told why the way to a consensus is grey. */
+      if (!mayRecord() && roleOf(me) === 'owner') node.append(el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobRecordWhy', text: T('robTeam.owner_cannot_record')}));
     }
     /* The tab is drawn again in place: whatever it showed before goes. */
     const shown = byId('anTeamRobOverview');
@@ -1043,12 +1170,21 @@
       box.checked = onlyDiff;
       box.addEventListener('change', () => { onlyDiff = box.checked; render(); });
       node.append(el('label', {class: 'an-team-rob-check'}, box, el('span', {text: T('robTeam.only_diff')})));
+      /* The way to record a consensus for the row on screen (also when one is recorded: another set
+         of sources is another consensus). Grey, with the reason said, when it cannot be recorded. */
+      const record = el('button', {class: 'btn b-inc sm', type: 'button', id: 'anTeamRobRecord', text: T('robTeam.record_consensus')});
+      record.addEventListener('click', () => openConsensus(rows.find(item => item.key === compareKey), 'anTeamRobRecord'));
+      node.append(record);
       node.append(el('div', {id: 'anTeamRobCompareBody'}));
       /* What the comparison shows. When another row is picked, or only the lines that differ are
-         asked for, this part alone is drawn again in place: the two controls above stay as they
-         are, the focus with them. */
+         asked for, this part alone is drawn again in place: the controls above stay as they are, the
+         focus with them. */
       const render = () => {
         const row = rows.find(item => item.key === compareKey);
+        const why = recordableOf(row, mayRecord());
+        record.disabled = !why.ok;
+        record.title = why.ok ? '' : recordBlockOf(why);
+        if (why.ok) record.removeAttribute('aria-description'); else record.setAttribute('aria-description', record.title);
         const side = comparisonOf(row, mappingOfRow(row));
         const lines = onlyDiff ? side.lines.filter(line => line.differs) : side.lines;
         const body = el('div', {id: 'anTeamRobCompareBody'});
@@ -1089,6 +1225,322 @@
     }
     const shown = byId('anTeamRobCompare');
     if (shown) shown.replaceWith(node); else panel.append(node);
+  }
+
+  /* ---------- the tab of the consensus records, and the form that records or revises one ---------- */
+  /* Every record of the task as the progress reads it, whoever made it: a consensus is made of the
+     assessments of its row, so the owner whose view is folded reads it unfolded all the same. */
+  const whole = () => progressOf(catalog, {records: everyone}, catalog?.required_assessors ?? 2);
+  const rowOfKey = key => whole().rows.find(row => row.key === key) || null;
+  /* The records a consensus names, as they are now (null for one that is gone), in the order named. */
+  const sourcesNow = ids => ids.map(id => everyone.find(row => row.record_id === id) || null);
+  const ccontrolOf = name => panel.querySelector('[data-an-team-field="' + name + '"]');
+  const markC = name => ccontrolOf(name)?.setAttribute('aria-invalid', 'true');
+  const unmarkC = name => { cinvalid.delete(name); ccontrolOf(name)?.removeAttribute('aria-invalid'); };
+  const focusC = name => ccontrolOf(name)?.focus();
+  /* What the status line of the consensus tab says; a conflict offers to read the records again. */
+  function paintCNote(value) {
+    const line = byId('anTeamRobConsensusStatus');
+    if (!line) return;
+    line.replaceChildren();
+    if (value.text) line.append(el('span', {class: value.error ? 'an-team-rob-error' : '', text: value.text}));
+    if (value.reload) {
+      const again = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobConsensusReload', text: T('robTeam.reload')});
+      again.addEventListener('click', creload);
+      line.append(again);
+    }
+    line.hidden = !value.text;
+  }
+  /* The page refuses what was left empty: the fields are marked red, the first is said and gets the
+     focus, and nothing is sent. */
+  function crefuse(fields, text) {
+    cinvalid = new Set(fields);
+    for (const name of fields) markC(name);
+    cnote = {text, reload: false};
+    paintCNote(cnote);
+    focusC(fields[0]);
+  }
+  function paintCSaving() {
+    for (const id of ['anTeamRobConsensusSave', 'anTeamRobConsensusCancel']) { const button = byId(id); if (button) button.disabled = saving; }
+  }
+  /* May the consensus form on screen be left for another tab? A form with what was not saved gives
+     it up only on the owner's word; nothing is left while a save is on its way. */
+  async function leaveConsensus() {
+    if (!cform || !cdirty()) return true;
+    return saving ? false : discardAsk();
+  }
+  /* Another tab is gone to: at once, unless a consensus form with what was not saved is on screen;
+     then it is given up only on the owner's word. */
+  function tabTo(key, focus = false) {
+    if (!cform || !cdirty()) { selectTab(key, focus); return; }
+    leaveConsensus().then(ok => {
+      if (!ok) return;
+      cform = null; cbase = null; cinvalid = new Set(); cnote = {text: '', reload: false};
+      selectTab(key, focus);
+    });
+  }
+  /* Open the form that records a consensus for a row of the progress. Only an adjudicator, and only
+     for a row that can be recorded (the way to it is grey otherwise). */
+  function openConsensus(row, opener = '') {
+    const why = recordableOf(row, mayRecord());
+    if (!row || !why.ok || saving || !onScreen()) return false;
+    cform = consensusFormOf(row, why.sources);
+    cbase = JSON.parse(JSON.stringify(cform)); copener = opener;
+    cinvalid = new Set(); cnote = {text: '', reload: false};
+    selectTab('consensus', true);
+    return true;
+  }
+  /* Open the form that revises a consensus: its own sources, in their order, as they are now, and
+     its judgements and its note. The sources cannot change here: another set is another consensus. */
+  function reviseConsensus(record, opener = '') {
+    if (!mayRecord() || saving || !onScreen()) return false;
+    const now = everyone.find(row => row.record_id === record.record_id) || record;
+    const sources = sourcesNow(now.source_record_ids || []);
+    if (sources.some(item => !item)) return false;
+    cform = consensusFormOf({key: rowKeyOf(now)}, sources, now, now);
+    cbase = JSON.parse(JSON.stringify(cform)); copener = opener;
+    cinvalid = new Set(); cnote = {text: '', reload: false};
+    selectTab('consensus', true);
+    return true;
+  }
+  async function cancelConsensus() {
+    if (saving || !cform) return false;
+    if (cdirty() && !(await discardAsk())) return false;
+    cform = null; cbase = null; cinvalid = new Set(); cnote = {text: '', reload: false};
+    selectTab('consensus', true);
+    return true;
+  }
+  /* A revision met a consensus changed elsewhere: the records are read again and the form shows the
+     consensus as it is now. */
+  async function creload() {
+    if (saving || !cform) return false;
+    const id = taskId(), open = cform;
+    try { await readRecords(); } catch (error) { if (id === taskId()) cnote = {text: errorText(error), reload: false}; }
+    if (id !== taskId() || cform !== open) return false;
+    const now = everyone.find(row => row.record_id === open.editing) || null;
+    if (!now) { cnote = {text: T('robTeam.source_missing'), reload: false}; paintCNote(cnote); return false; }
+    cform = consensusFormOf({key: open.key}, sourcesNow(now.source_record_ids || []), now, now);
+    cbase = JSON.parse(JSON.stringify(cform)); cinvalid = new Set();
+    cnote = {text: T('robEditor.editing'), reload: false};
+    selectTab('consensus');
+    return true;
+  }
+  async function saveConsensus() {
+    if (!cform || saving) return false;
+    const row = rowOfKey(cform.key), mapping = row ? mappingOfRow(row) : null;
+    /* A revision names the sources of the consensus, in their order; a new one those the adjudicator kept. */
+    const sources = cform.editing ? sourcesNow(cform.picked)
+      : recordableOf(row, true).sources.filter(item => cform.picked.includes(item.record_id));
+    if (!mapping || !sources.length || sources.some(item => !item)) {
+      cnote = {text: T('robTeam.source_missing'), error: true, reload: false};
+      paintCNote(cnote);
+      return false;
+    }
+    const absent = consensusMissingOf(cform, mapping);
+    if (absent.length) { crefuse(absent, consensusComplaintOf(absent[0], cform)); return false; }
+    const body = consensusBodyOf(cform, mapping, sources), revising = !!cform.editing, id = taskId(), savedId = cform.editing;
+    const url = taskApi() + RECORDS + '/consensus' + (revising ? '/' + encodeURIComponent(savedId) + '?expected_revision=' + cform.revision : '');
+    saving = true; cnote = {text: T('robEditor.saving'), reload: false};
+    paintCNote(cnote); paintCSaving();
+    let saved = null, wrong = '';
+    try {
+      saved = await api(url, {method: revising ? 'PATCH' : 'POST', body});
+      if (id !== taskId()) return true;
+      /* The consensus as the server kept it goes among every record; it is nobody's own assessment. */
+      everyone = [...everyone.filter(row => row.record_id !== saved.record_id), saved];
+    } catch (error) {
+      if (id !== taskId()) return false;
+      if (error?.status === 409) cnote = {text: T('robTeam.reload_conflict'), reload: true};
+      else { wrong = fieldOfFailure(error) || ''; cinvalid = new Set(wrong ? [wrong] : []); cnote = {text: errorText(error), error: true, reload: false}; }
+    } finally { saving = false; }
+    if (saved) {
+      cnote = {text: T('robTeam.consensus_saved', saved.revision), reload: false};
+      cform = null; cbase = null; cinvalid = new Set();
+      selectTab('consensus');
+      /* The focus comes back to the row of the consensus in the list. */
+      const at = consensusesOf(whole(), folded(), me.username).findIndex(row => row.consensus.record_id === saved.record_id);
+      (at < 0 ? null : byId('anTeamRobConsensus-' + at + '-revise') || tabs.querySelector('#anTeamRobTab-consensus'))?.focus();
+      return true;
+    }
+    paintCSaving();
+    for (const name of cinvalid) markC(name);
+    paintCNote(cnote);
+    if (wrong) focusC(wrong);
+    return false;
+  }
+  /* A table of this tab in the scroll container of the card's own: the container is not moved by
+     the analysis page's script (the tables of the card are born inside it), so it carries what that
+     script gives the ones it wraps itself: it can be focused, and it is named, so a wide table can
+     be scrolled sideways from the keyboard and a screen reader says what it is. */
+  const scrollOf = table => el('div', {class: 'an-team-rob-scroll rf-table-scroll', tabindex: '0', 'aria-label': T('表格可横向滚动')}, table);
+  /* The consensus records, one per row of the progress that has one: whose assessments it was made
+     of, its revision and its note, who recorded it and when, whether an assessment changed since. */
+  function drawConsensus() {
+    if (cform) { drawConsensusForm(); return; }
+    const rows = consensusesOf(whole(), folded(), me.username);
+    const node = el('div', {class: 'an-team-rob-consensus', id: 'anTeamRobConsensus'});
+    if (!rows.length) node.append(el('p', {class: 'hint', id: 'anTeamRobConsensusNothing', text: T('robTeam.no_consensus')}));
+    else {
+      const head = el('tr', {});
+      for (const key of ['robEditor.study_id', 'robTeam.result_scope', 'robTeam.tool_version', 'robTeam.consensus_sources', 'robTeam.view_consensus', 'robTeam.status_col', 'robTeam.actions_col']) {
+        head.append(el('th', {scope: 'col', text: T(key)}));
+      }
+      const body = el('tbody');
+      rows.forEach((row, index) => {
+        const consensus = row.consensus, gone = sourcesNow(consensus.source_record_ids || []).some(item => !item);
+        const study = el('td', {class: 'an-team-rob-study', translate: 'no', text: row.label});
+        study.append(el('div', {class: 'an-team-rob-reason', translate: 'no',
+          text: (consensus.reconciled_by || '') + ' · ' + String(consensus.updated_at || '').slice(0, 16).replace('T', ' ')}));
+        const made = el('td', {translate: 'no', text: (consensus.source_assessments || []).map(item => item.reviewer_id + '（' + T('robTeam.revision', item.revision) + '）').join('、')});
+        const kept = el('td', {class: 'an-team-rob-consensus', text: T('robTeam.revision', consensus.revision)});
+        if (consensus.consensus_rationale) kept.append(el('div', {class: 'an-team-rob-reason', text: consensus.consensus_rationale}));
+        const state = el('td', {class: 'an-team-rob-state'}, el('span', {class: row.state === 'stale' ? 'an-team-rob-stale' : '', role: 'note', text: stateText(row)}));
+        /* An assessment changed since the consensus was recorded: said, with the revisions. */
+        for (const {snapshot, now} of row.changed) if (now) state.append(el('div', {class: 'an-team-rob-reason', text: T('robTeam.source_updated', now.revision, snapshot.revision)}));
+        const revise = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobConsensus-' + index + '-revise', text: T('robTeam.revise_consensus')});
+        const why = recordableOf(row, mayRecord());
+        revise.disabled = !why.ok || gone;
+        revise.title = revise.disabled ? recordBlockOf(why) || T('robTeam.source_missing') : '';
+        revise.addEventListener('click', () => reviseConsensus(consensus, 'anTeamRobConsensus-' + index + '-revise'));
+        const compare = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobConsensus-' + index + '-compare', text: T('robTeam.tab_compare')});
+        compare.addEventListener('click', () => { compareKey = row.key; onlyDiff = false; selectTab('compare', true); });
+        body.append(el('tr', {class: 'an-team-rob-row', 'data-an-team-state': row.state, 'data-an-team-row': row.key}, study,
+          el('td', {translate: 'no', text: scopeLabel(row.scope)}), el('td', {text: row.tool ? toolLabel(row.tool) : '—'}),
+          made, kept, state, el('td', {class: 'an-team-rob-act'}, revise, compare)));
+      });
+      node.append(scrollOf(el('table', {class: 'an-team-rob-list an-team-rob-consensus-list'}, el('thead', {}, head), body)));
+      /* The owner who is not an adjudicator is told why the way to a consensus is grey. */
+      if (!mayRecord() && roleOf(me) === 'owner') node.append(el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobRecordWhy', text: T('robTeam.owner_cannot_record')}));
+    }
+    node.append(el('p', {class: 'hint an-team-rob-note', id: 'anTeamRobConsensusStatus', role: 'status', 'aria-live': 'polite'}));
+    const shown = byId('anTeamRobConsensus');
+    if (shown) shown.replaceWith(node); else panel.append(node);
+    paintCNote(cnote);
+  }
+  /* The consensus form: the sources with their judgements and reasons, the way to start from one of
+     them ("as a draft") and to take one of them for one domain ("use this one"), the consensus on
+     each domain, the report, and the note that must be written. The controls are not drawn again
+     while the form is on screen: what was asked for is put into them where they are. */
+  function drawConsensusForm() {
+    const row = rowOfKey(cform.key), mapping = row ? mappingOfRow(row) : null;
+    const all = cform.editing ? sourcesNow(cform.picked).filter(Boolean) : recordableOf(row, true).sources;
+    const kept = () => all.filter(item => cform.picked.includes(item.record_id));
+    const first = all[0] || {}, study = studyOf(catalog, first.study_id), label = study?.label || String(first.study_id ?? '');
+    const node = el('div', {class: 'an-team-rob-consensus an-team-rob-form', id: 'anTeamRobConsensus', tabindex: '-1'});
+    node.append(el('b', {text: T(cform.editing ? 'robTeam.revise_consensus' : 'robTeam.record_consensus')
+      + (cform.editing && row?.consensus ? ' · ' + T('robTeam.revision', row.consensus.revision) : '')}));
+    const fixed = (key, text) => el('p', {class: 'an-team-rob-fixed'}, el('span', {text: T(key) + ': '}), el('b', {translate: 'no', text}));
+    node.append(fixed('robEditor.study_id', label), fixed('robTeam.result_scope', row ? scopeLabel(row.scope) : ''), fixed('robTeam.tool_version', row?.tool ? toolLabel(row.tool) : ''));
+    /* The sources. A new consensus keeps at least two of them (all at first); a revision keeps those
+       of the consensus, in their order, and says which of them changed since it was recorded. */
+    const group = el('div', {class: 'an-team-rob-links', role: 'group', 'data-an-team-field': 'csources', 'aria-label': T('robTeam.consensus_sources'), 'aria-required': 'true'});
+    group.append(el('span', {class: 'an-team-rob-label', text: T('robTeam.consensus_sources') + (cform.editing ? '' : ' *')}));
+    all.forEach(item => {
+      const line = el('label', {class: 'an-team-rob-check'});
+      if (!cform.editing) {
+        const box = el('input', {type: 'checkbox', value: item.record_id});
+        box.checked = cform.picked.includes(item.record_id);
+        box.addEventListener('change', () => {
+          cform.picked = all.filter(source => source.record_id === item.record_id ? box.checked : cform.picked.includes(source.record_id)).map(source => source.record_id);
+          unmarkC('csources');
+        });
+        line.append(box);
+      }
+      line.append(el('span', {translate: 'no', text: item.reviewer_id}), el('span', {class: 'an-team-rob-reason', text: ' · ' + T('robTeam.revision', item.revision)}));
+      const change = (row?.changed || []).find(item2 => item2.snapshot.record_id === item.record_id && item2.now);
+      if (change) line.append(el('span', {class: 'an-team-rob-stale', role: 'note', text: ' · ' + T('robTeam.source_updated', change.now.revision, change.snapshot.revision)}));
+      group.append(line);
+    });
+    node.append(group);
+    /* The lines of the form: every assessment domain, the overall judgement last. name and rname are
+       how the consensus on the line is named to the page. */
+    const lines = (mapping?.domains || []).map(domain => ({key: domain.key, label: T(domain.key), judgements: domain.judgements, name: 'cdomain:' + domain.key, rname: 'crationale:' + domain.key}));
+    if (mapping?.overall_supported) lines.push({key: 'overall', label: T('robEditor.overall'), judgements: mapping.judgements.overall, name: 'coverall', rname: 'coverall_rationale'});
+    const valueOf = line => line.key === 'overall' ? cform.overall : cform.domains[line.key] || {};
+    const put = (line, change) => {
+      if (line.key === 'overall') cform.overall = {...valueOf(line), ...change};
+      else cform.domains = {...cform.domains, [line.key]: {...valueOf(line), ...change}};
+    };
+    /* What the controls of a line show, put into them where they are. */
+    const painters = [];
+    const paintLine = line => { const paint = painters.find(item => item.key === line.key); if (paint) paint.run(); };
+    /* The way to start from one source: its judgements, its reasons and its report fill the form. */
+    const drafts = el('div', {class: 'an-team-rob-actions'});
+    all.forEach((item, at) => {
+      const button = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobBase-' + at, text: T('robTeam.use_as_base', item.reviewer_id)});
+      button.addEventListener('click', () => {
+        for (const line of lines) { useSource(cform, item, line.key); unmarkC(line.name); unmarkC(line.rname); paintLine(line); }
+        cform.report_id = item.source?.report_id || cform.report_id;
+        cform.locator = item.source?.locator || cform.locator;
+        report.value = cform.report_id; locator.value = cform.locator; unmarkC('csource');
+      });
+      drafts.append(button);
+    });
+    node.append(drafts);
+    const head = el('tr', {}, el('th', {scope: 'col', text: T('robTeam.domain_col')}));
+    for (const item of kept()) head.append(el('th', {scope: 'col', translate: 'no', text: item.reviewer_id}));
+    head.append(el('th', {scope: 'col', text: T('robTeam.view_consensus') + ' *'}));
+    const body = el('tbody');
+    lines.forEach((line, at) => {
+      const tr = el('tr', {'data-an-team-line': line.key});
+      tr.append(el('th', {scope: 'row', text: line.label}));
+      kept().forEach((item, source) => {
+        const value = line.key === 'overall' ? item.overall : item.domains?.[line.key];
+        const cell = el('td', {class: 'an-team-rob-given'});
+        cell.append(value?.status === 'recorded' ? el('span', {class: 'an-team-rob-judgement t-' + toneOf(value.judgement), text: judgementLabel(value.judgement)})
+          : el('span', {class: 'an-team-rob-judgement t-none', text: T('robTeam.not_assessed')}));
+        if (value?.rationale) cell.append(el('div', {class: 'an-team-rob-reason', text: value.rationale}));
+        /* "Use this one": the judgement and the reason of this source become the consensus on this
+           domain; the controls are filled where they are, and the focus stays on the button. */
+        const use = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobUse-' + at + '-' + source,
+          'aria-label': T('robTeam.use_this') + ' · ' + line.label + ' · ' + item.reviewer_id, text: T('robTeam.use_this')});
+        use.addEventListener('click', () => { useSource(cform, item, line.key); unmarkC(line.name); unmarkC(line.rname); paintLine(line); });
+        cell.append(use);
+        tr.append(cell);
+      });
+      const select = el('select', {class: 'input', 'data-an-team-field': line.name, 'aria-required': 'true', 'aria-label': line.label});
+      select.append(el('option', {value: '', text: T('robTeam.choose')}));
+      for (const choice of line.judgements) select.append(el('option', {value: choice, text: judgementLabel(choice)}));
+      select.addEventListener('change', () => { put(line, {judgement: select.value}); unmarkC(line.name); });
+      const box = el('textarea', {class: 'ta', rows: '2', 'data-an-team-field': line.rname, 'aria-required': 'true', 'aria-label': line.label + ' · ' + T('robTeam.rationale')});
+      box.addEventListener('input', () => { put(line, {rationale: box.value}); unmarkC(line.rname); });
+      painters.push({key: line.key, run: () => { select.value = valueOf(line).judgement || ''; box.value = valueOf(line).rationale || ''; }});
+      painters.at(-1).run();
+      tr.append(el('td', {}, select, box));
+      body.append(tr);
+    });
+    node.append(scrollOf(el('table', {class: 'an-team-rob-compare'}, el('thead', {}, head), body)));
+    /* The report the consensus cites (the same as its sources, unless changed) and where. */
+    const reports = [...(study?.reports || [])];
+    if (cform.report_id && !reports.some(item => sameText(item.report_id, cform.report_id))) reports.push({report_id: cform.report_id, title: ''});
+    const report = el('select', {class: 'input', 'data-an-team-field': 'csource', 'aria-required': 'true'});
+    report.append(el('option', {value: '', text: T('robTeam.choose')}));
+    for (const item of reports) report.append(el('option', {value: item.report_id, translate: 'no', text: (item.title || label) + ' (' + item.report_id + ')'}));
+    report.value = cform.report_id || '';
+    report.addEventListener('change', () => { cform.report_id = report.value; unmarkC('csource'); });
+    const locator = el('input', {class: 'input', type: 'text', 'data-an-team-field': 'clocator'});
+    locator.value = cform.locator || '';
+    locator.addEventListener('input', () => { cform.locator = locator.value; });
+    const field = (control, key, required = true) => el('label', {class: 'an-team-rob-field'}, el('span', {text: T(key) + (required ? ' *' : '')}), control);
+    node.append(field(report, 'robTeam.source_report'), field(locator, 'robTeam.locator', false));
+    /* The note says how the consensus was agreed; it must be written. */
+    const noteBox = el('textarea', {class: 'ta', rows: '3', 'data-an-team-field': 'consensus_rationale', 'aria-required': 'true', 'aria-label': T('robTeam.consensus_rationale')});
+    noteBox.value = cform.note;
+    noteBox.addEventListener('input', () => { cform.note = noteBox.value; unmarkC('consensus_rationale'); });
+    node.append(field(noteBox, 'robTeam.consensus_rationale'));
+    node.append(el('p', {class: 'hint an-team-rob-note', id: 'anTeamRobConsensusStatus', role: 'status', 'aria-live': 'polite'}));
+    const actions = el('div', {class: 'an-team-rob-actions'});
+    const save = el('button', {class: 'btn b-inc', type: 'button', id: 'anTeamRobConsensusSave', text: T('robTeam.save')});
+    save.addEventListener('click', saveConsensus);
+    const cancel = el('button', {class: 'btn b-out', type: 'button', id: 'anTeamRobConsensusCancel', text: T('robTeam.cancel')});
+    cancel.addEventListener('click', cancelConsensus);
+    actions.append(save, cancel);
+    node.append(actions);
+    const shown = byId('anTeamRobConsensus');
+    if (shown) shown.replaceWith(node); else panel.append(node);
+    for (const name of cinvalid) markC(name);
+    paintCNote(cnote);
+    paintCSaving();
   }
 
   /* ---------- what the page tells ---------- */

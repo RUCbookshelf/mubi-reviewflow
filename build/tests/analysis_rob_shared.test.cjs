@@ -216,6 +216,44 @@ function serverFor({team = true, teamFails = false, me = null, ownerRole = null,
     writes.push({method, url, body});
     const answer = onWrite?.({method, url, body});
     if (answer) throw answer;
+    /* A consensus is recorded or revised: the body is exactly an assessment and the ids of its
+       sources (2 to 20, each an independent record of another person); the storage keeps a copy of
+       each source as it is, numbers the revisions and remembers who reconciled. A revision keeps the
+       set and the sources of the consensus, in their order. */
+    if (url.includes(RECORDS + '/consensus')) {
+      if (Object.keys(body).sort().join() !== 'assessment,source_record_ids') throw refusal(400, 'invalid_consensus_request', 'Consensus needs assessment and source_record_ids.');
+      const ids = body.source_record_ids, given = body.assessment;
+      if (!Array.isArray(ids) || ids.length < 2 || ids.length > 20) throw refusal(400, 'invalid_consensus_sources', 'Select 2 to 20 source record IDs.');
+      const sources = ids.map(id => state.records.find(row => row.record_id === id) || null);
+      if (sources.some(row => !row || row.record_kind !== 'independent')) throw refusal(400, 'source_assessment_missing', 'A source assessment is absent from this task.');
+      if (new Set(sources.map(row => row.reviewer_id)).size !== sources.length) throw refusal(400, 'consensus_assessors_not_distinct', 'Consensus requires independent assessments by distinct assessors');
+      for (const field of ['record_id', 'revision', 'reviewer_id', 'created_by', 'updated_by', 'reconciled_by', 'source_record_ids', 'source_assessments']) {
+        if (field in given) throw refusal(400, 'host_fields_forbidden', 'Identity and source provenance fields are assigned by the storage host');
+      }
+      if (given.record_kind !== 'consensus' || !given.consensus_set_id || !String(given.consensus_rationale || '').trim() || !('overall' in given)) {
+        throw refusal(400, 'invalid_field', 'A consensus payload must say so, name its set and carry a note');
+      }
+      const mapping = (catalog?.mappings || []).find(item => toolKey(item) === toolKey(given));
+      if (!mapping || mapping.domains.some(domain => !(domain.key in given.domains))) throw refusal(400, 'consensus_judgement_required', 'Supply an explicit value for every mapped domain');
+      const edit = method === 'PATCH' ? /\/shared\/consensus\/([^/?]+)\?expected_revision=(\d+)$/.exec(url) : null;
+      if (method !== 'POST' && !edit) throw new Error('unexpected consensus request ' + method + ' ' + url);
+      state.clock = (state.clock || 0) + 1;
+      const keptConsensus = {record_kind: 'consensus', record_id: edit ? decodeURIComponent(edit[1]) : 'c' + (++state.ids), revision: edit ? Number(edit[2]) + 1 : 1,
+        reviewer_id: null, reconciled_by: me.username, consensus_set_id: given.consensus_set_id, consensus_rationale: given.consensus_rationale.trim(),
+        study_id: given.study_id, comparison: given.comparison, outcome: given.outcome, timepoint: given.timepoint,
+        framework: given.framework, tool_version: given.tool_version, variant: given.variant, mapping_id: mapping.mapping_id, mapping_status: 'supported',
+        source: plain(given.source), result_links: plain(given.result_links), domains: plain(given.domains),
+        overall: given.overall ? {status: 'recorded', classification: 'manual_framework_judgement', ...plain(given.overall)} : null,
+        source_record_ids: ids.slice(), source_assessments: plain(sources), updated_at: new Date(Date.UTC(2026, 11, 16, 1, 0, state.clock)).toISOString()};
+      if (!edit) { state.records.push(keptConsensus); return plain(keptConsensus); }
+      const current = state.records.find(row => row.record_id === keptConsensus.record_id);
+      if (!current || current.record_kind !== 'consensus') throw refusal(404, 'record_not_found', 'RoB record does not exist');
+      if (Number(edit[2]) !== current.revision) throw refusal(409, 'revision_conflict', 'Assessment has changed since it was read', {expected_revision: Number(edit[2]), actual_revision: current.revision});
+      if (current.consensus_set_id !== keptConsensus.consensus_set_id) throw refusal(400, 'immutable_record_identity', 'Consensus identity cannot change in a revision');
+      if (JSON.stringify(current.source_record_ids) !== JSON.stringify(keptConsensus.source_record_ids)) throw refusal(400, 'consensus_source_set_immutable', 'Changing the source assessor set requires a new consensus record');
+      Object.assign(current, keptConsensus);
+      return plain(current);
+    }
     if (method === 'POST') {
       const record = kept(body);
       state.records.push(record);
@@ -913,7 +951,7 @@ function purePage() {
   vm.createContext(context);
   vm.runInContext(between("  /* ---------- the tab of one's own assessments: what follows from the data alone ----------\n",
     '  /* ---------- end of the block the page script tests cut out ---------- */', read('analysis_rob_shared.js')), context, {filename: 'rob-shared-functions.js'});
-  return vm.runInContext('({rowsOf, linkState, formOf, blankForm, linkOptions, missingOf, complaintOf, bodyOf, changesOf, fieldOfFailure, toolLabel, resultLabel, ownOf, toolOfKey, judgementLabel, progressOf, comparisonOf, changedSince, linksOf, toneOf})', context);
+  return vm.runInContext('({rowsOf, linkState, formOf, blankForm, linkOptions, missingOf, complaintOf, bodyOf, changesOf, fieldOfFailure, toolLabel, resultLabel, ownOf, toolOfKey, judgementLabel, progressOf, comparisonOf, changedSince, linksOf, toneOf, recordableOf, recordBlockOf, consensusFormOf, useSource, consensusMissingOf, consensusComplaintOf, consensusBodyOf, consensusesOf})', context);
 }
 /* A new assessment of the study of a row, filled in as the one who assesses would (RoB 2, the
    assignment effect; the one report of the study is cited by the form itself). */
@@ -1640,7 +1678,7 @@ const consensusOf = (record_id, study_id, sources, over = {}) => ({record_id, re
   reconciled_by: 'li', consensus_set_id: 'set-' + record_id, consensus_rationale: 'agreed',
   study_id, ...scopeOf(sources[0]), framework: 'RoB 2', tool_version: '2019-08-22', variant: ASSIGN,
   result_links: sources[0].result_links, source_record_ids: sources.map(row => row.record_id), source_assessments: sources,
-  domains: sources[0].domains, overall: sources[0].overall, updated_at: '2026-12-16T01:00:00+00:00', ...over});
+  source: {...sources[0].source}, domains: sources[0].domains, overall: sources[0].overall, updated_at: '2026-12-16T01:00:00+00:00', ...over});
 const doneZhang = record({record_id: 'z-done', study_id: 'Done 2019', ...THIRD, result_links: [{result_id: 51, effect_version_id: '1'}]});
 const doneLi = byLi({study_id: 'Done 2019', ...THIRD});
 const staleLi = byLi({study_id: 'Stale 2020', ...THIRD_STALE});
@@ -1779,7 +1817,13 @@ test('the adjudicator sees the progress: the summary line, a row per study, a co
   assert.equal(rows[4].cells[5], '第 1 版', 'the revision of the consensus');
   assert.equal(rows[6].cells[0], 'Old 2017', 'a study assessed in a result scope the catalog no longer lists is a row all the same');
   const buttons = page.host.querySelector('#anTeamRobOverview').querySelectorAll('button');
-  assert.deepEqual(buttons.map(button => button.textContent), Array(7).fill('并排核对'));
+  assert.deepEqual(buttons.filter(button => button.id.startsWith('anTeamRobCompare-')).map(button => button.textContent), Array(7).fill('并排核对'));
+  /* The way to a consensus on every row: grey, with the reason said, when it cannot be recorded; for
+     a row that has one, the way to revise it. */
+  assert.deepEqual(buttons.filter(button => button.id.startsWith('anTeamRobRecord-')).map(button => [button.textContent, button.disabled, button.title]),
+    [['录共识', false, ''], ['录共识', true, '至少要有两位不同人的评估才能录共识，现在有 0 份。'], ['录共识', true, '至少要有两位不同人的评估才能录共识，现在有 1 份。'],
+     ['录共识', true, '这几份评估关联的结果版本不同，不能放在一起录共识。请评估者先把关联更新到同一版本。'], ['修改共识', false, ''], ['修改共识', false, ''],
+     ['录共识', true, '这几份评估用的不是同一种评估工具，不能放在一起录共识。请评估者先商定用哪一种工具。']]);
   /* Nothing of the owner who is an assessor: no way to ask for everyone's assessments. */
   assert.equal(page.byId('anTeamRobShowAll').hidden, true);
   assert.equal(page.byId('anTeamRobOwnerHint').hidden, true);
@@ -1981,4 +2025,326 @@ test('what the progress and the comparison show stays on screen while the review
   assert.ok(page.byId('anTeamRobComparePick'), 'drawn again once the answer came');
   assert.equal(page.byId('anTeamRobOnlyDiff').checked, false, 'from the start: nothing of what was chosen before is kept');
   assert.equal(shown(), 6);
+});
+
+/* ---------- the consensus: recording it and revising it ---------- */
+const CONSENSUS = '/api/tasks/t1' + RECORDS + '/consensus';
+const KEPT_OUT = ['record_id', 'revision', 'reviewer_id', 'created_by', 'updated_by', 'reconciled_by', 'source_record_ids', 'source_assessments'];
+/* The lines of the consensus form: the domain, then what each source's cell says, then the control of the consensus. */
+const formLines = page => page.host.querySelector('#anTeamRobConsensus').querySelector('tbody').querySelectorAll('tr')
+  .map(row => ({label: row.children[0].textContent, sources: row.children.slice(1, -1).map(cell => cell.textContent), control: row.children.at(-1)}));
+/* The rows of the list of the consensus records. */
+const consensusRows = page => page.host.querySelector('#anTeamRobConsensus').querySelector('tbody').querySelectorAll('tr')
+  .map(row => ({state: row.dataset.anTeamState, cells: row.querySelectorAll('td').map(cell => cell.textContent)}));
+const consensusHead = page => page.host.querySelector('#anTeamRobConsensus').querySelectorAll('th').map(cell => cell.textContent);
+
+test('a consensus may be recorded for a row only by an adjudicator, with enough people and with assessments that can be compared; what is said otherwise, and which consensus records are shown', () => {
+  const f = purePage(), view = plain(f.progressOf(PROGRESS_DATA, {records: PROGRESS_RECORDS}, 2));
+  const [chen, wang, li2020, zhao, done, stale, old] = view.rows;
+  const ready = plain(f.recordableOf(chen, true));
+  assert.deepEqual([ready.ok, ready.reason, ready.count, ready.sources.map(row => row.reviewer_id)], [true, '', 2, ['li', 'zhang']], 'the sources in the order of the assessors\' names');
+  assert.deepEqual([wang, li2020, zhao, old].map(row => { const why = plain(f.recordableOf(row, true)); return [why.ok, why.reason, why.count]; }),
+    [[false, 'people', 0], [false, 'people', 1], [false, 'version', 2], [false, 'tool', 2]],
+    'too few people is said before anything else; then the tool, then the result versions');
+  assert.deepEqual([done, stale].map(row => plain(f.recordableOf(row, true)).ok), [true, true], 'a row that has a consensus can have another');
+  assert.deepEqual(plain(f.recordableOf(chen, false)), {ok: false, reason: 'owner', sources: [], count: 2}, 'the owner without the role of an adjudicator cannot');
+  assert.deepEqual(plain(f.recordableOf(null, true)), {ok: false, reason: 'people', sources: [], count: 0});
+  assert.equal(f.recordBlockOf({reason: 'owner'}), zhOf('robTeam.owner_cannot_record'));
+  assert.equal(f.recordBlockOf({reason: 'people', count: 1}), '至少要有两位不同人的评估才能录共识，现在有 1 份。');
+  assert.equal(f.recordBlockOf({reason: 'version'}), zhOf('robTeam.not_comparable'));
+  assert.equal(f.recordBlockOf({reason: 'tool'}), zhOf('robTeam.not_comparable_tool'));
+  /* The consensus records shown: those of the rows that have one; to the owner whose view is folded,
+     only those of the rows the owner did not assess. */
+  assert.deepEqual(plain(f.consensusesOf(view, false, 'owner')).map(row => row.consensus.record_id), ['c-done', 'c-stale']);
+  assert.deepEqual(plain(f.consensusesOf(view, true, 'zhang')), []);
+  assert.deepEqual(plain(f.consensusesOf(view, true, 'wang')).map(row => row.consensus.record_id), ['c-done', 'c-stale']);
+});
+
+test('the consensus form: a source as a draft, one source for one domain, what must be filled, and the body that records or revises a consensus', () => {
+  const f = purePage(), view = plain(f.progressOf(PROGRESS_DATA, {records: PROGRESS_RECORDS}, 2));
+  const [chen, , , , done] = view.rows, mapping = MAPPINGS[2];
+  const zhang = chen.assessments.find(row => row.reviewer_id === 'zhang'), li = chen.assessments.find(row => row.reviewer_id === 'li');
+  const form = plain(f.consensusFormOf(chen, [li, zhang]));
+  assert.deepEqual([form.key, form.editing, form.revision, form.set, form.picked, form.report_id, form.note], [chen.key, null, 0, '', ['li-Chen 2021', 'r1'], '', '']);
+  assert.deepEqual([form.domains, form.overall], [{}, {judgement: '', rationale: ''}], 'nothing is judged before the adjudicator judges');
+  /* A source as a draft: every domain and the overall judgement, and the report it cites. */
+  const draft = plain(f.consensusFormOf(chen, [li, zhang], zhang));
+  assert.deepEqual([draft.domains['randomization process'], draft.overall, draft.report_id, draft.locator],
+    [{judgement: 'low', rationale: 'because'}, {judgement: 'low', rationale: 'fine'}, 'PMC1', 'p. 5']);
+  /* One source for one domain: the judgement and the reason of that source; the other domains are not touched. */
+  const used = plain(f.useSource(f.consensusFormOf(chen, [li, zhang]), li, 'measurement of outcome'));
+  assert.deepEqual(used.domains['measurement of outcome'], {judgement: 'high', rationale: 'the outcome was self-reported'});
+  assert.equal(used.domains['randomization process'], undefined, 'the other domains are not touched');
+  assert.deepEqual(plain(f.useSource(f.consensusFormOf(chen, [li, zhang]), zhang, 'overall')).overall, {judgement: 'low', rationale: 'fine'});
+  /* What must be filled, in the order the form is laid out (the report comes after the domains). */
+  assert.deepEqual(plain(f.consensusMissingOf(form, mapping)),
+    [...ROB2_KEYS.flatMap(key => ['cdomain:' + key, 'crationale:' + key]), 'coverall', 'coverall_rationale', 'csource', 'consensus_rationale']);
+  assert.deepEqual(plain(f.consensusMissingOf({...form, picked: ['r1']}, mapping)).slice(0, 3), ['csources', 'cdomain:randomization process', 'crationale:randomization process'], 'at least two sources');
+  assert.equal(f.consensusComplaintOf('csources', {picked: ['r1']}), '至少要有两位不同人的评估才能录共识，现在有 1 份。');
+  assert.equal(f.consensusComplaintOf('consensus_rationale', form), zhOf('robTeam.consensus_required'));
+  assert.equal(f.consensusComplaintOf('coverall', form), say('robEditor.required', zhOf('robEditor.overall')), 'the rest is as for an assessment');
+  /* The body: exactly an assessment and the ids of the sources, with nothing the storage assigns. */
+  const filled = plain(f.consensusFormOf(chen, [li, zhang], zhang));
+  filled.note = '  Agreed on a call; the outcome was self-reported.  ';
+  const body = plain(f.consensusBodyOf(filled, mapping, [li, zhang]));
+  assert.deepEqual(Object.keys(body), ['assessment', 'source_record_ids']);
+  assert.deepEqual(Object.keys(body.assessment).sort(), ['comparison', 'consensus_rationale', 'consensus_set_id', 'domains', 'framework', 'outcome', 'overall',
+    'record_kind', 'result_links', 'source', 'study_id', 'timepoint', 'tool_version', 'variant']);
+  for (const field of KEPT_OUT) assert.equal(field in body.assessment, false, field + ' is assigned by the storage');
+  assert.deepEqual([body.assessment.record_kind, body.assessment.study_id, body.assessment.comparison, body.assessment.outcome, body.assessment.timepoint],
+    ['consensus', 'Chen 2021', 'A vs B', 'Death', '12 months']);
+  assert.deepEqual([body.assessment.framework, body.assessment.tool_version, body.assessment.variant], ['RoB 2', '2019-08-22', ASSIGN]);
+  assert.deepEqual(body.assessment.source, {report_id: 'PMC1', locator: 'p. 5'});
+  assert.deepEqual(body.assessment.result_links, [{result_id: 17, effect_version_id: '2'}], 'the versions as text');
+  assert.deepEqual(Object.keys(body.assessment.domains), ROB2_KEYS, 'every domain of the mapping is given');
+  assert.deepEqual(body.assessment.domains['randomization process'], {status: 'recorded', judgement: 'low', rationale: 'because'});
+  assert.deepEqual(body.assessment.overall, {judgement: 'low', rationale: 'fine'});
+  assert.equal(body.assessment.consensus_rationale, 'Agreed on a call; the outcome was self-reported.', 'the note is trimmed');
+  assert.deepEqual(body.source_record_ids, ['li-Chen 2021', 'r1'], 'the sources of the form, in their order');
+  assert.ok(body.assessment.consensus_set_id.startsWith('consensus-'), 'a new consensus names a new set');
+  /* A revision: the judgements and the note of the consensus, the set of the consensus and its sources
+     in the order the consensus keeps, whatever order the records come in. */
+  const editing = plain(f.consensusFormOf(done, done.assessments, done.consensus, done.consensus));
+  assert.deepEqual([editing.editing, editing.revision, editing.set, editing.picked, editing.note],
+    ['c-done', 1, 'set-c-done', done.consensus.source_record_ids, 'agreed']);
+  editing.note = 'agreed again';
+  const revised = plain(f.consensusBodyOf(editing, mapping, [done.assessments[1], done.assessments[0]]));
+  assert.equal(revised.assessment.consensus_set_id, 'set-c-done');
+  assert.deepEqual(revised.source_record_ids, done.consensus.source_record_ids);
+  /* QUADAS-2: no overall judgement, every domain of its mapping. */
+  const quadas = PROGRESS_RECORDS.at(-1);
+  const q = plain(f.consensusBodyOf(plain(f.consensusFormOf({key: 'k'}, [quadas], quadas)), MAPPINGS[0], [quadas]));
+  assert.equal(q.assessment.overall, null);
+  assert.deepEqual(Object.keys(q.assessment.domains), QUADAS_KEYS);
+  assert.equal(q.assessment.source.report_id, 'PMC1');
+});
+
+test('the adjudicator records a consensus: the form opens from the way to it, a source serves as a draft, one source fills one domain, what is left empty is marked red and nothing is sent, and the body sent is the contract\'s', async () => {
+  const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobRecord-0'));
+  assert.deepEqual(selectedTab(page), ['consensus'], 'the form opens in the tab of the consensus records');
+  assert.equal(page.byId('anTeamRobTab-consensus').focused, true, 'the focus is on the tab');
+  assert.equal(page.host.querySelector('#anTeamRobConsensus').children[0].textContent, '录共识');
+  assert.deepEqual(page.host.querySelector('#anTeamRobConsensus').querySelectorAll('p').map(node => node.textContent).slice(0, 3),
+    ['研究: Chen 2021', '结果范围（比较 × 结局 × 时间点）: A vs B · Death · 12 months', '评估工具和版本: ' + TOOL_NAME]);
+  const group = page.control('csources');
+  assert.deepEqual(group.querySelectorAll('input').map(box => [box.value, box.checked]), [['li-Chen 2021', true], ['r1', true]], 'every source is kept at first');
+  assert.deepEqual(group.querySelectorAll('label').map(line => line.textContent), ['li · 第 2 版', 'zhang · 第 2 版']);
+  /* The table sits in the card's own scroll container, which can be focused and is named: the
+     analysis page's script gives these only to the tables it wraps itself. */
+  const scrollOf = node => { const box = node.querySelectorAll('div').find(item => item.className.includes('rf-table-scroll')); return [box.className, box.tabIndex, box.getAttribute('aria-label'), box.parentElement.className]; };
+  assert.deepEqual(scrollOf(page.host.querySelector('#anTeamRobConsensus')), ['an-team-rob-scroll rf-table-scroll', '0', '表格可横向滚动', 'an-team-rob-consensus an-team-rob-form']);
+  assert.deepEqual(page.host.querySelector('#anTeamRobConsensus').querySelectorAll('button').filter(b => b.id.startsWith('anTeamRobBase-')).map(b => b.textContent),
+    ['以「li」的评估为底稿', '以「zhang」的评估为底稿']);
+  assert.deepEqual(consensusHead(page).slice(0, 4), ['评估域', 'li', 'zhang', '共识 *']);
+  const lines = formLines(page);
+  assert.equal(lines.length, 6, 'five domains and the overall judgement');
+  assert.equal(lines[3].label, zhOf('measurement of outcome'));
+  assert.deepEqual(lines[3].sources, ['高the outcome was self-reported用这一份', '低because用这一份'],
+    'each source: its judgement in the words of the review, its reason, and the way to take it');
+  assert.equal(page.control('cdomain:randomization process').value, '', 'nothing is judged before the adjudicator judges');
+  assert.equal(page.control('consensus_rationale').value, '');
+  /* Save with everything left empty: every empty field is marked red, the first is said and gets the
+     focus, and nothing is sent. */
+  await page.click(page.byId('anTeamRobConsensusSave'));
+  assert.deepEqual(page.writes, []);
+  assert.deepEqual(page.invalid(), [...ROB2_KEYS.flatMap(key => ['cdomain:' + key, 'crationale:' + key]), 'coverall', 'coverall_rationale', 'csource', 'consensus_rationale'],
+    'every empty field is marked red (read in the order of the page)');
+  assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '请选择「randomization process」的判定。', 'the first empty control of the form as it is laid out is said');
+  assert.equal(page.control('cdomain:randomization process').focused, true, 'and has the focus');
+  /* A source as a draft. */
+  await page.click(page.byId('anTeamRobBase-1'));
+  assert.deepEqual(ROB2_KEYS.map(key => page.control('cdomain:' + key).value), ROB2_KEYS.map(() => 'low'));
+  assert.deepEqual(ROB2_KEYS.map(key => page.control('crationale:' + key).value), ROB2_KEYS.map(() => 'because'));
+  assert.deepEqual([page.control('coverall').value, page.control('coverall_rationale').value, page.control('csource').value], ['low', 'fine', 'PMC1']);
+  assert.deepEqual(page.invalid(), ['consensus_rationale'], 'the marks go with what was filled; the note is still to be written');
+  /* One source for one domain: the controls are filled where they are (they are the same nodes). */
+  const select = page.control('cdomain:measurement of outcome'), use = page.byId('anTeamRobUse-3-0');
+  await page.click(use);
+  assert.deepEqual([select.value, page.control('crationale:measurement of outcome').value], ['high', 'the outcome was self-reported']);
+  assert.equal(page.control('cdomain:measurement of outcome'), select, 'the control is the same node');
+  assert.equal(page.byId('anTeamRobUse-3-0'), use, 'the button is the same node');
+  assert.equal(page.control('cdomain:randomization process').value, 'low', 'the other domains are not touched');
+  /* The note must be written. */
+  await page.click(page.byId('anTeamRobConsensusSave'));
+  assert.deepEqual(page.writes, [], 'nothing is sent without the note');
+  assert.deepEqual(page.invalid(), ['consensus_rationale']);
+  assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '请填写共识说明。');
+  await page.fill('consensus_rationale', 'Agreed on a call.');
+  await page.click(page.byId('anTeamRobConsensusSave'));
+  assert.equal(page.writes.length, 1, 'one request records it');
+  const sent = page.writes[0];
+  assert.deepEqual([sent.method, sent.url], ['POST', CONSENSUS]);
+  assert.deepEqual(Object.keys(sent.body), ['assessment', 'source_record_ids']);
+  assert.equal(sent.body.assessment.domains['measurement of outcome'].judgement, 'high');
+  assert.equal(sent.body.assessment.consensus_rationale, 'Agreed on a call.');
+  assert.deepEqual(sent.body.source_record_ids, ['li-Chen 2021', 'r1']);
+  /* The list of the consensus records shows it, and the progress says the row is settled. */
+  assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '共识已保存，是第 1 版。');
+  assert.equal(page.byId('anTeamRobConsensus-0-revise').focused, true, 'the focus comes back to the row of the consensus in the list');
+  assert.deepEqual(consensusHead(page), ['研究', '结果范围（比较 × 结局 × 时间点）', '评估工具和版本', '来源评估', '共识', '状态', '操作']);
+  assert.deepEqual(scrollOf(page.host.querySelector('#anTeamRobConsensus')), ['an-team-rob-scroll rf-table-scroll', '0', '表格可横向滚动', 'an-team-rob-consensus'],
+    'the list too sits in a scroll container that can be focused and is named');
+  const listed = consensusRows(page);
+  assert.deepEqual(listed.map(row => row.state), ['done', 'done', 'stale']);
+  assert.deepEqual([listed[0].cells[0].replace(/li · .*$/, ''), listed[0].cells[3], listed[0].cells[4], listed[0].cells[5]],
+    ['Chen 2021', 'li（第 2 版）、zhang（第 2 版）', '第 1 版Agreed on a call.', '已共识'], 'who assessed, the revision, the note, the state');
+  assert.match(listed[0].cells[0], /^Chen 2021li · 2026-12-16 01:0/, 'who reconciled and when');
+  assert.equal(listed[2].cells[5], '评估改过，共识要更新这份评估在共识录好之后又改过（现在第 3 版，共识引用的是第 2 版）。请重新核对并修改共识。', 'a consensus behind its assessments is said, with the revision');
+  await page.click(page.byId('anTeamRobTab-overview'));
+  assert.deepEqual(progressRows(page).map(row => [row.state, row.cells[5], row.cells.at(-1)]).slice(0, 1), [['done', '第 1 版', '并排核对修改共识']]);
+  assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围；已共识 2 个；可以核对 0 个；还没评完 2 个。');
+});
+
+test('the way to a consensus is grey, with the reason said, when there are too few people or the assessments cannot be compared, and for the owner who is not an adjudicator; nothing opens', async () => {
+  const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS});
+  await page.show(TOOL);
+  for (const index of [1, 2, 3, 6]) {
+    const button = page.byId('anTeamRobRecord-' + index);
+    assert.equal(button.disabled, true, 'the way to a consensus of row ' + index);
+    button.dispatchEvent({type: 'click'});
+    await flush();
+  }
+  assert.deepEqual(selectedTab(page), ['overview'], 'no form opened');
+  /* The same from the comparison of the row on screen. */
+  await page.click(page.byId('anTeamRobCompare-2'));
+  assert.deepEqual([page.byId('anTeamRobRecord').disabled, page.byId('anTeamRobRecord').title], [true, '至少要有两位不同人的评估才能录共识，现在有 1 份。']);
+  await picked(page, 2);
+  assert.deepEqual([page.byId('anTeamRobRecord').disabled, page.byId('anTeamRobRecord').title], [true, zhOf('robTeam.not_comparable')]);
+  await picked(page, 5);
+  assert.deepEqual([page.byId('anTeamRobRecord').disabled, page.byId('anTeamRobRecord').title], [true, zhOf('robTeam.not_comparable_tool')]);
+  await picked(page, 0);
+  assert.deepEqual([page.byId('anTeamRobRecord').disabled, page.byId('anTeamRobRecord').title], [false, ''], 'a row that can be recorded');
+  /* The owner without the role of an adjudicator: every way is grey, and the reason is said under the table. */
+  const owner = await harness({ownerRole: null, me: {...OWNER_ASSESSOR, can_submit: false}, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS});
+  await owner.show(TOOL);
+  assert.deepEqual(owner.host.querySelector('#anTeamRobOverview').querySelectorAll('button').filter(b => b.id.startsWith('anTeamRobRecord-')).map(b => [b.disabled, b.title]),
+    Array(7).fill([true, zhOf('robTeam.owner_cannot_record')]));
+  assert.equal(owner.byId('anTeamRobRecordWhy').textContent, zhOf('robTeam.owner_cannot_record'));
+  owner.byId('anTeamRobRecord-0').dispatchEvent({type: 'click'});
+  await flush();
+  assert.deepEqual(selectedTab(owner), ['overview'], 'no form opened for the owner');
+  await owner.click(owner.byId('anTeamRobTab-compare'));
+  assert.deepEqual([owner.byId('anTeamRobRecord').disabled, owner.byId('anTeamRobRecord').title], [true, zhOf('robTeam.owner_cannot_record')]);
+  await owner.click(owner.byId('anTeamRobTab-consensus'));
+  assert.deepEqual(owner.host.querySelector('#anTeamRobConsensus').querySelectorAll('button').filter(b => b.id.endsWith('-revise')).map(b => [b.disabled, b.title]),
+    Array(2).fill([true, zhOf('robTeam.owner_cannot_record')]), 'the consensus records cannot be revised by the owner');
+  assert.equal(owner.byId('anTeamRobRecordWhy').textContent, zhOf('robTeam.owner_cannot_record'));
+  /* The owner with the role of an adjudicator records all the same. */
+  const chief = await harness({ownerRole: 'reconciler', me: {...OWNER_ASSESSOR, can_submit: false}, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS});
+  await chief.show(TOOL);
+  assert.equal(chief.byId('anTeamRobRecord-0').disabled, false);
+  await chief.click(chief.byId('anTeamRobRecord-0'));
+  assert.deepEqual(selectedTab(chief), ['consensus']);
+  assert.ok(chief.control('consensus_rationale'), 'the form is on screen');
+});
+
+test('a consensus is revised from the list: the form comes with its judgements, its note and its own sources in their order, and the revision is saved as the next one; a conflict offers to read again; what was not saved is given up only on the owner\'s word', async () => {
+  const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobRecord-4'));
+  assert.deepEqual(selectedTab(page), ['consensus']);
+  assert.equal(page.host.querySelector('#anTeamRobConsensus').children[0].textContent, '修改共识 · 第 1 版');
+  const group = page.control('csources');
+  assert.deepEqual(group.querySelectorAll('input'), [], 'the sources of a revision cannot be chosen');
+  assert.deepEqual(group.querySelectorAll('label').map(line => line.textContent), ['zhang · 第 2 版', 'li · 第 2 版'], 'the sources of the consensus as they are now, in their order');
+  assert.deepEqual(consensusHead(page).slice(0, 3), ['评估域', 'zhang', 'li']);
+  assert.deepEqual([page.control('cdomain:randomization process').value, page.control('crationale:randomization process').value, page.control('coverall').value,
+    page.control('consensus_rationale').value, page.control('csource').value], ['low', 'because', 'low', 'agreed', 'PMC1']);
+  assert.equal(page.byId('anTeamRobBase-0').textContent, '以「zhang」的评估为底稿', 'a source can still serve as a draft');
+  await page.fill('coverall_rationale', 'fine after revision');
+  await page.fill('consensus_rationale', 'agreed again');
+  await page.click(page.byId('anTeamRobConsensusSave'));
+  const sent = page.writes[0];
+  assert.deepEqual([sent.method, sent.url], ['PATCH', CONSENSUS + '/c-done?expected_revision=1']);
+  assert.deepEqual(Object.keys(sent.body), ['assessment', 'source_record_ids']);
+  assert.equal(sent.body.assessment.consensus_set_id, 'set-c-done');
+  assert.deepEqual(sent.body.source_record_ids, ['z-done', 'li-Done 2019'], 'the sources of the consensus, in their order');
+  assert.equal(sent.body.assessment.overall.rationale, 'fine after revision');
+  assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '共识已保存，是第 2 版。');
+  assert.deepEqual(consensusRows(page).map(row => row.cells[4]), ['第 2 版agreed again', '第 1 版agreed']);
+  /* A revision that met a consensus changed elsewhere: said, with the way to read the records again;
+     the form then shows the consensus as it is now. */
+  await page.click(page.byId('anTeamRobConsensus-0-revise'));
+  page.served.records.find(row => row.record_id === 'c-done').revision = 5;
+  await page.fill('consensus_rationale', 'typed over a revision that moved on');
+  await page.click(page.byId('anTeamRobConsensusSave'));
+  assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '这条评估已经在别处改过，请重新载入。重新载入');
+  await page.click(page.byId('anTeamRobConsensusReload'));
+  assert.equal(page.host.querySelector('#anTeamRobConsensus').children[0].textContent, '修改共识 · 第 5 版');
+  assert.equal(page.byId('anTeamRobConsensusStatus').textContent, zhOf('robEditor.editing'));
+  /* What was not saved is given up only on the owner's word: another tab waits for it. */
+  await page.fill('consensus_rationale', 'half typed');
+  await page.click(page.byId('anTeamRobTab-overview'));
+  assert.deepEqual(selectedTab(page), ['overview'], 'the owner said yes: the tab changes and the form is given up');
+  assert.equal(page.effects.confirms.length, 1);
+  await page.click(page.byId('anTeamRobTab-consensus'));
+  assert.ok(page.host.querySelector('#anTeamRobConsensus').querySelector('table'), 'the list is back, not the form');
+  const stubborn = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS, answer: () => false});
+  await stubborn.show(TOOL);
+  await stubborn.click(stubborn.byId('anTeamRobRecord-4'));
+  await stubborn.fill('consensus_rationale', 'half typed');
+  await stubborn.click(stubborn.byId('anTeamRobTab-overview'));
+  assert.deepEqual(selectedTab(stubborn), ['consensus'], 'the owner said no: the form stays');
+  assert.equal(stubborn.control('consensus_rationale').value, 'half typed');
+  assert.equal(stubborn.effects.confirms.length, 1);
+  /* Still unsaved: asked again, and the form stays. */
+  await stubborn.click(stubborn.byId('anTeamRobTab-overview'));
+  assert.deepEqual([stubborn.effects.confirms.length, ...selectedTab(stubborn)], [2, 'consensus']);
+  /* What was typed and put back as it was is nothing typed: another tab is gone to without a word. */
+  await stubborn.fill('consensus_rationale', 'agreed');
+  await stubborn.click(stubborn.byId('anTeamRobTab-overview'));
+  assert.equal(stubborn.effects.confirms.length, 2, 'nothing is unsaved any more: no word was asked');
+  assert.deepEqual(selectedTab(stubborn), ['overview']);
+  /* Cancel closes the form without a word when nothing was typed, and the focus is on the tab. */
+  await page.click(page.byId('anTeamRobConsensus-1-revise'));
+  assert.equal(page.host.querySelector('#anTeamRobConsensus').children[0].textContent, '修改共识 · 第 1 版', 'the form of the stale consensus');
+  await page.click(page.byId('anTeamRobConsensusCancel'));
+  assert.ok(page.host.querySelector('#anTeamRobConsensus').querySelector('table'), 'the list is back');
+  assert.equal(page.byId('anTeamRobTab-consensus').focused, true);
+  assert.equal(page.effects.confirms.length, 1, 'nothing was typed: no word was asked');
+});
+
+test('the page of a coder asks nothing of the consensus, whatever is done on it, and has no way to it', async () => {
+  const coder = await harness({me: CODER, catalog: DATA, records: [record()], storage: new Map()});
+  await coder.show(TOOL);
+  for (const tab of coder.tabKeys()) await coder.click(coder.byId('anTeamRobTab-' + tab));
+  await coder.click(coder.byId('anTeamRobAct-0-edit'));
+  await coder.fill('rationale:randomization process', 'typed');
+  await coder.click(coder.byId('anTeamRobSave'));
+  await fillNew(coder, 1);
+  await coder.click(coder.byId('anTeamRobSave'));
+  coder.fire('reviewflow:analysis-core-loaded', {});
+  coder.fire('reviewflow:language-changed');
+  await coder.show('studies');
+  await coder.show(TOOL);
+  assert.deepEqual(coder.tabKeys(), ['mine']);
+  for (const id of ['anTeamRobRecord', 'anTeamRobConsensus', 'anTeamRobConsensusSave', 'anTeamRobTab-consensus']) assert.equal(coder.byId(id), null, id);
+  assert.equal(coder.host.querySelector('[data-an-team-field="consensus_rationale"]'), null);
+  assert.equal(coder.calls.some(url => url.includes('/consensus')), false, 'the route of the consensus was never asked');
+  assert.deepEqual(askedOfAdjudicator(coder.calls), []);
+  assert.deepEqual(coder.writes.map(write => write.method), ['PATCH', 'POST'], 'only the coder\'s own saves');
+});
+
+test('on an English interface the way to a consensus and its form speak English', async () => {
+  const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS, language: 'en'});
+  await page.show(TOOL);
+  assert.equal(page.byId('anTeamRobRecord-0').textContent, 'Record consensus');
+  assert.equal(page.byId('anTeamRobRecord-1').title, 'Assessments from at least two different people are needed; there are 0.');
+  await page.click(page.byId('anTeamRobTab-consensus'));
+  assert.deepEqual(consensusHead(page), ['Study', 'Result scope (comparison × outcome × time point)', 'Assessment tool and version', 'Source assessments', 'Consensus', 'Status', 'Actions']);
+  assert.equal(page.byId('anTeamRobConsensus-0-revise').textContent, 'Revise consensus');
+  await page.click(page.byId('anTeamRobTab-overview'));
+  await page.click(page.byId('anTeamRobRecord-0'));
+  assert.equal(page.host.querySelector('#anTeamRobConsensus').children[0].textContent, 'Record consensus');
+  assert.deepEqual(page.host.querySelector('#anTeamRobConsensus').querySelectorAll('button').filter(b => b.id.startsWith('anTeamRobBase-')).map(b => b.textContent),
+    ['Start from the assessment by li', 'Start from the assessment by zhang']);
+  assert.equal(page.byId('anTeamRobUse-0-0').textContent, 'Use this one');
+  assert.equal(page.control('consensus_rationale').parentElement.textContent, 'Consensus note (say how it was agreed) *');
+  await page.click(page.byId('anTeamRobConsensusSave'));
+  assert.equal(page.byId('anTeamRobConsensusStatus').textContent, 'Choose a judgment for randomization process.', 'the first empty control as the form is laid out');
+  await page.fill('crationale:randomization process', 'x');
+  await page.click(page.byId('anTeamRobConsensusCancel'));
+  assert.equal(page.byId('anTeamRobConsensusNothing'), null, 'a consensus record is there: no empty sentence');
 });

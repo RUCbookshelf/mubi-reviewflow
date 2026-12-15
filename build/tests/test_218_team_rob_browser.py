@@ -77,6 +77,20 @@ search for a coder's word looks in the markup, in what the fields hold, in what 
 controls show as chosen, in the storage of the tab and in the local storage of the origin.
 Five checks.
 
+The consensus records and the form that records or revises one (the fifth segment of the
+page): while a row of the progress has too few assessments the way to a consensus is grey on
+the progress and on the comparison and says how many there are, and nothing opens; the
+adjudicator records a consensus from the row of the progress (a source as the draft, one source
+for one domain, what is left empty marked red with the focus on it and nothing sent, one request
+whose body is exactly an assessment and the ids of its sources, the list and the focus on its
+row, the progress saying it); the owner who is not an adjudicator sees the consensus but every
+way to record or revise one is grey and says why in the words of the banner, and the server
+refuses the owner's own request; once a source assessment changed, the progress and the list say
+the consensus is out of date with the revisions, and the adjudicator's revision is saved as the
+next revision of the same consensus with its sources in their order; the same on an English
+interface; after all of it the page of a coder asked nothing of the routes of the consensus and
+holds nothing of the note. Six checks.
+
 The second test starts the instance with the switch really off
 (REVIEWFLOW_TEAM_ROB_PAGE=off) and runs the two checks the .cjs has for that:
 nothing of the review is offered on a team task and its address leads to the
@@ -106,7 +120,7 @@ READY_TIMEOUT = 90.0
 # minutes later; the limit of five a minute is waited out when it is met: the gate is given twenty
 # minutes before it counts as hung.
 GATE_TIMEOUT = 1200
-EXPECTED_CHECKS = 33
+EXPECTED_CHECKS = 39
 EXPECTED_CHECKS_SWITCH_OFF = 2
 
 
