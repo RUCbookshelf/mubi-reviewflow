@@ -42,7 +42,8 @@
  *    landing on the first choice of the next cell, Esc with a reason typed asking first;
  *  - the freeze dialog: its counts and its warning, the version it writes, found on the server;
  *  - a lost answer of the freeze: nothing written means "could not be confirmed", a version that
- *    was written is found in the list;
+ *    was written is found in the list; the same when more versions exist than one page of the
+ *    list holds (a hundred and one versions of one name, made through the interface);
  *  - the same question and the freeze dialog in English, and the freeze dialog on the phone.
  * What the page hides stays hidden is looked at on both widths (no picker row at 1440, no list
  * column and a picker row at 390).
@@ -1887,8 +1888,19 @@ async function onRun(browser) {
       await codingPage(page, coded);
       await openDesk(page);
       await openFreeze(page);
-      /* The first request never reaches the server. */
-      await page.route('**/coding/freezes', route => (route.request().method() === 'POST' ? route.abort('failed') : route.continue()), { times: 1 });
+      /* The page counts the versions of that name before it writes: those reads go through whatever is
+         set here, only the request that writes is lost, once in each way. The first never reaches the
+         server; the second is written by the server, but its answer is lost on the way back. */
+      let lose = 'before';
+      const writes = url => url.pathname.endsWith('/coding/freezes');
+      await page.route(writes, async route => {
+        if (route.request().method() !== 'POST' || !lose) return route.continue();
+        const how = lose;
+        lose = null;
+        if (how === 'before') return route.abort('failed');
+        await route.fetch();
+        await route.abort('failed');
+      });
       await page.locator(FREEZE + ' #rf-coding-review-freeze-name').fill('First pass');
       await page.locator(FREEZE + ' #rf-coding-review-freeze-send').click();
       assert.equal(await waitFor(page, selector => document.querySelector(selector + ' p[role="status"]').textContent || null,
@@ -1897,18 +1909,14 @@ async function onRun(browser) {
       assert.equal(await page.locator(FREEZE + ' #rf-coding-review-freeze-name').inputValue(), 'First pass', 'the name stays for another try');
       assert.equal((await versions(coded, owner.token)).total, 1, 'nothing was written');
       await shot(page, 'coding-review-24a-freeze-unconfirmed-zh');
-      /* The second request is written by the server, but its answer is lost on the way back. */
-      await page.route('**/coding/freezes', async route => {
-        if (route.request().method() !== 'POST') return route.continue();
-        await route.fetch();
-        await route.abort('failed');
-      }, { times: 1 });
+      lose = 'after';
       await page.locator(FREEZE + ' #rf-coding-review-freeze-send').click();
       await gone(page, FREEZE, 'the freeze dialog is closed');
       assert.equal(await waitStatus(page, '已冻结', 'the desk says which version it is'), SENTENCES.zh.freezeDone('First pass', 2), 'the version was found in the list');
       const listed = await versions(coded, owner.token);
       assert.deepEqual(listed.freezes.map(row => [row.name, row.version]), [['First pass', 1], ['First pass', 2]], 'the list names the oldest first');
       await shot(page, 'coding-review-24b-freeze-found-zh');
+      await page.unroute(writes);
       await closeDesk(page);
       assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
     });
@@ -2936,6 +2944,58 @@ function keysLine(selector) {
       await shot(page, 'coding-review-46e-owner-worklist-shared-zh');
       await page.keyboard.press('Escape');
       await waitFor(page, selector => !document.querySelector(selector + '[open]'), 'the worklist is closed', { arg: WORKLIST });
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
+    });
+
+    await check('when more versions exist than one page of their list holds and the answer of the freeze is lost after the server wrote the version, the desk still says which version it is', async () => {
+      /* The check before this one took the role of the reviewer away from the owner, and the ones before
+         it chose the version frozen last of all out of the versions there were: a hundred new versions
+         belong after them. The owner gets the role back to freeze. */
+      await must(coded.base + '/collaboration/business-role/' + owner.userId, { method: 'PUT', token: owner.token, body: { business_role: 'reconciler' } });
+      /* The list of every version is ordered by name, a hundred on a page, so with more versions than
+         that the new one is not on the first page (the case the independent review found with 101
+         versions of one name). The versions of that name are asked for instead: counted before the
+         request, and the row after that count is read when the answer is lost. */
+      const latest = await must(coded.base + '/coding/review/latest-consensus', { token: owner.token });
+      const before = await must(coded.base + '/coding/freezes?offset=0&limit=1', { token: owner.token });
+      const started = Date.now();
+      /* Each of them keeps one reviewed cell only: what matters here is how many versions there are, and
+         a version of the whole queue would take a while to write, a hundred times over. */
+      const one = latest.cells[0].consensus_id;
+      for (let at = 0; at < 101; at += 1) {
+        await must(coded.base + '/coding/freezes', { method: 'POST', token: owner.token, body: { name: 'Bulk', consensus_ids: [one] } });
+      }
+      const counted = await must(coded.base + '/coding/freezes?name=Bulk&offset=0&limit=1', { token: owner.token });
+      note('versions made through the interface for this check', { before: before.total, ofThatName: counted.total, ms: Date.now() - started });
+      assert.equal(counted.total, 101, 'a hundred and one versions of that name exist');
+      page = await open(browser, owner.token);
+      pages.push(page);
+      await codingPage(page, coded);
+      await openDesk(page);
+      await openFreeze(page);
+      /* The request is written by the server; its answer is lost on the way back. */
+      const writes = url => url.pathname.endsWith('/coding/freezes');
+      await page.route(writes, async route => {
+        if (route.request().method() !== 'POST') return route.continue();
+        await route.fetch();
+        await route.abort('failed');
+      });
+      await page.locator(FREEZE + ' #rf-coding-review-freeze-name').fill('Bulk');
+      await page.locator(FREEZE + ' #rf-coding-review-freeze-send').click();
+      await gone(page, FREEZE, 'the freeze dialog is closed');
+      assert.equal(await waitStatus(page, '已冻结', 'the desk says which version it is'), SENTENCES.zh.freezeDone('Bulk', 102), 'the version was found although it is not on the first page');
+      const reads = sentTo(page, '/coding/freezes').filter(request => request.method === 'GET').map(request => request.path.split('/coding/freezes')[1]);
+      note('what the page read of the versions for that freeze', reads);
+      assert.deepEqual(reads, ['?name=Bulk&offset=0&limit=1', '?name=Bulk&offset=101&limit=1'],
+        'the versions of that name are counted before the request and the row after them is read: two reads, whatever the number of versions');
+      await shot(page, 'coding-review-46a-freeze-found-beyond-the-first-page-zh');
+      await page.unroute(writes);
+      const after = await must(coded.base + '/coding/freezes?offset=0&limit=1', { token: owner.token });
+      const newest = await must(coded.base + '/coding/freezes?name=Bulk&offset=101&limit=1', { token: owner.token });
+      note('the versions the server holds afterwards', { total: after.total, newestOfThatName: newest.freezes.map(row => [row.name, row.version]) });
+      assert.equal(after.total, before.total + 102, 'one version more than the hundred and one made beforehand, and no other');
+      assert.deepEqual(newest.freezes.map(row => [row.name, row.version]), [['Bulk', 102]], 'the 102nd version of that name');
+      await closeDesk(page);
       assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
     });
 

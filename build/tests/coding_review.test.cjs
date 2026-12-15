@@ -1897,6 +1897,22 @@ test('the word that a question closed arrives a step late: it does not end the q
   assert.equal(page.dialog.open, false, 'the way that was chosen closes the desk');
 });
 
+/* A list of versions that answers like the server does: only the versions of the name asked for, the
+   oldest first, the page that starts at ``offset`` with ``limit`` rows, and the number of versions of
+   that name. Without a name it is the list of every version, ordered by name as the server orders it.
+   ``rows`` is a function: what exists may change between two reads. */
+function versionList(rows) {
+  return request => {
+    const url = new URL('http://server' + request.path);
+    const name = url.searchParams.get('name');
+    const offset = Number(url.searchParams.get('offset')) || 0;
+    const limit = Number(url.searchParams.get('limit')) || 50;
+    const ofName = rows().filter(row => name === null || row.name === name)
+      .sort((one, other) => (name === null && one.name !== other.name ? (one.name < other.name ? -1 : 1) : one.version - other.version));
+    return {freezes: ofName.slice(offset, offset + limit), total: ofName.length};
+  };
+}
+
 test('the freeze dialog opens from the desk: it asks for the counts, says what goes into the version and what does not, warns about the cells coders changed since, and wants a name', async () => {
   const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED})});
   assert.equal(page.freezeButton.textContent, '冻结一版…');
@@ -1904,7 +1920,7 @@ test('the freeze dialog opens from the desk: it asks for the counts, says what g
   assert.equal(page.freezeDialog.open, true);
   assert.equal(page.sent('latest')[0].path, '/api/tasks/T1/coding/review/latest-consensus');
   assert.ok(page.calls.includes('/api/tasks/T1/coding/review/cells?offset=0&limit=1'), 'the records are counted without the filter of the list');
-  assert.equal(page.sent('freezes')[0].path, '/api/tasks/T1/coding/freezes?offset=0&limit=100');
+  assert.deepEqual(page.sent('freezes'), [], 'the versions are not read to open the dialog');
   assert.equal(page.freezeCounts.textContent, FREEZE_COUNTS);
   assert.equal(page.freezeWarning.hidden, false);
   assert.equal(page.freezeWarning.textContent, FREEZE_STALE);
@@ -1920,7 +1936,7 @@ test('the freeze dialog opens from the desk: it asks for the counts, says what g
   assert.deepEqual(page.sent('freeze'), [], 'nothing is written without a name');
 });
 
-test('a name and a click write the version in one request, the name and the numbers of the reviewed cells; then the desk says which version it is', async () => {
+test('a name and a click write the version in one request, the name and the numbers of the reviewed cells; then the desk says which version it is; the versions of that name are counted once before the request', async () => {
   const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED}),
     freeze: () => ({id: 7, name: 'First pass', version: 1, previous_freeze_id: null})});
   await page.click(page.freezeButton);
@@ -1931,6 +1947,8 @@ test('a name and a click write the version in one request, the name and the numb
   assert.equal(sent[0].method, 'POST');
   assert.equal(sent[0].path, '/api/tasks/T1/coding/freezes');
   assert.deepEqual(plain(sent[0].body), {name: 'First pass', consensus_ids: [11, 12, 13]});
+  assert.deepEqual(page.sent('freezes').map(request => request.path), ['/api/tasks/T1/coding/freezes?name=First%20pass&offset=0&limit=1'],
+    'the versions of that name are counted before the request, one row is enough; the list of every version is not read');
   assert.equal(page.freezeDialog.open, false);
   assert.equal(page.status.textContent, '已冻结：First pass · 第 1 版。');
 });
@@ -1948,30 +1966,34 @@ test('without any review result nothing can be frozen; with more cells than a ve
   assert.equal(many.freezeStatus.textContent, '一次最多冻结 10000 格，请先冻结一部分。');
 });
 
-test('when the answer of the freeze is lost, the list of the versions says whether it was written: a new version is the result', async () => {
-  let listed = [{id: 7, name: 'Earlier', version: 2}];
-  let reads = 0;
+test('when the answer of the freeze is lost, the versions of that name say whether it was written: the version that came after the ones counted before the request is the result', async () => {
+  let rows = [{id: 7, name: 'Earlier', version: 2}];
   const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED}),
-    freezes: () => { reads += 1; return reads === 1 ? {freezes: listed, total: 1} : {freezes: [{id: 9, name: 'Second', version: 1}, ...listed], total: 2}; },
-    freeze: () => Promise.reject(Object.assign(new Error('无法连接服务…'), {status: 0}))});
+    freezes: versionList(() => rows),
+    freeze: () => {
+      rows = [{id: 7, name: 'Earlier', version: 2}, {id: 9, name: 'Second', version: 1}];
+      return Promise.reject(Object.assign(new Error('无法连接服务…'), {status: 0}));
+    }});
   await page.click(page.freezeButton);
   await page.type(page.freezeName, 'Second');
   await page.click(page.freezeSend);
-  assert.equal(reads, 2, 'the list of the versions was read again');
+  assert.deepEqual(page.sent('freezes').map(request => request.path),
+    ['/api/tasks/T1/coding/freezes?name=Second&offset=0&limit=1', '/api/tasks/T1/coding/freezes?name=Second&offset=0&limit=1'],
+    'the versions of that name are counted before the request; after the lost answer the row after them is read');
   assert.equal(page.freezeDialog.open, false);
   assert.equal(page.status.textContent, '已冻结：Second · 第 1 版。');
 });
 
-test('when the answer of the freeze is lost and no new version is in the list, the dialog says that it could not be confirmed; the same content sent again keeps its number', async () => {
-  let reads = 0;
+test('when the answer of the freeze is lost and no version came after the ones counted before, the dialog says that it could not be confirmed; the same content sent again keeps its number and the count of its first attempt', async () => {
   let lost = true;
+  let rows = [{id: 7, name: 'Earlier', version: 2}];
   const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED}),
-    freezes: () => { reads += 1; return {freezes: [{id: 7, name: 'Earlier', version: 2}], total: 1}; },
+    freezes: versionList(() => rows),
     freeze: () => lost ? Promise.reject(Object.assign(new Error('无法连接服务…'), {status: 0})) : {id: 8, name: 'Third', version: 1}});
   await page.click(page.freezeButton);
   await page.type(page.freezeName, 'Third');
   await page.click(page.freezeSend);
-  assert.equal(reads, 2);
+  assert.equal(page.sent('freezes').length, 2);
   assert.equal(page.freezeDialog.open, true, 'the dialog stays: the outcome is not known');
   assert.equal(page.freezeStatus.textContent, FREEZE_UNCERTAIN);
   assert.equal(page.freezeSend.disabled, false);
@@ -1982,8 +2004,94 @@ test('when the answer of the freeze is lost and no new version is in the list, t
   const sent = page.sent('freeze');
   assert.equal(sent.length, 2);
   assert.equal(sent[1].requestId, sent[0].requestId, 'the same content keeps the number of its first attempt');
+  assert.equal(page.sent('freezes').length, 2, 'and its count: the versions are not counted again for the same content');
   assert.equal(page.freezeDialog.open, false);
   assert.equal(page.status.textContent, '已冻结：Third · 第 1 版。');
+});
+
+/* The list of the versions is ordered by name, a hundred on a page. A new version is on the first page
+   only when its name is among the first hundred rows: with more versions than that in the task it was
+   looked for in vain, and a version that was written was said to be unconfirmed (found with 101 versions
+   of one name by the independent review). The versions of one name are asked for instead. */
+const manyVersions = (count, name) => Array.from({length: count}, (_, at) => ({id: at + 1, name, version: at + 1}));
+for (const [where, before, name, written] of [
+  ['after a hundred versions of the same name', manyVersions(101, 'Bulk'), 'Bulk', {id: 900, name: 'Bulk', version: 102}],
+  ['between names that sort before and after its own', [...manyVersions(101, 'A first half'), ...manyVersions(100, 'Z last half')], 'M middle', {id: 901, name: 'M middle', version: 1}],
+  ['after a hundred versions of other names', manyVersions(153, 'Other'), 'Later', {id: 902, name: 'Later', version: 1}],
+]) {
+  test(`when the answer of the freeze is lost, a new version that is not on the first page of the list is still told as written: ${where}`, async () => {
+    let rows = before;
+    const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED}),
+      freezes: versionList(() => rows),
+      freeze: () => { rows = [...before, written]; return Promise.reject(Object.assign(new Error('无法连接服务…'), {status: 0})); }});
+    await page.click(page.freezeButton);
+    await page.type(page.freezeName, name);
+    await page.click(page.freezeSend);
+    assert.equal(page.freezeDialog.open, false, 'the desk knows that the version was written');
+    assert.equal(page.status.textContent, `已冻结：${written.name} · 第 ${written.version} 版。`);
+    /* Not a page of a hundred rows, and no page after page: the row after the versions counted before. */
+    const count = before.filter(row => row.name === name).length;
+    assert.deepEqual(page.sent('freezes').map(request => request.path),
+      [`/api/tasks/T1/coding/freezes?name=${encodeURIComponent(name)}&offset=0&limit=1`,
+        `/api/tasks/T1/coding/freezes?name=${encodeURIComponent(name)}&offset=${count}&limit=1`]);
+  });
+}
+
+test('the reads of the versions after a lost answer do not grow with the number of versions: three versions and three hundred ask the same two reads', async () => {
+  const shape = async count => {
+    const rows = manyVersions(count, 'Bulk');
+    const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED}),
+      freezes: versionList(() => rows),
+      freeze: () => Promise.reject(Object.assign(new Error('无法连接服务…'), {status: 0}))});
+    await page.click(page.freezeButton);
+    await page.type(page.freezeName, 'Bulk');
+    await page.click(page.freezeSend);
+    assert.equal(page.freezeStatus.textContent, FREEZE_UNCERTAIN);
+    /* The same reads, only the number of the versions counted differs. */
+    return page.sent('freezes').map(request => request.path.replace(/offset=\d+/, 'offset=N'));
+  };
+  const three = await shape(3);
+  const threeHundred = await shape(300);
+  assert.equal(three.length, 2);
+  assert.deepEqual(threeHundred, three);
+});
+
+test('when the versions of that name cannot be counted before the request, a lost answer cannot be confirmed: the version is still asked for, and nothing is read after it', async () => {
+  const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED}),
+    failures: {freezes: Object.assign(new Error('The store is busy'), {status: 503})},
+    freeze: () => Promise.reject(Object.assign(new Error('无法连接服务…'), {status: 0}))});
+  await page.click(page.freezeButton);
+  await page.type(page.freezeName, 'Fourth');
+  await page.click(page.freezeSend);
+  assert.equal(page.sent('freeze').length, 1, 'the version was asked for all the same');
+  assert.equal(page.sent('freezes').length, 1, 'counted once, before the request; nothing is read after the lost answer');
+  assert.equal(page.freezeDialog.open, true);
+  assert.equal(page.freezeStatus.textContent, FREEZE_UNCERTAIN);
+});
+
+test('after a lost answer, other content counts the versions of its own name again', async () => {
+  /* The first name has a version already and nothing is written; the second name has none and its
+     version is written. A count kept from the first name would look for a row after one version of the
+     second name, and there is none. */
+  let rows = [{id: 7, name: 'Earlier', version: 2}];
+  const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED}),
+    freezes: versionList(() => rows),
+    freeze: request => {
+      if (request.body.name === 'Fresh') rows = [...rows, {id: 9, name: 'Fresh', version: 1}];
+      return Promise.reject(Object.assign(new Error('无法连接服务…'), {status: 0}));
+    }});
+  await page.click(page.freezeButton);
+  await page.type(page.freezeName, 'Earlier');
+  await page.click(page.freezeSend);
+  assert.equal(page.freezeStatus.textContent, FREEZE_UNCERTAIN, 'nothing was written after the version that exists');
+  await page.type(page.freezeName, 'Fresh');
+  await page.click(page.freezeSend);
+  assert.equal(page.freezeDialog.open, false);
+  assert.equal(page.status.textContent, '已冻结：Fresh · 第 1 版。');
+  assert.deepEqual(page.sent('freezes').map(request => request.path), [
+    '/api/tasks/T1/coding/freezes?name=Earlier&offset=0&limit=1', '/api/tasks/T1/coding/freezes?name=Earlier&offset=1&limit=1',
+    '/api/tasks/T1/coding/freezes?name=Fresh&offset=0&limit=1', '/api/tasks/T1/coding/freezes?name=Fresh&offset=0&limit=1']);
+  assert.notEqual(page.sent('freeze')[1].requestId, page.sent('freeze')[0].requestId, 'other content has a number of its own');
 });
 
 test('a refusal of the freeze is told in the dialog and nothing more is read; a refusal of the right to write closes it and makes the desk read-only', async () => {

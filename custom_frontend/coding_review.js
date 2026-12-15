@@ -358,7 +358,10 @@
     if (words) params.set('q', words);
     return base + '/coding/review/cells?' + params;
   };
-  const freezesPath = base => base + '/coding/freezes?offset=0&limit=100';
+  /* One row of the versions of one name: the list of a name is the oldest first, so the row at
+     ``offset`` is the version that came into being after ``offset`` versions of that name. */
+  const freezesOf = (base, name, offset) =>
+    base + '/coding/freezes?name=' + encodeURIComponent(name) + '&offset=' + offset + '&limit=1';
   /* What the status line says while nothing else is announced. Before the first fetch of this page
      there are no coder values in the shared store: say that the fetch is what is missing (to the one
      who may fetch), not that the team has no coder. */
@@ -1238,13 +1241,12 @@
   }
 
   /* Opens the freeze dialog and counts: the records of the queue, the cells they have, how many of
-     them carry a review result (those go in), and how many of those the coders changed since. The
-     versions that exist now are remembered, to tell a new one apart should the answer be lost. */
+     them carry a review result (those go in), and how many of those the coders changed since. */
   async function openFreeze() {
     if (!shown?.cells || !writable(shown.verdict) || askDialog.open || freezeDialog.open) return false;
     const ticket = opening;
     const base = taskApi();
-    freeze = {ids: [], before: new Set(), blocked: '', busy: false, signature: '', requestId: null, counts: null};
+    freeze = {ids: [], before: null, blocked: '', busy: false, signature: '', requestId: null, counts: null};
     freezeName.value = '';
     freezeName.disabled = false;
     freezeSend.disabled = true;
@@ -1256,10 +1258,9 @@
     focus(freezeName);
     let latest = null;
     let queue = null;
-    let versions = null;
     try {
-      [latest, queue, versions] = await Promise.all([
-        api(base + '/coding/review/latest-consensus'), api(cellsPath(base, 0, '', '', 1)), api(freezesPath(base))]);
+      [latest, queue] = await Promise.all([
+        api(base + '/coding/review/latest-consensus'), api(cellsPath(base, 0, '', '', 1))]);
     } catch (error) {
       if (ticket !== opening || !freezeDialog.open) return false;
       if (error?.status === 403) {
@@ -1277,7 +1278,6 @@
     const records = Number(queue?.total) || 0;
     const fields = records ? (queue.items?.[0]?.fields || []).length : 0;
     freeze = {...freeze, ids: cells.map(cell => cell.consensus_id),
-      before: new Set((versions?.freezes || []).map(row => row.id)),
       counts: {records, fields, total: records * fields, reviewed, stale: cells.filter(cell => cell.is_stale === true).length}};
     freezeCoverage();
     freeze.blocked = reviewed === 0 ? label('freeze.no_consensus')
@@ -1288,8 +1288,11 @@
   }
 
   /* Writes the version: one request, whose number stays with the same content. What the server
-     answers for certain is told; when the answer is lost, the list of the versions says whether
-     the version was written, and otherwise the desk says that it could not be confirmed. */
+     answers for certain is told. When the answer is lost, the versions of that name say whether the
+     version was written: how many there were is read before the request (one row of the list of that
+     name is enough to learn the number), and the row that comes after them is this one. Two reads at
+     most, however many versions the task has. The list of every version would not do: it is ordered
+     by name, so a new version lands on any of its pages. */
   async function sendFreeze() {
     if (!freeze || !shown || !writable(shown.verdict) || freeze.busy) return false;
     const name = freezeName.value.trim();
@@ -1300,23 +1303,35 @@
     }
     const body = {name, consensus_ids: freeze.ids};
     const signature = JSON.stringify(body);
-    /* The same content sent again after an unknown outcome keeps the number of its first attempt. */
-    if (freeze.signature !== signature) freeze = {...freeze, signature, requestId: crypto.randomUUID()};
+    /* The same content sent again after an unknown outcome keeps the number of its first attempt, and
+       the count of the versions read before that attempt (the next of that name is this one, written
+       or not). Other content starts again. */
+    if (freeze.signature !== signature) freeze = {...freeze, signature, requestId: crypto.randomUUID(), before: null};
     const ticket = opening;
     const base = taskApi();
     let row = null;
     let refused = null;
     freezeStatus.textContent = '';
     freezeBusy(true);
+    /* How many versions of that name exist before the request; not a number when that could not be
+       read, and then a lost answer cannot be confirmed. */
+    let before = null;
+    if (freeze.before === null) {
+      try {
+        const counted = Number((await api(freezesOf(base, name, 0))).total);
+        if (Number.isFinite(counted)) before = counted;
+      } catch (_) { before = null; }
+      if (ticket !== opening || !freezeDialog.open) { freezeBusy(false); return false; }
+      freeze = {...freeze, before};
+    }
     try {
       row = await api(base + '/coding/freezes', {method: 'POST', body, requestId: freeze.requestId});
     } catch (error) {
       if (error?.status === 403) refused = {key: 'no_access'};
-      else if (error?.status >= 400 && error?.status < 500) refused = {key: 'freeze_failed', args: [error.message]};
-      else {
+      else if (error?.status >= 400 && error.status < 500) refused = {key: 'freeze_failed', args: [error.message]};
+      else if (typeof freeze.before === 'number') {
         try {
-          const list = await api(freezesPath(base));
-          row = (list.freezes || []).find(one => !freeze.before.has(one.id)) || null;
+          row = (await api(freezesOf(base, name, freeze.before))).freezes?.[0] || null;
         } catch (_) {
           row = null;
         }

@@ -35,7 +35,8 @@ at once: the fetch takes the whole queue even under a filter of the list;
 taking every cell the coders agree on (the question first, only those cells
 written, the reason on the server); the keys of the desk (Tab order, Alt and a
 coder's number, Alt+S, Esc asking before a typed reason is lost); the freeze
-dialog (counts, warning, the version found on the server, a lost answer);
+dialog (counts, warning, the version found on the server, a lost answer;
+a lost answer when more versions exist than one page of their list holds);
 the same in English and the freeze dialog on a phone. What the page hides
 stays hidden is looked at on both widths. Then the fourth part, first half:
 the keys of the queue from the bare keys endpoint, the taking over the whole
@@ -106,9 +107,10 @@ CJS = REPO / "build" / "tests" / "test_218_coding_freeze_browser.cjs"
 SERVER_PORT = 19761
 READY_TIMEOUT = 90.0
 # The forty-six checks took about nine minutes on a quiet machine and fourteen while other work
-# was running on it: the gate is given twenty minutes before it counts as hung.
-GATE_TIMEOUT = 1200
-EXPECTED_CHECKS = 47
+# was running on it, and the forty-eighth makes a hundred and one versions through the interface
+# first: the gate is given twenty-five minutes before it counts as hung.
+GATE_TIMEOUT = 1500
+EXPECTED_CHECKS = 48
 EXPECTED_CHECKS_SWITCH_OFF = 2
 
 
