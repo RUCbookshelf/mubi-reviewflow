@@ -2539,6 +2539,9 @@ def build_plan(run: dict, language: str = "r", task_id: str | None = None,
         "review": _review_block(run),
         "verification": _verification(assessment, effects, reasons,
                                       review=review_fields(run)),
+        # 预览要说出这次运行引用的编码冻结：与包内 specification.json 的 ``provenance``
+        # 是同一块（``method_sources``、``method_source_refs``、``coding_freeze``）。
+        "provenance": spec_doc["provenance"],
         # 供 API 层做归属判定（不回填进任何包内文件）；包内不含任务级标识。
         "task_id": task_id,
         "assessment": assessment,

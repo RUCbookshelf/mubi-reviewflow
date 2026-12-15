@@ -139,6 +139,8 @@ def register_reproduction_routes(app, require_user: Callable[..., dict],
             "files": plan["files"],
             "can_download": plan["can_download"],
             "verification": plan["verification"],
+            # 这次运行引用的编码冻结（与包内 specification.json 的 provenance 相同）。
+            "provenance": plan["provenance"],
             # D2-29：复核状态附加字段（与 manifest / specification 同值）。
             "review_status": plan["review"]["review_status"],
             "review_reason": plan["review"]["review_reason"],

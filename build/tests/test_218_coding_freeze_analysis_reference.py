@@ -13,7 +13,11 @@
    回 422（``gt=0`` 拦在引用检查之前）。零落运行；
 4. 负责人的有效业务角色不是核对员时，带编号保存回 403；不带编号照常保存
    成功——只有「引用冻结」这一步受角色限制。不带编号保存的运行里没有冻结
-   四项（``coding_freeze`` 为 ``None``），与不引用时的既有行为相同。
+   四项（``coding_freeze`` 为 ``None``），与不引用时的既有行为相同；
+5. 预览接口（``GET …/analysis/runs/{编号}/reproduction?language=r``）说出这次
+   运行引用的冻结——分析页的详情那一行读的就是它：``provenance.coding_freeze``
+   恰好是四个字段、值同冻结列表；不带编号保存的运行，预览里是 ``None``；
+   下载包里 ``specification.json`` 的 ``provenance`` 与预览里的相同。
 
 数据全部用产品的真实接口造：两位编码员投票开闸、编码页保存；核对员写
 编码员记录、核对结果并冻结一版；分析用的效应经产品 ``save_effect`` 落
@@ -22,11 +26,14 @@
 """
 from __future__ import annotations
 
+import io
+import json
 import os
 import sqlite3
 import sys
 import tempfile
 import unittest
+import zipfile
 from contextlib import closing
 from pathlib import Path
 
@@ -409,6 +416,40 @@ class CodingFreezeAnalysisReferenceTests(unittest.TestCase):
             self.assertEqual(200, response.status_code, f"{label}: {response.text}")
             self.assertIsNone(response.json()["input_snapshot"].get("coding_freeze"),
                               label)
+
+    # ------------------------------------------------------------------
+    # 预览接口说出这次运行引用的冻结（分析页详情那一行读的就是它）：恰好四个
+    # 字段、值同冻结列表；不带编号的运行预览里是 None；下载包 specification.json
+    # 里的 provenance 与预览里的相同。
+    # ------------------------------------------------------------------
+    def test_g_preview_of_a_run_names_the_freeze_it_cites(self):
+        preview_of = "/api/tasks/{}/analysis/runs/{}/reproduction".format(
+            self.task_id, "{}")
+        saved = self.save_synthesis({"coding_freeze_id": self.freeze["id"]})
+        self.assertEqual(200, saved.status_code, saved.text)
+        preview = self.client.get(preview_of.format(saved.json()["run_id"]),
+                                  params={"language": "r"}, headers=self._auth(OWNER))
+        self.assertEqual(200, preview.status_code, preview.text)
+        provenance = preview.json()["provenance"]
+        self.assertEqual(["coding_freeze", "method_source_refs", "method_sources"],
+                         sorted(provenance))
+        self.assertEqual(set(FREEZE_FIELDS), set(provenance["coding_freeze"]))
+        self.assertEqual({key: self.freeze_list_row[key] for key in FREEZE_FIELDS},
+                         provenance["coding_freeze"])
+        bundle = self.client.get(
+            preview_of.format(saved.json()["run_id"]) + "/bundle",
+            params={"language": "r"}, headers=self._auth(OWNER))
+        self.assertEqual(200, bundle.status_code, bundle.text[:300])
+        with zipfile.ZipFile(io.BytesIO(bundle.content)) as archive:
+            specification = json.loads(archive.read("specification.json"))
+        self.assertEqual(specification["provenance"], provenance,
+                         "the preview and the bundle say the same about the run")
+        plain = self.save_synthesis({})
+        self.assertEqual(200, plain.status_code, plain.text)
+        bare = self.client.get(preview_of.format(plain.json()["run_id"]),
+                               params={"language": "r"}, headers=self._auth(OWNER))
+        self.assertEqual(200, bare.status_code, bare.text)
+        self.assertIsNone(bare.json()["provenance"]["coding_freeze"])
 
     # ------------------------------------------------------------------
     # 负责人不是核对员：带编号 403（角色门在引用检查处），不带编号照常成功
