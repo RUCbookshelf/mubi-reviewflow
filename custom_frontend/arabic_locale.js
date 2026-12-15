@@ -1995,5 +1995,10 @@
     '在分析页保存这次分析时，可以在「依据的编码冻结」里选一版，也可以不选。': 'عند حفظ تحليل في صفحة التحليل يمكنك اختيار إصدار مجمّد واحد تحت «تجميد الترميز المستند إليه»، أو ألا تختار شيئًا.',
     '冻结只作为凭证记在这次分析里，不改变计算结果。': 'يُسجَّل التجميد في هذا التحليل كدليل فقط، ولا يغيّر نتيجة الحساب.'
   })) window.RFArabic.set(k, v);
+  /* A screening library file that cannot be read stops the export of a task package
+     (server_messages_locale.js); like the other sentences of that file it sits under its Chinese sentence. */
+  for (const [k, v] of Object.entries({
+    '有筛选库文件读不出来，任务包没有导出：{libraries}。请先恢复原来的库文件，再导出。': 'يتعذر قراءة ملف مكتبة الفرز، لذلك لم تُصدَّر حزمة المهمة: {libraries}. استعد ملف المكتبة الأصلي أولًا ثم أعد التصدير.'
+  })) window.RFArabic.set(k, v);
   if (window.RFLang?.get?.() === 'ar') window.RFLang.set?.('ar');
 })();

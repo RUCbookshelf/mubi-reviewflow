@@ -1115,6 +1115,19 @@
          'Овај пакет задатка користи новији формат. Надградите апликацију на верзију {min_reader} или новију па поново увезите.',
          '이 작업 패키지는 더 새로운 형식을 사용합니다. 앱을 {min_reader} 버전 이상으로 업그레이드한 후 다시 가져오세요.']},
 
+    {keys: ['task_package.screening_library_unreadable'], aliasOnly: true,
+     ev: 'custom_backend/task_package_api.py:979 + _error:392（params={libraries}，读不出来的那些库的用户名清单）',
+     s: ['有筛选库文件读不出来，任务包没有导出：{libraries}。请先恢复原来的库文件，再导出。',
+         'A screening library file cannot be read, so the task package was not exported: {libraries}. Restore the original library file first, then export again.',
+         'Un fichier de bibliothèque de sélection est illisible ; le paquet de tâche n’a pas été exporté : {libraries}. Restaurez d’abord le fichier de bibliothèque d’origine, puis exportez à nouveau.',
+         'Файл библиотеки для отбора не читается, пакет задачи не экспортирован: {libraries}. Сначала восстановите исходный файл библиотеки, затем экспортируйте снова.',
+         'Un archivo de la biblioteca de selección no se puede leer, así que el paquete de tarea no se exportó: {libraries}. Restaure primero el archivo de biblioteca original y vuelva a exportar.',
+         'スクリーニング用のライブラリファイルを読み取れないため、タスクパッケージをエクスポートしませんでした：{libraries}。先に元のライブラリファイルを復元してから、もう一度エクスポートしてください。',
+         'Um arquivo da biblioteca de triagem não pode ser lido, por isso o pacote de tarefa não foi exportado: {libraries}. Restaure primeiro o arquivo da biblioteca original e exporte novamente.',
+         'Eine Bibliotheksdatei für das Screening kann nicht gelesen werden, daher wurde das Aufgabenpaket nicht exportiert: {libraries}. Stellen Sie zuerst die ursprüngliche Bibliotheksdatei wieder her und exportieren Sie dann erneut.',
+         'Датотека библиотеке за скрининг не може да се прочита, па пакет задатка није извезен: {libraries}. Прво вратите оригиналну датотеку библиотеке, па извезите поново.',
+         '문헌 선별 라이브러리 파일을 읽을 수 없어 작업 패키지를 내보내지 않았습니다: {libraries}. 먼저 원래 라이브러리 파일을 복원한 뒤 다시 내보내세요.']},
+
     /* ======== (c) 同键多抛出点、各点句子固定：逐句登记原句行；
        **键不注册**（按键行会把抛出点的真话盖成固定文案） ======== */
     {keys: [],
