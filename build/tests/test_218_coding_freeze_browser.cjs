@@ -54,6 +54,18 @@
  * Arabic (right to left) and in French with nothing left in Chinese, and the line of the keys
  * in Arabic at 1440 and on a phone.
  *
+ * The fifth part: on the analysis page, saving the synthesis offers the frozen versions of the
+ * task above the save button, a version that is not the newest of its name says so, the number
+ * of the version chosen goes with the save, the preview of the saved run ends with the version
+ * it cites and the server's preview names it too (the effects are made through the API; in
+ * Chinese, in English with "None", in Arabic from right to left, and on a phone). Then the
+ * shared mode of the coding worklist (the adjudicator, a record of its second page opening the
+ * desk on that record, the button of the desk; a coder and a personal task). With the switch
+ * off, the worklist offers its shared mode as before the desk, without the button.
+ * REVIEWFLOW_CODING_REVIEW_ONLY runs a part of the checks by hand (the fifth part makes its own
+ * frozen versions when the checks before it did not run). What the desk saw and what went wrong
+ * while it dressed the panels of the analysis is noted from the page (window.RFCodingReview).
+ *
  * The accounts and the tasks are prepared through the API; everything under test goes through the
  * page.
  *
@@ -415,18 +427,26 @@ async function nav(page, destination) {
   }
   throw new Error(`navigation failed: ${destination}`);
 }
-/* The coding page of the task. Returns the answer the server gave to the entry verdict. */
-async function codingPage(page, task) {
+/* The coding page of the task. Returns the answer the server gave to the entry verdict — unless
+   ``verdict`` is false: with the server's switch off the page asks nothing of the review routes,
+   so there is no answer to wait for. */
+async function codingPage(page, task, { verdict = true } = {}) {
   await pickTheTask(page, task);
+  if (!verdict) {
+    await nav(page, 'bench');
+    await quiet(page);
+    await page.waitForTimeout(400);
+    return { status: null, verdict: null };
+  }
   const answered = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(ACCESS), { timeout: 20000 });
   await nav(page, 'bench');
   const response = await answered;
-  let verdict = null;
-  try { verdict = await response.json(); } catch { /* not JSON: the status says enough */ }
+  let verdictRead = null;
+  try { verdictRead = await response.json(); } catch { /* not JSON: the status says enough */ }
   await quiet(page);
   /* The verdict is put on the button in the steps after the answer. */
   await page.waitForTimeout(400);
-  return { status: response.status(), verdict };
+  return { status: response.status(), verdict: verdictRead };
 }
 /* What the page shows of the entry button. */
 function entryShown() {
@@ -708,25 +728,53 @@ async function synthesisOn(page, task) {
   await waitFor(page, () => document.getElementById('anModel').value === 'fixed' && document.getElementById('anCiMethod').value === 'normal',
     'the model and the interval are applied');
   await quiet(page);
+  /* What the server answered to the synthesis, and what the page says if it did not run. */
+  let answered = null;
+  const onResponse = response => { if (new URL(response.url()).pathname.endsWith('/analysis/synthesis')) answered = response.status(); };
+  page.on('response', onResponse);
   await page.locator('#anSynthesize').click();
   const ran = await waitFor(page, () => {
     if (!document.getElementById('anSynthesisOverview').hidden) return 'ran';
     const text = document.getElementById('anSynthesisResult').textContent;
-    return /请先选择|未完成|失败|Error|error|错误/.test(text) && !/已等待/.test(text) ? 'the page says: ' + text.slice(0, 400) : null;
+    return /请先选择|未完成|失败|错误|Error|error|failed|choose|cannot|invalid|not found|No /i.test(text) && !/已等待/.test(text) ? 'the page says: ' + text.slice(0, 400) : null;
   }, 'the synthesis ran on the analysis page', { timeout: 40000 });
-  if (ran !== 'ran') throw new Error('the synthesis did not run on the analysis page: ' + ran);
+  page.off('response', onResponse);
+  if (ran !== 'ran') {
+    const seen = await page.evaluate(() => ({ result: document.getElementById('anSynthesisResult').textContent.slice(0, 300),
+      toasts: [...document.querySelectorAll('#toasts .toast')].map(node => node.textContent) }));
+    throw new Error('the synthesis did not run on the analysis page: ' + ran + '; the server answered ' + answered + '; ' + JSON.stringify(seen));
+  }
   await waitFor(page, () => document.getElementById('anReproduction').disabled === false, 'the panel of the saved run can be opened');
-}
-/* Opens the panel that saves the synthesis and waits until its save button is free (the choice of
-   the frozen version is there by then, or there is none). */
-async function openSavePanel(page) {
+  /* Whatever the page still had to say after the synthesis is said by now. */
   await quiet(page);
-  await page.locator('#anReproduction').click();
-  await page.locator(PANEL + '[open]').waitFor({ state: 'visible', timeout: 6000 });
-  await waitFor(page, selector => {
-    const save = document.querySelector(selector + ' .analysis-r-content > button.b-go');
-    return !!save && !save.disabled;
-  }, 'the save button of the panel is ready', { arg: PANEL });
+  await page.waitForTimeout(800);
+}
+/* What the desk saw and what went wrong while it dressed the panels of the analysis, and whether
+   the saving of a synthesis passes through the desk (the gate notes it: nothing is swallowed). */
+const deskSeen = page => page.evaluate(() => ({ looks: window.RFCodingReview.looks(), faults: window.RFCodingReview.faults(),
+  synthesisPassesThrough: String(window.anRunSynthesis).includes('chosenCitation') }));
+/* Opens the panel that saves the synthesis and waits until its save button is free (the choice of
+   the frozen version is there by then, or there is none). The page can still be settling after a
+   synthesis — in the first check of a run a late word from the page closed the panel a moment
+   after it opened — so the panel is looked at again a moment later, and opened again when it went. */
+const saveReady = page => waitFor(page, selector => {
+  const save = document.querySelector(selector + ' .analysis-r-content > button.b-go');
+  return !!save && !save.disabled;
+}, 'the save button of the panel is ready', { arg: PANEL });
+async function openSavePanel(page) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await quiet(page);
+    await page.locator('#anReproduction').click();
+    await page.locator(PANEL + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+    await saveReady(page);
+    await page.waitForTimeout(700);
+    if (await page.locator(PANEL + '[open]').count() === 1) {
+      await saveReady(page);
+      if (attempt) note('the panel that saves the synthesis closed by itself before it was opened again', { times: attempt });
+      return;
+    }
+  }
+  throw new Error('the panel that saves the synthesis closed three times by itself');
 }
 /* What the choice of the frozen version shows in the panel. */
 function citeShown() {
@@ -739,7 +787,7 @@ function citeShown() {
   return { exists: true, title: block.querySelector('label span').textContent, hint: block.querySelector('p:not([role])').textContent,
     options: [...select.options].map(option => option.value + '=' + option.textContent), chosen: select.value,
     note: note.textContent, noteHidden: note.hidden, direction: getComputedStyle(dialog).direction,
-    select: rect(select), block: rect(block), viewport: { width: innerWidth, height: innerHeight },
+    select: rect(select), noteRect: rect(note), block: rect(block), viewport: { width: innerWidth, height: innerHeight },
     chinese: (block.textContent.match(new RegExp('[\\u3400-\\u9fff]', 'g')) || []).join('') };
 }
 /* Saves the synthesis from the panel with the version chosen now. Returns the status, what went
@@ -761,8 +809,10 @@ async function saveFromPanel(page) {
   }, 'the preview of the saved run is on screen', { arg: PANEL, timeout: 30000 });
   if (shown !== 'preview') throw new Error('the save from the panel: ' + shown + ' (status ' + response.status() + ')');
   const facts = await page.evaluate(selector => [...document.querySelector(selector + ' dl.analysis-r-facts').children]
-    .map(node => [node.tag, node.textContent, node.getAttribute('translate')]), PANEL);
-  return { status: response.status(), body, runId: answer?.run_id, facts };
+    .map(node => [node.localName, node.textContent, node.getAttribute('translate')]), PANEL);
+  return { status: response.status(), body, runId: answer?.run_id, facts,
+    /* What the desk saw and what went wrong while it dressed the panel: kept by the desk for the page to read. */
+    looks: await page.evaluate(() => window.RFCodingReview.looks()), faults: await page.evaluate(() => window.RFCodingReview.faults()) };
 }
 /* What the coding worklist shows: its mode, its modes, the button of the desk, its status line,
    the titles of its rows, and its direction. */
@@ -825,8 +875,8 @@ async function offRun(browser) {
     await check('the server with the switch off: the coding worklist offers its shared mode as before the desk, without the button of the desk, and the desk is not opened from it', async () => {
       const page = await open(browser, owner.token);
       pages.push(page);
-      const { verdict } = await codingPage(page, team);
-      note('the entry verdict on the coding page with the switch off', verdict);
+      const { verdict } = await codingPage(page, team, { verdict: false });
+      note('the coding page with the switch off', { entryVerdict: verdict, asked: page.reviewRequests.length });
       await openWorklist(page);
       let shown = await page.evaluate(worklistShown);
       note('the coding worklist with the switch off, in the coding mode', shown);
@@ -2128,6 +2178,8 @@ function keysLine(selector) {
       pages.push(page);
       await synthesisOn(page, coded);
       await openSavePanel(page);
+      note('what the desk saw while the panel was dressed, and whether the saving of a synthesis passes through it', await deskSeen(page));
+      assert.deepEqual(await page.evaluate(() => window.RFCodingReview.faults()), [], 'nothing went wrong while the panel was dressed');
       const shown = await page.evaluate(citeShown);
       note('the choice of the frozen version, in Chinese', shown);
       assert.equal(shown.exists, true, 'the choice is in the panel that saves: ' + shown.content);
@@ -2170,6 +2222,8 @@ function keysLine(selector) {
       assert.deepEqual(saved.facts.slice(-2), [['dt', CITED_WORDS.zh.cited, null],
         ['dd', CITED_WORDS.zh.option(chosen.name, chosen.version, clock(chosen.created_at)), 'no']], 'the last fact of the run is the version it cites');
       assert.equal(await page.locator(PANEL + ' .rf-coding-review-cite').count(), 0, 'the choice went with the save button');
+      assert.deepEqual(saved.faults, [], 'nothing went wrong while the preview was dressed');
+      assert.ok(saved.looks.some(line => /cites version \d+: the row was added/.test(line)), 'the desk says it added the row: ' + JSON.stringify(saved.looks));
       await shot(page, 'coding-review-35c-analysis-saved-zh');
       const preview = await must(coded.base + '/analysis/runs/' + encodeURIComponent(saved.runId) + '/reproduction?language=r', { token: owner.token });
       note('what the server keeps of the saved run', { run: saved.runId, freeze: preview.provenance?.coding_freeze });
@@ -2207,7 +2261,7 @@ function keysLine(selector) {
       assert.equal(saved.body && 'coding_freeze_id' in saved.body, false, 'no number of a version goes with the save');
       assert.equal(saved.facts.some(([tag, text]) => text === CITED_WORDS.en.cited), false, 'the preview has no fact of a version');
       const preview = await must(coded.base + '/analysis/runs/' + encodeURIComponent(saved.runId) + '/reproduction?language=r', { token: owner.token });
-      assert.equal(preview.provenance?.coding_freeze, undefined, 'the run on the server cites no version');
+      assert.equal(preview.provenance?.coding_freeze ?? null, null, 'the run on the server cites no version');
       await shot(english, 'coding-review-36c-analysis-saved-en');
       assert.deepEqual(english.pageErrors, [], english.pageErrors.join('\n'));
     });
