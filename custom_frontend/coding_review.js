@@ -1749,12 +1749,16 @@
   /* The preview lists that are getting their row, so that a second look while the versions are
      read does not add a second row. */
   const dressing = new WeakSet();
+  /* The tag of a node of the page: a real element keeps it in ``localName``, in small letters; a
+     node of the page tests keeps it in ``tag``. The panel is made by another script, of real
+     elements: a look at ``tag`` alone finds nothing there. */
+  const tagOf = node => String(node?.localName ?? node?.tag ?? '').toLowerCase();
   /* The version a saved run cites, as the last fact of its preview: its name, its number and the
      moment it was frozen (its digest when the moment cannot be known). The moment is not in the
      preview: it is looked for among the versions when they were not read. */
   function citeRow(facts) {
     const freeze = previewed;
-    const titled = node => node.tag === 'dt' && node.textContent === label('analysis.freeze');
+    const titled = node => tagOf(node) === 'dt' && node.textContent === label('analysis.freeze');
     if (!switchedOn || !freeze || dressing.has(facts) || [...facts.children].some(titled)) return false;
     const text = row => label('analysis.option', String(row?.name ?? freeze.name ?? ''), freeze.version,
       row ? moment(row.created_at) : shortDigest(freeze.content_sha256));
@@ -1783,9 +1787,9 @@
     if (!content) return false;
     const kids = () => [...content.children];
     const added = () => kids().some(node => node.classList.contains('rf-coding-review-cite'));
-    const facts = kids().find(node => node.tag === 'dl' && node.classList.contains('analysis-r-facts'));
+    const facts = kids().find(node => tagOf(node) === 'dl' && node.classList.contains('analysis-r-facts'));
     if (facts) return citeRow(facts);
-    const save = kids().find(node => node.tag === 'button' && node.classList.contains('b-go'));
+    const save = kids().find(node => tagOf(node) === 'button' && node.classList.contains('b-go'));
     if (!save || added()) return false;
     save.disabled = true;
     let rows = [];
