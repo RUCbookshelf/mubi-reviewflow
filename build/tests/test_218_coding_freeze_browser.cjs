@@ -363,6 +363,15 @@ async function waitFor(page, predicate, label, { timeout = 25000, interval = 120
   }
   throw new Error(`timed out (${label}): ${JSON.stringify(last)}`);
 }
+/* A wait for a response the next step is about to ask for. The wait is held by the step after it;
+   when that step fails first (a page that did not come up in time), the wait is left on its own,
+   and its giving up later must not bring the whole run down before the check can say what went
+   wrong: the rejection is taken here, and the step that awaits the wait still gets it. */
+function expecting(page, match, options) {
+  const waiting = page.waitForResponse(match, options);
+  waiting.catch(() => {});
+  return waiting;
+}
 async function shot(page, name) {
   const file = path.join(ARTIFACTS, name + '.png');
   await page.screenshot({ path: file });
@@ -438,7 +447,7 @@ async function codingPage(page, task, { verdict = true } = {}) {
     await page.waitForTimeout(400);
     return { status: null, verdict: null };
   }
-  const answered = page.waitForResponse(response => new URL(response.url()).pathname.endsWith(ACCESS), { timeout: 20000 });
+  const answered = expecting(page, response => new URL(response.url()).pathname.endsWith(ACCESS), { timeout: 20000 });
   await nav(page, 'bench');
   const response = await answered;
   let verdictRead = null;
@@ -493,7 +502,7 @@ const deskOpen = page => page.evaluate(selector => !!document.querySelector(sele
 async function openDesk(page) {
   await quiet(page);
   /* The page of the desk is read right after the dialog opens: wait for that answer. */
-  const answered = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/coding/review/cells'), { timeout: 20000 });
+  const answered = expecting(page, response => new URL(response.url()).pathname.endsWith('/coding/review/cells'), { timeout: 20000 });
   await page.locator('#rfCodingReviewEntry').click();
   await page.locator(DESK + '[open]').waitFor({ state: 'visible', timeout: 6000 });
   await answered;
@@ -807,7 +816,7 @@ function citeShown() {
    to the server, the number of the run and the facts its preview shows; what the panel says
    when the save did not go is the error. */
 async function saveFromPanel(page) {
-  const saved = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/analysis/runs'), { timeout: 30000 });
+  const saved = expecting(page, response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/analysis/runs'), { timeout: 30000 });
   await page.locator(PANEL + ' .analysis-r-content > button.b-go').click();
   const response = await saved;
   let answer = null;
@@ -910,11 +919,15 @@ async function scopeOn(page, coded) {
   }, 'the analysis page has loaded and knows its measures');
   await page.evaluate(() => window.RFWorkspaceShell.navigate({ page: 'analysis', group: 'synthesis', tool: 'pooled-effect' }));
   await page.locator('#anComparison').waitFor({ state: 'visible', timeout: 6000 });
-  for (let attempt = 0; attempt < 3; attempt += 1) {
+  /* The page empties its boxes again when the word that the task changed reaches it, which can be
+     a moment after the page is shown: the scope is written once the page has gone quiet, and
+     again when the page had emptied a box on the way. */
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
     await pageScope(page);
     await quiet(page);
-    await page.waitForTimeout(700);
-    /* The page fills its boxes again while it settles: the scope is its own when it stayed. */
+    await page.waitForTimeout(1000);
+    /* The scope is the page's own when it stayed. */
     if (await page.evaluate(() => anValue('anComparison') === 'C' && anValue('anMeasure') === 'MD')) return;
   }
   throw new Error('the scope did not stay on the analysis page: ' + JSON.stringify(await page.evaluate(() => [anValue('anComparison'), anValue('anOutcome'), anValue('anTimepoint'), anValue('anMeasure')])));
@@ -944,7 +957,7 @@ async function complexPanelOn(page, coded, model) {
       await scopeOn(page, coded);
       continue;
     }
-    const read = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/analysis/complex-run-inputs'), { timeout: 20000 });
+    const read = expecting(page, response => new URL(response.url()).pathname.endsWith('/analysis/complex-run-inputs'), { timeout: 20000 });
     await page.locator('[data-analysis-complex-run="' + model + '"]').click();
     await page.locator(PANEL + '[open]').waitFor({ state: 'visible', timeout: 6000 });
     await read;
@@ -994,7 +1007,7 @@ async function saveFromModel(page, model) {
   if (!(await confirmed.isChecked())) await confirmed.check();
   await page.locator(PANEL + ' fieldset.analysis-run-form > label > select').selectOption('independent');
   await modelReady(page);
-  const posted = page.waitForResponse(response => response.request().method() === 'POST'
+  const posted = expecting(page, response => response.request().method() === 'POST'
     && new URL(response.url()).pathname.endsWith('/analysis/' + model + '/runs'), { timeout: 90000 });
   await page.locator(saveOfModel).click();
   const response = await posted;
@@ -2521,7 +2534,7 @@ function keysLine(selector) {
       const before = page.reviewRequests.length;
       const title = (await page.evaluate(worklistShown)).rows[0];
       assert.ok(title, 'the worklist lists a record on this page');
-      const cellsRead = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/coding/review/cells'), { timeout: 20000 });
+      const cellsRead = expecting(page, response => new URL(response.url()).pathname.endsWith('/coding/review/cells'), { timeout: 20000 });
       await page.locator(WORKLIST + ' ul > li > button', { hasText: title }).first().click();
       await cellsRead;
       await waitFor(page, selector => !document.querySelector(selector + '[open]'), 'the worklist is closed', { arg: WORKLIST });
