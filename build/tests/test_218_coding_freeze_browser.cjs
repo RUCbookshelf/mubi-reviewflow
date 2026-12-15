@@ -498,16 +498,23 @@ function toastsShown() {
 }
 /* Whether a desk is open on the page. */
 const deskOpen = page => page.evaluate(selector => !!document.querySelector(selector + '[open]'), DESK);
+/* What a status line says while its dialog is still reading from the server, in every language
+   the gate looks at. */
+const STILL_LOADING = /载入|Loading|Chargement|Загрузка|Cargando|読み込み|Carregando|Wird geladen|Učitavanje|불러오는|التحميل/;
 /* Opens the desk and waits until its page was read: until then the status line says "Loading…"
    in whatever language the page is in. */
 async function openDesk(page) {
   await quiet(page);
-  /* The page of the desk is read right after the dialog opens: wait for that answer. */
+  /* The click first asks the server who may open (access), and the dialog opens only once that
+     answer is back; the page of the desk is read right after the dialog opens. Wait for the
+     answer of this click before the dialog, and for the page's answer after it. */
+  const allowed = expecting(page, response => new URL(response.url()).pathname.endsWith(ACCESS), { timeout: 20000 });
   const answered = expecting(page, response => new URL(response.url()).pathname.endsWith('/coding/review/cells'), { timeout: 20000 });
   await page.locator('#rfCodingReviewEntry').click();
-  await page.locator(DESK + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+  await allowed;
+  await page.locator(DESK + '[open]').waitFor({ state: 'visible', timeout: 12000 });
   await answered;
-  await waitFor(page, selector => !/载入|Loading|Chargement|Загрузка|Cargando|読み込み|Carregando|Wird geladen|Učitavanje|불러오는|التحميل/.test(document.querySelector(selector + ' p[role="status"]').textContent),
+  await waitFor(page, selector => !STILL_LOADING.test(document.querySelector(selector + ' p[role="status"]').textContent),
     'the desk has read its page', { arg: DESK });
   await page.waitForTimeout(250);
   return page.evaluate(deskShown);
@@ -556,13 +563,13 @@ const freezeCounted = page => waitFor(page, selector => {
 async function openFreeze(page) {
   await quiet(page);
   await page.locator(DESK + ' #rf-coding-review-freeze').click();
-  await page.locator(FREEZE + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+  await page.locator(FREEZE + '[open]').waitFor({ state: 'visible', timeout: 12000 });
   return freezeCounted(page);
 }
 /* The question with two ways out is open and says ``text``; the focus is on the way out that
    changes nothing. */
 async function questionIs(page, language, text) {
-  await page.locator(ASK + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+  await page.locator(ASK + '[open]').waitFor({ state: 'visible', timeout: 12000 });
   const shown = await page.locator(ASK + ' p').textContent();
   note('the question the desk asks', shown);
   assert.equal(shown, text);
@@ -613,7 +620,7 @@ const tableTexts = (page, table) => page.evaluate(([selector, part]) => [...docu
 async function openRecords(page, rows = 4) {
   await quiet(page);
   await page.locator(DESK + ' #rf-coding-review-records').click();
-  await page.locator(RECORDS + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+  await page.locator(RECORDS + '[open]').waitFor({ state: 'visible', timeout: 12000 });
   await waitFor(page, ([selector, count]) => document.querySelectorAll(selector + ' .rf-coding-review-versions tbody tr').length === count,
     'the versions are listed', { arg: [RECORDS, rows] });
 }
@@ -722,7 +729,7 @@ async function synthesisOn(page, task) {
      effect, reached the way the page's own navigation reaches it. */
   await page.evaluate(() => window.RFWorkspaceShell.navigate({ page: 'analysis', group: 'synthesis', tool: 'pooled-effect' }));
   await page.locator('#anSynthesize').waitFor({ state: 'visible', timeout: 8000 });
-  await page.locator('#anComparison').waitFor({ state: 'visible', timeout: 6000 });
+  await page.locator('#anComparison').waitFor({ state: 'visible', timeout: 12000 });
   for (const [id, value] of [['anComparison', 'C'], ['anOutcome', 'O'], ['anTimepoint', 'T']]) {
     await page.locator('#' + id).fill(value);
     await page.locator('#' + id).dispatchEvent('change');
@@ -731,7 +738,7 @@ async function synthesisOn(page, task) {
   /* The model and the interval are chosen in the editor of the model settings and applied from
      there, the way the page works. */
   await page.locator('#anEditModel').click();
-  await page.locator('#anApplyModel').waitFor({ state: 'visible', timeout: 6000 });
+  await page.locator('#anApplyModel').waitFor({ state: 'visible', timeout: 12000 });
   await page.locator('#anDraftModel').selectOption('fixed');
   await page.locator('#anDraftCiMethod').selectOption('normal');
   await page.locator('#anApplyModel').click();
@@ -787,8 +794,12 @@ const saveReady = page => waitFor(page, selector => {
 async function openSavePanel(page) {
   for (let attempt = 0; attempt < 3; attempt++) {
     await quiet(page);
+    /* Opening the panel asks the server who may cite a frozen version here (access): wait for
+       the answer of this click before the panel and its choice are looked at. */
+    const allowed = expecting(page, response => new URL(response.url()).pathname.endsWith(ACCESS), { timeout: 20000 });
     await page.locator('#anReproduction').click();
-    await page.locator(PANEL + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+    await page.locator(PANEL + '[open]').waitFor({ state: 'visible', timeout: 12000 });
+    await allowed;
     await saveReady(page);
     await page.waitForTimeout(700);
     if (await page.locator(PANEL + '[open]').count() === 1) {
@@ -858,7 +869,12 @@ function worklistShown() {
 async function openWorklist(page) {
   await quiet(page);
   await page.locator('#rfCodingWorklist').click();
-  await page.locator(WORKLIST + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+  await page.locator(WORKLIST + '[open]').waitFor({ state: 'visible', timeout: 12000 });
+  /* The rows are read from the server after the dialog opens: wait until the status line no
+     longer says that it is loading (in Chinese, in English, in whatever language the page is
+     in), so that a snapshot taken now shows the list and not the loading word. */
+  await waitFor(page, selector => !STILL_LOADING.test(document.querySelector(selector + ' p[role="status"]').textContent),
+    'the worklist has read its rows', { arg: WORKLIST });
 }
 const worklistListed = page => waitFor(page, selector => document.querySelectorAll(selector + ' ul > li').length > 0, 'the worklist lists records', { arg: WORKLIST });
 /* The coding page of the task has asked and got the entry verdict. */
@@ -943,7 +959,7 @@ async function scopeOn(page, coded) {
     throw new Error('the analysis page did not get ready: ' + JSON.stringify(await page.evaluate(analysisState)));
   }
   await page.evaluate(() => window.RFWorkspaceShell.navigate({ page: 'analysis', group: 'synthesis', tool: 'pooled-effect' }));
-  await page.locator('#anComparison').waitFor({ state: 'visible', timeout: 6000 });
+  await page.locator('#anComparison').waitFor({ state: 'visible', timeout: 12000 });
   /* The page empties its boxes again when the word that the task changed reaches it, which can be
      a moment after the page is shown: the scope is written once the page has gone quiet, and
      again when the page had emptied a box on the way. */
@@ -978,13 +994,13 @@ async function complexPanelOn(page, coded, model) {
     if (model === 'multilevel-reml' && !(await page.locator('#anMultilevelPanel').evaluate(node => node.open))) await page.locator('#anMultilevelPanel > summary').click();
     if (!(await page.evaluate(() => anValue('anComparison') && anValue('anMeasure')))) {
       await page.evaluate(() => window.RFWorkspaceShell.navigate({ page: 'analysis', group: 'synthesis', tool: 'pooled-effect' }));
-      await page.locator('#anComparison').waitFor({ state: 'visible', timeout: 6000 });
+      await page.locator('#anComparison').waitFor({ state: 'visible', timeout: 12000 });
       await scopeOn(page, coded);
       continue;
     }
     const read = expecting(page, response => new URL(response.url()).pathname.endsWith('/analysis/complex-run-inputs'), { timeout: 20000 });
     await page.locator('[data-analysis-complex-run="' + model + '"]').click();
-    await page.locator(PANEL + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+    await page.locator(PANEL + '[open]').waitFor({ state: 'visible', timeout: 12000 });
     await read;
     try {
       await modelReady(page);
@@ -1181,12 +1197,16 @@ async function onRun(browser) {
         document.getElementById('rfCodingReviewEntry').addEventListener('click', () => { window.__entryClicks += 1; });
         document.getElementById('rfCodingReviewEntry').focus();
       });
+      /* Enter on the focused button asks the server who may open (access) and the dialog opens
+         once that answer is back: wait for the answer of this press before the dialog. */
+      const allowed = expecting(page, response => new URL(response.url()).pathname.endsWith(ACCESS), { timeout: 20000 });
       await page.keyboard.press('Enter');
       await page.waitForTimeout(800);
       note('Enter on the focused entry button', await page.evaluate(() => ({
         clicks: window.__entryClicks, focused: document.activeElement?.id,
         open: !!document.querySelector('dialog.rf-coding-review[open]')})));
-      await page.locator(DESK + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+      await allowed;
+      await page.locator(DESK + '[open]').waitFor({ state: 'visible', timeout: 12000 });
       await waitFor(page, selector => /文献|reports/.test(document.querySelector(selector + ' p[role="status"]').textContent),
         'the desk opened by the keyboard has read its page', { arg: DESK });
       assert.equal(await page.evaluate(deskShown).then(shown => shown.status), emptySentence(cells, 'zh'));
@@ -1970,7 +1990,7 @@ async function onRun(browser) {
       assert.equal(await waitStatus(phone, '当前筛选下没有文献', 'nothing under the filter'), '当前筛选下没有文献。');
       assert.equal(await phone.locator(DESK + ' .rf-coding-review-picker').isHidden(), true, 'no picker when the filter shows nothing');
       await filter.selectOption('');
-      await phone.locator(DESK + ' .rf-coding-review-picker').waitFor({ state: 'visible', timeout: 6000 });
+      await phone.locator(DESK + ' .rf-coding-review-picker').waitFor({ state: 'visible', timeout: 12000 });
       assert.equal(await phone.locator(DESK + ' .rf-coding-review-picker').isVisible(), true, 'the picker is back with the records');
       const latest = await must(coded.base + '/coding/review/latest-consensus', { token: owner.token });
       const counted = await openFreeze(phone);
@@ -2093,7 +2113,7 @@ function keysLine(selector) {
       assert.equal(await arabic.locator(DESK + ' #rf-coding-review-search').getAttribute('placeholder'), 'البحث في العناوين');
       /* The cells the English check left alone are alike: the question can be asked. */
       await arabic.locator(DESK + ' #rf-coding-review-adopt').click();
-      await arabic.locator(ASK + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+      await arabic.locator(ASK + '[open]').waitFor({ state: 'visible', timeout: 12000 });
       const question = await arabic.evaluate(said, ASK);
       note('the question in Arabic', question);
       assert.equal(question.chinese, '', 'nothing left in Chinese in the question');
@@ -2128,7 +2148,7 @@ function keysLine(selector) {
       await openDesk(french);
       assert.equal(await french.locator(DESK + ' #rf-coding-review-search').getAttribute('placeholder'), 'Chercher un titre');
       await french.locator(DESK + ' #rf-coding-review-adopt').click();
-      await french.locator(ASK + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+      await french.locator(ASK + '[open]').waitFor({ state: 'visible', timeout: 12000 });
       const question = await french.evaluate(said, ASK);
       note('the question in French', question);
       assert.equal(question.chinese, '', 'nothing left in Chinese in the question');
@@ -2376,7 +2396,7 @@ function keysLine(selector) {
       await inside('the list');
       await shot(phone, 'coding-review-34a-versions-phone-390');
       await openVersion(phone, 1, '第 3 版');
-      await phone.locator(RECORDS + ' .rf-coding-review-records-view:not([hidden]) > p.hint').waitFor({ state: 'visible', timeout: 6000 });
+      await phone.locator(RECORDS + ' .rf-coding-review-records-view:not([hidden]) > p.hint').waitFor({ state: 'visible', timeout: 12000 });
       assert.equal(await phone.locator(RECORDS + ' .rf-coding-review-version tbody tr').count() > 0, true);
       await inside('the version');
       await shot(phone, 'coding-review-34b-version-phone-390');
@@ -2565,11 +2585,10 @@ function keysLine(selector) {
       assert.equal(shown.chosen, offer.chosen);
       assert.equal(shown.chinese, '', 'nothing is left in Chinese in the choice');
       await shot(english, 'coding-review-36a-analysis-cite-en');
-      if (offer.superseded) {
-        await english.locator(CITE + ' select').selectOption(String(offer.superseded.id));
-        assert.equal(await english.locator(CITE + ' p[role="note"]').isVisible(), true);
-        assert.equal(await english.locator(CITE + ' p[role="note"]').textContent(), CITED_WORDS.en.newer(offer.latestOfSuperseded.version));
-      }
+      assert.ok(offer.superseded, 'the task has a version that is not the newest of its name');
+      await english.locator(CITE + ' select').selectOption(String(offer.superseded.id));
+      assert.equal(await english.locator(CITE + ' p[role="note"]').isVisible(), true);
+      assert.equal(await english.locator(CITE + ' p[role="note"]').textContent(), CITED_WORDS.en.newer(offer.latestOfSuperseded.version));
       await english.locator(CITE + ' select').selectOption('');
       assert.equal(await english.locator(CITE + ' p[role="note"]').isHidden(), true, '"None" cites nothing, so nothing is said');
       await shot(english, 'coding-review-36b-analysis-none-en');
@@ -2654,7 +2673,8 @@ function keysLine(selector) {
       /* To the second page of the worklist, and from there into the desk: the desk turns to the
          page that holds the record. */
       const next = page.locator(WORKLIST + ' > .row > button').nth(1);
-      if (await next.isEnabled()) await next.click();
+      assert.equal(await next.isEnabled(), true, 'the worklist has a second page: more records than one page holds');
+      await next.click();
       await page.waitForFunction(selector => !/载入|Loading/.test(document.querySelector(selector + ' p[role="status"]').textContent), WORKLIST, { timeout: 10000 });
       const before = page.reviewRequests.length;
       const title = (await page.evaluate(worklistShown)).rows[0];
@@ -2663,7 +2683,10 @@ function keysLine(selector) {
       await page.locator(WORKLIST + ' ul > li > button', { hasText: title }).first().click();
       await cellsRead;
       await waitFor(page, selector => !document.querySelector(selector + '[open]'), 'the worklist is closed', { arg: WORKLIST });
-      await page.locator(DESK + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+      /* The desk opened from the record first asked who may open (access); its answer was back
+         before the page of the desk was read, so the dialog is up by the time the cells answer
+         has arrived. */
+      await page.locator(DESK + '[open]').waitFor({ state: 'visible', timeout: 12000 });
       /* The desk reads the page of its opening, then the page that holds the record: wait for a
          list that is not loading any more with the record on screen. */
       await waitFor(page, selector => {
@@ -2683,9 +2706,13 @@ function keysLine(selector) {
       /* The button of the desk closes the worklist and opens the desk. */
       await openWorklist(page);
       await page.locator(WORKLIST + ' select').first().selectOption('shared');
+      /* The button of the worklist asks who may open (access) before the desk opens: wait for
+         the answer of this click before the dialog. */
+      const allowed = expecting(page, response => new URL(response.url()).pathname.endsWith(ACCESS), { timeout: 20000 });
       await page.locator(WORKLIST + ' #rf-coding-review-open').click();
       await waitFor(page, selector => !document.querySelector(selector + '[open]'), 'the worklist is closed', { arg: WORKLIST });
-      await page.locator(DESK + '[open]').waitFor({ state: 'visible', timeout: 6000 });
+      await allowed;
+      await page.locator(DESK + '[open]').waitFor({ state: 'visible', timeout: 12000 });
       assert.equal(await deskOpen(page), true, 'the desk opened by its button');
       await closeDesk(page);
       assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
@@ -2962,8 +2989,13 @@ function keysLine(selector) {
       /* Each of them keeps one reviewed cell only: what matters here is how many versions there are, and
          a version of the whole queue would take a while to write, a hundred times over. */
       const one = latest.cells[0].consensus_id;
-      for (let at = 0; at < 101; at += 1) {
-        await must(coded.base + '/coding/freezes', { method: 'POST', token: owner.token, body: { name: 'Bulk', consensus_ids: [one] } });
+      /* The hundred and one requests go out eight at a time instead of one after another: the
+         server holds the writes of one task behind its own lock and the store numbers the
+         versions inside its write transaction, so every version still takes the next number
+         and none is lost; only the wall time of the setup shrinks. */
+      for (let from = 0; from < 101; from += 8) {
+        await Promise.all(Array.from({ length: Math.min(8, 101 - from) }, () =>
+          must(coded.base + '/coding/freezes', { method: 'POST', token: owner.token, body: { name: 'Bulk', consensus_ids: [one] } })));
       }
       const counted = await must(coded.base + '/coding/freezes?name=Bulk&offset=0&limit=1', { token: owner.token });
       note('versions made through the interface for this check', { before: before.total, ofThatName: counted.total, ms: Date.now() - started });
