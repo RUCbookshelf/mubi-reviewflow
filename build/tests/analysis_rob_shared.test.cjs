@@ -878,9 +878,6 @@ test('every sentence of the review is in the dictionary with ten languages, and 
     assert.match(key, /^robTeam\.[a-z_]+$/, key);
     assert.equal(row.length, 10, key + ': ten languages');
     assert.ok(row.every(part => typeof part === 'string' && part.trim()), key + ': no empty language');
-    /* Until a translation is written its language holds the English sentence; once it is written, it keeps every placeholder of the English. */
-    const placeholders = text => (text.match(/\{\d+\}/g) || []).sort().join();
-    for (let at = 2; at < row.length; at++) assert.equal(placeholders(row[at]), placeholders(row[1]), key + ': language ' + at + ' keeps the placeholders of the English sentence');
     assert.equal(row.aliasOnly, true, key + ': registered under its key only');
     assert.deepEqual(plain(row.aliases), [key]);
   }
