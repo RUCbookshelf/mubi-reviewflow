@@ -3204,3 +3204,69 @@ test('a second look at a panel while the versions are read for its choice adds n
   assert.equal(shape(saved.content).filter(name => name === 'div.rf-coding-review-cite').length, 1);
   assert.deepEqual(shape(saved.content), ['p', 'div.rf-coding-review-cite', 'button.btn b-go']);
 });
+
+/* ---------- the help page: the card on the desk and the coding freezes ---------- */
+test('the help page gets a card on the desk and the coding freezes before the example of a deployment, with its link in the contents; its heading and its sentences are in ten languages and in Arabic, and its words follow the language of the page', async () => {
+  const help = read('help_locale.js');
+  /* The rows of the help dictionary, as its tests read them: a line that is a list. */
+  const rows = help.split('\n').filter(line => line.trim().startsWith('[')).map(line => vm.runInNewContext(line.trim().replace(/,$/, '')));
+  const heading = '编码核对与冻结';
+  const sentences = [heading,
+    '团队任务里，编码页右下角有「编码核对台」按钮；个人任务没有。',
+    '编码员照常编码，互相看不到对方填的值。',
+    '裁决员点「取最新编码」，把每位编码员当前保存的值取进核对台。',
+    '逐格核对：选用某位编码员的值或手改，写明理由后保存。',
+    '编码员全都一致的格子，点「把全部一致的格子定为核对结果」可以一次定完。',
+    '核对完点「冻结一版…」并起个名字。冻结后不能修改、不能删除；要改就再冻一版。',
+    '任务负责人不是裁决员时只能查看：能看核对进度、每位编码员的值和冻结记录，不能核对和冻结。',
+    '在分析页保存这次分析时，可以在「依据的编码冻结」里选一版，也可以不选。',
+    '冻结只作为凭证记在这次分析里，不改变计算结果。'];
+  const mine = sentences.map(sentence => rows.find(row => row[0] === sentence));
+  assert.deepEqual(mine.map(row => !!row), sentences.map(() => true), 'the heading and every sentence of the card are rows of the help dictionary');
+  for (const row of mine) {
+    assert.equal(row.length, 10, row[0] + ': ten languages');
+    assert.deepEqual(plain(row.map(slot => !!String(slot).trim())), Array(10).fill(true), row[0] + ': no slot is empty');
+  }
+  /* Every sentence of the card speaks Arabic. */
+  const arabic = read('arabic_locale.js');
+  assert.deepEqual(sentences.filter(sentence => !arabic.includes("'" + sentence + "': ")), [], 'each sentence has its Arabic');
+  assert.equal(arabic.includes("'编码核对与冻结': 'مراجعة الترميز والتجميد'"), true);
+  /* The card is made by the script of the help page when the page is ready, out of the sentences
+     it registered, and its words follow a change of the language. */
+  const listeners = {};
+  const words = new Map();
+  let language = 0;
+  const RFLang = { register(list) { for (const row of list) words.set(row[0], row); }, has: () => false,
+    t: key => words.get(key)?.[language] ?? key };
+  const reading = el('div');
+  const deployment = el('article', {id: 'helpDeployment'});
+  reading.append(el('article', {id: 'traceHelp'}), deployment);
+  deployment.before = function (added) {
+    const at = this.parentElement;
+    added.parentElement = at;
+    at.children.splice(at.children.indexOf(this), 0, added);
+  };
+  const contents = el('nav', {class: 'help-contents'}, el('a', {href: '#helpOffline', text: '个人离线使用'}));
+  document = {
+    addEventListener(type, handler) { (listeners[type] ||= []).push(handler); },
+    getElementById: id => ({helpDeployment: deployment, helpTopicCodingReview: reading.children.find(child => child.id === id) || null})[id] || null,
+    querySelector: selector => selector === '.help-contents' ? contents : null,
+  };
+  new Function('window', 'document', 'RFLang', 'el', 'T', help)({RFLang}, document, RFLang, el, RFLang.t);
+  assert.equal(words.size > sentences.length, true, 'the dictionary of the help holds more than the card');
+  assert.equal(document.getElementById('helpTopicCodingReview'), null, 'no card before the page is ready');
+  for (const ready of listeners.DOMContentLoaded) ready();
+  assert.deepEqual(reading.children.map(child => child.id), ['traceHelp', 'helpTopicCodingReview', 'helpDeployment'], 'the card stands right before the example of a deployment');
+  assert.deepEqual(contents.children.map(child => child.attrs.href), ['#helpOffline', '#helpTopicCodingReview'], 'the contents of the help name the card');
+  const card = document.getElementById('helpTopicCodingReview');
+  const shown = () => [card.children[0].textContent, ...card.children[1].children.map(item => item.textContent), contents.children[1].textContent];
+  /* The heading, the nine sentences, and the words of the link in the contents. */
+  assert.deepEqual(shown(), [...sentences, heading]);
+  language = 1;
+  for (const changed of listeners['reviewflow:language-changed']) changed();
+  assert.deepEqual(shown(), plain([...mine.map(row => row[1]), mine[0][1]]), 'in English every word of the card and of its link is the English one');
+  assert.equal(shown().some(text => /[\u3400-\u9fff]/.test(text)), false);
+  language = 0;
+  for (const changed of listeners['reviewflow:language-changed']) changed();
+  assert.deepEqual(shown(), [...sentences, heading]);
+});
