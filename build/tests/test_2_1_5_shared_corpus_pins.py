@@ -149,7 +149,7 @@ class SharedCorpusSyncChainPins(unittest.TestCase):
             again = shared_corpus.sync_shared_articles(
                 tmp, owner_username=self.OWNER, member_username=self.MEMBER,
                 catalog_revision=1)
-            self.assertEqual(again, 0, "catalog_revision 相同的二次 sync 必须零操作")
+            self.assertIsNone(again, "catalog_revision 相同的二次 sync 必须零操作（回 None 表示跳过）")
 
     def test_mutation_constant_drift_breaks_sync_pin_goes_red(self) -> None:
         """破坏性变异：常量加列 → 属主/成员两侧的「列齐全」闸与 SELECT/INSERT

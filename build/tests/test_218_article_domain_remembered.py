@@ -358,6 +358,45 @@ class RememberedCatalogTests(unittest.TestCase):
             self.open_article_list_as_the_member()
             self.assertGreater(self.member_catalog_revision(), before)
 
+    def test_an_empty_owner_catalogue_synced_for_the_first_time_counts_as_a_write(self):
+        """负责人的目录是空的、成员第一次打开「全部文献」：这一遍真建了成员的库、写了
+        同步标记（同步回 0 行，不是回「跳过」），流水要照算一次写入；再打开一次同步
+        才是真的跳过，流水不动。"""
+        owner, member = self.builder.actor("emptyowner"), self.builder.actor("emptymember")
+        task_id, base, _library = self.builder.new_task(owner, "emptycatalogue")
+        self.builder.invite(owner, base, member, owner_business="coder")
+        with mock.patch.object(runtime_switches, "DECISIONS_VERSION", True):
+            before = task_writes.state_of(task_id).done
+            listed = self.client.get(f"{base}/articles", headers=member.headers)
+            self.assertEqual(listed.status_code, 200, listed.text[:400])
+            self.assertEqual(task_writes.state_of(task_id).done, before + 1)
+            again = self.client.get(f"{base}/articles", headers=member.headers)
+            self.assertEqual(again.status_code, 200, again.text[:400])
+            self.assertEqual(task_writes.state_of(task_id).done, before + 1)
+
+    def test_an_owner_library_without_the_catalogue_revision_column_still_syncs(self):
+        """旧库的 workflow_state 缺 catalog_revision 这一列：修订号当读不出来（那边抛的
+        是 IndexError），照旧交给原来的同步，成员打开「全部文献」不得报错。"""
+        owner, member = self.builder.actor("legacyowner"), self.builder.actor("legacymember")
+        task_id, base, library = self.builder.new_task(owner, "legacycatalogue")
+        self.builder.import_reports(owner, base, "plain.ris", common.SECOND)
+        self.builder.invite(owner, base, member, owner_business="coder")
+        common.edit(library,
+                    ("DROP TRIGGER workflow_catalog_insert", ()),
+                    ("DROP TRIGGER workflow_catalog_update", ()),
+                    ("DROP TRIGGER workflow_catalog_delete", ()),
+                    ("CREATE TABLE workflow_state_kept AS SELECT singleton,version,team_latched,"
+                     "stages_json,evidence_json FROM workflow_state", ()),
+                    ("DROP TABLE workflow_state", ()),
+                    ("ALTER TABLE workflow_state_kept RENAME TO workflow_state", ()))
+        from coscreen import review_workflow as store
+        with self.assertRaises(IndexError):
+            store.catalog_revision(library)            # 手工搭的这种库：读修订号就是 IndexError
+        with mock.patch.object(runtime_switches, "DECISIONS_VERSION", True):
+            listed = self.client.get(f"{base}/articles", headers=member.headers)
+        self.assertEqual(listed.status_code, 200, listed.text[:400])
+        self.assertTrue(json.loads(listed.text)["articles"])
+
     @needs_new_way
     def test_an_import_reads_the_catalogue_again(self):
         owner, base, _library = self.fresh_task("imported", common.SECOND)

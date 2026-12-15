@@ -5198,19 +5198,21 @@ def list_articles(
                 # 决定列表带着文献目录的修订号以后：成员每打开一次文献列表都把属主的目录重写
                 # 一遍的话，成员库的目录修订号跟着涨，页面就要白白把目录整份重新同步。
                 # 属主的目录没变（修订号和上次同步时记下的相同）就不重写。修订号读不出来
-                # （旧库里没有那张表、文件读不出来）就当不知道，照旧交给下面的同步去读写。
-                # 开关 ``DECISIONS_VERSION`` 关着（总开关关着时也是）照原来的做法。
+                # （旧库里没有那张表、缺那一列、文件读不出来）就当不知道，照旧交给下面的
+                # 同步去读写。开关 ``DECISIONS_VERSION`` 关着（总开关关着时也是）照原来的做法。
                 owner_catalog_revision = None
                 if runtime_switches.DECISIONS_VERSION:
                     try:
                         owner_catalog_revision = store.catalog_revision(owner_db)
-                    except (sqlite3.DatabaseError, KeyError, TypeError, ValueError):
+                    except (sqlite3.DatabaseError, KeyError, TypeError, ValueError, IndexError):
                         owner_catalog_revision = None
                 try:
                     # 同步往这个成员的库里写了属主的文献目录：这是一次写入。声明出来
                     # （custom_backend.task_writes），按写入失效的记住结果才知道。它只动了
                     # 成员的库、没动属主的：记一笔，只看属主库的记住结果不必为它重算。
-                    # 同步自己说没写（属主的目录没变）时流水不为它前进；说不清时照算写了。
+                    # 同步自己说跳过了（属主的目录没变，回 None）时流水不为它前进；
+                    # 真同步了（哪怕 0 行——负责人目录是空的，也建了库、写了同步标记）
+                    # 都照算写了。
                     with task_writes.writing(info.task_id):
                         synced = sync_shared_articles(
                             info.dir, owner_username=owner["owner_username"],
@@ -5218,7 +5220,7 @@ def list_articles(
                             catalog_revision=owner_catalog_revision,
                             initialize_member=lambda: _screener_db(info, user["username"]),
                         )
-                        if synced == 0:
+                        if synced is None:
                             task_writes.note_untouched()
                         else:
                             task_writes.note_member_library()

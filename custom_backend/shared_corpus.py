@@ -98,8 +98,13 @@ def sync_shared_articles(
     task_dir: str | Path, *, owner_username: str, member_username: str,
     catalog_revision: int | None = None,
     initialize_member: Callable[[], Path] | None = None,
-) -> int:
+) -> int | None:
     """Upsert only the owner's article rows into a member DB; return rows synced.
+
+    ``None`` means the sync was skipped outright (the member library already carries
+    this owner catalogue revision): nothing was written this time. A returned count
+    (``0`` included — an empty owner catalogue) means the member library was actually
+    opened for writing, initialized if needed, and the sync marker recorded.
 
     The caller must pass server-verified task owner/member identities after its
     collaboration authorization check. Member-only articles and every decision,
@@ -136,7 +141,7 @@ def sync_shared_articles(
                 if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='workflow_catalog_sync'").fetchone():
                     synced = conn.execute("SELECT revision FROM workflow_catalog_sync WHERE owner_identity=?", (owner_identity,)).fetchone()
                     if synced and int(synced[0]) == catalog_revision:
-                        return 0
+                        return None
         rows = _read_owner_articles(owner_db)
         accepted = []
         with closing(workflow_store.connect(owner_db, read_only=True)) as owner_conn:
