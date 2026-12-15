@@ -910,8 +910,10 @@
     const requested=scope();
     if(autoReload){if(reason!=='entry')deferredRefresh=true;return settings;}
     if(policyFlight?.scope===requested){
-        try{await policyFlight.promise;}catch(error){if(['poll','focus'].includes(reason))return settings;throw error;}
-      if(requested!==scope())throw Error(T('The task changed. Reload the queue.'));
+        /* 切走了任务（task-context-changed 已把这次读作废、给现在的任务另外读）：迟到的这次读什么都不说，
+           它回不来的错也是已经离开的那个任务的事。 */
+        try{await policyFlight.promise;}catch(error){if(requested!==scope())return settings;if(['poll','focus'].includes(reason))return settings;throw error;}
+      if(requested!==scope())return settings;
       // Mutation/event refreshes arriving during a read must observe a fresh read.
       if(!['entry','bootstrap','focus','poll','context'].includes(reason))return W.refresh(reason,reload);
       if(!settings)throw Error(T('The task changed. Reload the queue.'));
@@ -921,10 +923,12 @@
     flight.promise=refreshPolicy(reason,reload);
     try{
       await flight.promise;
-      if(requested!==scope()||!settings)throw Error(T('The task changed. Reload the queue.'));
+      if(requested!==scope())return settings;
+      if(!settings)throw Error(T('The task changed. Reload the queue.'));
       pollFailures=0;nextPollAt=0;pollNotice(false);
       return settings;
     }catch(error){
+      if(requested!==scope())return settings;
       if(requested===scope()&&['poll','focus','retry'].includes(reason)){
         if(error.status===401)return settings;
         pollFailures++;nextPollAt=Date.now()+Math.min(300000,30000*2**(pollFailures-1));

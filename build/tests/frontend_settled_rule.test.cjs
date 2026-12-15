@@ -428,3 +428,83 @@ test('a page without unsaved work is not told anything when the rule changes', a
   assert.deepEqual(f.toasts, []);
   assert.deepEqual(f.reloads, [['screen', 'task-9|1']]);
 });
+
+/* Leaving a task while its settings are still being read. The read that comes
+   back late belongs to a task the page is no longer in, so it says nothing:
+   the page had already dropped it and started one for the task it is on.
+   Before, it raised "The task changed. Reload the queue." and the page showed
+   that as a warning the moment a task that was just built or just imported
+   was entered. W.refresh of workflow_controls.js runs here with the read
+   replaced by a stand the test holds and lets go; a read that ends without
+   settings while the page is still in the same task is still reported. */
+const refreshStart = controls.indexOf('  W.refresh=async(reason=');
+assert.ok(refreshStart > 0);
+const refreshSource = controls.slice(refreshStart, controls.indexOf('  W.guard=async()=>{', refreshStart));
+
+function openRefreshingPage({fail = null, set = false} = {}) {
+  const S = {task: {task_id: 'task-a'}, user: {user_id: 1}};
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const page = {S, W: {}, settings: null, policyFlight: null, autoReload: null, nextPollAt: 0, pollFailures: 0,
+    pollNotice() {}, T: text => text,
+    scope: () => [S.task?.task_id, S.user?.user_id].join('|'),
+    refreshPolicy: async () => {
+      await waiting;
+      if (fail) throw fail;
+      if (set) page.settings = {version: 1};
+    }};
+  vm.createContext(page);
+  vm.runInContext(refreshSource, page);
+  /* What task-context-changed does when the page moves to another task: the
+     read on its way is dropped and the settings are cleared. */
+  const leave = () => { S.task.task_id = 'task-b'; page.policyFlight = null; page.settings = null; };
+  return {W: page.W, page, leave, release: () => release()};
+}
+
+test('a settings read that comes back after the page left its task says nothing', {timeout: 5000}, async () => {
+  const f = openRefreshingPage();
+  const read = f.W.refresh('context', false);
+  f.leave();
+  f.release();
+  await assert.doesNotReject(read);
+});
+
+test('a read that waited on another read of the task the page left says nothing either', {timeout: 5000}, async () => {
+  const f = openRefreshingPage();
+  const first = f.W.refresh('context', false);
+  const waiter = f.W.refresh('entry', false);
+  assert.equal(f.page.policyFlight?.scope, 'task-a|1');
+  f.leave();
+  f.release();
+  await assert.doesNotReject(first);
+  await assert.doesNotReject(waiter);
+});
+
+test('a read of the task the page left that fails says nothing', {timeout: 5000}, async () => {
+  const f = openRefreshingPage({fail: new Error('boom')});
+  const read = f.W.refresh('context', false);
+  f.leave();
+  f.release();
+  await assert.doesNotReject(read);
+});
+
+test('a read of the task the page is still in that ends without settings is still reported', {timeout: 5000}, async () => {
+  const f = openRefreshingPage();
+  const read = f.W.refresh('context', false);
+  f.release();
+  await assert.rejects(read, /The task changed\. Reload the queue\./);
+});
+
+test('a failed read of the task the page is still in is still reported', {timeout: 5000}, async () => {
+  const f = openRefreshingPage({fail: new Error('boom')});
+  const read = f.W.refresh('context', false);
+  f.release();
+  await assert.rejects(read, /boom/);
+});
+
+test('a read that ends well for the task the page is still in gives the settings back', {timeout: 5000}, async () => {
+  const f = openRefreshingPage({set: true});
+  const read = f.W.refresh('context', false);
+  f.release();
+  assert.equal(await read, f.page.settings);
+});
