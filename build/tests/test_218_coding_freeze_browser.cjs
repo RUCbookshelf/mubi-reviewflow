@@ -909,14 +909,38 @@ const modelReady = page => waitFor(page, selector => {
 /* The analysis page of the task with its scope chosen (comparison C, outcome O, time point T,
    measure MD) and the view of the pooled effect shown. No synthesis is run, and the settings of
    the model are not touched: a member may not change them. */
+/* What the analysis page is like at this moment: whether it is shown and can be used, what its
+   measure box is like, and what stands open over it. Told when the page did not get ready. */
+function analysisState() {
+  const section = document.querySelector('.page[data-p="analysis"]');
+  const measure = document.getElementById('anMeasure');
+  return { task: S.task?.task_id, shown: !!section?.classList.contains('on'), inert: !!section?.inert,
+    appInert: !!document.getElementById('appMain')?.inert,
+    measure: measure ? { disabled: measure.disabled, options: measure.options.length } : null,
+    dialogs: [...document.querySelectorAll('dialog[open]')].map(node => String(node.getAttribute('aria-labelledby') || node.className || '').slice(0, 60)),
+    toasts: [...document.querySelectorAll('#toasts .toast')].map(node => node.textContent.slice(0, 120)) };
+}
 async function scopeOn(page, coded) {
   await pickTheTask(page, coded);
   await nav(page, 'analysis');
-  await waitFor(page, () => {
-    const section = document.querySelector('.page[data-p="analysis"]');
-    const measure = document.getElementById('anMeasure');
-    return !!(section && section.classList.contains('on') && !section.inert && measure && !measure.disabled);
-  }, 'the analysis page has loaded and knows its measures');
+  /* The page can be a long time coming when the machine is busy: it is waited for twice as long,
+     and what it is like is told when it did not get ready. */
+  let ready = false;
+  for (let attempt = 0; attempt < 2 && !ready; attempt += 1) {
+    if (attempt) {
+      note('the analysis page was not ready the first time', await page.evaluate(analysisState));
+      await nav(page, 'analysis');
+    }
+    ready = await waitFor(page, () => {
+      const section = document.querySelector('.page[data-p="analysis"]');
+      const measure = document.getElementById('anMeasure');
+      return !!(section && section.classList.contains('on') && !section.inert && measure && !measure.disabled);
+    }, 'the analysis page has loaded and knows its measures', { timeout: 45000 }).catch(() => false);
+  }
+  if (!ready) {
+    note('the analysis page did not get ready', await page.evaluate(analysisState));
+    throw new Error('the analysis page did not get ready: ' + JSON.stringify(await page.evaluate(analysisState)));
+  }
   await page.evaluate(() => window.RFWorkspaceShell.navigate({ page: 'analysis', group: 'synthesis', tool: 'pooled-effect' }));
   await page.locator('#anComparison').waitFor({ state: 'visible', timeout: 6000 });
   /* The page empties its boxes again when the word that the task changed reaches it, which can be

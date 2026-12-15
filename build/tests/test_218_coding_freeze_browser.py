@@ -105,6 +105,9 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_coding_freeze_browser.cjs"
 SERVER_PORT = 19761
 READY_TIMEOUT = 90.0
+# The forty-six checks took about nine minutes on a quiet machine and fourteen while other work
+# was running on it: the gate is given twenty minutes before it counts as hung.
+GATE_TIMEOUT = 1200
 EXPECTED_CHECKS = 46
 EXPECTED_CHECKS_SWITCH_OFF = 2
 
@@ -191,7 +194,7 @@ class CodingReviewBrowserTests(unittest.TestCase):
                 env["REVIEWFLOW_CODING_REVIEW_KEEP"] = os.environ["RF_CODING_REVIEW_KEEP"]
             result = subprocess.run([node, str(CJS)], cwd=str(REPO), env=env,
                                     capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                    timeout=900)
+                                    timeout=GATE_TIMEOUT)
             output = (result.stdout or "") + (result.stderr or "")
             self.assertEqual(result.returncode, 0,
                              "coding review browser acceptance failed:\n" + output[-8000:])
