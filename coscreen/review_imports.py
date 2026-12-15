@@ -603,7 +603,10 @@ def add_candidate(conn: sqlite3.Connection, refs: set[tuple[str, str]], kind: st
     else:
         conn.execute('INSERT INTO workflow_import_candidates(id,signature,kind,created_at,updated_at) VALUES(?,?,?,?,?)',
                      (cid, signature, kind, now(), now()))
-    conn.executemany('INSERT INTO workflow_import_candidate_members VALUES(?,?,?)', [(cid, kind_, rid) for kind_, rid in refs])
+    # 成员行按签名同一套排序写入：同一批输入每次得到相同的行顺序
+    # （集合的迭代顺序每个进程都不同，对照「逐表逐行相同」要靠顺序稳定）。
+    conn.executemany('INSERT INTO workflow_import_candidate_members VALUES(?,?,?)',
+                     [(cid, kind_, rid) for kind_, rid in sorted(refs)])
     return cid
 
 
