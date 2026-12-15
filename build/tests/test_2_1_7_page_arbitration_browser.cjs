@@ -566,7 +566,16 @@ async function keyedStatus(token, taskId, keys) {
       await waitFor(enPage, () => !!document.querySelector('#rf-arbitration-reveal'), 'the decided item is shown');
       const reveal = await enPage.locator('#rf-arbitration-reveal').innerText();
       assert.ok(reveal.includes(FINAL_NOTE_EN), reveal);
-      assert.ok(!cjk(reveal), 'no Chinese left in the note: ' + reveal);
+      /* What a screener wrote as the reason is that screener's own text and stays as it was written
+         in every interface; the words of the page around it are what must be English here. */
+      const reasons = await enPage.locator('#rf-arbitration-reveal .rf-arbitration-screener-reason').allInnerTexts();
+      assert.ok(reasons.length > 0, 'the reasons of the screeners are shown under their lines: ' + reveal);
+      const words = await enPage.evaluate(() => {
+        const copy = document.querySelector('#rf-arbitration-reveal').cloneNode(true);
+        copy.querySelectorAll('.rf-arbitration-screener-reason').forEach(node => node.remove());
+        return copy.textContent;
+      });
+      assert.ok(!cjk(words), 'no Chinese left in the words of the note: ' + words);
       const footer = await readerStatus(enPage);
       assert.match(footer, /Arbitration archived · Record #\d+/);
       assert.ok(!cjk(footer), 'no Chinese left in the footer: ' + footer);
