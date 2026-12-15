@@ -2424,6 +2424,51 @@ function keysLine(selector) {
       note('the choice with a version that is not the newest', noted.note);
       assert.equal(noted.noteHidden, false);
       assert.equal(noted.note, CITED_WORDS.zh.newer(offer.latestOfSuperseded.version));
+    /* ---------- the extraction panel of the coding page ---------- */
+
+    await check('on the coding page the four inputs of the diagnostic template are on screen under that template only: what the panel hides is out of sight', async () => {
+      const page = await open(browser, owner.token);
+      pages.push(page);
+      await codingPage(page, coded);
+      const head = page.locator('.rf-extract-head');
+      await head.waitFor({ state: 'visible', timeout: 15000 });
+      if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
+      await waitFor(page, () => document.querySelectorAll('#rfXTpl option').length > 1, 'the templates of the panel are listed', { timeout: 15000 });
+      /* The row of the four inputs of the diagnostic template is found by what it holds. */
+      await page.evaluate(() => {
+        for (const row of document.querySelectorAll('#rfExtractPanel .rf-x-row')) {
+          const marks = [...row.querySelectorAll('input')].map(input => input.getAttribute('placeholder') || '');
+          if (marks.length === 4 && marks.some(text => /index_test/.test(text))) row.id = 'gate-extract-dta-row';
+        }
+      });
+      const row = page.locator('#gate-extract-dta-row');
+      assert.equal(await row.count(), 1, 'the row of the four inputs of the diagnostic template is there');
+      const templates = await page.locator('#rfXTpl option').evaluateAll(nodes => nodes.map(node => node.value).filter(Boolean));
+      note('the templates of the extraction panel', templates);
+      assert.ok(templates.includes('diagnostic_2x2') && templates.length >= 4, 'the four templates are offered: ' + JSON.stringify(templates));
+      for (const value of templates) {
+        await page.evaluate(wanted => {
+          const select = document.getElementById('rfXTpl');
+          select.value = wanted;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        }, value);
+        await page.waitForTimeout(400);
+        /* Seen or not seen, as a visitor would: the box of each input, never the attribute alone. */
+        const shown = [];
+        for (let index = 0; index < 4; index += 1) shown.push(await row.locator('input').nth(index).isVisible());
+        if (value === 'diagnostic_2x2') assert.deepEqual(shown, [true, true, true, true], 'under the diagnostic template the four inputs are on screen');
+        else assert.deepEqual(shown, [false, false, false, false], `under ${value} the inputs of the diagnostic template are out of sight`);
+      }
+      /* Everything else the panel hides is out of sight too. */
+      const laidOut = await page.evaluate(() => [...document.querySelectorAll('#rfExtractPanel [hidden]')]
+        .filter(node => { const box = node.getBoundingClientRect(); return getComputedStyle(node).display !== 'none' && (box.width > 0 || box.height > 0); })
+        .map(node => node.tagName.toLowerCase() + '.' + [...node.classList].join('.')));
+      assert.deepEqual(laidOut, [], 'nothing that carries "hidden" holds a place on the page');
+      await page.locator('.rf-extract-head').click();
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
+      await page.context().close();
+    });
+
       await shot(page, 'coding-review-35b-analysis-not-latest-zh');
       await page.locator(CITE + ' select').selectOption(offer.chosen);
       assert.equal(await page.locator(CITE + ' p[role="note"]').isHidden(), true, 'the note is gone for the newest version');

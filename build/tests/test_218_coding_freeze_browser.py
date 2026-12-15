@@ -108,7 +108,7 @@ READY_TIMEOUT = 90.0
 # The forty-six checks took about nine minutes on a quiet machine and fourteen while other work
 # was running on it: the gate is given twenty minutes before it counts as hung.
 GATE_TIMEOUT = 1200
-EXPECTED_CHECKS = 46
+EXPECTED_CHECKS = 47
 EXPECTED_CHECKS_SWITCH_OFF = 2
 
 

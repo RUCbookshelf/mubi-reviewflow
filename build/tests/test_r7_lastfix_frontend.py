@@ -71,6 +71,118 @@ class Luna401StaticTests(unittest.TestCase):
                       "loadTemplates 入口守卫必须逐字保留（成功后仍会话内缓存，不再发请求）")
 
 
+STYLE_BLOCK = re.compile(r"style\.textContent = \[(.*?)\]\.join\('\\n'\);", re.S)
+COMPOUND_TOKEN = re.compile(r"\.[\w-]+|\[[^\]]+\]")
+
+
+def _injected_rules(src):
+    """面板注入的样式规则：[(选择器, 声明串)]，只取简单规则（没有 @media 的）。"""
+    block = STYLE_BLOCK.search(src)
+    if block is None:
+        return []
+    rules = []
+    for literal in re.findall(r"'([^']*)'", block.group(1)):
+        selector, found, declarations = literal.partition("{")
+        if not found or selector.startswith("@"):
+            continue
+        rules.append((selector, declarations.rstrip("}")))
+    return rules
+
+
+def _compound_matches(compound, node):
+    """node 是 (标签, 类集合, 属性集合)；复合选择器里的每一部分都要对上。"""
+    tag, classes, attrs = node
+    lead = re.match(r"^[a-z]+", compound)
+    if lead:
+        if lead.group(0) != tag:
+            return False
+        compound = compound[lead.end():]
+    for token in COMPOUND_TOKEN.findall(compound):
+        if token.startswith("."):
+            if token[1:] not in classes:
+                return False
+        elif token[1:-1] not in attrs:
+            return False
+    return True
+
+
+def _selector_matches(selector, chain):
+    """chain 从元素本身往外：元素、父、祖父……最后一个复合选择器对元素，其余的对某个祖先。"""
+    compounds = selector.split()
+    if not compounds or not _compound_matches(compounds[-1], chain[0]):
+        return False
+    at = 1
+    for compound in reversed(compounds[:-1]):
+        while at < len(chain) and not _compound_matches(compound, chain[at]):
+            at += 1
+        if at >= len(chain):
+            return False
+        at += 1
+    return True
+
+
+def _specificity(selector):
+    ids, classes, tags = 0, 0, 0
+    for compound in selector.split():
+        ids += compound.count("#")
+        classes += len(COMPOUND_TOKEN.findall(compound))
+        tags += 1 if re.match(r"^[a-z]", compound) else 0
+    return ids, classes, tags
+
+
+def _winning_display(rules, chain):
+    """按层叠规则（!important > 特殊性 > 先后）算出元素最后的 display；只看对得上这个元素的规则。"""
+    best = None
+    for order, (selector, declarations) in enumerate(rules):
+        if not any(_selector_matches(one.strip(), chain) for one in selector.split(",")):
+            continue
+        for declaration in declarations.split(";"):
+            prop, found, value = declaration.partition(":")
+            if not found or prop.strip() != "display":
+                continue
+            value = value.strip()
+            rank = (value.endswith("!important"), _specificity(selector), order)
+            if best is None or rank > best[0]:
+                best = (rank, value.replace("!important", "").strip(), selector)
+    return best
+
+
+class HiddenStaysHiddenStaticTests(unittest.TestCase):
+    """提取面板里带 hidden 属性的元素要真的看不见。
+
+    缺陷：.rf-x-row 自带 display:flex，压过了 hidden 属性——桌面上「诊断准确性」模板才有的
+    四个输入框（待评价试验、目标疾病、诊断阈值、参考标准）在另外三种模板下也露出来；
+    手机宽度下靠页面自己的窄屏规则才是藏住的。修复：注入的样式里加一条作用到整个面板的
+    `.rf-extract [hidden]{display:none!important}`。这里对着「面板里一个类是 rf-x-row、带
+    hidden 属性的元素」把注入的规则按层叠算一遍：赢的必须是 display:none。
+    真实浏览器里的可见性由 test_218_coding_freeze_browser.cjs 钉住（它用的是真正的可见性判断）。
+    """
+
+    def setUp(self):
+        self.rules = _injected_rules(pathlib.Path(MODULE).read_text(encoding="utf-8"))
+        # 元素自己 → 面板的正文 → 面板 → 编码表单 → 编码页分区 → body → html
+        self.chain = [("div", {"rf-x-row"}, {"hidden"}), ("div", {"rf-extract-body"}, set()),
+                      ("section", {"rf-extract"}, set()), ("form", set(), set()),
+                      ("section", {"page"}, set()), ("body", set(), set()), ("html", set(), set())]
+
+    def test_the_hidden_row_of_the_panel_ends_up_display_none(self):
+        winner = _winning_display(self.rules, self.chain)
+        self.assertIsNotNone(winner, "注入的样式里没有一条规则给 .rf-x-row 定 display")
+        self.assertEqual(winner[1], "none",
+                         f"带 hidden 属性的行最后的 display 是 {winner[1]!r}（来自 {winner[2]!r}），应是 none")
+        self.assertEqual(winner[2], ".rf-extract [hidden]")
+
+    def test_a_row_without_hidden_is_still_laid_out_as_a_row(self):
+        shown = [("div", {"rf-x-row"}, set())] + self.chain[1:]
+        winner = _winning_display(self.rules, shown)
+        self.assertEqual(winner[1], "flex", "不带 hidden 属性的行照旧是 flex")
+
+    def test_nail_goes_red_when_the_rule_is_removed(self):
+        kept = [rule for rule in self.rules if "[hidden]" not in rule[0]]
+        winner = _winning_display(kept, self.chain)
+        self.assertEqual(winner[1], "flex", "撤掉修复后带 hidden 属性的行又回到 flex——钉子应当是红的")
+
+
 class Luna401BehaviorTests(unittest.TestCase):
     """行为钉子：node 真实加载 custom_frontend/extraction_workbench.js + 受控 api 失败/恢复桩。"""
 

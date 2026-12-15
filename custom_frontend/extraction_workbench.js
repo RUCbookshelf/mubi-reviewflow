@@ -52,6 +52,9 @@
       '.rf-x-result{border:1px dashed var(--border);border-radius:10px;padding:8px 10px;margin-top:8px;font-size:.8rem}',
       '.rf-x-result b{font-size:.85rem}',
       '.rf-x-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0}',
+      /* 面板里标成隐藏的要真的藏住：.rf-x-row 自带 display，会压过 hidden 属性（桌面上
+         「诊断准确性」才有的四个输入框在别的模板下也露出来）。 */
+      '.rf-extract [hidden]{display:none!important}',
     ].join('\n');
     (document.head || document.documentElement).appendChild(style);
 
