@@ -445,6 +445,15 @@ test('an older server whose answer has no item for the switch shows the review',
   assert.equal(page.banner().textContent, '你是核对员：可以看所有人的评估，并排比较后录一份共识。');
 });
 
+test('turning the switch while another tool is on screen asks nothing of the review', async () => {
+  const page = await harness({me: {user_id: 7, username: 'zhang', is_owner: false, can_submit: true, can_reconcile: false}});
+  page.shared.setSwitch(false);
+  page.shared.setSwitch(true);
+  await flush();
+  assert.equal(page.calls.filter(url => url.endsWith(CATALOG)).length, 0, 'the catalog is asked only while the card is on screen');
+  assert.equal(page.shared.teamEntry(), true);
+});
+
 test('the switch turned off while the review is on screen tells the navigation, which turns the visit away', async () => {
   const page = await harness({me: {user_id: 8, username: 'li', is_owner: false, can_submit: false, can_reconcile: true}});
   await page.show(TOOL);
