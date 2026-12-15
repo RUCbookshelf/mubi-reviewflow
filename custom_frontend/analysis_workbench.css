@@ -243,6 +243,21 @@ html[data-theme="dark"] .page[data-p="analysis"] .btn.b-inc {color:var(--bg)}
   .page[data-p="analysis"] .an-stale-result {display:block}
   .an-stale-result .btn {margin-top:8px}
 }
+/* Narrower than 760px the bar of the pooled analysis cannot hold its title and its four buttons side by
+   side: in Arabic the buttons are 575 pixels wide and in French 615, while the bar of a 390-pixel phone is
+   366. The title then takes the first line whole and the buttons the two lines under it, two on a line and
+   each as wide as its half; a long name wraps inside its button instead of squeezing the title into a strip
+   and pushing two of the buttons past the edge of the window. The menu of the export button opens from the
+   edge of the window that is nearest. Wide windows keep the bar as it is. */
+@media (max-width:760px) {
+  .an-analysis-header {flex-wrap:wrap}
+  .an-analysis-heading {flex:1 1 100%}
+  .an-header-actions {flex:1 1 100%;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .an-header-actions>.btn {min-width:0}
+  .an-export-wrap {display:flex;min-width:0}
+  .page[data-p="analysis"] .an-export-button {flex:1;min-width:0}
+  .an-export-menu {right:auto;left:auto;inset-inline-end:0}
+}
 @media (prefers-reduced-motion:reduce) {
   body[data-workspace="analysis"] *,body[data-workspace="analysis"] *::before {animation:none!important;transition:none!important;scroll-behavior:auto!important}
 }

@@ -428,7 +428,62 @@ const user='u4browser@r10.test',password='R10U4-browser-2026!',taskName='r10-u4-
   await close(p);
  });
 
- assert.deepEqual(errors,[],'页面脚本错误：\n'+errors.join('\n'));
+ // ---------------------------------------------------------------- 窄屏：合并分析的头部
+ // 页面收尾第二批：390 宽的手机上，「合并分析」那一条的四个按钮（运行、代码与 R 复算、历史运行、导出）在阿拉伯语
+ // 界面里宽 575 像素、法文 615 像素，而头部只有 366 像素。按钮要都在头部框内、点得到，标题不是竖条，整页不横向滚动。
+ await check('窄屏 390 宽（阿拉伯语、法文）：合并分析头部的四个按钮都在头部框内、点得到，标题不是竖条，整页不横向滚动',async()=>{
+  const listed=await (await fetch(url+'/api/tasks?include_archived=true',{headers:authHeaders})).json();
+  const task=(listed.tasks||[]).find(item=>item.name===taskName);
+  assert.ok(task,'前置任务不见了：'+taskName);
+  for(const code of ['ar','fr']){
+   const p=await browser.newPage({viewport:{width:390,height:844}});
+   p.on('pageerror',e=>errors.push(e.message));
+   await p.addInitScript(t=>sessionStorage.setItem('rf_token',t),token);
+   await p.addInitScript(c=>localStorage.setItem('rf_lang',c),code);
+   await p.goto(url+'/#workspace/home',{waitUntil:'domcontentloaded'});
+   await ready(p);
+   await p.evaluate(async id=>{
+    for(let attempt=0;attempt<4&&!(S.tasks||[]).some(item=>item.task_id===id);attempt+=1)await loadTasks();
+    await pickTask(id,{silent:true});
+   },task.task_id);
+   await p.waitForFunction(id=>S.task&&S.task.task_id===id,task.task_id,{timeout:30000});
+   await p.evaluate(()=>window.go('analysis',{guarded:true}));
+   await p.waitForFunction(()=>S.page==='analysis',null,{timeout:15000});
+   await editable(p);
+   await p.evaluate(()=>window.RFWorkspaceShell.navigate({page:'analysis',group:'synthesis',tool:'pooled-effect'}));
+   await p.locator('header.an-analysis-header').waitFor({state:'visible',timeout:15000});
+   await p.waitForTimeout(600);
+   /* The bar is brought to the middle of the window first: under the strip of the shell at the top a button
+      cannot be hit, whoever lays the page out. */
+   await p.evaluate(()=>{document.querySelector('header.an-analysis-header').scrollIntoView({block:'center'});});
+   await p.waitForTimeout(300);
+   const state=await p.evaluate(()=>{
+    const header=document.querySelector('header.an-analysis-header');
+    const box=header.getBoundingClientRect();
+    const inside=node=>{const r=node.getBoundingClientRect();return r.left>=box.left-0.5&&r.right<=box.right+0.5&&r.top>=box.top-0.5&&r.bottom<=box.bottom+0.5;};
+    const hit=node=>{const r=node.getBoundingClientRect();const at=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);return !!at&&(at===node||node.contains(at));};
+    const title=header.querySelector('h3');
+    const range=document.createRange();range.selectNodeContents(title);
+    const lines=[...range.getClientRects()].filter(r=>r.width>0);
+    return {box:{left:Math.round(box.left),right:Math.round(box.right),width:Math.round(box.width)},innerWidth,
+      buttons:['anSynthesize','anReproduction','anRunHistory','anExportMenuButton'].map(id=>{
+        const node=document.getElementById(id);const r=node.getBoundingClientRect();
+        return {id,text:node.textContent.trim(),left:Math.round(r.left),right:Math.round(r.right),width:Math.round(r.width),inside:inside(node),hit:hit(node)};
+      }),
+      title:{text:title.textContent.trim(),width:Math.round(title.getBoundingClientRect().width),firstLine:Math.round(lines[0]?.width||0),lines:lines.length},
+      scrollX:document.documentElement.scrollWidth>innerWidth};
+   });
+   assert.equal(state.scrollX,false,code+'：整页不横向滚动');
+   for(const button of state.buttons){
+    assert.equal(button.inside,true,code+'：'+button.id+'（'+button.text+'）在头部框内 '+JSON.stringify(state.box)+'，按钮 '+button.left+'–'+button.right);
+    assert.equal(button.hit,true,code+'：'+button.id+'（'+button.text+'）点得到');
+   }
+   assert.ok(state.title.firstLine>=80,code+'：标题「'+state.title.text+'」不是竖条：第一行 '+state.title.firstLine+' 像素，共 '+state.title.lines+' 行');
+   await close(p);
+  }
+ });
+
+assert.deepEqual(errors,[],'页面脚本错误：\n'+errors.join('\n'));
  console.log(JSON.stringify({checks,errors:errors.length}));
  await browser.close();
 })().catch(async error=>{

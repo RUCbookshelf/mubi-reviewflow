@@ -68,10 +68,10 @@ def _healthy(port: int) -> bool:
 
 
 class NavBrowserLaneTests(unittest.TestCase):
-    """隔离实例上的真浏览器钉子（F06/F10/F11/F17/F18/F19/F20）。"""
+    """隔离实例上的真浏览器钉子（F06/F10/F11/F17/F18/F19/F20），加窄屏下合并分析的头部。"""
 
     def test_nav_browser_nails(self):
-        self._run_browser(checks=7)
+        self._run_browser(checks=8)
 
     def test_help_navigation_with_pending_event_ticket(self):
         self._run_browser(checks=1, server_mode=True, args=("--help-event-ticket",))
