@@ -17,7 +17,9 @@ It can also be run by hand against an instance started separately:
 
 Covered (what the .cjs says at its top): the tag block on the title/abstract
 card and on the full-text page, ticking, a one-choice group, undo, a refused
-tick, the keyboard, the tag groups of the filter panel with counts, a report
+tick, the stage paused while the card is open (a tick is refused with the code
+alone and the block says the sentence of the page for it, in Chinese, English
+and Arabic), the keyboard, the tag groups of the filter panel with counts, a report
 leaving a list narrowed by tags, many groups, a tag out of use that the report
 carries (a grey box that can only be unticked), a remembered tag condition
 whose tag was stopped, the page that manages the groups (a new group, a tag
@@ -61,7 +63,7 @@ CJS = REPO / "build" / "tests" / "test_218_article_tags_browser.cjs"
 CJS_ARBITRATION = REPO / "build" / "tests" / "test_218_article_tags_browser_arbitration.cjs"
 SERVER_PORT = 19890
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 27
+EXPECTED_CHECKS = 28
 EXPECTED_CHECKS_SWITCH_OFF = 2
 EXPECTED_CHECKS_ARBITRATION = 20
 EXPECTED_CHECKS_ARBITRATION_SWITCH_OFF = 1

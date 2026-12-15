@@ -7,6 +7,9 @@
  *  - a tick is saved at once and shows on the row of the list and under the title, without
  *    reloading the page; a one-choice group swaps its tick; "undo the last change" takes it back;
  *  - a tick the server refuses (its tag was put out of use meanwhile) goes back and the block says why;
+ *  - the stage is paused while the card is open (done through the API, as an owner would in another
+ *    window): the server refuses the tick with its code alone, and the block says the sentence of the
+ *    page for that reason, in Chinese, English and Arabic;
  *  - Tab reaches the boxes, Space ticks, and 1 on a box still decides;
  *  - the filter panel has a section per tag group with counts and "no tag"; narrowing by a tag sends
  *    the condition and narrows the list; clearing returns everything;
@@ -154,6 +157,14 @@ async function newScreeningTask(token) {
 }
 async function newGroup(token, base, body) {
   return (await must(base + '/article-tags/groups', { method: 'POST', token, body })).group;
+}
+/* The screening stage of the task paused, or going on again: what the owner does in another window
+   while a reader has the card open. */
+async function pauseScreening(token, base, paused) {
+  const settings = await must(base + '/workflow-settings', { token });
+  await must(base + '/workflow-settings', { method: 'PUT', token, body: {
+    expected_version: settings.version,
+    stages: { ...settings.stages, screen: { ...settings.stages.screen, mode: paused ? 'paused' : 'all' } } } });
 }
 
 /* ---------- browser helpers ---------- */
@@ -396,7 +407,7 @@ async function main() {
   await must(`${task.base}/article-tags/tags/${language.tags[1].tag_id}`, { method: 'PATCH', token, body: { active: false } });
   note('runtime reports the switch', (await must('/api/runtime', { token })).article_tags);
 
-  const [first, second, third] = TITLES;
+  const [first, second, third, , fifth] = TITLES;
   let firstKey = '';
 
   const page = await open(browser, token);
@@ -1080,6 +1091,46 @@ async function main() {
     await shot(arabic, 'tags-390-ar');
     assert.deepEqual(arabic.pageErrors, [], 'no script error on the Arabic interface');
     await arabic.context().close();
+  });
+
+  await check('the stage is paused while the card is open: the tick goes back and the block says the sentence of the page for that reason, in Chinese, English and Arabic', async () => {
+    /* What the server answers for a tick on a paused stage was read on a real server: 409 with
+       {"code": "stage_paused", "version", "workflow_settings"} and no sentence, so the request helper of the
+       page can only say "request failed (409)". The block says what the page has for that code instead
+       (workflow_controls.js, as under the read-only form of the coding page). The three refusals of the
+       same kind (a report not eligible for its stage, outside the sources of the stage, without its full
+       text) are the business of test_218_article_tags_page.test.cjs. */
+    const expected = [['zh', '标签没有保存，已改回原来的样子。 当前阶段已暂停。'],
+      ['en', 'The tags were not saved and were changed back. This stage is paused.'],
+      ['ar', 'لم تُحفظ الوسوم وأُعيدت إلى ما كانت عليه. هذه المرحلة متوقفة مؤقتًا.']];
+    for (const [name, sentence] of expected) {
+      const page = await open(browser, token, { language: name === 'zh' ? null : name });
+      page_ = page;
+      try {
+        await enter(page, task);
+        await blockShown(page);
+        await openRow(page, fifth);
+        let box = '';
+        for (const candidate of ['重点', '背景', '方法参考']) {
+          if (!(await boxOf(page, candidate).isChecked())) { box = candidate; break; }
+        }
+        assert.ok(box, 'a box that is not ticked');
+        await pauseScreening(token, task.base, true);
+        const answer = await savedAfter(page, () => clickBox(page, box));
+        assert.equal(answer.status, 409, 'the server refuses the tick');
+        assert.equal(answer.body.detail?.code, 'stage_paused', 'with its code alone: ' + JSON.stringify(answer.body).slice(0, 200));
+        await waitFor(page, () => document.querySelector('#scrBody .rf-tags-status').textContent.length > 0, 'the block says why');
+        const status = await page.locator('#scrBody .rf-tags-status').textContent();
+        note('the stage paused, ' + name, { said: status, code: answer.body.detail?.code });
+        assert.equal(status, sentence);
+        assert.equal(await boxOf(page, box).isChecked(), false, 'the box is back');
+        assert.deepEqual(page.pageErrors, [], 'no script error');
+        await shot(page, 'tags-1280-stage-paused-' + name);
+      } finally {
+        await pauseScreening(token, task.base, false);
+        await page.context().close();
+      }
+    }
   });
 
   await check('a server that does not report the switch: nothing of the tags is in the page and nothing is asked',

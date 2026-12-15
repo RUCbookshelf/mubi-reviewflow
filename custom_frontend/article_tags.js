@@ -306,6 +306,20 @@
     definitionsFor().then(fresh => { if (fresh) follow(); });
   }
 
+  /* What the block says about a refusal of the server. Some refusals name the reason by its code
+     alone and carry no sentence (the task is read-only, the stage is paused, the report is not
+     eligible for its stage or outside its sources, its full text was not retrieved): the request
+     helper of the page can only say the status number then. The block says the sentence the page
+     has for that code (workflow_controls.js, the one under the read-only form of the coding page
+     too). A refusal the server words itself is said as the server said it. ``stage`` only matters
+     for the one code whose sentence depends on it. */
+  function refusal(error, stage) {
+    if (error.code === 'task_read_only') return T('任务现在是只读的，改不了标签。');
+    const onlyStatus = error.message === T('请求失败（{0}）', error.status);
+    const reason = onlyStatus && error.code && window.WorkflowControls ? window.WorkflowControls.reason(error.code, stage) : '';
+    return reason && reason !== error.code ? reason : error.message;
+  }
+
   /* One change of one report. The box shows the tick at once; the server's answer is what counts:
      on a refusal the tick goes back and the block says why. */
   function send(state, key, body, {rollback, undoed} = {}) {
@@ -324,9 +338,7 @@
         if (error.errorCode === 'article_tags_tag_unavailable') reread();
         if (state.key !== key) return;
         rollback?.();
-        /* 服务器对只读任务的拒绝只带代号（task_read_only），没有一句话：这时不说状态码，说这件事。 */
-        state.status.textContent = (rollback ? T('标签没有保存，已改回原来的样子。') + ' ' : '')
-          + (error.code === 'task_read_only' ? T('任务现在是只读的，改不了标签。') : error.message);
+        state.status.textContent = (rollback ? T('标签没有保存，已改回原来的样子。') + ' ' : '') + refusal(error, state.page);
         state.status.hidden = false;
       } finally {
         state.busy--;

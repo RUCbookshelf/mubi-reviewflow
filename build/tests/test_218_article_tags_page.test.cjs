@@ -19,6 +19,10 @@ const read = name => fs.readFileSync(path.join(root, 'custom_frontend', name), '
 const tags = read('article_tags.js');
 const filters = read('reading_filters.js');
 const manage = read('article_tags_manage.js');
+/* The sentences the page keeps for the codes of a refused save (workflow_controls.js): the block of the
+   tags asks for them the way the coding page does, through WorkflowControls.reason(code). */
+const reasonLine = read('workflow_controls.js').split('\n').find(line => line.includes('const reasonLabels={'));
+const REASONS = vm.runInNewContext('(' + reasonLine.slice(reasonLine.indexOf('{'), reasonLine.lastIndexOf('}') + 1) + ')');
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const flush = async () => { for (let i = 0; i < 12; i += 1) await settle(); };
 /* What the page scripts build comes from another realm: compare it as plain data. */
@@ -299,6 +303,9 @@ async function openPage({switch: on = true, groups = GROUPS(), refuse = () => fa
       tagsRedefined: (...args) => workspace.push(['tagsRedefined', ...args]),
       openFilters: (...args) => workspace.push(['openFilters', ...args]),
     },
+    /* What workflow_controls.js answers for the code of a refusal: the sentence it keeps, or the code
+       itself when it keeps none. */
+    WorkflowControls: {reason: (code, stage) => code === 'stage_completed_read_only' ? '只读：' + stage : REASONS[code] || code},
   };
   page.window = page;
   vm.createContext(page);
@@ -523,6 +530,81 @@ test('a refusal because the task is read-only, answered with its code and no sen
   const window = {RFLang: {register() {}, get: () => 'zh-CN', set() {}}};
   vm.runInNewContext(read('arabic_locale.js'), {window}, {filename: 'arabic_locale.js'});
   assert.equal(typeof Object.fromEntries(window.RFArabic.entries())[words], 'string');
+});
+
+/* The Arabic dictionary, loaded the way the page loads it. */
+const arabicOf = () => {
+  const window = {RFLang: {register() {}, get: () => 'zh-CN', set() {}}};
+  vm.runInNewContext(read('arabic_locale.js'), {window}, {filename: 'arabic_locale.js'});
+  return Object.fromEntries(window.RFArabic.entries());
+};
+/* The row of the ten languages whose English wording is this sentence. */
+const rowOfEnglish = sentence => {
+  const line = read('workflow_locale.js').split('\n').find(text => text.includes(`"${sentence}"`));
+  assert.ok(line, 'a row of the ten languages asks for the sentence by its English wording');
+  return vm.runInNewContext('[' + line.trim().replace(/,$/, '') + ']')[0];
+};
+
+/* The other refusals that name the reason by its code alone and carry no sentence. Each was had from a
+   real server (the stage paused; a report that is not eligible for its stage; a report outside the sources
+   of the stage; a report whose full text was not retrieved, on the full-text page): the answer is
+   {"code", "version", "workflow_settings"}, so the request helper of the page can only say the status
+   number. The block says the sentence the page keeps for that code, the one the coding page says under
+   its read-only form. The four differ only in the code and the sentence. */
+const CODE_ALONE = [
+  ['stage_paused', 'This stage is paused.'],
+  ['article_not_eligible', 'This article is not eligible for this stage.'],
+  ['article_outside_scope', 'This article is outside the permitted sources.'],
+  ['fulltext_not_retrieved', 'The full text of this report was not retrieved, so it cannot be assessed. Change its retrieval status first.'],
+];
+for (const [code, sentence] of CODE_ALONE) {
+  test(`a refusal with its code alone (${code}): the block says the sentence of the page for that code, whole, not the status number`, async () => {
+    const refuse = body => body.add.includes('key');
+    refuse.code = code;
+    refuse.status = 409;
+    refuse.message = '请求失败（409）';
+    const view = await openPage({refuse});
+    await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+    await tick(view.box('重点'), true);
+    assert.equal(view.box('重点').checked, false, 'the box is back');
+    const status = view.block().querySelector('.rf-tags-status');
+    assert.equal(status.hidden, false);
+    /* Words come back as their key here, so the sentence is the one workflow_controls.js keeps for the code. */
+    assert.equal(REASONS[code], sentence, 'the code has its sentence in workflow_controls.js');
+    assert.equal(status.textContent, '标签没有保存，已改回原来的样子。 ' + sentence);
+    same(view.picked().querySelectorAll('.chip'), [], 'nothing picked under the title');
+    assert.deepEqual(view.marks.K1, [], 'nothing of it is saved');
+    /* That sentence is in the dictionary of the ten languages and in the Arabic one. */
+    const row = rowOfEnglish(sentence);
+    assert.equal(row.length, 10);
+    assert.equal(typeof arabicOf()[row[0]], 'string', 'the Arabic interface has the sentence, under its Chinese wording');
+  });
+}
+
+test('a refusal with a code the page keeps no sentence for says the status number, as before', async () => {
+  const refuse = body => body.add.includes('key');
+  refuse.code = 'a_code_of_a_later_version';
+  refuse.status = 409;
+  refuse.message = '请求失败（409）';
+  const view = await openPage({refuse});
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+  await tick(view.box('重点'), true);
+  assert.equal(view.box('重点').checked, false, 'the box is back');
+  assert.equal(view.block().querySelector('.rf-tags-status').textContent, '标签没有保存，已改回原来的样子。 请求失败（409）');
+});
+
+test('a refusal the server words itself, code or no code, is said as the server said it', async () => {
+  for (const code of [undefined, 'stage_paused']) {
+    const refuse = body => body.add.includes('key');
+    refuse.code = code;
+    refuse.status = 409;
+    refuse.message = '这篇文献不在这一步的范围里，服务器是这么说的。';
+    const view = await openPage({refuse});
+    await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
+    await tick(view.box('重点'), true);
+    assert.equal(view.box('重点').checked, false, 'the box is back');
+    assert.equal(view.block().querySelector('.rf-tags-status').textContent, '标签没有保存，已改回原来的样子。 这篇文献不在这一步的范围里，服务器是这么说的。');
+  }
 });
 
 test('a one-choice group swaps its tick in one request', async () => {
