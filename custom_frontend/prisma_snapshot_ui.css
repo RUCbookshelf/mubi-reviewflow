@@ -19,6 +19,9 @@
 .rf-prisma-figure-options { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .rf-prisma-figure-options label { display: grid; gap: 4px; min-width: 0; flex: 1 1 12rem; }
 .rf-prisma-figure-open { display: block; max-width: 100%; padding: 4px; border: 1px solid var(--border); border-radius: 8px; background: #fff; cursor: zoom-in; }
+/* The frame of the preview carries "hidden" until the figure is in. Without this rule its own
+   display kept an empty frame on the page while the figure loads or cannot be loaded. */
+.rf-prisma-figure-open[hidden] { display: none; }
 .rf-prisma-figure { display: block; max-width: 100%; height: auto; }
 .rf-prisma-figure-dialog { max-width: min(96vw, 72rem); max-height: 92vh; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: inherit; }
 .rf-prisma-figure-dialog[open] { display: grid; gap: 8px; justify-items: start; }

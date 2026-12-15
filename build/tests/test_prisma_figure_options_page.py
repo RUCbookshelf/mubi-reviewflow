@@ -113,6 +113,24 @@ class FigureOptionWiringTests(unittest.TestCase):
         self.assertIn("sameVersion(response.headers.get('X-ReviewFlow-Snapshot-Id'), params.snapshot_id);", show)
         self.assertIn("sameVersion(response.headers.get('X-ReviewFlow-Snapshot-Id'), params.snapshot_id);", download)
 
+    def test_the_frame_of_the_preview_is_out_of_sight_while_it_carries_hidden(self):
+        """The frame round the preview has a display of its own. The rule for "hidden" must
+        outrank it, or an empty frame stays on the page while the figure loads or fails
+        (what a visitor sees is pinned by the real-browser gate)."""
+        show = self._function(self.ui, "showFigure")
+        self.assertIn("figureOpen.hidden = figureOpenHint.hidden = true;", show,
+                      "the frame is hidden before the figure is asked for")
+        stylesheet = re.sub(r"/\*.*?\*/", "", self.css, flags=re.S)
+        display_rules = [(selector.strip(), body) for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", stylesheet)
+                         if re.search(r"display\s*:", body)]
+        selectors = [selector for selector, _ in display_rules]
+        self.assertIn(".rf-prisma-figure-open[hidden]", selectors, "the stylesheet has a rule for the hidden frame")
+        for selector, body in display_rules:
+            if selector == ".rf-prisma-figure-open[hidden]":
+                self.assertRegex(body, r"display\s*:\s*none")
+        self.assertGreater(selectors.index(".rf-prisma-figure-open[hidden]"), selectors.index(".rf-prisma-figure-open"),
+                           "the rule for the hidden frame comes after the rule of the frame")
+
     def test_the_file_name_tells_the_layout_and_the_language(self):
         download = self._function(self.ui, "figure")
         self.assertIn("'prisma-flow' + (layout === 'extended' ? '.extended' : '') +", download)

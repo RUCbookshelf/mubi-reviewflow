@@ -41,7 +41,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "prisma_figure_options_browser.cjs"
 PORT = 19443
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 18
+EXPECTED_CHECKS = 19
 # (interface, stem of the downloaded SVG, PNG and PDF of one figure)
 FIGURE_DOWNLOADS = (("zh-CN", "extended-en"), ("en", "en-ui-compact-en"))
 # (interface, stem of the Word file, the figure of its preview and the picture

@@ -364,6 +364,37 @@ const clickPanel = (page, label) => page.evaluate(name => {
   {
     const page = await openWorkspace(browser, token, 'zh-CN', DESK);
     const text = TEXT['zh-CN'];
+    await check('zh desk: while the figure loads, and when it cannot be made, no empty frame of the preview stays on the page', async () => {
+      await toPrisma(page, sought.taskId);
+      const frame = page.locator('.rf-prisma-figure-open');
+      const note = () => page.evaluate(() => document.querySelector('.rf-prisma-figure-note')?.textContent || '');
+      /* The request of the figure is held back: the page says that it loads, and nothing of the
+         frame is to be seen (seen or not seen as a visitor would, never the attribute alone). */
+      let release = null;
+      await page.route('**/figures/prisma-flow?*', route => new Promise(resolve => {
+        release = () => resolve(route.continue().catch(() => {}));
+      }));
+      await page.evaluate(() => document.querySelector('.rf-prisma-reconciliation > .rf-prisma-actions button').click());
+      await waitFor(page, () => /正在载入/.test(document.querySelector('.rf-prisma-figure-note')?.textContent || ''), 'the sentence of loading');
+      if (!/正在载入/.test(await note())) throw new Error(await note());
+      if (await frame.isVisible()) throw new Error('the empty frame of the preview is on the page while the figure loads');
+      const box = await frame.evaluate(node => { const rect = node.getBoundingClientRect(); return [rect.width, rect.height]; });
+      if (box[0] !== 0 || box[1] !== 0) throw new Error('the frame holds a place while the figure loads: ' + box.join('x'));
+      release();
+      await waitFor(page, () => document.querySelector('.rf-prisma-figure-open:not([hidden])') ? true : null, 'the figure preview');
+      await page.unroute('**/figures/prisma-flow?*');
+      if (!(await frame.isVisible())) throw new Error('the frame is on the page once the figure is in');
+      /* A figure that cannot be made: the page says so, and again no frame is to be seen. */
+      await page.route('**/figures/prisma-flow?*', route => route.fulfill({ status: 500, body: 'the figure cannot be made now' }));
+      await page.evaluate(() => document.querySelector('.rf-prisma-figure-options select').dispatchEvent(new Event('change', { bubbles: true })));
+      await waitFor(page, () => !/正在载入/.test(document.querySelector('.rf-prisma-figure-note')?.textContent || ''), 'the sentence of the failure');
+      if (!/失败|错误|无法|500/.test(await note())) throw new Error(await note());
+      if (await frame.isVisible()) throw new Error('the empty frame of the preview is on the page after the figure failed');
+      await page.unroute('**/figures/prisma-flow?*');
+      /* The preview is asked for again and comes back, as it does for a visitor who changes an option. */
+      await page.evaluate(() => document.querySelector('.rf-prisma-figure-options select').dispatchEvent(new Event('change', { bubbles: true })));
+      await waitFor(page, () => document.querySelector('.rf-prisma-figure-open:not([hidden])') ? true : null, 'the figure preview');
+    });
     await check('zh desk: the reconciliation block previews the compact figure of this task in the interface language', async () => {
       await toPrisma(page, sought.taskId);
       await loadCounts(page);
