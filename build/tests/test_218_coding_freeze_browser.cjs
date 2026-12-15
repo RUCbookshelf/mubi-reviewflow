@@ -514,8 +514,9 @@ async function openDesk(page) {
   await allowed;
   await page.locator(DESK + '[open]').waitFor({ state: 'visible', timeout: 12000 });
   await answered;
-  await waitFor(page, selector => !STILL_LOADING.test(document.querySelector(selector + ' p[role="status"]').textContent),
-    'the desk has read its page', { arg: DESK });
+  /* The predicate runs inside the page: the still-loading pattern travels in as an argument. */
+  await waitFor(page, ([selector, pattern]) => !(new RegExp(pattern)).test(document.querySelector(selector + ' p[role="status"]').textContent),
+    'the desk has read its page', { arg: [DESK, STILL_LOADING.source] });
   await page.waitForTimeout(250);
   return page.evaluate(deskShown);
 }
@@ -872,9 +873,10 @@ async function openWorklist(page) {
   await page.locator(WORKLIST + '[open]').waitFor({ state: 'visible', timeout: 12000 });
   /* The rows are read from the server after the dialog opens: wait until the status line no
      longer says that it is loading (in Chinese, in English, in whatever language the page is
-     in), so that a snapshot taken now shows the list and not the loading word. */
-  await waitFor(page, selector => !STILL_LOADING.test(document.querySelector(selector + ' p[role="status"]').textContent),
-    'the worklist has read its rows', { arg: WORKLIST });
+     in), so that a snapshot taken now shows the list and not the loading word. The predicate
+     runs inside the page: the still-loading pattern travels in as an argument. */
+  await waitFor(page, ([selector, pattern]) => !(new RegExp(pattern)).test(document.querySelector(selector + ' p[role="status"]').textContent),
+    'the worklist has read its rows', { arg: [WORKLIST, STILL_LOADING.source] });
 }
 const worklistListed = page => waitFor(page, selector => document.querySelectorAll(selector + ' ul > li').length > 0, 'the worklist lists records', { arg: WORKLIST });
 /* The coding page of the task has asked and got the entry verdict. */
