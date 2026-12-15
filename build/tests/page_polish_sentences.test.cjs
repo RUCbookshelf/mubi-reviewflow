@@ -14,6 +14,11 @@
  *  - The conflict table asks the dictionary for the name of the key column and keeps the names of
  *    the screeners as they are; the authors of a report on the screening card stay as they are too:
  *    the engine leaves alone what is under a "translate=no" mark.
+ *  - The first page wrap-up: the reasons of a save the workflow refuses (asked for by their English
+ *    sentence, said by the tag block and under the read-only form of the coding page) and the overlay
+ *    of all the decided references of the screening page, opened by its own code (screen_reader.js):
+ *    its heading, its note, the name of its filter, the word of its rows and the label of its way in
+ *    are Arabic, with nothing left in English.
  *
  * Run the same file against the code before the change with RF_CORE_REPO=<that tree>: the Arabic
  * lines and the two marks are missing there, so every test is red.
@@ -185,7 +190,16 @@ const SENTENCES = {
     'analysis.reproduction.save_explanation', 'analysis.reproduction.pilot'],
   'the states of a record in the coding worklist': ['未开始', '有保存记录', '尚无编码方案', '字段版本需核对', '编码阶段已暂停', '当前范围没有文献',
     '队列已变化，请刷新编码页面。', '有 {0} 项未完成', '需核对已保存的评估', '已保存工作中的待补项（{0}）', '缺少编码值', '缺少必需证据',
-    'coding_worklist.range']
+    'coding_worklist.range'],
+  /* Asked for by their English sentence (workflow_controls.js): under the read-only form of the coding page and
+     in the tag block of the reading card when the server refuses a save with its code alone. */
+  'the reasons of a save the workflow refuses': [
+    '根据当前工作流程策略，此记录为只读。', '当前阶段已暂停。', '此文献不符合当前阶段条件。', '此文献不在允许的来源范围内。',
+    '证据字段映射需负责人核验。现有值已保留。', '您无权执行此操作。', '当前保存状态已更改，请重新载入后重试。', '此历史记录无法关联到当前任务。',
+    '没有可撤销的关联最近保存。', '工作流程已更改。草稿已保留。请刷新策略、核验更改后重试。', '保存的证据图片已不在当前数据目录，无法完整撤销。',
+    '这篇报告未取得全文，不能记录全文决定。请先把取得状态改为已取得。'],
+  /* The overlay of the screening page that lists every decided reference (screen_reader.js). */
+  'the overlay of all the decided references': ['查看全部已决文献', '全部已决文献', '决策类型', '打开', '没有符合筛选条件的已决文献。', '只读列表；撤销请用「撤销上次保存」。']
 };
 
 test('in the Arabic interface every sentence of this batch is Arabic, with nothing left in Chinese or English', { timeout: 20000 }, () => {
@@ -328,4 +342,67 @@ test('the names of the screeners taken from the names of the decision files stay
   for (const slot of wrap.children) goneOver(slot);
   assert.equal(wrap.children[0].children[0].textContent, 'Analysis', 'the name of the screener is not translated');
   assert.ok(wrap.children[0].children[1].textContent.endsWith('字节）'), 'the rest of the slot is the sentence of the page: ' + wrap.children[0].children[1].textContent);
+});
+
+test('the overlay of all the decided references of the screening page, opened by its own code, speaks Arabic in the Arabic interface', { timeout: 20000 }, () => {
+  const { engine, context } = page();
+  /* What the overlay needs: three reports of the queue, two of them decided. A dialog opened with
+     showModal is "open" here. */
+  vm.runInContext([
+    '  const make = document.createElement.bind(document);',
+    '  document.createElement = tag => { const node = make(tag); node.showModal = () => { node.open = true; }; return node; };',
+    "  S.articles = [{zotero_key: 'K1', title: 'Report one'}, {zotero_key: 'K2', title: 'Report two'}, {zotero_key: 'K3', title: 'Report three'}];",
+    "  S.decisions = {K1: {decision: 'include', title: 'Report one', screened_at: '2026-12-16T02:00:00'}, K3: {decision: 'exclude', title: 'Report three', screened_at: '2026-12-16T02:01:00'}};"
+  ].join('\n'), context, { filename: 'prepared.js' });
+  /* The part of screen_reader.js that opens the overlay, run as it is. */
+  const reader = read('screen_reader.js');
+  const start = reader.indexOf('  /* ---- F28');
+  assert.ok(start > 0, 'the overlay is where it was');
+  const words = {};
+  for (const code of ['ar', 'en', 'zh-CN']) {
+    engine.setLanguage(code);
+    vm.runInContext(reader.slice(start, reader.indexOf('  window.RFScreenReason', start)), context, { filename: 'screen_reader.js' });
+    vm.runInContext('openHistory();', context, { filename: 'opened.js' });
+    const dialog = vm.runInContext('document.body.children[document.body.children.length - 1]', context);
+    const under = node => [node, ...(node.children || []).flatMap(child => typeof child === 'object' && Array.isArray(child.children) ? under(child) : [])];
+    const nodes = under(dialog);
+    const byAttr = (name, value) => nodes.filter(node => node.getAttribute && node.getAttribute(name) === value);
+    const byClass = name => nodes.filter(node => typeof node.className === 'string' && node.className.split(/\s+/).includes(name));
+    assert.equal(dialog.open, true, 'the overlay is open');
+    const rows = byClass('rf-hist-row');
+    assert.equal(rows.length, 2, 'a row for every decided reference');
+    const textOf = node => (node.children || []).map(child => typeof child === 'string' ? child : child.textContent).join('');
+    words[code] = {
+      heading: textOf(byAttr('id', 'rfHistTitle')[0]),
+      hint: byClass('hint').map(textOf).join('|'),
+      filterLabel: dialog.children[1].children[0].getAttribute('aria-label'),
+      options: dialog.children[1].children[0].children.map(textOf),
+      buttons: rows.map(row => textOf(row.children[row.children.length - 1])).join('|'),
+      chips: rows.map(row => textOf(row.children[0])).join('|'),
+      close: byClass('rf-hist-close')[0].getAttribute('aria-label')
+    };
+    /* The way in: the "…" of the bar of decided references, drawn by the line of the page. */
+    const way = html.match(/: el\('button', \{type:'button',class:'chip rf-hist-more'.*$/m);
+    assert.ok(way, 'the line of the "…" is in the page');
+    const chip = vm.runInContext('globalThis.chip = (' + way[0].trim().replace(/^:\s*/, '').replace(/\);\s*$/, '') + ');', context, { filename: 'chip.js' });
+    words[code].way = chip.getAttribute('aria-label') + '|' + chip.getAttribute('title');
+    vm.runInContext('document.body.children.pop();', context, { filename: 'closed.js' });
+  }
+  /* What the user reads: Arabic in the Arabic interface, and the other interfaces as before. */
+  assert.equal(words.ar.heading, 'جميع المراجع المحسومة');
+  assert.equal(words.ar.hint, 'القائمة للقراءة فقط؛ للتراجع استخدم «التراجع عن آخر حفظ».');
+  assert.equal(words.ar.filterLabel, 'نوع القرار');
+  assert.deepEqual(words.ar.options, ['الكل', 'مدرج', 'مستبعد']);
+  assert.equal(words.ar.buttons, 'فتح|فتح');
+  assert.equal(words.ar.way, 'عرض جميع المراجع المحسومة|عرض جميع المراجع المحسومة');
+  for (const text of Object.values(words.ar)) {
+    for (const piece of String(text).split('|')) {
+      assert.equal(/[A-Za-z]{2,}/.test(piece), false, 'no English left in the Arabic overlay: ' + piece);
+    }
+  }
+  assert.equal(words.en.heading, 'All decided articles');
+  assert.equal(words.en.buttons, 'Open|Open');
+  assert.equal(words['zh-CN'].heading, '全部已决文献');
+  assert.equal(words['zh-CN'].hint, '只读列表；撤销请用「撤销上次保存」。');
+  engine.setLanguage('zh-CN');
 });

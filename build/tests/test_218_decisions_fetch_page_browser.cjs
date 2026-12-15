@@ -682,24 +682,22 @@ async function main() {
           console.log(`overlay ar/${width} (${mode}): rows=${info.rows}, own words=${info.own.length}, chips=${info.chips.length}`);
           assert.equal(info.rows, decided.length, 'every decided reference of this account is in the overlay');
           assert.ok(info.own.length > 0, 'the overlay\'s own words are on the page');
-          /* No sentence of the overlay may speak Chinese. What can still fall
-             back to English is a known gap of the product, not of this gate:
-             the overlay's own strings (the heading, the read-only note, the
-             type label, the row buttons) are absent from the Arabic dictionary
-             and the ten-language table has no Arabic column, so T() falls back
-             to English there (reported; not asserted as Arabic). The decision
-             chips ARE in the dictionary, so they must be Arabic. */
+          /* No sentence of the overlay may speak Chinese, and its own words are Arabic: the
+             heading, the read-only note, the name of the type filter and the word of the row
+             buttons have their Arabic lines (arabic_locale.js). The decision chips are in the
+             dictionary too, so they must be Arabic. Report titles are the reports' own. */
           const english = [];
           for (const text of info.own) {
             assert.equal(hasCjk(text), false, `the Arabic overlay has Chinese in it: ${text}`);
             if (hasOwnLatin(text)) english.push(text);
           }
+          console.log(`overlay ar/${width}: English words left in the overlay's own: ${JSON.stringify(english)}`);
+          assert.deepEqual(english, [], `the overlay's own words are Arabic on a ${width} window`);
           assert.ok(info.chips.length >= decided.length, 'every row carries its decision chip');
           for (const text of info.chips) {
             assert.equal(hasCjk(text), false, `a decision chip has Chinese in it: ${text}`);
             assert.ok(/[\u0600-\u06FF]/.test(text), `the decision chips are Arabic: ${text}`);
           }
-          console.log(`overlay ar/${width}: English fallbacks recorded: ${JSON.stringify(english)}`);
           assert.ok(info.sw <= info.iw + 1, `nothing runs past the edge of the ${width} window (${info.sw} > ${info.iw})`);
           await shot(arPage, `overlay-ar-${width}`);
           await arPage.locator('.rf-hist-dialog .rf-hist-close').click();
