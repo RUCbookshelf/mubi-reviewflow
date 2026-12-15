@@ -251,12 +251,12 @@ class UnreadableReviewFixTests(unittest.TestCase):
             self.assert_file_untouched(owner_path, content, "owner damaged")
         # 成员自己的库坏了：自己问 503 拒绝、文件不动。负责人问时 Table 1 要汇
         # 总成员的数据，成员的坏库本来就挡住它（既有行为，与起点一致）——这里
-        # 钉的同样是「坏文件不被改写」。
+        # 钉的同样是「坏文件不被改写」。装坏库之前先把属主库恢复成健康的：
+        # 要证明的是「成员自己的库被拦」，不是属主库那道检查在替它挡。
         for content in (b"", PLAIN_TEXT, truncated(member_original)):
+            install_library(owner_path, owner_original)
             install_library(member_path, content)
             answered_b = self.call(self.b, "POST", route, json_body={})
-            print("M1-DEBUG b-asks:", answered_b.status_code, answered_b.text[:160],
-                  "| file:", member_path.stat().st_size)
             self.assert_refused(answered_b, UNREADABLE)
             answered = self.call(self.owner, "POST", route, json_body={})
             self.assertEqual(answered.status_code, 503, answered.text[:200])

@@ -1182,7 +1182,7 @@ def register_tables_routes(
         # 不把它当成「一条记录都没有」算出一张表，更不把坏文件补成空库（与
         # tables_sof 同一口径）。问的人自己的库与属主库都在入口处拒绝；文件
         # 不在了、被占用、开关关着、桌面模式都不在这里拦，按下面的原路走。
-        refusal = None
+        refusal = library_unreadable.own_library_refusal(Path(db_path))
         if refusal is not None:
             raise refusal
         owner = collaboration_mod.get_owner(
@@ -1192,6 +1192,15 @@ def register_tables_routes(
                 Path(screener_db(info, str(owner["owner_username"]), ensure=False)))
             if owner_refusal is not None:
                 raise owner_refusal
+        # 表里还带着其他成员：谁的库读不出来都在入口照实拒绝（同一句、同一族），
+        # 不把谁的坏库当成「一条记录都没有」算进表里，更不在聚合路上把坏文件
+        # 补成空库。问的人自己和属主的那两道在上面，已经拦过了。
+        for other_path in (getattr(info, "db_files", None) or []):
+            if Path(other_path) == Path(db_path):
+                continue
+            other_refusal = library_unreadable.own_library_refusal(Path(other_path))
+            if other_refusal is not None:
+                raise other_refusal
         # D1-72 / B4b-1：当前 Table 1 排除已归档报告（含其编码值）。归档键从
         # 属主库读（团队成员视角亦然）；读失败 = 未知 → 503 storage_unavailable，
         # 绝不当作「没有归档」。历史上不可确认的库（缺表）→ 空集（旧任务无归档语义）。

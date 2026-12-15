@@ -102,6 +102,7 @@ from coscreen import task_collaboration
 from coscreen import tasks as tasks_mod
 from coscreen.fulltext_archive import archive_filename
 from coscreen.screening_arbitration import decision_arbitration_rows, record_voters
+from custom_backend import library_unreadable
 from custom_backend import search_package
 
 __all__ = [
@@ -825,6 +826,12 @@ def _snapshot_sqlite(source: Path, base: Path, name: str, *,
     if not allowed or not actual_source.is_file():
         raise TaskPackageError("package_member_invalid", params={
             "member": actual_source.name, "reason": "path_outside_task"})
+    # 空文件不是库：backup API 会把 0 字节源当「新库」在快照位置补齐表，
+    # 包里就多了一份冒充空库的成员。先认出来再拷，绝不生成这种快照
+    # （坏文件本身一个字节不动）。
+    if library_unreadable.empty_file(actual_source):
+        raise TaskPackageError("package_member_invalid", params={
+            "member": actual_source.name, "reason": "sqlite_unreadable"})
     destination = _contained(base, "snapshots", name)
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -913,10 +920,72 @@ def _relativize_snapshot_fulltexts(snapshot: Path, info: Any, data_dir: str | Pa
     return rewritten
 
 
+def _screener_library_names(info: Any) -> dict[str, str]:
+    """任务目录里每个筛选员库文件（``{slug}.db``）是谁的：slug -> 用户名。"""
+    names: dict[str, str] = {}
+    for name in (getattr(info, "screeners", None) or []):
+        names[tasks_mod.slugify_screener(str(name))] = str(name)
+    try:
+        owner = task_collaboration.get_owner(
+            _collaboration_store(info), task_id=info.task_id)
+    except (task_collaboration.OwnerUnavailableError, OSError,
+            sqlite3.Error, ValueError, KeyError):
+        owner = None
+    if owner is not None:
+        names[tasks_mod.slugify_screener(str(owner["owner_username"]))] = str(
+            owner["owner_username"])
+    return names
+
+
+def _library_read_problem(path: Path) -> str | None:
+    """这间库文件现在是不是读不出来（0 字节、不是数据库、quick_check 不过、
+    缺文献目录表）。只读；文件不在了不算（任务里本来可以没有这间库）。"""
+    if not path.is_file():
+        return None
+    if library_unreadable.empty_file(path):
+        return "empty_file"
+    try:
+        with closing(_open_read_only(path)) as conn:
+            conn.execute("PRAGMA query_only=ON")
+            row = conn.execute("PRAGMA quick_check").fetchone()
+            if not row or str(row[0]).lower() != "ok":
+                return "quick_check_failed"
+            has_catalog = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='articles'"
+            ).fetchone() is not None
+    except sqlite3.DatabaseError as exc:
+        # 被占用不是「文件坏了」：照旧走既有的 503 storage_unavailable。
+        if not library_unreadable.damaged(exc):
+            raise TaskPackageError("storage_unavailable", status=503) from exc
+        return "unreadable"
+    except OSError as exc:
+        raise TaskPackageError("storage_unavailable", status=503) from exc
+    if not has_catalog:
+        return "missing_articles"
+    return None
+
+
+def _ensure_libraries_readable(info: Any) -> None:
+    """打包（导出/导出体检）之前认一遍要带的每间筛选员库。哪一间是 0 字节、
+    不是数据库、quick_check 不过或缺文献目录表，就 503 照实拒绝，``params``
+    里 ``libraries`` 说明是谁的库；坏文件一个字节不动，也不会有快照或审计行
+    落到它上面。"""
+    broken: list[str] = []
+    names = _screener_library_names(info)
+    for db_file in (getattr(info, "db_files", None) or []):
+        if _library_read_problem(Path(db_file)) is not None:
+            broken.append(names.get(Path(db_file).stem, Path(db_file).stem))
+    if broken:
+        raise TaskPackageError("screening_library_unreadable", status=503,
+                               params={"libraries": sorted(broken)})
+
+
 def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool,
                              workdir: Path, include_search: bool,
                              snapshot_lock: AbstractContextManager[Any]) -> dict[str, Any]:
     """把整包成员落到 ``workdir`` 并返回成员清单（大小/路径/全文映射）。"""
+    # 先认库再动任何文件：带进包里的每间筛选员库都必须是读得出来的健康库。
+    _ensure_libraries_readable(info)
     sources: list[dict[str, Any]] = []
     task_payload, redacted = _task_payload_for_package(info)
     # Monitoring is a deployment action, not portable task research data.
@@ -1251,6 +1320,13 @@ def _record_package_export(info: Any, summary: Mapping[str, Any]) -> None:
         logger.warning("任务包导出记录：无法唯一判定属主库，跳过记录")
         return
     owner_db = Path(info.dir) / f"{slug}.db"
+    # 审计行只写给确认健康的属主库：migrate 会建表写版本行，对 0 字节 / 坏的
+    # 库文件做这一步就是把坏文件当成新库补齐表（坏文件被改写）。文件读不出来
+    # 时跳过记录（包已生成、马上发出，记录只是审计线索），绝不碰坏文件。
+    if library_unreadable.unreadable_file(owner_db):
+        logger.warning("任务包导出记录：属主库文件读不出来（%s，跳过记录）",
+                       owner_db.name)
+        return
     try:
         package_exports.migrate(owner_db)
         package_exports.record_export(

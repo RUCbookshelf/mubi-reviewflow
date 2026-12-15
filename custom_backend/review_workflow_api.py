@@ -317,6 +317,13 @@ class WorkflowRuntime:
                 # （"file is not a database"）此前逃逸成全局 500，违反本函数
                 # fail-closed 503 自述与 tables_api「个人库不可读各端点 503」
                 # 承诺。词条=个人库不可读标准 503（前端 locale 已注册）。
+                # 属主库文件本身读不出来（不是数据库、损坏、缺表、空文件）
+                # 时照实说那一句（params.libraries 说明是谁的库）；被占用等
+                # 其余原因还是「可能正被占用」；开关关着 / 桌面模式回到原句。
+                refusal = library_unreadable.own_library_refusal(owner_db)
+                if refusal is not None:
+                    raise library_unreadable.unreadable_http(
+                        params={"libraries": [str(owner["owner_username"])]}) from exc
                 raise self._screener_library_503() from exc
             except OSError as exc:
                 raise self._screener_library_503() from exc
@@ -1716,6 +1723,12 @@ class WorkflowRuntime:
         try:
             archived = corrections.archived_report_keys_for(ctx.owner_db)
         except corrections.ArchiveUnavailable as exc:
+            # 属主库文件本身读不出来时照实说（params.libraries 说明是谁的库）；
+            # 被占用等其余原因还是「可能正被占用」；开关关着回到原句。
+            refusal = library_unreadable.own_library_refusal(Path(ctx.owner_db))
+            if refusal is not None:
+                raise library_unreadable.unreadable_http(
+                    params={"libraries": [str(ctx.owner["owner_username"])]}) from exc
             raise self._screener_library_503() from exc
         domain = tuple(
             row["zotero_key"] for row in self.article_rows(

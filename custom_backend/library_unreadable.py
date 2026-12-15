@@ -121,10 +121,15 @@ def own_library_refusal(path: Path):
     return unreadable_http()
 
 
-def unreadable_http():
+def unreadable_http(params: dict | None = None):
     """「库文件读不出来」那句 503（原因代码 + 那句话，与「资料库缺失」同形）。
-    调用方已经认清楚是文件坏了才用；这里不看开关。"""
+    调用方已经认清楚是文件坏了才用；这里不看开关。``params`` 是可选的附加
+    参数（比如 ``{"libraries": [...]}`` 说明是谁的库）；不给就不加这个键，
+    原有的回答形状一个键不多。"""
     from fastapi import HTTPException
 
-    return HTTPException(503, {"error_code": LIBRARY_UNREADABLE_CODE,
-                               "message": SCREENER_LIBRARY_UNREADABLE_MESSAGE})
+    detail = {"error_code": LIBRARY_UNREADABLE_CODE,
+              "message": SCREENER_LIBRARY_UNREADABLE_MESSAGE}
+    if params:
+        detail["params"] = dict(params)
+    return HTTPException(503, detail)

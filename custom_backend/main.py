@@ -2972,6 +2972,7 @@ def _archived_report_keys_for_view(info: tasks_mod.TaskInfo, db: Path,
     （纯重构：同样的 503 载荷、同样的 ``message_key``，行为不变）。
     """
     from coscreen import review_corrections as _corrections
+    whose = user["username"]
     try:
         if _server_mode():
             owner = collaboration_mod.get_owner(_collaboration_store(info),
@@ -2979,17 +2980,29 @@ def _archived_report_keys_for_view(info: tasks_mod.TaskInfo, db: Path,
             if owner is not None and owner["owner_user_id"] != user["user_id"]:
                 source = info.dir / (
                     f"{tasks_mod.slugify_screener(owner['owner_username'])}.db")
+                whose = str(owner["owner_username"])
             else:
                 source = db
         else:
             source = db
+    except collaboration_mod.OwnerUnavailableError as exc:
+        # D1-76/复审应修 A：协作库本身损坏/锁忙、Owner 读取失败——不是某个
+        # 筛选员库文件坏了，照旧按下面的通用 503 回答，不冒领「文件坏了」。
+        raise HTTPException(503, {"error_code": "storage_unavailable",
+                                  "message_key": "import_review.storage_unavailable",
+                                  "params": {}, "retryable": True}) from exc
+    try:
         return _corrections.archived_report_keys_for(source)
-    except (_corrections.ArchiveUnavailable,
-            collaboration_mod.OwnerUnavailableError) as exc:
-        # D1-76/复审应修 A：属主库自身不可解析（协作库损坏/锁忙、Owner 读取
-        # 失败——OwnerUnavailableError 是 CollaborationStoreCorruptError 的
-        # 父类）与归档表读失败同译：一律结构化 503 storage_unavailable，
-        # 文本 503 不再从这条路径漏出（读端点全部同形）。
+    except _corrections.ArchiveUnavailable as exc:
+        # 库文件本身读不出来（不是数据库、损坏、缺表、空文件）：照实说
+        # 「文件坏了，恢复原来的库文件」，params.libraries 说明是谁的库；
+        # 被占用等其余原因还是原来的通用 503。开关关着 / 桌面模式回到原句。
+        unreadable = library_unreadable.own_library_refusal(Path(source))
+        if unreadable is not None:
+            raise library_unreadable.unreadable_http(
+                params={"libraries": [str(whose)]}) from exc
+        # 属主库自身不可解析与归档表读失败同译：一律结构化 503
+        # storage_unavailable，文本 503 不再从这条路径漏出（读端点全部同形）。
         raise HTTPException(503, {"error_code": "storage_unavailable",
                                   "message_key": "import_review.storage_unavailable",
                                   "params": {}, "retryable": True}) from exc
@@ -5219,11 +5232,17 @@ def list_articles(
                               "message": COLLABORATION_RESERVED_NAME_MESSAGE})
                 except HTTPException as exc:
                     # 同步没做成是因为这位成员自己的库文件读不出来：说「文件坏了，恢复原来的
-                    # 库文件」，不说「目录同步暂不可用，稍后重试」。别的原因照旧往上走。
+                    # 库文件」，不说「目录同步暂不可用，稍后重试」。负责人自己的库文件读不
+                    # 出来也一样照实说（params.libraries 说明是谁的库）；被占用等其余原因
+                    # 照旧往上走。
                     unreadable_own = library_unreadable.own_library_refusal(own_db)
-                    if unreadable_own is None or exc.status_code != 503:
-                        raise
-                    raise unreadable_own from exc
+                    if unreadable_own is not None and exc.status_code == 503:
+                        raise unreadable_own from exc
+                    unreadable_owner = library_unreadable.own_library_refusal(owner_db)
+                    if unreadable_owner is not None and exc.status_code == 503:
+                        raise library_unreadable.unreadable_http(
+                            params={"libraries": [str(owner["owner_username"])]}) from exc
+                    raise
     db = _screener_db(info, screener or user["username"])
     articles = db_mod.list_articles(db, include_duplicates=include_duplicates)
     # IRL-1 B2/D1-32/F-E：撤回最后来源并选择归档的报告移出活动视图（历史读取
