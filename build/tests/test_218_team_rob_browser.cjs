@@ -894,6 +894,10 @@ async function main() {
       'the assessment of the Mountain study is saved and listed as revision 1');
 
     let recordA;
+    /* What the list of the records answers an account (the API, not the page): the assessment of
+     * one study by one coder, or null. */
+    const listedTo = async (token, study, whose) => (await must(team.base + RECORDS, { token })).records
+      .find(row => row.study_id === study && row.reviewer_id === whose) || null;
     await check('the first coder records an assessment whose rationale holds a word of its own', async () => {
       await review(mine);
       await settled(mine, 'coder');
@@ -904,8 +908,7 @@ async function main() {
       await mine.locator('#anTeamRobSave').click();
       await secondSaved(mine);
       assert.deepEqual(sent, ['POST'], 'one request records it');
-      const own = await must(team.base + RECORDS, { token: coder.token });
-      recordA = own.records.find(row => row.study_id === 'TR-S2');
+      recordA = await listedTo(coder.token, 'TR-S2', coder.username);
       assert.ok(recordA, 'the assessment is in the list its own coder is answered');
       assert.ok(JSON.stringify(recordA).includes(wordA), 'with the word');
       await shot(mine, 'team-rob-22-blind-first-coder-word');
@@ -993,7 +996,7 @@ async function main() {
       await waitFor(mine, () => document.getElementById('anTeamRobForm').hidden
         && document.querySelector('#anTeamRobMine tbody tr:nth-child(2) .an-team-rob-state').textContent === '第 2 版', 'the revision is saved and listed');
       assert.deepEqual(sent, ['PATCH']);
-      recordA = (await must(team.base + RECORDS, { token: coder.token })).records.find(row => row.study_id === 'TR-S2');
+      recordA = await listedTo(coder.token, 'TR-S2', coder.username);
       assert.ok(JSON.stringify(recordA).includes(later), 'the second word is in the revision');
       /* Something the server does push to the team: a role is given to the member who had none. The
        * page of the second coder is told of it (the card does not ask the review again for that: it
@@ -1036,6 +1039,9 @@ async function main() {
     });
 
     await check('the second coder, in the coder\'s own session, is refused by every route of the adjudicator: 403 on the first coder\'s record, the chart, the consensus, the sensitivity analysis and the saved analyses', async () => {
+      /* Each check stands on its own: when an earlier one stopped early, its records are read here. */
+      recordA = recordA || await listedTo(coder.token, 'TR-S2', coder.username);
+      recordB = recordB || await listedTo(other.token, 'TR-S2', other.username);
       const tried = await pageB.evaluate(async ({ taskId, record, own, word }) => {
         const call = async (route, options = {}) => {
           const response = await fetch('/api/tasks/' + taskId + '/analysis/risk-of-bias/v2/shared' + route, { ...options,
@@ -1102,6 +1108,8 @@ async function main() {
     });
 
     await check('the adjudicator\'s session is answered the first coder\'s assessment with its word, the second coder\'s, and the legacy record of the owner', async () => {
+      recordA = recordA || await listedTo(coder.token, 'TR-S2', coder.username);
+      recordB = recordB || await listedTo(other.token, 'TR-S2', other.username);
       const answered = await adjudicatorPage.evaluate(async taskId => {
         const response = await fetch('/api/tasks/' + taskId + '/analysis/risk-of-bias/v2/shared',
           { headers: { Authorization: 'Bearer ' + sessionStorage.getItem('rf_token') } });
