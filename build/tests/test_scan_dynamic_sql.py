@@ -178,8 +178,8 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/personal_catalog.py", 34),
     ("coscreen/personal_catalog.py", 72),
     ("coscreen/workspace_undo.py", 95),
-    ("custom_backend/main.py", 5968),
-    ("custom_backend/main.py", 11268),
+    ("custom_backend/main.py", 6044),
+    ("custom_backend/main.py", 11357),
     ("custom_backend/personal_catalog_api.py", 132),
     ("custom_backend/workspace_worklist.py", 77),
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.
@@ -188,7 +188,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("custom_backend/fulltext_retrieval.py", 51),
     ("custom_backend/screening_read_service.py", 213),
     # ---- 2.1.5 waveA（research_trace_api: ATTACH 别名 / IN 占位符 / 跨库 UNION）----
-    ("custom_backend/import_review_actions.py", 143),
+    ("custom_backend/import_review_actions.py", 144),
     ("custom_backend/research_trace_api.py", 353),
     ("custom_backend/research_trace_api.py", 389),
     ("custom_backend/research_trace_api.py", 413),
@@ -197,12 +197,12 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/db.py", 980),
     ("coscreen/db.py", 1580),
     # ---- review67 M-03 独立性守卫 IN 占位符 ----
-    ("coscreen/analysis_storage.py", 661),
+    ("coscreen/analysis_storage.py", 584),
     # ---- 2.1.5 skip 波次：executescript + 固定 _SCHEMA（158→160）----
-    ("coscreen/review_workflow.py", 298),
+    ("coscreen/review_workflow.py", 303),
     ("coscreen/review_workflow.py", 168),
     # ---- P23 keyed read（1232→1251→1529→1871→2008 五度 re-key；T1-F 单人分支插行）----
-    ("custom_backend/review_workflow_api.py", 2171),
+    ("custom_backend/review_workflow_api.py", 2207),
     # ---- P21 clear：固定表/列名映射 ----
     ("custom_backend/team_completion_clear.py", 162),
     # ---- 2026-11-20 SQLGATE：2.1.6 夜间波次 52 处逐条 triage 后登记 ----
@@ -258,7 +258,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_vote_ledger.py", 505),
     ("coscreen/team_vote_ledger.py", 727),
     # custom_backend/main.py（IN 分块占位符）
-    ("custom_backend/main.py", 2754),  # 参数绑定的成员查询
+    ("custom_backend/main.py", 2768),  # 参数绑定的成员查询
     # custom_backend/team_keyed_domain.py（固定 required_schema + IN 占位符）
     ("custom_backend/team_keyed_domain.py", 60),
     ("custom_backend/team_keyed_domain.py", 77),
