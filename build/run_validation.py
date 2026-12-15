@@ -131,7 +131,8 @@ NODE_TEST_FILES = (
     "build/tests/test_218_library_compaction_page.test.cjs",
     "build/tests/test_218_settled_refusal_page.test.cjs",
     "build/tests/coding_review.test.cjs",
-  )
+    "build/tests/analysis_rob_shared.test.cjs",
+)
 
 PY_VALIDATORS = (
     "build/validate_import_review.py",
