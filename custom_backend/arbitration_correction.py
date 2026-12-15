@@ -903,11 +903,8 @@ def run_adjudication_correction(
                     "source_generation": None,
                 })
                 correction = dict(correction, correction_id=receipt["receipt_id"])
-                # 公共柜先落盘：回执里有被换掉记录的全文，是这条记录的留痕，
-                # 这一提交失败＝整次回滚、所有库和动手之前一个字节一样。之后
-                # 才提交各人库里换掉的那几份；写窗收尾对公共柜再提交一次只是
-                # 收尾的空操作（其余保留连接回滚）。
-                inputs._reserved._commit_target()  # noqa: SLF001 - 窗内唯一的目标提交口
+                # 公共柜的每一步都成功了，才提交各人库里换掉的那几份（写窗
+                # 收尾只提交公共柜，其余保留连接回滚）。
                 for _name, conn in holders:
                     conn.commit()
                 payload = {
