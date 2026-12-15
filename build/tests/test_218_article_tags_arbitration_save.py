@@ -9,7 +9,9 @@ builds them), with the ARTICLE_TAGS switch on:
 2. removing works the same way; a single-choice group still replaces automatically;
 3. a screener without arbitration standing answers 403 with the same sentence the
    arbitration session refuses them with;
-4. the same arbitrator answering ``screen`` still hits the stage guard (409 stage_paused);
+4. the same arbitrator answering ``screen`` is still refused (403 screening_not_enabled:
+   without screening standing the participation guard answers before the stage guard,
+   so the guards are not loosened for the arbitrator);
 5. a personal task answering ``arbitration`` is a 400, as for an unknown stage value;
 6. a report outside the writable domain is a 400 ``team_flow_invalid_item_keys``;
 7. the marks saved from the arbitration page leave the research trace as it was: no
@@ -52,7 +54,7 @@ MEMBERS = ("a218asv", "a218asva", "a218asvb", "a218asvx")
 OWNER, A, B, X = MEMBERS
 KEYS = [f"D{i:02d}" for i in range(1, 4)]
 GROUPS = ("SaveGroupA", "SaveGroupB")
-TAGS = ("SaveTagA", "SaveTagB")
+TAGS = ("SaveTagA", "SaveTagB", "SaveTagC")
 MARKS = "/article-tags"
 SESSION = "/screening-arbitrations/session"
 ARBITRATION_REFUSAL = "仅任务属主或仲裁员可以保存仲裁结果。"
@@ -201,10 +203,13 @@ class ArticleTagsArbitrationSaveTests(unittest.TestCase):
     def _api(self, label):
         return f"/api/tasks/{self.task_id[label]}"
 
-    def _make_group(self, label, name, tags, expect=201):
+    def _make_group(self, label, name, tags, *, selection=None, expect=201):
+        body = {"name": name, "tags": tags}
+        if selection is not None:
+            body["selection"] = selection
         resp = self.client.post(
             f"{self._api(label)}{MARKS}/groups",
-            json={"name": name, "tags": tags}, headers=self._auth(OWNER))
+            json=body, headers=self._auth(OWNER))
         self.assertEqual(resp.status_code, expect, resp.text[:300])
         return resp.json()["group"]
 
@@ -286,9 +291,13 @@ class ArticleTagsArbitrationSaveTests(unittest.TestCase):
         self.built.add(label)
         self._build_team(label, keys, (A, B))
         defs = {}
-        for group, tag in zip(GROUPS, TAGS):
-            body = self._make_group(label, group, [tag])
-            defs[tag] = body["tags"][0]["tag_id"]
+        # SaveGroupA is single-choice: a second tag of the same group replaces
+        # the first one automatically. SaveGroupB keeps the multiple default.
+        body = self._make_group(label, GROUPS[0], [TAGS[0], TAGS[2]], selection="single")
+        defs[TAGS[0]] = body["tags"][0]["tag_id"]
+        defs[TAGS[2]] = body["tags"][1]["tag_id"]
+        body = self._make_group(label, GROUPS[1], [TAGS[1]])
+        defs[TAGS[1]] = body["tags"][0]["tag_id"]
         self.tag_defs[label] = defs
         # The screeners disagree on every key; the tags are applied while screening
         # is still open, each screener their own.
@@ -330,16 +339,21 @@ class ArticleTagsArbitrationSaveTests(unittest.TestCase):
         self._tagged_team(label)
         tag_a = self.tag_defs[label]["SaveTagA"]
         tag_b = self.tag_defs[label]["SaveTagB"]
+        tag_c = self.tag_defs[label]["SaveTagC"]
+        # The tags live in different groups: both stay (a multi-choice group keeps
+        # every tag it is given).
         self._put_marks(label, OWNER, "D02", [tag_a])
         self._put_marks(label, OWNER, "D02", [tag_b])
-        # The two tags live in different groups: both stay.
         self.assertEqual(self._mark_rows(label, OWNER, "D02"), [tag_a, tag_b])
         self._remove_marks(label, OWNER, "D02", [tag_a])
         self.assertEqual(self._mark_rows(label, OWNER, "D02"), [tag_b])
-        # A single-choice group replaces automatically (the reveal team's groups are
-        # single-choice by default): applying the same tag again keeps one entry.
+        # SaveGroupA is single-choice: applying its second tag replaces the first
+        # one automatically, under the arbitration stage too.
         self._put_marks(label, OWNER, "D02", [tag_a])
         self.assertEqual(self._mark_rows(label, OWNER, "D02"), [tag_b, tag_a])
+        resp = self._put_marks(label, OWNER, "D02", [tag_c])
+        self.assertEqual(resp.json()["after"]["tag_ids"], [tag_b, tag_c])
+        self.assertEqual(self._mark_rows(label, OWNER, "D02"), [tag_b, tag_c])
 
     def test_03_a_screener_without_arbitration_standing_is_refused_with_the_same_sentence(self):
         label = "refused"
@@ -362,11 +376,15 @@ class ArticleTagsArbitrationSaveTests(unittest.TestCase):
         label = "stages"
         self._tagged_team(label)
         tag_id = self.tag_defs[label]["SaveTagA"]
-        # The same arbitrator answering ``screen``: every stage is paused, so the
-        # title/abstract guard still refuses with stage_paused.
-        resp = self.client.put(
+        # The same arbitrator answering ``screen``: the arbitrator has no screening
+        # standing here, so the participation guard refuses before the stage guard
+        # (403, not the stage_paused a screener gets) -- the guards do not loosen
+        # for the arbitrator, which is what this request is here to pin down.
+        owner_resp = self.client.put(
             f"{self._api(label)}{MARKS}/marks/D01",
             json={"stage": "screen", "add": [tag_id]}, headers=self._auth(OWNER))
+        self.assertEqual(owner_resp.status_code, 403, owner_resp.text[:300])
+        self.assertEqual(owner_resp.json()["detail"]["error_code"], "screening_not_enabled")
         # A screener (screening enabled, no arbitration standing) answers the
         # stage guard, not the arbitration gate.
         resp = self.client.put(

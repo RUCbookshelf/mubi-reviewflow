@@ -215,6 +215,15 @@ async function waitFor(page, predicate, label, { timeout = 25000, interval = 120
   }
   throw new Error(`timed out (${label}): ${JSON.stringify(last)}`);
 }
+/* Poll the Playwright visibility of a selector until it shows, or time out. */
+async function waitVisible(page, selector, label, { timeout = 30000 } = {}) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (await page.locator(selector).isVisible()) return;
+    await page.waitForTimeout(120);
+  }
+  throw new Error(`timed out (${label}: ${selector} is not visible)`);
+}
 async function shot(page, name) {
   const file = path.join(ARTIFACTS, name + '.png');
   await page.screenshot({ path: file });
@@ -262,29 +271,45 @@ async function enterArbitration(browser, token, task, options = {}) {
   await pickTheTask(page, task);
   await quiet(page);
   await page.evaluate(() => go('arbitration'));
-  await waitFor(page, () => {
-    const footer = document.querySelector('#rf-arbitration-footer');
-    return !!footer && !footer.hidden && !!document.querySelector('#rf-arbitration-card');
-  }, 'the adjudication page shows its card', { timeout: 30000 });
+  await waitVisible(page, '#rf-arbitration-footer', 'the adjudication page shows its footer');
+  await waitVisible(page, CARD, 'the adjudication page shows its card');
   await page.waitForTimeout(700);
   return page;
 }
-const blockShown = page => waitFor(page, selector => {
-  const node = document.querySelector(selector);
-  return !!node && !node.hidden && node.querySelectorAll('input').length > 0 && node.getBoundingClientRect().height > 60;
-}, 'the tag block is shown', { arg: BLOCK });
+/* The tag block is on show the way Playwright judges visibility: a box on the layout,
+   no visibility:hidden, with its boxes and of some height. */
+const blockShown = async page => {
+  const deadline = Date.now() + 25000;
+  while (Date.now() < deadline) {
+    const tall = await page.evaluate(selector => {
+      const node = document.querySelector(selector);
+      return !!node && node.getBoundingClientRect().height > 60;
+    }, BLOCK).catch(() => false);
+    if (await page.locator(BLOCK).isVisible() && tall) return;
+    await page.waitForTimeout(120);
+  }
+  throw new Error('timed out (the tag block is not shown)');
+};
 const titleOf = page => page.evaluate(() => (document.querySelector('#rf-arbitration-card .scr-title-text') || {}).textContent || '');
 /* What the adjudication page shows (runs in the page). Only of the arbitrator: the card, the list, the panel of the original decisions. */
 function state() {
   const text = node => (node ? node.textContent : '');
+  /* Playwright's rule of visibility, computed in the page: a box on the layout and
+     no visibility:hidden (a hidden attribute alone does not decide it). */
+  const onLayout = node => {
+    if (!node) return false;
+    const rect = node.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0 && getComputedStyle(node).visibility !== 'hidden';
+  };
   const block = document.querySelector('#rf-arbitration-card .rf-tags');
   return {
     title: text(document.querySelector('#rf-arbitration-card .scr-title-text')),
-    block: !!block && !block.hidden && block.querySelectorAll('input').length > 0,
+    block: onLayout(block) && block.querySelectorAll('input').length > 0,
     boxes: [...document.querySelectorAll('#rf-arbitration-card .rf-tags input')].map(input => ({
       name: text(input.parentElement.querySelector('span')), on: input.checked, type: input.type, disabled: input.disabled })),
     status: text(document.querySelector('#rf-arbitration-card .rf-tags-status')),
-    picked: [...document.querySelectorAll('#rf-arbitration-card .rf-tags-picked .chip')].filter(node => !node.closest('[hidden]')).map(text),
+    picked: [...document.querySelectorAll('#rf-arbitration-card .rf-tags-picked .chip')].filter(onLayout).map(text),
+    pickedAll: document.querySelectorAll('#rf-arbitration-card .rf-tags-picked .chip').length,
     rows: [...document.querySelectorAll('#rf-reading-list-arbitration .rf-reading-record')].map(row => ({
       title: text(row.querySelector('.rf-reading-record-title')), tags: [...row.querySelectorAll('.rf-tag')].map(text),
       current: row.getAttribute('aria-current') === 'true', tagHeight: Math.round((row.querySelector('.rf-reading-record-tags') || row).getBoundingClientRect().height) })),
@@ -334,7 +359,7 @@ const ticksOf = seen => seen.boxes.filter(box => box.on).map(box => box.name);
 const unticked = seen => ticksOf(seen).length === 0 && seen.picked.length === 0;
 /* Of what the page shows, the few fields a failure should print. */
 const short = seen => ({ title: mark(seen.title), rows: seen.rows.map(row => [mark(row.title), row.tags]), picked: seen.picked,
-  on: ticksOf(seen), status: seen.status, notice: seen.notice, reveal: seen.reveal });
+  pickedAll: seen.pickedAll, on: ticksOf(seen), status: seen.status, notice: seen.notice, reveal: seen.reveal });
 /* The page as it is once ``pick`` holds of what it shows; still not after 15 seconds is a failure. */
 async function readWhen(page, pick, label) {
   let seen = await read(page);
@@ -353,7 +378,9 @@ async function listOpenAtRest(page) {
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
   await waitFor(page, () => {
     const dock = document.querySelector('#rf-reading-list-arbitration').closest('.rf-reading-dock');
-    return !dock.hidden && !dock.classList.contains('is-moving')
+    const rect = dock.getBoundingClientRect();
+    const shown = rect.width > 0 && rect.height > 0 && getComputedStyle(dock).visibility !== 'hidden';
+    return shown && !dock.classList.contains('is-moving')
       && document.querySelector('#rf-reading-list-arbitration').getBoundingClientRect().height > 150;
   }, 'the list is open and at rest');
   await page.waitForTimeout(400);
@@ -877,9 +904,11 @@ async function finish(browser) {
       await page.evaluate(() => go('arbitration'));
       await waitFor(page, () => (document.querySelector('#rf-arbitration-footer')?.textContent || '').includes('仲裁已归档'), 'the archived session is back', { timeout: 30000 });
       await openRow(page, CONFLICTS[1], { block: false });
-      const seen = await read(page);
+      /* The line under the title is drawn after the marks arrive: wait until it shows
+         (Playwright visibility), then pin the rest of the read-only state. */
+      const seen = await readWhen(page, one => one.picked.join() === TAGS_OF_MINE[CONFLICTS[1]].join()
+        && !one.block, 'the line under the title names the tags of the arbitrator; no block');
       assert.equal(seen.block, false, 'no block with boxes on a report in effect');
-      assert.deepEqual(seen.picked, TAGS_OF_MINE[CONFLICTS[1]], 'the line under the title names the tags of the arbitrator');
       assert.equal(await page.locator('#rf-arbitration-include').count(), 0, 'as before: no decision button');
       assert.equal(await page.locator('#rf-arbitration-card .rf-tags').count(), 0, 'the block is not in the card at all');
       assert.ok(seen.rows.every(row => row.tags.join() === (TAGS_OF_MINE[row.title] || []).join()), 'the rows carry the tags of the arbitrator only');
@@ -908,8 +937,14 @@ async function finish(browser) {
       await bare.evaluate(() => go('arbitration'));
       await waitFor(bare, () => !!document.querySelector('#rf-arbitration-card'), 'the card is shown', { timeout: 30000 });
       await bare.waitForTimeout(1200);
-      assert.equal(await bare.locator('#rf-arbitration-reader .rf-tags, #rf-arbitration-reader .rf-tags-picked:not([hidden]), #rf-arbitration-reader .rf-tag, #rf-arbitration-reader .rf-reading-tag-manage:not([hidden])').count(), 0,
-        'no block, no line under the title, no tag on a row, no way to the page that manages the groups');
+      /* Playwright visibility, not the hidden attribute: nothing of the tags shows
+         (absent, or present but not on the layout). */
+      for (const selector of ['#rf-arbitration-reader .rf-tags', '#rf-arbitration-reader .rf-tags-picked',
+        '#rf-arbitration-reader .rf-tag', '#rf-arbitration-reader .rf-reading-tag-manage']) {
+        for (const node of await bare.locator(selector).all()) {
+          assert.ok(!(await node.isVisible()), 'nothing of the tags shows: ' + selector);
+        }
+      }
       assert.deepEqual(bare.tagRequests, [], 'not one request of the tags');
       await bare.locator('#arbitrationConditionsToggle').click();
       await bare.locator(PANEL).waitFor({ state: 'visible', timeout: 8000 });
