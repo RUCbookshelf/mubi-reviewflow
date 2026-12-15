@@ -2000,5 +2000,9 @@
   for (const [k, v] of Object.entries({
     '有筛选库文件读不出来，任务包没有导出：{libraries}。请先恢复原来的库文件，再导出。': 'يتعذر قراءة ملف مكتبة الفرز، لذلك لم تُصدَّر حزمة المهمة: {libraries}. استعد ملف المكتبة الأصلي أولًا ثم أعد التصدير.'
   })) window.RFArabic.set(k, v);
+  /* The name of the team consensus review among the tools of the analysis page (navigation_locale.js). */
+  for (const [k, v] of Object.entries({
+    '团队共评': 'مراجعة التوافق في الفريق'
+  })) window.RFArabic.set(k, v);
   if (window.RFLang?.get?.() === 'ar') window.RFLang.set?.('ar');
 })();

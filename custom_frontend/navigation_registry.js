@@ -37,6 +37,7 @@
     {id:'studies',group:'data',label:'研究与报告',view:'anJumpStudies',keywords:'study report source'},
     {id:'features',group:'data',label:'研究特征',view:'anJumpFeatures',keywords:'summary cross-tab year'},
     {id:'risk-of-bias',group:'data',label:'偏倚风险评价',view:'anJumpRob',exclude:['anRobSensitivityPanel'],keywords:'RoB 2 ROBINS-I QUADAS-2'},
+    {id:'team-rob',group:'data',label:'团队共评',view:'anJumpTeamRob',teamOnly:true,keywords:'RoB 2 ROBINS-I QUADAS-2 consensus'},
     {id:'effect-entry',group:'effects',label:'效应量录入与计算',view:'entry',keywords:'SMD MD RR OR HR Fisher z SMCR SMCC median paired cluster multi-arm'},
     {id:'study-intervals',group:'effects',label:'单研究区间与换算',view:'anIntervalsPanel',keywords:'CI NNT rate risk survival'},
     {id:'pooled-effect',group:'synthesis',label:'合并效应与森林图',view:'synthesis',tab:'results',keywords:'forest fixed random DL PM REML'},
@@ -99,6 +100,17 @@
     if(parts.length===3)return{page:'analysis',group:parts[2]};
     const tool=toolMap.get(parts[3]);return tool?.group===parts[2]?routeFor(tool):null;
   }
+  /* A tool marked teamOnly belongs to team tasks. The shared review of risk of bias
+     (window.AnalysisRobShared) asks the server once per task whether the task on screen is a team
+     task and knows the switch of its page. Such a tool is listed once that is known to be so (a task
+     it is not known for yet does not list it). It can still be gone to while that is not known to be
+     otherwise, so that a link to it does not turn away before the answer; the analysis page then
+     leads to the tool above it once the answer is no. */
+  const shared=()=>window.AnalysisRobShared;
+  const teamTask=()=>shared()?.teamTask();
+  function listed(tool){return !tool?.teamOnly||(shared()?.isOn()===true&&teamTask()===true);}
+  function reachable(tool){return !tool?.teamOnly||(shared()?.isOn()===true&&teamTask()!==false);}
+  const offered=list=>list.filter(listed);
   function fromView(view,tab){return tools.find(tool=>tool.view===view&&(!tab||tool.tab===tab))||null;}
   function forElement(id){
     if(Object.hasOwn(legacy,id))return legacy[id]?toolMap.get(legacy[id]):null;
@@ -117,5 +129,5 @@
   window.RFNavigation=Object.freeze({pages:Object.freeze(pages),stages:Object.freeze(stages),groups:Object.freeze(groups),tools:Object.freeze(tools),
     page:id=>pageMap.get(id),group:id=>groupMap.get(id),tool:id=>toolMap.get(id),
     stage:id=>stages.find(item=>item.id===id),siblings:id=>pages.filter(item=>item.stage===pageMap.get(id)?.stage),
-    methods:group=>group?tools.filter(item=>item.group===group):tools,href,parse,routeFor,fromView,forElement});
+    methods:group=>group?tools.filter(item=>item.group===group):tools,href,parse,routeFor,fromView,forElement,listed,reachable,offered});
 })();

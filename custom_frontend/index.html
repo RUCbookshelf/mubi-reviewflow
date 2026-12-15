@@ -757,7 +757,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 #importNotices button.done{color:var(--primary)}
 #importNotices button.failed{color:var(--danger)}
 </style>
-<link rel="stylesheet" href="./analysis_workbench.css?v=20261206-who-name-wrap">
+<link rel="stylesheet" href="./analysis_workbench.css?v=20261215-team-rob-shell">
 <link rel="stylesheet" href="./workspace_shell.css?v=20261206-who-name-wrap">
 <link rel="stylesheet" href="./reader_page.css?v=20261213-arbws8-align">
 <link rel="stylesheet" href="./pilot_review.css?v=20261121-216">
@@ -2233,6 +2233,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
       <p class="hint">Risk-of-bias judgments are not numeric quality weights. See Cochrane Handbook ch. 8 and ch. 10 for risk-of-bias assessment and sensitivity analysis; verify the original guidance and cite the assessment framework, synthesis method and study reports. Exclusion changes the analysis set and cannot establish that bias caused a result.</p>
     </details>
   </div>
+  <div class="card" id="anJumpTeamRob"><b>团队共评</b></div>
   <div class="card" id="anJumpDta">
     <b>诊断准确性</b>
     <div class="row"><select class="input" id="anDtaStudy" aria-label="Diagnostic study"></select>
@@ -5386,7 +5387,7 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261215-arabic-package-unreadable"></script>
+<script src="./arabic_locale.js?v=20261215-arabic-team-rob"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
 <script src="./interface_locale.js?v=20261214-import-tidying-ended"></script>
 <script src="./research_trace_locale.js?v=20261121-dictionary"></script>
@@ -5399,9 +5400,9 @@ function createBackground(canvas) {
 <script src="./restart_app_locale.js?v=20261006-power1"></script>
 <script src="./batch6_locale.js?v=20261210-owner-on-record"></script>
 <script src="./help_locale.js?v=20261215-help-coding-review"></script>
-<script src="./navigation_locale.js?v=20261206-workspace-account"></script>
+<script src="./navigation_locale.js?v=20261215-team-rob-label"></script>
 <script src="./workflow-progress-locale.js?v=20261206-progress-templates-v2"></script>
-<script src="./navigation_registry.js?v=20261212-arb-conflict-rename"></script>
+<script src="./navigation_registry.js?v=20261215-team-rob-tool"></script>
 <script src="./app_module_loader.js?v=20261112-ui-polish"></script>
 
 <script>
@@ -6022,7 +6023,7 @@ const featureRoutes=[['import', null], ['home', 'ml'], ['screen', null], ['fullt
 $$('.page[data-p="home"] .steps .step').forEach((card,index)=>{
   const [page,tab]=featureRoutes[index] || ['home',null];
   card.setAttribute('role','button');card.tabIndex=0;
-  const open=async()=>{if(await go(page)){if(tab)window.WorkflowControls?.homeTab?.(tab);if(index===8)window.RFWorkspaceShell?.navigate?.({page:'analysis',group:'data',tool:'risk-of-bias'});}};
+  const open=async()=>{if(await go(page)){if(tab)window.WorkflowControls?.homeTab?.(tab);if(index===8)window.RFWorkspaceShell?.navigate?.({page:'analysis',group:'data',tool:window.AnalysisRobShared?.teamEntry?.()===true?'team-rob':'risk-of-bias'});}};
   card.addEventListener('click',open);
   card.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();open();}});
 });
@@ -12139,6 +12140,10 @@ async function enterApp() {
     /* 编码核对台的开关也是只在这里读一次：关着时没有入口按钮、核对台打不开；
        老服务器的回话里没有这一项、或者读不到时照显示。 */
     globalThis.RFCodingReview?.setSwitch(runtime.coding_review_page !== false);
+    /* 团队共评的开关也是只在这里读一次：关着时分析页里没有「团队共评」、它的地址改道到「偏倚风险评价」，
+       个人工具顶部的提示和跳转按钮、文献评价工作台里的按钮都不显示；老服务器的回话里没有这一项、
+       或者读不到时照显示。 */
+    globalThis.AnalysisRobShared?.setSwitch(runtime.team_rob_page !== false);
   } catch (_) { runtimeMode = 'desktop'; restartSupported = false; saveInBackground = false; decisionBatchSubmit = false; }
   $('#rf-restart-button').hidden = !restartSupported;
   /* 先问一次导入提醒（所有任务页上方那一小块）：不等任务列表、进度、团队那些读完。 */
@@ -12331,8 +12336,8 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dta_likelihood_ratios.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dta_exploratory_lr.js?v=20261030-r8fl4"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_sensitivity.js?v=20260929-ui3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_navigation.js?v=20261126-irl-r7"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_shell.js?v=20261121-216"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_navigation.js?v=20261215-team-rob-offer"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_shell.js?v=20261215-team-rob-menu"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./sidebar_sheet.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_interface.js?v=20260929-ui3"></script>
 <script src="./workflow_locale.js?v=20261214-settled-card-sentences"></script>
@@ -12402,9 +12407,11 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_locale.js?v=20261112-r67"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor_locale.js?v=20261121-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor.js?v=20261112-ui-polish"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_shared_locale.js?v=20261215-team-rob-dictionary"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_shared.js?v=20261215-team-rob-page"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./assessment_tables_locale.js?v=20261212-appraisal-task-updated"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_grade.js?v=20261128-merge"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./appraisal_workspace.js?v=20261212-appraisal-task-updated"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./appraisal_workspace.js?v=20261215-team-rob-button"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./coding_worklist.js?v=20261214-worklist-desk-button"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./coding_review_locale.js?v=20261214-coding-review-open-desk-words"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./coding_review.js?v=20261215-coding-review-two-models"></script>

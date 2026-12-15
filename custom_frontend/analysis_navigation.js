@@ -570,15 +570,30 @@
     if(saved.editing)openEditor(saved.editor);else allButton.focus({preventScroll:true});
   }
   function applyRoute(route,options={}){
-    const tool=registry.tool(route.tool);
-    if(tool){renderTool(tool,{...options,anchor:route.anchor||options.anchor});return;}
+    let tool=registry.tool(route.tool),anchor=route.anchor||options.anchor;
+    /* A tool of team tasks only that may not be shown on the task on screen (not a team task, or
+       the page of the shared review is switched off) leads to the tool listed above it, the
+       personal tool; the address in the window follows, so a reload lands there as well. */
+    if(tool?.teamOnly&&!registry.reachable(tool)){
+      const at=registry.tools.indexOf(tool);tool=at>0?registry.tools[at-1]:null;anchor=options.anchor;
+      const hash=tool&&registry.href(registry.routeFor(tool));
+      if(hash&&location.hash!==hash)history.replaceState({workspace:'analysis'},'',hash);
+    }
+    if(tool){renderTool(tool,{...options,anchor});return;}
     openCatalog(route.group,options);
+  }
+  /* The shared review learned whether the task on screen is a team task, or its switch turned:
+     list the tools again, and a tool of team tasks only that is on screen and may not be shown any
+     more now gives way (applyRoute). */
+  function refreshOffer(){
+    refreshNavigation();announceRoute();
+    if(state.tool?.teamOnly&&!registry.reachable(state.tool))applyRoute(registry.routeFor(state.tool));
   }
   // Compatibility for existing internal callers and saved #an... links.
   function activate(view,restoreScroll=false){
     if(view==='all'||view==='catalog'){openCatalog();return;}
     const tool=registry.tool(view)||registry.fromView(view);
-    if(tool)renderTool(tool,{restoreScroll});
+    if(tool)applyRoute(registry.routeFor(tool),{restoreScroll});
   }
   function viewFor(id){return registry.forElement(id)?.view||null;}
   function reveal(id){
@@ -594,22 +609,22 @@
   function refreshNavigation(){
     const term=search.value.trim().toLocaleLowerCase();let found=0;
     for(const link of links){
-      const tool=registry.tool(link.dataset.anTool),match=matches(tool,term);link.hidden=!match;
+      const tool=registry.tool(link.dataset.anTool),match=matches(tool,term)&&registry.listed(tool);link.hidden=!match;
       link.textContent=T(tool.label);if(match)found++;
       if(!state.catalog&&state.tool?.id===tool.id)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');
     }
     for(const panel of groupPanels){
-      const group=panel.dataset.anGroupPanel,match=registry.methods(group).some(tool=>matches(tool,term));
+      const group=panel.dataset.anGroupPanel,match=registry.offered(registry.methods(group)).some(tool=>matches(tool,term));
       panel.hidden=term?!match:group!==(state.catalog?state.catalogGroup:state.tool?.group);
       panel.closest('.an-category-node').hidden=term?!match:false;
     }
     for(const control of groupButtons){
       const group=registry.group(control.dataset.anGroup),active=group.id===(state.catalog?state.catalogGroup:state.tool?.group);
-      control.replaceChildren(h('span',{text:T(group.label)}),h('span',{class:'an-category-count','aria-hidden':'true',text:String(registry.methods(group.id).length)}));
+      control.replaceChildren(h('span',{text:T(group.label)}),h('span',{class:'an-category-count','aria-hidden':'true',text:String(registry.offered(registry.methods(group.id)).length)}));
       control.setAttribute('aria-pressed',String(active));
     }
-    allButton.replaceChildren(h('span',{text:T('全部方法')}),h('span',{class:'an-all-count','aria-hidden':'true',text:String(registry.tools.length)}));
-    allButton.setAttribute('aria-label',T('全部方法')+' · '+T('共 {0} 个方法入口',registry.tools.length));
+    allButton.replaceChildren(h('span',{text:T('全部方法')}),h('span',{class:'an-all-count','aria-hidden':'true',text:String(registry.offered(registry.tools).length)}));
+    allButton.setAttribute('aria-label',T('全部方法')+' · '+T('共 {0} 个方法入口',registry.offered(registry.tools).length));
     allButton.setAttribute('aria-pressed',String(state.catalog&&!state.catalogGroup));
     allButton.classList.toggle('is-current',state.catalog&&!state.catalogGroup);
     noMatch.textContent=T('未找到匹配的方法');noMatch.hidden=found>0;
@@ -628,7 +643,7 @@
       const heading=section.querySelector('[data-catalog-group]');heading.textContent=T(registry.group(groupId).label);
       section.querySelector('header p').textContent=T(registry.group(groupId).description);
       for(const item of section.querySelectorAll('[data-catalog-tool]')){
-        const tool=registry.tool(item.dataset.catalogTool),match=(!group||tool.group===group.id)&&matches(tool,term);item.hidden=!match;
+        const tool=registry.tool(item.dataset.catalogTool),match=(!group||tool.group===group.id)&&matches(tool,term)&&registry.listed(tool);item.hidden=!match;
         item.querySelector('a>span').textContent=T(tool.label);if(match){visible++;count++;}
       }
       section.hidden=!visible;
@@ -780,6 +795,6 @@
   });
   $id('anCopyMethods').addEventListener('click',async()=>{try {const text=$id('anUsedMethods').innerText;if(!text)return;await navigator.clipboard.writeText(text);toast(T('已复制'),'inc');}catch{toast(T('复制失败，请手动选择文本。'),'warn');}});
   // Exposed for integration tests and other existing deep-link helpers, not API state.
-  window.RFAnalysisWorkspace=Object.freeze({activate,selectTab,openEditor,closeEditor,refreshLayout,applyRoute,currentRoute,reveal,returnToTool});
+  window.RFAnalysisWorkspace=Object.freeze({activate,selectTab,openEditor,closeEditor,refreshLayout,applyRoute,refreshOffer,currentRoute,reveal,returnToTool});
   updateResultUI();fromHash();
 })();

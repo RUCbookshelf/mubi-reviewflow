@@ -160,7 +160,7 @@
     if(page.id==='analysis'&&route.group){
       const group=registry.group(route.group);
       makeLevel({id:'group',label:group.label,route:{page:'analysis',group:group.id},current:!route.tool,menuLabel:'切换分析模块',items:registry.groups.map(item=>({label:item.label,route:{page:'analysis',group:item.id},current:item.id===group.id}))});
-      if(route.tool){const tool=registry.tool(route.tool);makeLevel({id:'tool',label:tool.label,route:registry.routeFor(tool),current:true,menuLabel:'切换分析方法',items:registry.methods(tool.group).map(item=>({label:item.label,route:registry.routeFor(item),current:item.id===tool.id}))});}
+      if(route.tool){const tool=registry.tool(route.tool);makeLevel({id:'tool',label:tool.label,route:registry.routeFor(tool),current:true,menuLabel:'切换分析方法',items:registry.offered(registry.methods(tool.group)).map(item=>({label:item.label,route:registry.routeFor(item),current:item.id===tool.id}))});}
     }
     if(S.page)document.title=T(page.label)+' · ReviewFlow';
   }

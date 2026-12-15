@@ -783,6 +783,10 @@
 
   function render(retryAction = null) {
     if (!active() || !catalog || !recommendation) return;
+    /* The way to the team consensus review, next to the way to the personal tool: on a team task only,
+       and when the page of the review is switched on (window.AnalysisRobShared says both). */
+    const entry = window.AnalysisRobShared?.teamEntry?.() === true
+      ? [button('robTeam.go_team', () => window.AnalysisRobShared.open())] : [];
     const focusKey = host.contains(document.activeElement) ? document.activeElement.dataset.appraisalFocus : null;
     if(focusKey)returnFocus=focusKey;
     const scrollTop = host.scrollTop;
@@ -831,6 +835,7 @@
       ...(form ? [form] : selected ? [citation(selected, true)] : []),
       history,
       tr('p','polish.appraisal_source',{class:'hint'}),button('polish.open_legacy_rob',async()=>{if(window.RFWorkspaceShell)await RFWorkspaceShell.navigate({page:'analysis',group:'data',tool:'risk-of-bias'});else if(await go('analysis')!==false)document.getElementById('anJumpRob')?.scrollIntoView({block:'start'});}),
+      ...entry,
       recommendationCards(), linkedTools());
     const team = teamActions();
     if (team) host.append(team);
@@ -933,6 +938,9 @@
   });
   document.addEventListener('reviewflow:workflow-changed', () => { permissionRequest = null; syncTeamCards(); });
   document.addEventListener('reviewflow:workspace-changed', syncTeamCards);
+  /* The shared review of risk of bias learned whether this is a team task after the workspace was
+     drawn: the button of the review follows (render draws nothing while no article is open). */
+  document.addEventListener('reviewflow:team-rob-offer-changed', () => render());
   document.addEventListener('reviewflow:language-changed', () => {
     appraisalTab.textContent = T('appraisal.title');
     codingTab.textContent = T('数据提取与编码');

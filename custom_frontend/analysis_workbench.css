@@ -288,3 +288,17 @@ body[data-workspace="analysis"] #whoName {min-width:0;overflow-wrap:anywhere}
 
 #anSensitivityWorkspace > .row > #anSensitivityBootType{flex-basis:220px;min-width:220px}
 #anIpdSurvivalTies{min-width:420px}
+
+/* The team consensus review of risk of bias (analysis_rob_shared.js): the notice on top of the
+   personal tool in a team task, the banner of the card and its tabs. An element that is hidden is
+   not drawn, whatever its own display says. */
+.page[data-p="analysis"] .an-team-notice {display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin:10px 0;padding:10px 12px;border:1px solid var(--border);border-left:3px solid var(--primary);border-radius:10px;background:var(--surface)}
+.page[data-p="analysis"] .an-team-notice[hidden],
+.page[data-p="analysis"] .an-team-rob-banner[hidden] {display:none}
+.page[data-p="analysis"] .an-team-rob-banner {margin:10px 0;padding:10px 12px;border:1px solid var(--border);border-left:3px solid var(--primary);border-radius:10px;background:var(--surface);font-weight:600;line-height:1.6}
+.page[data-p="analysis"] .an-team-rob-tabs {display:flex;flex-wrap:wrap;gap:4px 6px;margin:10px 0;border-bottom:1px solid var(--border)}
+.page[data-p="analysis"] .an-team-rob-tabs:empty {display:none}
+.page[data-p="analysis"] .an-team-rob-tab {border:0;border-bottom:2px solid transparent;border-radius:6px 6px 0 0;background:none;color:var(--muted);padding:6px 10px;font:inherit;cursor:pointer}
+.page[data-p="analysis"] .an-team-rob-tab:hover {color:var(--ink)}
+.page[data-p="analysis"] .an-team-rob-tab[aria-selected="true"] {color:var(--ink);border-bottom-color:var(--primary);font-weight:600}
+.page[data-p="analysis"] .an-team-rob-panel {margin:10px 0;padding:4px 0 0 2px}
