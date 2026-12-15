@@ -20,10 +20,14 @@
  *    put back after a reload, the same on an English interface.
  *  - the blind review: the first coder records an assessment whose rationale holds a word of its
  *    own; on the page of a second coder neither that word nor that record is to be found (not in
- *    what the card shows, not in what the browser storage keeps, not in the answers the review
- *    routes gave the page), the second coder has no tab of the adjudicator, and in the second
- *    coder's own session every route of the adjudicator answers 403; the adjudicator's session is
- *    answered the first coder's assessment with the word.
+ *    what the card shows, not in what the fields hold, not in what the browser storage keeps, not
+ *    in the answers the review routes gave the page), the second coder has no tab of the
+ *    adjudicator, and in the second coder's own session every route of the adjudicator answers 403
+ *    while the routes of the personal tool answer nothing of the team's records; while the page of
+ *    the second coder is open the first coder writes again and the server pushes a change of the
+ *    team to that page, and when the page comes back to the review and asks everything again,
+ *    neither word is in anything the server answered that page nor in anything it pushed to it;
+ *    the adjudicator's session is answered the first coder's assessment with the word.
  *
  * With REVIEWFLOW_TEAM_ROB_OFF=1 (the instance was started with the switch off): nothing of the
  * review is offered on a team task and the address leads to the personal tool.
@@ -311,13 +315,18 @@ async function settled(page, role) {
 async function closePages(pages) {
   for (const opened of pages) await opened.context().close().catch(() => {});
 }
-/* What the review routes answered a page, as the network panel of the browser shows it: method,
- * route, status and the text of the answer. settle() waits until every answer sent was read. */
-function watchAnswers(page) {
+/* What the page was answered, as the network panel of the browser shows it: method, route, status
+ * and the text of the answer. By default the routes of the review only; with every: true every
+ * route under /api/ except the stream of events (a stream has no end to read up to; what it
+ * pushes is caught by the page itself, see recordPushes). settle() waits until every answer sent
+ * was read. */
+function watchAnswers(page, { every = false } = {}) {
   const answers = [], pending = new Set();
   page.on('response', response => {
     const route = new URL(response.url()).pathname;
-    if (!route.includes('/risk-of-bias/v2/shared')) return;
+    if (every) {
+      if (!route.includes('/api/') || String(response.headers()['content-type'] || '').includes('text/event-stream')) return;
+    } else if (!route.includes('/risk-of-bias/v2/shared')) return;
     const job = (async () => {
       let text;
       try { text = await response.text(); } catch (error) { text = 'not read: ' + error.message; }
@@ -326,7 +335,26 @@ function watchAnswers(page) {
     pending.add(job);
     job.finally(() => pending.delete(job));
   });
-  return { answers, settle: async () => { while (pending.size) await Promise.all([...pending]); } };
+  /* Waits until every answer sent was read, but no longer than ten seconds: an answer that never
+   * ends must not hold the gate until it counts as hung. */
+  return { answers, settle: async () => {
+    const deadline = Date.now() + 10000;
+    while (pending.size && Date.now() < deadline) await Promise.race([Promise.all([...pending]), sleep(500)]);
+  } };
+}
+/* Before the page is opened: every event the server pushes to it is kept as it arrives. The page
+ * listens for its events by their type, so every type it listens for is listened for here too. */
+function recordPushes(context) {
+  return context.addInitScript(() => {
+    const Source = window.EventSource;
+    window.__pushes = [];
+    window.EventSource = class extends Source {
+      addEventListener(type, ...rest) {
+        super.addEventListener(type, event => { window.__pushes.push({ type, data: String(event.data ?? '') }); });
+        return super.addEventListener(type, ...rest);
+      }
+    };
+  });
 }
 /* Is a word anywhere on the page: in its markup, in what its fields hold, in what the browser
  * storage of this tab keeps. */
@@ -831,9 +859,12 @@ async function main() {
      * rationale holds a word of its own; the second coder records one of the second coder's own with
      * another word. Then: on the second coder's page neither the first coder's word nor the first
      * coder's record is to be found, the answers the review routes gave that page hold the second
-     * coder's own assessment and nothing of anyone else's, and there is no tab of the adjudicator. In
-     * the second coder's own session (the token of that page) every route of the adjudicator refuses
-     * the coder. The adjudicator's session is answered the first coder's assessment with the word. */
+     * coder's own assessment and nothing of anyone else's, and there is no tab of the adjudicator;
+     * while that page is open the first coder writes again and the page is told of a change in the
+     * team, and nothing of the new word reaches it either; in the second coder's own session (the
+     * token of that page) every route of the adjudicator refuses the coder and the routes of the
+     * personal tool answer nothing of the team; the adjudicator's session is answered the first
+     * coder's assessment with the word. */
     const other = Object.assign(await account('team-coder2' + run), { business: 'coder' });
     const wordOf = name => name + '-' + hex(6);
     const wordA = wordOf('Aurora'), wordB = wordOf('Borealis');
@@ -880,7 +911,7 @@ async function main() {
       await shot(mine, 'team-rob-22-blind-first-coder-word');
     });
 
-    let pageB, recordB;
+    let pageB, recordB, everything;
     await check('the second coder\'s page holds nothing of the first coder\'s assessment: not the word, not the record in the answers the page got, and no tab of the adjudicator', async () => {
       /* The owner keeps a legacy personal record of the same result scope: the adjudicator's answer
        * has it, so a coder's empty list of legacy records is a real answer and not an empty task. */
@@ -889,9 +920,11 @@ async function main() {
         domains: Object.fromEntries(DOMAINS.map(key => [key, {judgement: 'low', rationale: 'The owner\'s legacy personal record.'}])),
         overall: 'low', overall_rationale: 'The owner\'s legacy personal record.', source_key: seeded.keys[1] } });
       assert.equal(legacy.assessments.length, 1, 'the owner\'s legacy record is kept');
-      pageB = await open(browser, other.token);
+      pageB = await open(browser, other.token, { beforeGoto: recordPushes });
       pages.push(pageB);
       const network = watchAnswers(pageB);
+      /* From here on everything the server answers this page is kept as well. */
+      everything = watchAnswers(pageB, { every: true });
       await pickTheTask(pageB, team);
       await learned(pageB);
       const seen = await review(pageB);
@@ -947,6 +980,61 @@ async function main() {
       await shot(pageB, 'team-rob-24-blind-second-coder-own-form');
     });
 
+    await check('while the page of the second coder is open, the first coder writes again: nothing of it reaches that page, neither through the answers nor through what the server pushes', async () => {
+      const later = wordOf('Aurora');
+      /* The first coder revises the assessment: another word goes in. */
+      await review(mine);
+      await settled(mine, 'coder');
+      await mine.locator('#anTeamRobAct-1-edit').click();
+      await waitFor(mine, () => !document.getElementById('anTeamRobForm').hidden, 'the form of the first coder\'s assessment');
+      await mine.locator(field('rationale:selection of reported result')).fill('The report followed its plan; see ' + later + '.');
+      const sent = sentWrites(mine);
+      await mine.locator('#anTeamRobSave').click();
+      await waitFor(mine, () => document.getElementById('anTeamRobForm').hidden
+        && document.querySelector('#anTeamRobMine tbody tr:nth-child(2) .an-team-rob-state').textContent === '第 2 版', 'the revision is saved and listed');
+      assert.deepEqual(sent, ['PATCH']);
+      recordA = (await must(team.base + RECORDS, { token: coder.token })).records.find(row => row.study_id === 'TR-S2');
+      assert.ok(JSON.stringify(recordA).includes(later), 'the second word is in the revision');
+      /* Something the server does push to the team: a role is given to the member who had none. The
+       * page of the second coder is told of it (the card does not ask the review again for that: it
+       * listens for another word, which only the owner's own page says). Then, as the one who asks
+       * would after a while, the card is left and come back to: the review is asked again, and what
+       * is looked at below is read once the list of the records was answered once more. */
+      const lists = () => everything.answers.filter(answer => answer.method === 'GET' && answer.route.endsWith(RECORDS)).length;
+      const listsBefore = lists(), answeredBefore = everything.answers.length;
+      await must(team.base + '/collaboration/business-role/' + norole.userId, { method: 'PUT', token: owner.token, body: { business_role: 'coder' } });
+      await waitFor(pageB, () => (window.__pushes || []).some(push => push.data.includes('team-role-changed')),
+        'the page of the second coder is told of the team', { timeout: 15000 });
+      await go(pageB, { page: 'analysis', group: 'data', tool: 'risk-of-bias' });
+      await go(pageB, { page: 'analysis', group: 'data', tool: 'team-rob' });
+      let again = { lists: lists() };
+      for (let attempt = 0; attempt < 100 && again.lists <= listsBefore; attempt++) { await sleep(150); again.lists = lists(); }
+      assert.ok(again.lists > listsBefore, `the page asked the list of the records again (${JSON.stringify(again)})`);
+      await everything.settle();
+      await waitFor(pageB, () => window.AnalysisRobShared.role() === 'coder'
+        && document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the card of the second coder is back with its list');
+      await settled(pageB, 'coder');
+      /* A moment of quiet, then what was answered in it is read to the end. */
+      await pageB.waitForTimeout(800);
+      await everything.settle();
+      const pushed = await pageB.evaluate(() => window.__pushes);
+      const answered = everything.answers.slice(answeredBefore);
+      note('what the server answered and pushed to the page of the second coder meanwhile',
+        { pushed: pushed.map(push => push.type + ' ' + push.data), answered: [...new Set(answered.map(answer => answer.route.replace(/^.*\/api\//, '/api/')))].sort() });
+      assert.ok(pushed.length >= 1, 'events do reach this page: the search of what was pushed is a real one');
+      assert.ok(answered.length >= 2, 'the page asked again: the search of what was answered is a real one');
+      /* Everything the server ever answered this page since it was opened, and everything it pushed. */
+      const words = [wordA, later], ids = [recordA.record_id];
+      for (const text of [...pushed.map(push => push.data), ...everything.answers.map(answer => answer.text)]) {
+        for (const word of words) assert.equal(text.includes(word), false, 'neither word of the first coder is pushed or answered to the second coder');
+        for (const id of ids) assert.equal(text.includes(id), false, 'the record of the first coder is neither');
+      }
+      assert.deepEqual(await listRows(pageB), [['River study', '—', '未评'], ['Mountain study', 'RoB 2 · 2019-08-22 · 分配效应', '第 1 版']],
+        'the list of the second coder is what it was');
+      assert.deepEqual(await wordOnPage(pageB, wordA), { markup: false, fields: false, storage: false });
+      await shot(pageB, 'team-rob-25-blind-second-coder-after-push');
+    });
+
     await check('the second coder, in the coder\'s own session, is refused by every route of the adjudicator: 403 on the first coder\'s record, the chart, the consensus, the sensitivity analysis and the saved analyses', async () => {
       const tried = await pageB.evaluate(async ({ taskId, record, own, word }) => {
         const call = async (route, options = {}) => {
@@ -966,6 +1054,15 @@ async function main() {
         domains['missing outcome data'].rationale = 'Rewritten by another coder (' + word + ').';
         const assessment = { record_kind: 'consensus', consensus_set_id: 'tried-by-a-coder', consensus_rationale: 'tried by a coder',
           ...scope, result_links: copy(own.result_links), domains: copy(own.domains), overall: copy(own.overall) };
+        /* The routes of the personal tool (no "shared" in their address) read the library of the one
+         * who asks; in a team task that is not the owner's library the team's records live in. */
+        const personal = async route => {
+          const response = await fetch('/api/tasks/' + taskId + route,
+            { headers: { Authorization: 'Bearer ' + sessionStorage.getItem('rf_token') } });
+          let body = null;
+          try { body = await response.json(); } catch (_) {}
+          return { status: response.status, body };
+        };
         return {
           list: await call(''),
           firstCodersRecord: await call('/' + encodeURIComponent(record.record_id) + '?expected_revision=' + record.revision,
@@ -979,9 +1076,12 @@ async function main() {
           savedAnalyses: await call('/runs'),
           savedAnalysis: await call('/runs/none'),
           export: await call('/runs/none/export?format=csv'),
+          personalLegacy: await personal('/analysis/risk-of-bias'),
+          personalRecords: await personal('/analysis/risk-of-bias/v2'),
         };
       }, { taskId: team.taskId, record: recordA, own: recordB, word: wordB });
-      note('what the routes answer the second coder', Object.fromEntries(Object.entries(tried).map(([name, answer]) => [name, answer.status + ' ' + answer.code])));
+      note('what the routes answer the second coder', Object.fromEntries(Object.entries(tried)
+        .map(([name, answer]) => [name, answer.status + ' ' + (answer.code ?? '')])));
       assert.equal(tried.list.status, 200, 'the list is answered to a coder');
       assert.deepEqual(tried.list.body.records.map(row => row.reviewer_id), [other.username], 'with the coder\'s own assessments only: the read of everyone\'s records is filtered, not refused');
       assert.equal(JSON.stringify(tried.list.body).includes(wordA), false);
@@ -991,6 +1091,14 @@ async function main() {
         assert.equal(tried[name].status, 403, name + ' is refused to a coder');
         assert.equal(tried[name].code, 'rob_access_denied', name + ' is refused before anything is read');
       }
+      for (const name of ['personalLegacy', 'personalRecords']) {
+        assert.equal(tried[name].status, 200, name + ' is answered');
+        assert.equal(JSON.stringify(tried[name].body).includes(wordA), false, name + ' holds nothing of the first coder\'s assessment');
+        assert.equal(JSON.stringify(tried[name].body).includes(recordA.record_id), false, name + ' holds nothing of the first coder\'s record');
+      }
+      assert.deepEqual(tried.personalRecords.body.records, [], 'the personal records of the second coder hold nothing of the team');
+      assert.deepEqual(tried.personalRecords.body.legacy_pending, []);
+      assert.equal(tried.personalLegacy.body.assessments.length, 0, 'and the owner\'s legacy record is not there either');
     });
 
     await check('the adjudicator\'s session is answered the first coder\'s assessment with its word, the second coder\'s, and the legacy record of the owner', async () => {
@@ -1009,7 +1117,7 @@ async function main() {
       assert.equal(answered.body.legacy_pending.length, 1, 'and the legacy record of the owner');
       await review(adjudicatorPage);
       await settled(adjudicatorPage, 'reconciler');
-      await shot(adjudicatorPage, 'team-rob-25-blind-adjudicator');
+      await shot(adjudicatorPage, 'team-rob-26-blind-adjudicator');
     });
     await check('no script error on the way either', async () => {
       for (const opened of pages) assert.deepEqual(opened.pageErrors, [], opened.pageErrors.join('\n'));

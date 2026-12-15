@@ -52,9 +52,15 @@ assessment and nobody else's with an empty list of legacy records (the owner kee
 empty list is a real answer), the page asks the catalog and the list and no other route of the
 review, and there is no tab of the adjudicator; in the second coder's own session (the token of
 that page) the first coder's record, the chart, the consensus, the sensitivity analysis, the
-saved analyses and their export all answer 403; the adjudicator's session is answered the first
-coder's assessment with the word. The list of the records itself is answered to a coder with the
-coder's own assessments only (the route filters; it does not refuse). Four checks.
+saved analyses and their export all answer 403, and the routes of the personal tool (which read
+the library of the one who asks) answer the coder nothing of the team's records; the
+adjudicator's session is answered the first coder's assessment with the word. The list of the
+records itself is answered to a coder with the coder's own assessments only (the route filters; it
+does not refuse). While the page of the second coder is open, the first coder revises the
+assessment with another word and the server pushes a change in the team to every member; when
+the page leaves the review and comes back to it, so that it asks everything again, neither word
+is in anything the server answered that page since it was opened nor in anything it pushed to
+it. Five checks.
 
 The second test starts the instance with the switch really off
 (REVIEWFLOW_TEAM_ROB_PAGE=off) and runs the two checks the .cjs has for that:
@@ -85,7 +91,7 @@ READY_TIMEOUT = 90.0
 # minutes later; the limit of five a minute is waited out when it is met: the gate is given twenty
 # minutes before it counts as hung.
 GATE_TIMEOUT = 1200
-EXPECTED_CHECKS = 27
+EXPECTED_CHECKS = 28
 EXPECTED_CHECKS_SWITCH_OFF = 2
 
 
@@ -178,8 +184,11 @@ class TeamRobBrowserTests(unittest.TestCase):
                                     capture_output=True, text=True, encoding="utf-8", errors="replace",
                                     timeout=GATE_TIMEOUT)
             output = (result.stdout or "") + (result.stderr or "")
+            # The names of the checks that went red are said before the last line, one long summary
+            # that would push them out of the tail kept below.
+            red = [line for line in output.splitlines() if line.startswith("FAIL ")]
             self.assertEqual(result.returncode, 0,
-                             "team review browser acceptance failed:\n" + output[-8000:])
+                             "team review browser acceptance failed:\n" + "\n".join(red) + "\n" + output[-8000:])
             self.assertIn(f'"checks":{expected_checks}', output,
                           f"all {expected_checks} browser checks must run:\n" + output[-4000:])
         finally:
