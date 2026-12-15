@@ -2166,5 +2166,13 @@
     '缺少编码值': 'قيمة ترميز مفقودة',
     '缺少必需证据': 'الدليل المطلوب مفقود'
   })) window.RFArabic.set(k, v);
+  /* The names of the columns of the differences between two frozen versions, and the word in
+     front of the reason on the card of a difference on a phone (coding_review_locale.js). */
+  for (const [k, v] of Object.entries({
+    'coding_review.diff_kind': 'النوع',
+    'coding_review.diff_report_field': 'التقرير · الحقل',
+    'coding_review.diff_old': 'القيمة السابقة',
+    'coding_review.diff_new': 'القيمة الجديدة'
+  })) window.RFArabic.set(k, v);
   if (window.RFLang?.get?.() === 'ar') window.RFLang.set?.('ar');
 })();
