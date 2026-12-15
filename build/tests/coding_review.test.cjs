@@ -356,8 +356,6 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang 
   const context = vm.createContext(page);
   if (worklist) vm.runInContext(read('coding_worklist.js'), context, {filename: 'coding_worklist.js'});
   vm.runInContext(locale, context, {filename: 'coding_review_locale.js'});
-  /* The request helper of the page as the page made it: the desk must leave it as it is. */
-  const ownApi = page.api;
   vm.runInContext(script, context, {filename: 'coding_review.js'});
   /* The worklist's dialog comes first into the body; the desk's dialogs are the others (the desk
      borrows the class of the worklist's dialog for its looks). */
@@ -406,7 +404,6 @@ async function openPage({verdict = ADJUDICATOR, cells = DESK, keys = null, lang 
     S: page.S, calls, requests, toasts, answers, failures, hold, desk: page.RFCodingReview, dictionary, numbers, document, saves,
     /* The page's request helper and its way of running a synthesis, as they are now (the desk wraps them). */
     api: (...args) => page.api(...args), anRunSynthesis: (...args) => page.anRunSynthesis(...args),
-    requestHelperUntouched: () => page.api === ownApi,
     entry: document.getElementById('rfCodingReviewEntry'),
     dialog, title: headRow.children[0], close: headRow.children[1], notice: dialog.children[1],
     coders: dialog.children[2], body: bodyBox, status: dialog.children[4],
@@ -2650,30 +2647,40 @@ test('no choice is added, and the save goes on as before, when the server does n
   assert.deepEqual(page.calls, []);
 });
 
-test('the preview of a saved run ends with the frozen version it cites: the desk reads the run (the first fact of the list) once more for it — name, number and the moment it was frozen (the digest when the moment cannot be known); nothing without a version, or with the switch off', async () => {
+test('the preview of a saved run ends with the frozen version it cites: taken from the answer the page itself got (read once more only when nothing was kept for the run on screen) — name, number and the moment it was frozen (the digest when the moment cannot be known); nothing without a version, or with the switch off', async () => {
   const cited = {run_id: 'run-9', provenance: {coding_freeze: {id: 12, name: 'Final', version: 2, content_sha256: 'abcdef123456'}}};
   const RUN = [['run', 'run-9'], ['studies', '4']];
   const ROW = [['dt', '依据的编码冻结', null], ['dd', 'Final · 第 2 版 · 12-10 08:00', 'no']];
-  /* After the choice was made the versions are known: the row is there as soon as the run was read. */
+  const PREVIEW = '/api/tasks/T1/analysis/runs/run-9/reproduction?language=r';
+  /* The page read the preview of the run, as it does before it shows the facts, and the choice
+     was made before: the row is there at once, and nothing more is asked for it. */
   const page = await openPage({reproduction: cited, freezes: LISTED, synthesis: true});
   await page.desk.dressReproduction(savePanel(page).dialog);
+  await page.api(PREVIEW);
   const asked = page.calls.length;
   const panel = factsPanel(RUN);
   assert.equal(await page.desk.dressReproduction(panel.dialog), true, 'the row was added');
-  assert.deepEqual(page.calls.slice(asked), ['/api/tasks/T1/analysis/runs/run-9/reproduction?language=r'],
-    'the preview is read once more, for the run the list names');
+  assert.deepEqual(page.calls.slice(asked), [], 'the answer the page got is what the row is made of: nothing is read again');
   assert.deepEqual(lastFact(panel.facts), ROW);
   assert.equal(panel.facts.children.length, 6, 'the four facts of the run and the two of the version');
   assert.equal(await page.desk.dressReproduction(panel.dialog), false, 'dressing again adds no second row');
-  assert.equal(page.calls.length, asked + 1, 'and reads nothing more');
+  assert.equal(page.calls.length, asked, 'and still nothing more');
   assert.deepEqual(plain(page.desk.looks()).slice(-2),
     ['the choice of 4 frozen versions was added above the save button', 'the run run-9 cites version 12: the row was added']);
   assert.deepEqual(plain(page.desk.faults()), []);
+  /* Nothing was kept for the run on screen (a panel filled another way): the preview is read
+     once for it — for that run, not for one whose answer came before. */
+  const readAgain = page.calls.length;
+  const again = factsPanel([['run', 'run-1'], ['studies', '4']]);
+  assert.equal(await page.desk.dressReproduction(again.dialog), true);
+  assert.deepEqual(page.calls.slice(readAgain), ['/api/tasks/T1/analysis/runs/run-1/reproduction?language=r'],
+    'the preview of the run on screen is read, not the one read before');
   /* The moment is not in the preview. When the versions were not read for this page (a run opened
      from the history) they are read for the row: nothing is shown until they came, and a second look
      in the meantime adds nothing. */
   let release = null;
   const slow = await openPage({reproduction: cited, freezes: LISTED, hold: {freezes: () => new Promise(resolve => { release = resolve; })}});
+  await slow.api(PREVIEW);
   const waiting = factsPanel(RUN);
   const pending = slow.desk.dressReproduction(waiting.dialog);
   await flush();
@@ -2746,7 +2753,10 @@ test('the panel is made of real elements, whose tag sits in localName and not in
   const facts = factsPanel();
   live(facts.dialog);
   assert.equal(facts.facts.localName, 'dl');
+  await page.api('/api/tasks/T1/analysis/runs/run-1/reproduction?language=r');
+  const asked = page.calls.length;
   assert.equal(await page.desk.dressReproduction(facts.dialog), true, 'the row was added on real elements');
+  assert.deepEqual(page.calls.slice(asked), [], 'from the answer the page got; nothing is read again');
   assert.deepEqual(lastFact(facts.facts), [['dt', '依据的编码冻结', null], ['dd', 'Pilot · 第 2 版 · 12-13 09:30', 'no']]);
   assert.equal(await page.desk.dressReproduction(facts.dialog), false, 'a second look adds no second row');
   assert.equal(facts.facts.children.length, 6);
@@ -2756,16 +2766,24 @@ test('the panel is made of real elements, whose tag sits in localName and not in
   assert.deepEqual(plain(page.desk.faults()), []);
 });
 
-test('the desk wraps neither the request helper nor anything else of the page: only the saving of a synthesis passes through it, and every call reaches the page', async () => {
-  const page = await openPage({cells: DESK, synthesis: true});
-  assert.equal(page.requestHelperUntouched(), true, 'the request helper of the page is the one the page made');
+test('the request helper of the page is wrapped for what a preview says about the cited version only: every call goes out once with what it carried and every answer comes back as it came; the saving of a synthesis passes through the desk too', async () => {
+  const cited = {run_id: 'run-9', provenance: {coding_freeze: {id: 12, name: 'Final', version: 2}}};
+  const page = await openPage({cells: DESK, reproduction: cited, synthesis: true});
   const cells = await page.api('/api/tasks/T1/coding/review/cells?offset=0&limit=50');
-  assert.equal(cells.total, DESK.total, 'the answer of a route of the desk comes back as it is');
+  assert.equal(cells.total, DESK.total, 'the answer of another route comes back as it is');
+  const preview = await page.api('/api/tasks/T1/analysis/runs/run-9/reproduction?language=r');
+  assert.equal(preview, cited, 'the preview comes back as it is, the very answer');
+  const options = {method: 'POST', body: {measure: 'MD', effect_refs: [{result_id: 7}]}};
+  assert.equal(await page.api('/api/tasks/T1/analysis/dependent-gls/runs', options), null, 'a call the page makes itself comes back as it came');
+  const sent = page.sent('other').at(-1);
+  assert.equal(sent.method, 'POST');
+  assert.deepEqual(sent.body, {measure: 'MD', effect_refs: [{result_id: 7}]}, 'with the body the page made, untouched');
+  assert.equal(page.calls.length, 3, 'each call goes out once');
   await page.anRunSynthesis();
   await page.anRunSynthesis(false);
   await page.anRunSynthesis(true);
   assert.deepEqual(page.saves, [[undefined, null], [false, null], [true, null]],
-    'every call reaches the page, with a version or nothing as its second argument');
+    'every call to save a synthesis reaches the page, with a version or nothing as its second argument');
 });
 
 test('what goes wrong while a panel of the analysis is dressed is kept where the page can read it, and nothing is said to the user', async () => {

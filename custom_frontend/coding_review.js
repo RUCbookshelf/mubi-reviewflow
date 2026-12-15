@@ -1673,8 +1673,7 @@
      need: the choice of a version above the save button, and the version a saved run cites among
      the facts of the run. Nothing is asked while the switch is off, and nothing is added when the
      server does not let this account cite a version, or when there is no version: the save is
-     then as it was. The request helper of the page is not wrapped: what the panel shows is read
-     again by the desk itself. */
+     then as it was. */
   /* The versions read for the choice, by their number: the moment of a version is looked up here. */
   let cited = new Map();
   /* The choice of the panel that is open; the synthesis is saved with what it holds. */
@@ -1683,6 +1682,27 @@
   const pageSynthesis = typeof window.anRunSynthesis === 'function' ? window.anRunSynthesis : null;
   if (pageSynthesis) {
     window.anRunSynthesis = (saveRun, ...rest) => pageSynthesis(saveRun, saveRun ? chosenCitation() : null, ...rest);
+  }
+  /* What the preview of a saved run said about the frozen version it cites, by run: taken from the
+     answer the page itself got. For that the request helper of the page is wrapped — every call
+     and every answer pass on as they came; only what a preview says about the version is kept.
+     The preview makes the server verify the run in R, so reading it a second time for the row
+     would keep the row back as long again: it is read again only when nothing was kept for the
+     run on screen (a panel filled another way). */
+  const previews = new Map();
+  const pageApi = typeof window.api === 'function' ? window.api : null;
+  if (pageApi) {
+    window.api = async (path, options) => {
+      const answer = await pageApi(path, options);
+      const run = typeof path === 'string' ? path.match(/\/analysis\/runs\/([^/?#]+)\/reproduction/) : null;
+      if (run) {
+        const id = decodeURIComponent(run[1]);
+        previews.delete(id);
+        previews.set(id, answer?.provenance?.coding_freeze ?? null);
+        if (previews.size > 20) previews.delete(previews.keys().next().value);
+      }
+      return answer;
+    };
   }
   /* What went wrong while a panel of the analysis was dressed, and what the desk saw there: the
      last few of each, read from the page by the browser gate. Nothing is swallowed without a word. */
@@ -1754,9 +1774,9 @@
      elements: a look at ``tag`` alone finds nothing there. */
   const tagOf = node => String(node?.localName ?? node?.tag ?? '').toLowerCase();
   /* The version a saved run cites, as the last fact of its preview: its name, its number and the
-     moment it was frozen (its digest when the moment cannot be known). The preview the page read
-     is not handed over by the script that made the panel: the desk reads it once more for the run
-     on screen (the run is the first fact of the list). The moment is not in the preview: it is
+     moment it was frozen (its digest when the moment cannot be known). What the preview said is
+     kept from the answer the page got; when nothing is kept for the run on screen (the run is the
+     first fact of the list) the preview is read once more. The moment is not in the preview: it is
      looked for among the versions when they were not read. */
   async function citeRow(facts) {
     const titled = node => tagOf(node) === 'dt' && node.textContent === label('analysis.freeze');
@@ -1769,15 +1789,24 @@
       looked('a preview without its run: no row');
       return false;
     }
-    dressing.add(facts);
     let freeze = null;
-    try {
-      const preview = await api(base + '/analysis/runs/' + encodeURIComponent(run) + '/reproduction?language=r');
-      freeze = preview?.provenance?.coding_freeze ?? null;
-    } catch (error) {
-      fault('the saved run ' + run + ' could not be read for the frozen version it cites', error);
+    let asked = false;
+    if (previews.has(run)) {
+      freeze = previews.get(run);
+    } else {
+      /* Nothing was kept for this run: the preview is read for it. */
+      dressing.add(facts);
+      asked = true;
+      try {
+        const preview = await api(base + '/analysis/runs/' + encodeURIComponent(run) + '/reproduction?language=r');
+        freeze = preview?.provenance?.coding_freeze ?? null;
+      } catch (error) {
+        fault('the saved run ' + run + ' could not be read for the frozen version it cites', error);
+      }
     }
     if (freeze && !cited.has(String(freeze.id))) {
+      if (!asked) dressing.add(facts);
+      asked = true;
       try {
         const rows = await readVersions(base);
         cited = new Map(rows.map(row => [String(row.id), row]));
@@ -1785,9 +1814,9 @@
         fault('the versions could not be read for the moment of version ' + freeze.id, error);
       }
     }
-    dressing.delete(facts);
+    if (asked) dressing.delete(facts);
     /* The panel went on to something else while the server answered. */
-    if (!facts.parentElement || runOf() !== run) {
+    if (asked && (!facts.parentElement || runOf() !== run)) {
       looked('the run ' + run + ': the panel went on before its version was known');
       return false;
     }
