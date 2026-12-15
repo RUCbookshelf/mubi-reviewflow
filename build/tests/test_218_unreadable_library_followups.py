@@ -346,7 +346,10 @@ class UnreadableFollowupTests(unittest.TestCase):
             install_library(owner_path, content)
             for route in routes:
                 answered = self.call(self.b, "GET", route)
-                self.assert_refused_with_libraries(answered, [self.owner.username])
+                try:
+                    self.assert_refused_with_libraries(answered, [self.owner.username])
+                except AssertionError:
+                    raise AssertionError(f"{route}: {answered.text[:200]}") from None
             self.assert_file_untouched(owner_path, content, "owner damaged")
             self.assert_file_untouched(member_path, member_original)
         # 开关关着：回到起点的通用回答（不再是实话；状态码与起点一致即可）。
