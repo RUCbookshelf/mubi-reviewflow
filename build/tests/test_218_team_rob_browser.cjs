@@ -1365,8 +1365,10 @@ async function main() {
      * adjudicator sees the consensus but cannot record or revise one (the way is grey and says why,
      * and the server refuses the owner's own request). Once a source assessment changed, the
      * progress and the list say the consensus is out of date, and the revision is saved as the next
-     * revision of the same consensus. The same on an English interface. After all of it the page of
-     * a coder asked nothing of the consensus. Six checks. ---- */
+     * revision of the same consensus. The same on an English interface. A revision that met a
+     * consensus changed in another window: said, what was typed stays, and is given up for the
+     * record as it is now only on the owner's word. After all of it the page of
+     * a coder asked nothing of the consensus. Seven checks. ---- */
     const CONSENSUS = '#anTeamRobConsensus';
     const tabChosen = (page, name) => waitFor(page, name => document.querySelector('#anTeamRobTabs [aria-selected="true"]')?.textContent.trim() === name,
       'the tab ' + name + ' is chosen', { arg: name });
@@ -1844,6 +1846,48 @@ async function main() {
       await english.locator('#anTeamRobConsensusCancel').click();
       await listOnScreen(english);
       assert.equal(await english.locator('#rf-confirm-dialog:visible').count(), 0, 'no question was asked');
+    });
+
+    await check('a revision that met a consensus changed in another window is said with the way to read again; what was typed stays, and is given up for the consensus as it is now only on the owner\'s word', async () => {
+      /* The same adjudicator in a second window revises the consensus once more. */
+      const elsewhere = 'Revised in another window (' + wordOf('Elsewhere') + ').';
+      const secondWindow = await open(browser, adjudicator.token);
+      pages.push(secondWindow);
+      await pickTheTask(secondWindow, team);
+      await learned(secondWindow);
+      await review(secondWindow);
+      await settled(secondWindow, 'reconciler');
+      await secondWindow.locator('#anTeamRobTab-consensus').click();
+      await listOnScreen(secondWindow);
+      await secondWindow.locator('#anTeamRobConsensus-0-revise').click();
+      await formOnScreen(secondWindow);
+      await secondWindow.locator(field('consensus_rationale')).fill(elsewhere);
+      await secondWindow.locator('#anTeamRobConsensusSave').click();
+      await waitFor(secondWindow, () => document.getElementById('anTeamRobConsensusStatus').textContent === '共识已保存，是第 3 版。', 'the consensus is revised in the second window');
+      /* The first window still holds revision 2: its revision meets the change. */
+      const sent = watchConsensus(consensusPage);
+      const second = await consensusTo(adjudicator.token, 'consensus');
+      await consensusPage.locator('#anTeamRobTab-consensus').click();
+      await listOnScreen(consensusPage);
+      await consensusPage.locator('#anTeamRobConsensus-0-revise').click();
+      await formOnScreen(consensusPage);
+      assert.equal((await formShown(consensusPage)).heading, '修改共识 · 第 2 版', 'the first window knows revision 2 only');
+      await consensusPage.locator(field('consensus_rationale')).fill('Typed in the first window.');
+      await consensusPage.locator('#anTeamRobConsensusSave').click();
+      await waitFor(consensusPage, () => document.getElementById('anTeamRobConsensusStatus').textContent.startsWith('这条评估已经在别处改过，请重新载入。'), 'the conflict is said');
+      assert.equal(sent.length, 1);
+      assert.deepEqual([sent[0].method, sent[0].route], ['PATCH', '/consensus/' + encodeURIComponent(second.record_id) + '?expected_revision=2']);
+      assert.equal(await consensusPage.locator('#anTeamRobConsensusReload').count(), 1, 'the way to read the records again is offered');
+      assert.equal(await consensusPage.locator(field('consensus_rationale')).inputValue(), 'Typed in the first window.', 'what was typed stays');
+      await shot(consensusPage, 'team-rob-49-revision-conflict');
+      /* Reading again gives up what was typed: only on the owner's word. */
+      await consensusPage.locator('#anTeamRobConsensusReload').click();
+      await confirmDialog(consensusPage);
+      await waitFor(consensusPage, () => document.querySelector('#anTeamRobConsensus')?.children[0].textContent === '修改共识 · 第 3 版', 'the form shows the consensus as it is now');
+      assert.equal(await consensusPage.locator(field('consensus_rationale')).inputValue(), elsewhere);
+      assert.deepEqual((await formShown(consensusPage)).invalid, []);
+      await consensusPage.locator('#anTeamRobConsensusCancel').click();
+      await listOnScreen(consensusPage);
     });
 
     await check('after all of this the page of a coder asked nothing of the consensus and has no way to it; the note of the consensus is nowhere on it', async () => {

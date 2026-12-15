@@ -1311,8 +1311,10 @@
     return true;
   }
   /* A revision met a consensus changed elsewhere: the records are read again and the form shows the
-     consensus as it is now. */
+     consensus as it is now. What was typed is given up for it only on the owner's word. */
   async function creload() {
+    if (saving || !cform) return false;
+    if (cdirty() && !(await discardAsk())) return false;
     if (saving || !cform) return false;
     const id = taskId(), open = cform;
     try { await readRecords(); } catch (error) { if (id === taskId()) cnote = {text: errorText(error), reload: false}; }

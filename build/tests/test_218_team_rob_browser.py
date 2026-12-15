@@ -89,7 +89,9 @@ refuses the owner's own request; once a source assessment changed, the progress 
 the consensus is out of date with the revisions, and the adjudicator's revision is saved as the
 next revision of the same consensus with its sources in their order; the same on an English
 interface; after all of it the page of a coder asked nothing of the routes of the consensus and
-holds nothing of the note. Six checks.
+holds nothing of the note. A revision that met a consensus changed in another window is said
+with the way to read again; what was typed stays, and is given up for the consensus as it is
+now only on the owner's word. Seven checks.
 
 The second test starts the instance with the switch really off
 (REVIEWFLOW_TEAM_ROB_PAGE=off) and runs the two checks the .cjs has for that:
@@ -120,7 +122,7 @@ READY_TIMEOUT = 90.0
 # minutes later; the limit of five a minute is waited out when it is met: the gate is given twenty
 # minutes before it counts as hung.
 GATE_TIMEOUT = 1200
-EXPECTED_CHECKS = 39
+EXPECTED_CHECKS = 40
 EXPECTED_CHECKS_SWITCH_OFF = 2
 
 

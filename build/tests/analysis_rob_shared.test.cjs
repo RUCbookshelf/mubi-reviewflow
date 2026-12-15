@@ -2272,13 +2272,14 @@ test('a consensus is revised from the list: the form comes with its judgements, 
   await page.click(page.byId('anTeamRobConsensusSave'));
   assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '这条评估已经在别处改过，请重新载入。重新载入');
   await page.click(page.byId('anTeamRobConsensusReload'));
+  assert.deepEqual(page.effects.confirms.map(asked => asked.title), ['robTeam.discard_draft'], 'what was typed is given up for the record as it is now only on the owner\'s word');
   assert.equal(page.host.querySelector('#anTeamRobConsensus').children[0].textContent, '修改共识 · 第 5 版');
   assert.equal(page.byId('anTeamRobConsensusStatus').textContent, zhOf('robEditor.editing'));
   /* What was not saved is given up only on the owner's word: another tab waits for it. */
   await page.fill('consensus_rationale', 'half typed');
   await page.click(page.byId('anTeamRobTab-overview'));
   assert.deepEqual(selectedTab(page), ['overview'], 'the owner said yes: the tab changes and the form is given up');
-  assert.equal(page.effects.confirms.length, 1);
+  assert.equal(page.effects.confirms.length, 2);
   await page.click(page.byId('anTeamRobTab-consensus'));
   assert.ok(page.host.querySelector('#anTeamRobConsensus').querySelector('table'), 'the list is back, not the form');
   const stubborn = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS, answer: () => false});
@@ -2303,7 +2304,20 @@ test('a consensus is revised from the list: the form comes with its judgements, 
   await page.click(page.byId('anTeamRobConsensusCancel'));
   assert.ok(page.host.querySelector('#anTeamRobConsensus').querySelector('table'), 'the list is back');
   assert.equal(page.byId('anTeamRobTab-consensus').focused, true);
-  assert.equal(page.effects.confirms.length, 1, 'nothing was typed: no word was asked');
+  assert.equal(page.effects.confirms.length, 2, 'nothing was typed: no word was asked');
+  /* The owner says no to the reload: what was typed stays, and the conflict is still said. */
+  const keptBack = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS, answer: () => false});
+  await keptBack.show(TOOL);
+  await keptBack.click(keptBack.byId('anTeamRobRecord-4'));
+  keptBack.served.records.find(row => row.record_id === 'c-done').revision = 5;
+  await keptBack.fill('consensus_rationale', 'typed over a revision that moved on');
+  await keptBack.click(keptBack.byId('anTeamRobConsensusSave'));
+  assert.equal(keptBack.byId('anTeamRobConsensusStatus').textContent, '这条评估已经在别处改过，请重新载入。重新载入');
+  await keptBack.click(keptBack.byId('anTeamRobConsensusReload'));
+  assert.equal(keptBack.host.querySelector('#anTeamRobConsensus').children[0].textContent, '修改共识 · 第 1 版', 'the form was not replaced');
+  assert.equal(keptBack.control('consensus_rationale').value, 'typed over a revision that moved on', 'what was typed stays');
+  assert.equal(keptBack.byId('anTeamRobConsensusStatus').textContent, '这条评估已经在别处改过，请重新载入。重新载入');
+  assert.equal(keptBack.effects.confirms.length, 1);
 });
 
 test('the page of a coder asks nothing of the consensus, whatever is done on it, and has no way to it', async () => {
