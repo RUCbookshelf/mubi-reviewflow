@@ -33,7 +33,7 @@ body.rf-document-focus.fp-fulltext .view{padding:10px}
 .rf-coding-savebar .chip{font-size:12px;margin:0}
 /* The two buttons that lead elsewhere (the personal worklist and the coding review desk) are one
    piece at the end of the save row: a panel too narrow for the whole row wraps the piece onto a
-   line of its own instead of one of the two; a phone narrower than the piece itself wraps it inside. */
+   line of its own instead of one of the two; a row narrower than the piece itself wraps it inside. */
 .rf-coding-savebar .rf-coding-elsewhere{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0;max-width:100%}
 .rf-coding-savebar .rf-coding-elsewhere .btn{white-space:nowrap}
 /* A phone keeps its footer as it was: there the two buttons are items of the row like the others. */
