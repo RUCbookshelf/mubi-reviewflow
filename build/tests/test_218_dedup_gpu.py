@@ -305,6 +305,54 @@ class DispatchTests(CardCase):
         self.assertTrue(any("stays on the processor in this process" in line for line in logs.output))
 
     @on
+    def test_a_driver_raising_at_the_self_check_keeps_the_import_on_the_processor(self):
+        """`torch.cuda.is_available()` 自己抛错（驱动初始化出事）也是「这个进程里不用显卡」：
+        一次真实的查重照常完成、结果就是处理器那一路，理由记下来了。"""
+        articles, _ = library(SMALL + 400, seed=16)
+        with self.switched_off:
+            expected = outcome(articles)
+
+        class Driver:
+            class cuda:
+                @staticmethod
+                def is_available():
+                    raise RuntimeError("driver boom")
+
+        with mock.patch.object(dedup_gpu, "_scan", REAL_SCAN), \
+                mock.patch.dict(sys.modules, {"torch": Driver}), \
+                self.assertLogs("coscreen.dedup_gpu", "WARNING"):
+            self.assertEqual(outcome(articles), expected)
+        self.assertIn("asking the graphics library about the card failed (RuntimeError)",
+                      dedup_gpu._CHECKED["reason"])
+
+    @on
+    def test_an_unexpected_self_check_failure_returns_none_without_raising(self):
+        """自检的固定样本上出没料到的错（不是 Unavailable）：compare_titles 回 None、不抛。"""
+        titles = self.titles(SMALL + 50)
+        boom = FakeCard(fails=RuntimeError("unexpected self check boom"))
+        try:
+            with mock.patch.object(dedup_gpu, "_scan", boom), \
+                    self.assertLogs("coscreen.dedup_gpu", "WARNING"):
+                answer = dedup_gpu.compare_titles(titles, len(titles))
+        except Exception as exc:  # the point of the case: nothing may be raised
+            self.fail(f"an unexpected self-check failure raised {exc!r}")
+        self.assertIsNone(answer)
+        self.assertEqual(len(boom.calls), 1)
+        self.assertIn("the self check failed on the card (RuntimeError)", dedup_gpu._CHECKED["reason"])
+
+    @on
+    def test_an_unexpected_self_check_failure_is_not_asked_again(self):
+        """自检抛错之后这一进程记住了：再调用也不再去碰显卡。"""
+        titles = self.titles(SMALL + 50)
+        boom = FakeCard(fails=RuntimeError("unexpected self check boom"))
+        with mock.patch.object(dedup_gpu, "_scan", boom), \
+                self.assertLogs("coscreen.dedup_gpu", "WARNING"):
+            self.assertIsNone(dedup_gpu.compare_titles(titles, len(titles)))
+            self.assertIsNone(dedup_gpu.compare_titles(titles, len(titles)))
+        self.assertEqual(len(boom.calls), 1)
+        self.assertIn("the self check failed on the card (RuntimeError)", dedup_gpu._CHECKED["reason"])
+
+    @on
     def test_a_processor_that_changed_its_answer_stops_the_card(self):
         titles = self.titles(SMALL + 50)
         with mock.patch.object(dedup_gpu, "EXPECTED_PAIRS", EXPECTED_PAIRS[:-1]):
@@ -350,6 +398,42 @@ class DispatchTests(CardCase):
                     self.assertEqual(outcome(articles), expected)
                 self.assertTrue(any("ran on the processor instead of the card" in line for line in logs.output))
         self.assertNotEqual(expected[0], [])
+
+    @on
+    def test_sieve_leaks_too_long_together_step_back_to_the_processor(self):
+        """「漏网配对的总长度」这条保护线（``SURVIVOR_CHARS``）触发时：这一遍退回处理器，
+        结果就是处理器那一路，理由照实记进日志。"""
+        articles, _ = library(SMALL + 400, seed=18)
+        with self.switched_off:
+            expected = outcome(articles)
+        reason = (f"the pairs the sieve let through are too long together "
+                  f"({dedup_gpu.SURVIVOR_CHARS + 1} characters)")
+
+        def leaking(titles, columns=None, *, pair_limit, **_):
+            if columns is None and len(titles) == len(SAMPLE_TITLES):
+                return processor_pairs(titles, columns)
+            raise dedup_gpu.Unavailable(reason, notable=True)
+
+        dedup_gpu._forget_self_check()
+        with mock.patch.object(dedup_gpu, "_scan", leaking), \
+                self.assertLogs("coscreen.dedup_gpu", "INFO") as logs:
+            self.assertEqual(outcome(articles), expected)
+        self.assertTrue(any("too long together" in line for line in logs.output))
+        self.assertGreater(len(expected[0]), 5)
+
+    @on
+    def test_status_survives_a_driver_that_raises(self):
+        """只读诊断命令：显卡库的调用出任何错都回「不能用、为什么」，不把栈甩出来。"""
+        class Driver:
+            class cuda:
+                @staticmethod
+                def is_available():
+                    raise RuntimeError("driver boom")
+
+        with mock.patch.object(dedup_gpu, "_scan", REAL_SCAN), mock.patch.dict(sys.modules, {"torch": Driver}):
+            state = dedup_gpu.status()
+        self.assertFalse(state["card"])
+        self.assertIn("RuntimeError", state["reason"])
 
     @on
     def test_status_says_why_without_touching_anything(self):

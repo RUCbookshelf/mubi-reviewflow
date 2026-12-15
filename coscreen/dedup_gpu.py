@@ -112,7 +112,11 @@ def _torch():
         import torch
     except Exception as exc:  # 没装，或者装坏了
         raise Unavailable(f"the graphics library does not import ({type(exc).__name__})") from exc
-    if not torch.cuda.is_available():
+    try:
+        usable = bool(torch.cuda.is_available())
+    except Exception as exc:   # 驱动初始化也可能出事：这一遍照「库里装着却用不了」退回处理器
+        raise Unavailable(f"asking the graphics library about the card failed ({type(exc).__name__})") from exc
+    if not usable:
         raise Unavailable("the graphics library is installed but no usable card was found", notable=True)
     return torch
 
@@ -450,6 +454,8 @@ def _run_self_check() -> str | None:
         rows, columns = _scan(titles, None, pair_limit=PAIR_LIMIT)
     except Unavailable as exc:
         return str(exc)
+    except Exception as exc:   # 固定样本上没料到的错也一样：这个进程里不再用显卡
+        return f"the self check failed on the card ({type(exc).__name__})"
     if list(zip(rows.tolist(), columns.tolist())) != list(EXPECTED_PAIRS):
         return "the card's answer on the fixed sample differs from the processor's"
     return None
@@ -459,8 +465,12 @@ def _self_check() -> str | None:
     """这个进程里第一次用显卡之前做一次自检，结果记住；之后不再重做（没通过也不再试）。"""
     with _CHECK_LOCK:
         if "reason" not in _CHECKED:
-            _CHECKED["reason"] = _run_self_check()
-            if _CHECKED["reason"] is None:
+            try:
+                reason = _run_self_check()
+            except Exception as exc:   # 自检自己出了没料到的错：跟没通过一样，记住理由、不再重试
+                reason = f"the self check failed unexpectedly ({type(exc).__name__})"
+            _CHECKED["reason"] = reason
+            if reason is None:
                 logger.info("The graphics card is usable for the fuzzy title comparison (self check passed).")
             else:
                 logger.warning("Fuzzy title comparison stays on the processor in this process: %s", _CHECKED["reason"])
@@ -517,11 +527,14 @@ def status() -> dict[str, object]:
         answer.update(card=False, reason=f"the graphics library does not import ({type(exc).__name__})")
         return answer
     answer["library"] = getattr(torch, "__version__", "unknown")
-    if not torch.cuda.is_available():
-        answer.update(card=False, reason="the graphics library is installed but no usable card was found")
-        return answer
-    answer["card_name"] = torch.cuda.get_device_name(0)
-    answer["card_memory_free_gb"] = round(torch.cuda.mem_get_info()[0] / 2**30, 1)
-    reason = _self_check()
-    answer.update(card=reason is None, reason=reason or "self check passed")
+    try:
+        if not torch.cuda.is_available():
+            answer.update(card=False, reason="the graphics library is installed but no usable card was found")
+            return answer
+        answer["card_name"] = torch.cuda.get_device_name(0)
+        answer["card_memory_free_gb"] = round(torch.cuda.mem_get_info()[0] / 2**30, 1)
+        reason = _self_check()
+        answer.update(card=reason is None, reason=reason or "self check passed")
+    except Exception as exc:   # 只读的诊断命令：驱动出事时回「不能用、为什么」，不把栈甩出来
+        answer.update(card=False, reason=f"asking the graphics library failed ({type(exc).__name__})")
     return answer
