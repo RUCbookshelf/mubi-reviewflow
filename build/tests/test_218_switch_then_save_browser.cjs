@@ -905,7 +905,8 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
     await route.fetch();
     await route.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"answer lost on the way back"}' });
   };
-  /* How often the reader was told that this record is included (once at the click). */
+  /* How often the reader was told that this record is included (the success is said once the server has
+     confirmed the save, never at the click). */
   const toldIncluded = record => page.evaluate(title => window.__toasts.filter(([, text]) => text.includes('已纳入《' + title + '…》')).length,
     'Study ' + keyOf.indexOf(record));
   /* The save of a record has been answered; other decisions may still count as not saved. */
@@ -927,7 +928,7 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
     assert.equal(await currentKey(page), next, 'the reader is not sent back');
     assert.equal(await noticeText(page), '', 'no notice: nothing counts as not saved');
     assert.equal(await page.evaluate(key => S.decisions[key]?.decision, record), 'include', 'the record is decided on the page');
-    assert.equal(await toldIncluded(record), told + 2, 'the reader is told it is included: at the click, and once more when the page sees that it is saved');
+    assert.equal(await toldIncluded(record), told + 1, 'the reader is told it is included once: when the page sees that it is saved (nothing is said at the click)');
   });
 
   await check('10b. the same while the page could not ask the server: the decision counts as not saved, and "Discard" asks first: the decision the server holds is kept, not dropped', async () => {

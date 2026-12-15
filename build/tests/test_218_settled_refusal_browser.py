@@ -19,12 +19,16 @@ Covered (what the .cjs says at its top): a member of a team task clicks "Include
 on a report that two other members settled meanwhile. The server refuses it
 (stage_completed_read_only); the page takes the report as settled and read-only,
 lets go of "being edited", moves on to the next report and draws no clickable
-card of it; only the refusal is said (the toast of the click is taken back): the
-sentence about this report while the member still has reports to settle at this
-step, the sentence about the step when everything at this step is settled; the
-card of the settled report is read-only and says the same; 1280, 800 and 390
-pixels wide; the Arabic interface at 1280; nothing of the refused decisions is
-on the server.
+card of it; only the refusal is said (the success toast is said only once the
+server has confirmed the save, so a refusal never says it, not even while the
+server takes 1.5 seconds to refuse): the sentence about this report while the
+member still has reports to settle at this step, the sentence about the step
+when everything at this stage is settled; the card of the settled report is
+read-only and says the same; 1280, 800 and 390 pixels wide; the Arabic
+interface at 1280; nothing of the refused decisions is on the server. The same
+hold before an answer of 200 on a task of one's own: nothing is said while the
+save is held, the success is said once after the answer (title/abstract page
+and full-text page).
 
 The scene needs the default rule (two members have to agree before a report
 counts as settled); with that rule switched off the test is skipped.
@@ -47,7 +51,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_settled_refusal_browser.cjs"
 SERVER_PORT = 19895
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 11
+EXPECTED_CHECKS = 14
 
 sys.path.insert(0, str(REPO))
 

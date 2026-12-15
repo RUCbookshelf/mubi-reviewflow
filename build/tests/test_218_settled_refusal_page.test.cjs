@@ -8,9 +8,9 @@
  *    is not decided and does NOT jump back to draw a card that can be clicked (a click on it is refused
  *    again). On the title/abstract page and on the full-text page. Other refusals (the workflow changed, no
  *    permission...) go on as before (switch_then_save.test.cjs).
- *  - the success toast of a switch-first save ("included") is taken back when the server refuses the save
- *    (4xx): only the refusal is said. A save that succeeds keeps its toast; a failure that is not a refusal
- *    (offline, 5xx) leaves it as before.
+ *  - the success toast of a switch-first save ("included") is said only once the server has confirmed the
+ *    save, so a refusal never says it: only the refusal is said. What is said, and when, is pinned in
+ *    test_218_success_toast_after_confirm.test.cjs; here it is what the refusal leaves on show.
  *  - the sentence on a read-only card for a settled report is chosen by what the page knows: this report
  *    (the reader still has reports to settle at this stage) or this stage (everything is settled).
  *  - a request that only reads but goes as a POST because its keys do not fit in the address (the tags of
@@ -231,8 +231,8 @@ function harness(keys = ['A', 'B', 'C', 'D']) {
   };
   return {
     context, S, controls, items, timers, sent, toasts, elements, calls, pageOf, synced, take,
-    /* The toast a click on "included" leaves: the first one. */
-    said: () => toasts[0],
+    /* Every success toast of a decision ("included" / "excluded") that was ever said, in order. */
+    said: () => toasts.filter(box => /已纳入《|已排除《|复筛纳入《|复筛排除《/.test(box.message)),
     /* What is on show in the corner: the toasts that were not taken back. */
     showing: () => toasts.filter(box => box.isConnected),
     queue: () => context.window.RFSaveQueue,
@@ -257,7 +257,7 @@ test('the refusal of a settled report: the report is taken as settled and read-o
     await x.decided();
     assert.equal(x.shown(), 'B');
     const drawn = x.calls.render;
-    assert.ok(x.said()?.isConnected, 'the toast of the click is on show');
+    assert.deepEqual(x.said(), [], 'the click says nothing yet: the save is not answered');
     x.sent[0].reject(refusal()); await flush();
     assert.deepEqual(settledRow(x.S.articles[0]), SETTLED_ROW, 'the refused report is as the queue brings a settled one');
     assert.equal(x.S.decisions.A, undefined, 'the decision of the click is taken back');
@@ -270,7 +270,7 @@ test('the refusal of a settled report: the report is taken as settled and read-o
     assert.equal(x.notice(), null, 'no lasting notice');
     assert.deepEqual(x.showing().map(box => [box.kind, box.message]), [['warn', SENTENCES['team.reference_settled_read_only']]],
       'only the refusal is said, with the sentence the server chose (this report)');
-    assert.equal(x.said().isConnected, false, 'the toast of the click was taken back');
+    assert.deepEqual(x.said(), [], 'the success was never said, from the click on');
     assert.equal(x.context.nextUndecided(), 1, 'the next undecided report is after the settled one');
   });
 
@@ -282,7 +282,7 @@ test('the refusal says the sentence the server chose: the stage when everything 
   assert.deepEqual(x.showing().map(box => box.message), [SENTENCES['team.stage_completed_read_only']]);
   assert.deepEqual(settledRow(x.S.articles[0]), SETTLED_ROW);
   assert.equal(x.S.scrIdx, -1, 'nothing is left to decide: the page shows that this stage is done');
-  assert.equal(x.said().isConnected, false);
+  assert.deepEqual(x.said(), []);
 });
 
 test('the refusal comes while the card of the refused report is still on its way out: the flight stops and the page moves on',
@@ -298,7 +298,7 @@ test('the refusal comes while the card of the refused report is still on its way
     assert.equal(x.elements['#scrCard'].classList.contains('out'), false, 'the card is not left flying out');
     assert.equal(x.S.screenEditingKey, null, 'and no card of the settled report is drawn again to be clicked');
     assert.equal(x.showing().length, 1);
-    assert.equal(x.said().isConnected, false);
+    assert.deepEqual(x.said(), []);
   });
 
 test('the refused report is the last one to decide: the page moves on to nothing, as when the stage is done', async () => {
@@ -323,7 +323,7 @@ test('the reader is on another page when the refusal comes: the report is settle
     assert.equal(x.S.decisions.A, undefined);
     assert.equal(x.queue().pending(), false, 'nothing waits for the reader as "not saved"');
     assert.equal(x.notice(), null);
-    assert.equal(x.said().isConnected, false, 'the toast of the click is taken back all the same');
+    assert.deepEqual(x.said(), [], 'the success was never said, all the same');
   });
 
 test('another task is open when the refusal comes: its queue is not touched, the refusal goes the old way', async () => {
@@ -336,6 +336,7 @@ test('another task is open when the refusal comes: its queue is not touched, the
     'the reports on the page belong to another queue now');
   assert.equal(x.synced.length, 0);
   assert.equal(x.showing().length, 1, 'the refusal is said');
+  assert.deepEqual(x.said(), []);
 });
 
 /* ---------- a refusal of a settled report: full-text page ---------- */
@@ -347,7 +348,7 @@ test('full text: the refusal of a settled report takes it as settled and read-on
     await x.context.fullDecide('include');
     assert.equal(x.S.ftIdx, 1, 'the next report is shown first');
     const drawn = x.calls.renderFt;
-    assert.ok(x.said()?.isConnected);
+    assert.deepEqual(x.said(), [], 'the click says nothing yet: the save is not answered');
     x.sent[0].reject(refusal()); await flush();
     assert.deepEqual(settledRow(x.S.ftQueue[0]), SETTLED_ROW, 'the refused report is as the queue brings a settled one');
     assert.equal(x.S.ftDec.A, undefined, 'the decision of the click is taken back');
@@ -358,7 +359,7 @@ test('full text: the refusal of a settled report takes it as settled and read-on
     assert.deepEqual(x.calls.order.filter(step => step.startsWith('refresh:')), ['refresh:fulltext']);
     assert.equal(x.queue().pending(), false);
     assert.deepEqual(x.showing().map(box => box.message), [SENTENCES['team.reference_settled_read_only']]);
-    assert.equal(x.said().isConnected, false);
+    assert.deepEqual(x.said(), []);
   });
 
 test('full text: the refused report is on show when the refusal comes (the reader went back to it): the page moves on from it',
@@ -386,7 +387,7 @@ test('full text: with the refused report it is the last one to decide, the page 
   assert.equal(x.S.ftIdx, -1, 'nothing is left to decide');
   assert.equal(x.calls.pdf, 0, 'no PDF is opened for no report');
   assert.ok(x.showing().some(box => box.message === SENTENCES['team.stage_completed_read_only']), 'the refusal says the stage');
-  assert.equal(x.said().isConnected, false);
+  assert.deepEqual(x.said(), []);
   assert.equal(x.queue().pending(), false);
 });
 
@@ -402,44 +403,47 @@ test('a refusal with another code does not settle the report on the page', async
   assert.deepEqual(x.calls.order.filter(step => step.startsWith('refresh:')), [], 'and no scope line is read for it');
 });
 
-/* ---------- the toast of the click is taken back when the server refuses the save ---------- */
+/* ---------- the success toast is never said when the server refuses the save ---------- */
 
-test('a refusal by the server (4xx) takes back the toast of the click: only the refusal is said', async () => {
+test('a refusal by the server (4xx): the success is never said, from the click on; only the refusal is on show', async () => {
   for (const status of [400, 403, 404, 409, 422]) {
     const x = harness();
     await x.decided();
-    assert.ok(x.said()?.isConnected, status + ': the toast of the click is on show');
+    assert.deepEqual(x.said(), [], status + ': nothing is said before the answer');
     x.sent[0].reject(failure(status)); await flush();
-    assert.equal(x.said().isConnected, false, status + ': taken back');
+    assert.deepEqual(x.said(), [], status + ': the success was never said');
     assert.equal(x.showing().length, 1, status + ': only the refusal is on show');
     assert.equal(x.showing()[0].kind, 'warn');
   }
 });
 
-test('full text: a refusal by the server takes back the toast of the click as well', async () => {
+test('full text: a refusal by the server never says the success either; only the refusal is on show', async () => {
   const x = harness();
   x.S.page = 'fulltext';
   await x.context.fullDecide('include');
   x.sent[0].reject(failure(409)); await flush();
-  assert.equal(x.said().isConnected, false);
+  assert.deepEqual(x.said(), []);
   assert.equal(x.showing().length, 1);
 });
 
-test('a save that succeeds keeps its toast', async () => {
+test('a save that succeeds says the success once, after the answer', async () => {
   for (const page of ['screen', 'fulltext']) {
     const x = harness();
     x.S.page = page;
     if (page === 'screen') await x.decided(); else await x.context.fullDecide('include');
+    assert.deepEqual(x.said(), [], page + ': nothing is said before the answer');
     x.sent[0].resolve(answer()); await flush();
-    assert.equal(x.said().isConnected, true, page + ': the toast of the click stays');
+    assert.equal(x.said().length, 1, page + ': said once');
+    assert.equal(x.said()[0].isConnected, true, page + ': it is on show');
     assert.equal(x.showing().length, 1);
-    assert.match(x.said().message, page === 'screen' ? /已纳入/ : /复筛纳入/);
+    assert.match(x.said()[0].message, page === 'screen' ? /已纳入/ : /复筛纳入/);
   }
 });
 
-test('a failure that is not a refusal (offline, 5xx) leaves the toast of the click, as before', async () => {
+test('a failure that is not a refusal (offline, 5xx): the success is not said while the save is unanswered, nor once it has failed', async () => {
   const x = harness();
   await x.decided();
+  assert.deepEqual(x.said(), [], 'nothing is said before the answer');
   x.sent[0].reject(failure(503)); await flush();     // the first try fails: tried again in a second
   await x.take(1000); await flush();
   x.sent[1].reject(failure(503)); await flush();
@@ -449,8 +453,9 @@ test('a failure that is not a refusal (offline, 5xx) leaves the toast of the cli
   x.sent[3].reject(failure(503)); await flush();     // the last try
   assert.equal(x.sent.length, 5, 'three more tries, then the server is asked what it holds');
   assert.ok(x.sent[4].route.includes('/work-items/'));
+  assert.deepEqual(x.said(), [], 'nothing is said while the save is tried again');
   x.sent[4].resolve({article: {zotero_key: 'A'}}); await flush();
-  assert.equal(x.said().isConnected, true, 'the toast of the click is not taken back');
+  assert.deepEqual(x.said(), [], 'the server does not hold it: the success is not said');
 });
 
 test('the reader opened the refused report again while its save was on its way: "being edited" is let go and the page moves on',

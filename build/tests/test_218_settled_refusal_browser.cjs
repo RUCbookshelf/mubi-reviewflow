@@ -13,9 +13,14 @@
  * What the page does then:
  *  - the report is taken as settled and read-only on the page, as the queue brings it; the page does not
  *    remember it as being edited any more and moves on to the next report; no clickable card of it is drawn;
- *  - only the refusal is said (the toast of the click is taken back): the sentence about this report while
- *    the member still has reports to settle at this step, the sentence about the step when everything at
- *    this step is settled;
+ *  - only the refusal is said: the success toast ("included") is said only once the server has confirmed the
+ *    save, so a refusal never says it, not even while the server takes its time (the save is held back for
+ *    1.5 seconds before the server's refusal arrives). The sentence about this report while the member still
+ *    has reports to settle at this step, the sentence about the step when everything at this step is settled.
+ *    On the full-text page the toast "the full-text queue is complete" of the change of page is taken back
+ *    with it;
+ *  - the same hold before an answer of 200 on a task of one's own: nothing is said while the save is held,
+ *    the success is said once after the answer; title/abstract page and full-text page;
  *  - the card of the settled report, opened from the list, is read-only and says the same sentence;
  *  - 1280, 800 and 390 pixels wide; the Arabic interface at 1280.
  * The accounts, the task, the team and the votes are prepared through the API; everything under test goes
@@ -143,6 +148,24 @@ async function newTeamTask(owner, member, other) {
   for (const who of [member, other]) await must(base + '/team-progress', { token: who.token });
   return { taskId: task.task_id, base, keys, titles };
 }
+/* A task of one's own with the same six reports: nothing refuses a decision there. */
+async function newOwnTask(owner) {
+  const task = await must('/api/tasks', { method: 'POST', token: owner.token, body: { name: 'held-save-' + hex(3) } });
+  const base = `/api/tasks/${task.task_id}`;
+  const form = new FormData();
+  form.append('file', new Blob([RIS], { type: 'text/plain' }), 'held.ris');
+  await must(base + '/import', { method: 'POST', token: owner.token, body: form });
+  const deadline = Date.now() + 20000;
+  let articles = [];
+  while (Date.now() < deadline) {
+    articles = (await must(base + '/articles', { token: owner.token })).articles || [];
+    if (articles.length >= REPORTS) break;
+    await sleep(200);
+  }
+  assert.equal(articles.length, REPORTS, 'the task must hold the synthetic reports');
+  const titles = Object.fromEntries(articles.map(item => [item.zotero_key, item.title]));
+  return { taskId: task.task_id, base, keys: TITLES.map(title => articles.find(item => item.title === title)?.zotero_key), titles };
+}
 /* One vote of one member on one report, the way the page sends it. */
 async function vote(who, base, key, decision = 'include') {
   const queue = await must(base + '/work-queue/screen?order=import', { token: who.token });
@@ -216,8 +239,26 @@ async function open(browser, token, { language = null, width = 1280, height = 90
   page.on('console', message => { if (message.type() === 'error') page.consoleErrors.push(message.text().slice(0, 300)); });
   if (language) await page.addInitScript(code => localStorage.setItem('rf_lang', code), language);
   await page.addInitScript(value => sessionStorage.setItem('rf_token', value), token);
+  /* Every toast the page ever showed is kept with its time, also one that is gone again by the next look. */
+  await page.addInitScript(() => {
+    window.__saidToasts = [];
+    const seen = new WeakSet();
+    const collect = () => {
+      const box = document.getElementById('toasts');
+      if (!box) return;
+      for (const node of box.querySelectorAll('.toast')) {
+        if (!seen.has(node)) { seen.add(node); window.__saidToasts.push([Date.now(), node.textContent]); }
+      }
+    };
+    new MutationObserver(collect).observe(document, { childList: true, subtree: true });
+    document.addEventListener('DOMContentLoaded', collect);
+  });
   return page;
 }
+/* The success toast of a decision ("included" / "excluded", on either page). */
+const SUCCESS_SAID = /已纳入《|已排除《|复筛纳入《|复筛排除《/;
+const successes = said => said.filter(([, text]) => SUCCESS_SAID.test(text));
+const saidOf = page => page.evaluate(() => window.__saidToasts || []);
 /* The page is in the app: pick the task and go to its title/abstract page. */
 async function openScreening(page, taskId) {
   await page.waitForFunction(() => typeof S !== 'undefined' && typeof loadTasks === 'function', null, { timeout: 25000 });
@@ -336,6 +377,30 @@ const openFtList = async page => {
     'the full-text list shows its rows');
 };
 
+/* The server is slow: the save of the click is held back for a while (the request is intercepted and let
+   through later), then the server answers as it would. What the page says meanwhile is looked at twice
+   (around 0.7 and 1.3 seconds after the click) and kept in a shot; what it said from the click on is in
+   window.__saidToasts. kind: 'screen' (title/abstract page) or 'fulltext'. */
+async function clickHeld(page, kind, key, { ms = 1500, name = 'held' } = {}) {
+  const screen = kind === 'screen';
+  const matcher = url => url.pathname.endsWith(screen ? '/decisions' : '/stage2/decisions');
+  const hold = async route => { await sleep(ms); await route.continue().catch(() => {}); };
+  const look = () => page.evaluate(screen ? shownOf : shownFt, key);
+  await page.route(matcher, hold);
+  try {
+    const clicking = screen ? includeAndWait(page) : includeAndWaitFt(page);
+    await page.waitForTimeout(Math.round(ms * 0.45));
+    const during = await look();
+    await shot(page, 'held-' + name);
+    await page.waitForTimeout(Math.round(ms * 0.4));
+    const stillHeld = await look();
+    const answer = await clicking;
+    return { during, stillHeld, answer };
+  } finally {
+    await page.unroute(matcher, hold).catch(() => {});
+  }
+}
+
 async function finish(browser) {
   await browser.close();
   const failed = results.filter(result => result.ok === false);
@@ -408,7 +473,9 @@ async function main() {
   await check('a decision on a report that was settled meanwhile is refused; only the refusal is said, about this report; the report is read-only on the page and the page moved on',
     async () => {
       page_ = page;
-      const answer = await includeAndWait(page);
+      /* The server takes its time (1.5 seconds) before it refuses. */
+      const { during, stillHeld, answer } = await clickHeld(page, 'screen', first, { name: '409-screen-1280' });
+      note('while the server takes its time before the refusal (title page)', { during, stillHeld });
       assert.equal(answer.status, 409, 'the server refuses the decision');
       assert.equal(answer.detail?.code, REFUSAL, JSON.stringify(answer.detail));
       assert.equal(answer.detail?.message_key, 'team.reference_settled_read_only', 'the server speaks of the report: others are left at this step');
@@ -427,6 +494,11 @@ async function main() {
       assert.equal(found.saveNotice, false, 'nothing is left as "not saved"');
       assert.deepEqual(found.toasts, [REPORT_SAID], 'one sentence: the refusal, about this report');
       assert.equal(found.completedRows, 1, 'the list shows the report as completed');
+      for (const [label, look] of [['0.7 s', during], ['1.3 s', stillHeld]]) {
+        assert.deepEqual(look.toasts.filter(text => SUCCESS_SAID.test(text)), [], label + ' after the click, the save still held: no success toast is on show');
+        assert.notEqual(look.shown, first, label + ': the page changed to the next report at once, as before');
+      }
+      assert.deepEqual(successes(await saidOf(page)), [], 'the success was never said, from the click on');
       assert.deepEqual(page.pageErrors, [], 'no script error');
     });
 
@@ -610,7 +682,9 @@ async function main() {
   await check('a full-text decision on a report that was settled meanwhile is refused; only the refusal is said, about this report; the report is read-only and the page moved on; 1280 pixels wide',
     async () => {
       page_ = ftPage;
-      const answer = await includeAndWaitFt(ftPage);
+      /* The server takes its time (1.5 seconds) before it refuses. */
+      const { during, stillHeld, answer } = await clickHeld(ftPage, 'fulltext', ftFirst, { name: '409-fulltext-1280' });
+      note('while the server takes its time before the refusal (full text)', { during, stillHeld });
       assert.equal(answer.status, 409, 'the server refuses the decision');
       assert.equal(answer.detail?.code, REFUSAL, JSON.stringify(answer.detail));
       assert.equal(answer.detail?.message_key, 'team.reference_settled_read_only',
@@ -629,6 +703,11 @@ async function main() {
       assert.equal(ftFound.saveNotice, false, 'nothing is left as "not saved"');
       assert.deepEqual(ftFound.toasts, [REPORT_SAID], 'one sentence: the refusal, about this report');
       assert.equal(ftFound.completedRows, 1, 'the list shows the report as completed');
+      for (const [label, look] of [['0.7 s', during], ['1.3 s', stillHeld]]) {
+        assert.deepEqual(look.toasts.filter(text => SUCCESS_SAID.test(text)), [], label + ' after the click, the save still held: no success toast is on show');
+        assert.notEqual(look.shown, ftFirst, label + ': the page changed to the next report at once, as before');
+      }
+      assert.deepEqual(successes(await saidOf(ftPage)), [], 'the success was never said, from the click on');
       assert.deepEqual(ftPage.pageErrors, [], 'no script error');
     });
 
@@ -720,12 +799,13 @@ async function main() {
     await ftLate.waitForTimeout(450);            // the toast finishes sliding in
     await shot(ftLate, 'stage-done-fulltext-1280');
     assert.deepEqual(after.report, SETTLED);
-    /* The empty full-text card keeps its buttons (disabled) instead of going away, and the click's own
-       "the queue is complete" toast stays next to the refusal: the refusal toast of the click is taken
-       back, the completion toast of the optimistic local marking is not (a product quirk, see the report). */
+    /* The empty full-text card keeps its buttons (disabled) instead of going away. The toast of the change
+       of page ("the queue is complete") is taken back when the server refuses the decision, and the success
+       toast is never said (it is said only once the server has confirmed a save): the refusal stands alone. */
     assert.equal(after.includeDisabled, true, 'the empty card cannot be clicked');
-    assert.deepEqual(after.toasts, ['🎉 复筛队列全部完成', STAGE_SAID],
-      'the refusal is said; the completion toast of the click stays beside it');
+    assert.deepEqual(after.toasts, [STAGE_SAID],
+      'one sentence: the refusal; the completion toast of the change of page is taken back, nothing beside it');
+    assert.deepEqual(successes(await saidOf(ftLate)), [], 'the success was never said, from the click on');
     assert.equal(after.saveNotice, false);
     assert.deepEqual(ftLate.pageErrors, [], 'no script error');
     await ftLate.context().close();
@@ -739,6 +819,86 @@ async function main() {
     const queue = await must(ftTask.base + '/work-queue/fulltext?order=import', { token: member.token });
     assert.equal(queue.pending, 0, 'nothing is left for the member at this step');
     assert.ok(queue.queue.every(item => item.completed === true && item.writable === false && item.reason === REFUSAL));
+  });
+
+  /* ===== 7. the server is slow and then saves: the success is said once, after the answer =====
+     A task of one's own. The save of the click is held back 1.5 seconds and then let through: the server
+     answers 200. Nothing is said while the save is held; the success is said once the answer is in. A second
+     report is included at the title stage through the API, so that the full-text queue holds two reports and
+     the page has a next one to change to. */
+  const own = await newOwnTask(owner);
+  const [ownFirst] = own.keys;
+  await vote(owner, own.base, own.keys[1]);
+  const ownPage = await open(browser, owner.token);
+  page_ = ownPage;
+  await enter(ownPage, own.taskId);
+  await pageIdle(ownPage);
+  const ownTold = successes(await saidOf(ownPage)).length;
+
+  await check('the server is slow and then saves (title page): nothing is said while the save is held back; the answer 200 says "included" once, after it',
+    async () => {
+      page_ = ownPage;
+      const { during, stillHeld, answer } = await clickHeld(ownPage, 'screen', ownFirst, { name: '200-screen-1280' });
+      note('while the server is slow before it saves (title page)', { during, stillHeld });
+      await pageIdle(ownPage);
+      await ownPage.waitForTimeout(450);           // the toast finishes sliding in
+      const after = await ownPage.evaluate(shownOf, ownFirst);
+      note('after the answer 200 (title page)', after);
+      await shot(ownPage, 'released-200-screen-1280');
+      const said = '✓ 已纳入《' + own.titles[ownFirst].slice(0, 22) + '…》';
+      assert.equal(answer.status, 200, 'the server saves the decision');
+      for (const [label, look] of [['0.7 s', during], ['1.3 s', stillHeld]]) {
+        assert.deepEqual(look.toasts.filter(text => SUCCESS_SAID.test(text)), [], label + ' after the click, the save still held: no success toast is on show');
+        assert.notEqual(look.shown, ownFirst, label + ': the page changed to the next report at once, as before');
+      }
+      assert.deepEqual(after.toasts, [said], 'the success is said once, after the answer, with the title of the report');
+      assert.deepEqual(successes(await saidOf(ownPage)).slice(-1).map(([, text]) => text), [said], 'said once in all');
+      assert.equal(successes(await saidOf(ownPage)).length, ownTold + 1, 'and nothing else of the kind was said');
+      assert.deepEqual(ownPage.pageErrors, [], 'no script error');
+    });
+
+  await check('the server is slow and then saves (full-text page): nothing is said while the save is held back; the answer 200 says "included" once, after it',
+    async () => {
+      page_ = ownPage;
+      await pageIdle(ownPage);
+      await ownPage.evaluate(() => go('fulltext'));
+      await waitFor(ownPage, () => document.querySelector('section.page[data-p="fulltext"]')?.classList.contains('on'), 'the full-text page is shown');
+      await waitFor(ownPage, id => S.page === 'fulltext' && S.fulltextLoadedTask === id && Array.isArray(S.ftQueue) && S.ftQueue.length > 1
+        && document.getElementById('ftInc') && !document.getElementById('ftInc').disabled, 'the full-text queue is loaded', { timeout: 25000, arg: own.taskId });
+      await ownPage.waitForTimeout(600);
+      await pageIdle(ownPage);
+      /* The success of the title page (said after its answer, on show for 4.5 seconds) must have gone before
+         this click: what is on show from here on is this page's own. */
+      await waitFor(ownPage, () => !document.querySelector('#toasts .toast'), 'the toast of the title page has gone', { timeout: 8000 });
+      await pageIdle(ownPage);
+      const key = await ownPage.evaluate(() => curFt()?.zotero_key);
+      assert.ok(key, 'a full-text report is on show');
+      const told = successes(await saidOf(ownPage)).length;
+      const { during, stillHeld, answer } = await clickHeld(ownPage, 'fulltext', key, { name: '200-fulltext-1280' });
+      note('while the server is slow before it saves (full text)', { during, stillHeld });
+      await pageIdle(ownPage);
+      await ownPage.waitForTimeout(450);
+      const after = await ownPage.evaluate(shownFt, key);
+      note('after the answer 200 (full text)', after);
+      await shot(ownPage, 'released-200-fulltext-1280');
+      const said = '✓ 复筛纳入《' + own.titles[key].slice(0, 22) + '…》';
+      assert.equal(answer.status, 200, 'the server saves the decision');
+      for (const [label, look] of [['0.7 s', during], ['1.3 s', stillHeld]]) {
+        assert.deepEqual(look.toasts.filter(text => SUCCESS_SAID.test(text)), [], label + ' after the click, the save still held: no success toast is on show');
+        assert.notEqual(look.shown, key, label + ': the page changed to the next report at once, as before');
+      }
+      assert.deepEqual(after.toasts, [said], 'the success is said once, after the answer, with the title of the report');
+      assert.deepEqual(successes(await saidOf(ownPage)).slice(-1).map(([, text]) => text), [said], 'said once in all');
+      assert.equal(successes(await saidOf(ownPage)).length, told + 1, 'and nothing else of the kind was said');
+      assert.deepEqual(ownPage.pageErrors, [], 'no script error');
+      await ownPage.context().close();
+    });
+
+  await check('the two slow saves are on the server, each once', async () => {
+    const saved = await must(own.base + '/decisions', { token: owner.token });
+    assert.ok((saved.decisions || []).some(item => item.zotero_key === ownFirst && item.decision === 'include'), 'the title decision of the page is on the server');
+    const savedFt = await must(own.base + '/stage2/decisions', { token: owner.token });
+    assert.equal((savedFt.decisions || []).length, 1, 'the full-text decision of the page is on the server');
   });
 
   await finish(browser);

@@ -5798,7 +5798,7 @@ function toast(msg, kind, holdMs) {
   const hold = holdMs || 2600;
   setTimeout(() => box.classList.add('hide'), hold);
   setTimeout(() => box.remove(), hold + 360);
-  /* 交回这条提示的节点：调用的地方要把它收回时用（先切后存的那一笔被服务器拒绝时）。 */
+  /* 交回这条提示的节点：调用的地方要把它收回时用（复筛页换页时说的「队列全部完成」，这一笔被服务器拒绝时）。 */
   return box;
 }
 function refreshToasts() {
@@ -8141,7 +8141,8 @@ async function skippedInPlace(stage, key, result) {
 /* ---------- 决定先切后存：保存排成一条队，在后台按点的先后一条一条发 ----------
    点了「纳入 / 排除」、本地检查过了，就先把这一条当作已判、立刻换到下一条，保存请求在后台发。
    同一个任务里一次只发一个，前一个回话了再发下一个（服务器收到的顺序 = 点的先后）。
-   回话成功：改进度条、刷新「范围」那一行。回话失败：用户还停在这一条上就留在这一条、照旧报错；
+   回话成功：说那一句「已纳入 / 已排除」（服务器确认以后才说，点下去那一刻不说）、改进度条、刷新「范围」那一行。
+   回话失败：用户还停在这一条上就留在这一条、照旧报错；
    已经切走了就把本地决定撤掉（它回到未判、还在队列里原来的位置；重判过的退回原来的决定），
    再自动跳回这一篇、照旧报错，让用户当场重判或者跳过。用户开着对话框、或者当前这一篇有没保存的
    草稿（笔记、标签、理由）时不硬跳，改留一条一直在的提示，点它再回去。
@@ -8331,12 +8332,20 @@ function pumpDecisionSaves() {
           continue;
         }
         decisionSaves.splice(decisionSaves.indexOf(job), 1);
-        try { decisionSaveAnswered(job, answer); } catch (problem) { WorkflowControls.error(problem); }
+        try { decisionSaveConfirmed(job); decisionSaveAnswered(job, answer); } catch (problem) { WorkflowControls.error(problem); }
       }
     } finally { decisionSavePump = null; window.WorkspaceUndo?.sync(); renderDecisionSaveNotice(); }
     return !decisionSaves.some(job => job.state === 'failed');
   })();
   return decisionSavePump;
+}
+/* 服务器回话「存上了」（重试以后存上了的也算）：这时才说那一句「已纳入 / 已排除」。点下去的那一刻不说——网络慢、
+   服务器过一会儿才拒绝时，成功的话已经说过了。句子、种类、停留时间都和原来一样，带着题名片段：读的人这时多半
+   已经在看下一篇了。回话到了别的任务、筛选员、账号里（读的人换了任务）就不说：不把这句提示弹到别的任务上去。
+   「其实已经存上了」的那条路（decisionSaveWasSaved）本来就是确认以后才说，照旧。 */
+function decisionSaveConfirmed(job) {
+  if (!decisionSaveScopeCurrent(job)) return;
+  toast(job.message, DEC_KEY[job.body.decision], 4500);
 }
 async function sendDecisionSave(job) {
   for (let attempt = 0; ; attempt++) {
@@ -8504,9 +8513,10 @@ async function decisionSaveFailed(job, error) {
     decisionSaveRevert(job);
   }
   if (kept >= 0 && job.state !== 'failed') decisionSaves.splice(kept, 1);
-  /* 服务器明确拒绝了（4xx）：先切后存时刚才那句「已纳入 / 已排除」收掉，只留拒绝的这一句。
-     存上了的不变；断网、5xx 那一类的失败也不动（回话丢了其实已经存上时，那句成功还要再说一遍）。 */
-  if (refusedByServer(error) && job.toast) job.toast.remove();
+  /* 服务器明确拒绝了（4xx）：只留拒绝的这一句。成功的那句「已纳入 / 已排除」现在是服务器确认以后才说
+     （decisionSaveConfirmed），被拒的从头到尾不会说，这里不用收。复筛页换页时说的「复筛队列全部完成」收掉：
+     这一篇被拒了，并没有全部完成。断网、5xx 那一类的失败不动（回话丢了其实已经存上时，那句成功还要再说一遍）。 */
+  if (refusedByServer(error) && job.doneToast) job.doneToast.remove();
   if (!window.PilotScreening?.intercept(error)) WorkflowControls.error(error);
   renderDecisionSaveNotice();
 }
@@ -8570,7 +8580,7 @@ function screenDecideThenSwitch(r, message, decision, reason, savedDecision, cri
   const key = r.zotero_key, before = S.decisions[key] || null;
   const job = { stage:'screen', key, title:r.title || '', taskId, screener, user:S.user, ticket, focusId,
     path:taskApi() + '/decisions' + scrQ(),
-    base:taskApi(), query:scrQ(), message,      // 失败以后问服务器上这一篇的决定用；「其实已经存上了」时照原样再说一遍
+    base:taskApi(), query:scrQ(), message,      // 失败以后问服务器上这一篇的决定用；这句成功的话服务器确认存上了以后才说（decisionSaveConfirmed），「其实已经存上了」时照原样再说一遍
     /* 点的那一刻的东西都在这里（策略版本、理由、引用、保留的笔记标签），发的时候不再从页面上现取 */
     body:{ zotero_key:key, decision, reason, expected_policy_version:WorkflowControls.activeItem('screen')?.policy_version,
       criterion: criterion ? {...criterion} : null, ...preserved },
@@ -8586,7 +8596,7 @@ function screenDecideThenSwitch(r, message, decision, reason, savedDecision, cri
   if (S.al.mode === 'ai') recordALDecision(key, decision);
   WorkflowControls.markDecisionClean('screen');
   S.screenEditingKey = null;
-  job.toast = toast(message, DEC_KEY[decision], 4500);
+  /* 这里不说「已纳入 / 已排除」：服务器回话存上了以后才说（decisionSaveConfirmed）。卡片照旧立刻飞走。 */
   renderScreenHist();
   screenGoNext(job);
   queueDecisionSave(job, true);
@@ -9522,19 +9532,20 @@ async function fullDecide(decision) {
   /* 保存反馈（F03）：复筛与初筛对齐——toast 标明题名片段（排除时附理由），
      并延长停留时间，使“保存了哪条”在连续筛选时可被感知。理由与初筛回执
      同口径：预设词表（#ftReason 选项并集，排除 data-library）随界面语言
-     显示，自定义理由原样输出。decision 保存的 reason 值本身不变。 */
+     显示，自定义理由原样输出。decision 保存的 reason 值本身不变。这句成功的话服务器确认存上了以后才说
+     （decisionSaveConfirmed）；点下去的那一刻不说。 */
   const name = (cur.title || '').slice(0, 22) + '…';
   const reasonPresetFt = reason && [...($('#ftReason')?.options || [])].some(option =>
     option.value === reason && !option.hasAttribute('data-library'));
   const reasonText = reasonPresetFt ? T(reason) : reason;
   job.message = { include: T('✓ 复筛纳入《{0}》', name), exclude: T('✗ 复筛排除《{0}》 · 理由：{1}', name, reasonText) }[decision];
-  job.toast = toast(job.message, DEC_KEY[decision], 4500);
   /* 立刻显示下一篇（先问下一条，再发保存：两个请求在服务器上用同一把任务锁）；
-     保存回话以后再刷新队列。换卡这一步出错也不影响保存。 */
+     保存回话以后再刷新队列。换卡这一步出错也不影响保存。换页时说的「复筛队列全部完成」记在这一笔上：
+     服务器拒绝这一笔时收掉（decisionSaveFailed）——那一篇被拒了，并没有全部完成。 */
   try {
     const nxt = S.ftQueue.findIndex(x => !x.completed && !S.ftDec[x.zotero_key]);
     if (nxt >= 0) { S.ftIdx = nxt; renderFtDoc(); openFtPdf(); }
-    else { renderFtDoc(); toast(T('🎉 复筛队列全部完成'), 'inc'); }
+    else { renderFtDoc(); job.doneToast = toast(T('🎉 复筛队列全部完成'), 'inc'); }
   } catch (error) {
     if (version === S.taskVersion && screener === S.screener) WorkflowControls.error(error);
   }
