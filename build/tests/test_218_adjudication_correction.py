@@ -796,6 +796,144 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
             after[path.name] = _hash_database(path)
         self.assertEqual(after, files)
 
+    # ------------------------------------------------------------------
+    def test_10_text_file_member_library_answers_structured_unavailable(self):
+        from custom_backend.arbitration_correction import (
+            STORE_UNAVAILABLE_ERROR_CODE,
+            STORE_UNAVAILABLE_MESSAGE_KEY)
+
+        member = self.task["user_db"]["cormembb"]
+        raw = member.read_bytes()
+        self.assertTrue(raw)
+        saved = {path.name: path.read_bytes()
+                 for path in self.task["dir"].glob(member.name + "*")
+                 if path.is_file()}
+        filler = "this is not a database, just plain text"
+        try:
+            member.write_text(filler, encoding="utf-8")
+            resp = self._inventory(self.task_id, "stage1", KEY_A,
+                                   name="corarbza", expect=503)
+            body = resp.json()["detail"]
+            self.assertEqual(body["error_code"], STORE_UNAVAILABLE_ERROR_CODE,
+                             resp.text)
+            self.assertEqual(body["message_key"], STORE_UNAVAILABLE_MESSAGE_KEY)
+            self.assertEqual(body["params"]["libraries"], [member.name])
+            # A read-only look never rewrites the unreadable file itself.
+            self.assertEqual(member.read_bytes(), filler.encode("utf-8"))
+        finally:
+            for name, content in saved.items():
+                (self.task["dir"] / name).write_bytes(content)
+        self.assertEqual(member.read_bytes(), raw)
+        # The fixture is intact again: the same inventory answers 200.
+        self._inventory(self.task_id, "stage1", KEY_A, name="corarbza")
+
+    # ------------------------------------------------------------------
+    def test_11_a_later_screening_arbitrator_sees_the_blocked_reason_up_front(self):
+        task = self._new_task("four", "coder",
+                              ("corowner", "cormemba", "cormembb"),
+                              ("corarbza",))
+        tid = task["task_id"]
+        owner_uid = self.users["corowner"]["user_id"]
+        self._vote(tid, "corowner", KEY_A, "include")
+        self._vote(tid, "cormemba", KEY_A, "exclude", reason="SECRET-LATE")
+        self._vote(tid, "cormembb", KEY_A, "include")
+        self._seal_one(task, KEY_A, "corarbza", reason="LOOK-LATE",
+                       decision="include")
+        # The sealing arbitrator leaves; a later-joined arbitrator keeps
+        # taking part in screening at the same time.
+        self.collab.set_business_role(
+            task["collab_path"], actor_user_id=owner_uid,
+            user_id=self.users["corarbza"]["user_id"], business_role="coder",
+            task_id=tid)
+        for name in ("corarbzb", "corout"):
+            self.collab.grant_role(task["collab_path"], actor_user_id=owner_uid,
+                                   user_id=self.users[name]["user_id"],
+                                   role="reconciler", task_id=tid)
+            self.collab.set_business_role(
+                task["collab_path"], actor_user_id=owner_uid,
+                user_id=self.users[name]["user_id"],
+                business_role="reconciler", task_id=tid)
+            self.assertEqual(self.client.get(
+                f"/api/tasks/{tid}/team-progress",
+                headers=self._auth(name)).status_code, 200)
+        screening = self.client.put(
+            f"/api/tasks/{tid}/collaboration/members/"
+            f"{self.users['corarbzb']['user_id']}/screening",
+            json={"screening_enabled": True}, headers=self._auth("corowner"))
+        self.assertEqual(screening.status_code, 200, screening.text)
+
+        # The inventory says up front what the submission would say: no.
+        body = self._inventory(tid, "stage1", KEY_A, name="corarbzb").json()
+        self.assertFalse(body["can_correct"]["allowed"], body["can_correct"])
+        self.assertEqual(body["can_correct"]["reason"],
+                         "adjudication_correction_blocked")
+        refused = self.client.post(
+            f"/api/tasks/{tid}/team-arbitration/correction",
+            json={"stage": "stage1", "zotero_key": KEY_A,
+                  "decision": "exclude", "reason": "later screening arbitrator",
+                  "version": body["version"]},
+            headers=self._auth("corarbzb"))
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.assertEqual(refused.json()["detail"]["error_code"],
+                         "adjudication_correction_blocked", refused.text)
+        # A later-joined arbitrator who does not screen stays able to correct.
+        plain = self._inventory(tid, "stage1", KEY_A, name="corout").json()
+        self.assertTrue(plain["can_correct"]["allowed"], plain["can_correct"])
+        done = self.client.post(
+            f"/api/tasks/{tid}/team-arbitration/correction",
+            json={"stage": "stage1", "zotero_key": KEY_A,
+                  "decision": "exclude", "reason": "plain later arbitrator",
+                  "version": plain["version"]},
+            headers=self._auth("corout"))
+        self.assertEqual(done.status_code, 200, done.text)
+
+    # ------------------------------------------------------------------
+    def test_12_collab_commit_failure_leaves_every_library_byte_identical(self):
+        """The public cabinet commits first: if that commit fails, nothing lands.
+
+        Fault injection: the write window's target commit is replaced with a
+        failure. The correction must answer an error and leave every .db file
+        byte for byte identical — member libraries may not land while the
+        cabinet keeps the old record.
+        """
+        from unittest import mock
+
+        from coscreen.team_write_reservation import ReservedWriteConnections
+
+        def snapshot():
+            files = {}
+            for path in self.task["dir"].glob("*.db"):
+                if path.is_file():
+                    raw = path.read_bytes()
+                    files[path.name] = (len(raw),
+                                        hashlib.sha256(raw).hexdigest())
+            return files
+
+        body = self._inventory(self.task_id, "stage1", KEY_D,
+                               name="corarbzb").json()
+        self.assertTrue(body["can_correct"]["allowed"], body["can_correct"])
+        before = snapshot()
+        with mock.patch.object(ReservedWriteConnections, "_commit_target",
+                               side_effect=RuntimeError("collab commit failed")):
+            try:
+                done = self.client.post(
+                    f"/api/tasks/{self.task_id}/team-arbitration/correction",
+                    json={"stage": "stage1", "zotero_key": KEY_D,
+                          "decision": "include",
+                          "reason": "commit fault injection",
+                          "version": body["version"]},
+                    headers=self._auth("corarbzb"))
+                self.assertGreaterEqual(
+                    done.status_code, 400,
+                    (done.status_code, done.text[:300]))
+            except RuntimeError:
+                pass  # the injected failure surfaced as the endpoint's error
+        self.assertEqual(snapshot(), before)
+        # Nothing was written: the same item is still correctable.
+        again = self._inventory(self.task_id, "stage1", KEY_D,
+                                name="corarbzb").json()
+        self.assertTrue(again["can_correct"]["allowed"], again["can_correct"])
+
 
 class CorrectionFunctionUnitTests(unittest.TestCase):
     """The judgment function alone (synthetic role states)."""

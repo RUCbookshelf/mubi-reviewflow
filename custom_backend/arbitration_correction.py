@@ -19,6 +19,7 @@ from typing import Any, Mapping
 
 __all__ = [
     "correction_permission",
+    "correction_roster_blocks",
     "correction_inventory",
     "correction_history_on",
     "run_adjudication_correction",
@@ -227,6 +228,39 @@ def correction_permission(*, seal: Mapping, user_id: int,
         return {"allowed": False, "reason": REASON_SEALED_BY_RECONCILER,
                 "params": {"arbitrator": name or str(origin_id)}}
     return {"allowed": True, "reason": None, "params": {}}
+
+
+def correction_roster_blocks(*, seal_payload: Mapping, user_id: int,
+                             current_entry: Mapping | None) -> bool:
+    """写路径的同一名册校验：这名裁决员现在能不能拼出新的裁决记录。
+
+    ``run_adjudication_correction`` 在更正人不是原裁决名册里的裁决员时，把他
+    现在的名册行换进去；换完之后应筛人集合对不上（当时是应筛人、现在是裁决
+    员，或反过来）就拼不出合法的裁决记录、如实拒绝。清点接口用同一判断、
+    同一错误码回 ``can_correct``，不让人先看到「可以更正」再被提交拒绝。
+
+    - ``seal_payload``：生效裁决记录的 ``payload``（``roster``/``required_uids``
+      就在原裁决里）。
+    - ``current_entry``：更正人现在的活跃名册行（``active_screening_roster``
+      的形状，``user_id``/``required_screener``）；不在名册时 None。
+    """
+    roster = [entry for entry in (seal_payload.get("roster") or [])
+              if isinstance(entry, Mapping)]
+    entry_of_corrector = next(
+        (entry for entry in roster
+         if entry.get("uid") == user_id), None)
+    if entry_of_corrector is not None \
+            and entry_of_corrector.get("role") == "reconciler":
+        return False
+    required_uids = sorted(int(uid) for uid in (seal_payload.get("required_uids")
+                                                or []))
+    kept = sorted(int(entry.get("uid")) for entry in roster
+                  if entry.get("required_screener")
+                  and entry.get("uid") != user_id)
+    current_required = bool(current_entry) and bool(
+        current_entry.get("required_screener"))
+    new_required = sorted(kept + ([user_id] if current_required else []))
+    return new_required != required_uids
 
 
 def _table_exists(conn: sqlite3.Connection, table: str) -> bool:
@@ -869,8 +903,11 @@ def run_adjudication_correction(
                     "source_generation": None,
                 })
                 correction = dict(correction, correction_id=receipt["receipt_id"])
-                # 公共柜的每一步都成功了，才提交各人库里换掉的那几份（写窗
-                # 收尾只提交公共柜，其余保留连接回滚）。
+                # 公共柜先落盘：回执里有被换掉记录的全文，是这条记录的留痕，
+                # 这一提交失败＝整次回滚、所有库和动手之前一个字节一样。之后
+                # 才提交各人库里换掉的那几份；写窗收尾对公共柜再提交一次只是
+                # 收尾的空操作（其余保留连接回滚）。
+                inputs._reserved._commit_target()  # noqa: SLF001 - 窗内唯一的目标提交口
                 for _name, conn in holders:
                     conn.commit()
                 payload = {

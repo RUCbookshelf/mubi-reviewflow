@@ -864,6 +864,10 @@ def _correction_inventory_ro(store, info, *, stage: str, zotero_key: str,
             # read_seal_on 的借用合同：活动事务 + Row（见 _ro_collab）。
             lib_conn.row_factory = _sqlite3.Row
             lib_conn.execute("BEGIN")
+            # connect/BEGIN 对普通文本文件不报错，第一次真读才会发现「不是
+            # 数据库」；这里先读一下 schema，把它归进「读不出来」，让清点
+            # 走下面同一个结构化的 503（坏文件以只读方式碰，不改一个字节）。
+            lib_conn.execute("PRAGMA schema_version").fetchone()
             library_connections[path.name] = lib_conn
         except Exception:  # noqa: BLE001 - 一间读不出来就整体不可用
             if lib_conn is not None:
@@ -2021,6 +2025,14 @@ def register_team_arbitration_routes(
         verdict = _correction.correction_permission(
             seal=seal, user_id=user_id, role_state=state,
             resolve_name=_resolve_name)
+        if verdict["allowed"] and _correction.correction_roster_blocks(
+                seal_payload=payload, user_id=user_id,
+                current_entry=by_uid.get(user_id)):
+            # 与提交时（run_adjudication_correction）同一名册校验、同一错误
+            # 码：这里先如实说不能更正，页面不再先亮「可以更正」再吃 409。
+            verdict = {"allowed": False,
+                       "reason": _correction.BLOCKED_ERROR_CODE,
+                       "params": {"libraries": []}}
         # 现在生效的这条是更正出来的：后面阶段的数据里，更正那一刻已经在的
         # 那些是「更正之前录的」（逐类、逐库条数，取自最后一条更正记录）。
         corrected = bool(history) and (
