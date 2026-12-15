@@ -12,7 +12,12 @@
  *    analysis says whose judgements it uses, and its button opens the review;
  *  - the appraisal workspace offers the button of the review in a team task and not in another task;
  *  - no script error; the same on an English interface; the name of the review in Arabic;
- *  - an older server whose /api/runtime has no item for the switch shows the review.
+ *  - an older server whose /api/runtime has no item for the switch shows the review;
+ *  - the coder's assessments: the list of the coder's own, the form of a new assessment (what is
+ *    left empty is marked red, nothing is sent), saving (revision 1), revising from the list
+ *    (revision 2, which the adjudicator's account is answered), one assessment per result scope and
+ *    tool, the mark of an older version of the result and the update to the current one, the draft
+ *    put back after a reload, the same on an English interface.
  *
  * With REVIEWFLOW_TEAM_ROB_OFF=1 (the instance was started with the switch off): nothing of the
  * review is offered on a team task and the address leads to the personal tool.
@@ -515,6 +520,214 @@ async function main() {
       await waitFor(coderPage, selector => !document.querySelector(selector).classList.contains('an-view-hidden'),
         'the review is shown', { arg: CARD });
       assert.equal(await hashIs(coderPage, 'team-rob'), true);
+    });
+
+    /* ---- the coder writes assessments (the list of the coder's own, the form, the draft, the mark
+     * of an older version of the result, one assessment per result scope and tool) ---- */
+    const RECORDS = '/analysis/risk-of-bias/v2/shared';
+    const field = name => `[data-an-team-field="${name}"]`;
+    const listRows = page => page.evaluate(() => [...document.querySelectorAll('#anTeamRobMine tbody tr')]
+      .map(row => [...row.querySelectorAll('td')].slice(0, 3).map(cell => cell.textContent.trim())));
+    /* The saves the page sends to the records of the review, in order. */
+    const sentWrites = page => {
+      const sent = [];
+      page.on('request', request => {
+        if (request.method() !== 'GET' && new URL(request.url()).pathname.includes(RECORDS)) sent.push(request.method());
+      });
+      return sent;
+    };
+    async function confirmDialog(page) {
+      await page.locator('#rf-confirm-dialog .b-exc').waitFor({ state: 'visible', timeout: 8000 });
+      await page.locator('#rf-confirm-dialog .b-exc').click();
+    }
+    const DOMAINS = ['randomization process', 'deviations from intended interventions', 'missing outcome data', 'measurement of outcome', 'selection of reported result'];
+    async function fillJudgements(page) {
+      for (const key of DOMAINS) {
+        await page.locator(field('domain:' + key)).selectOption('low');
+        await page.locator(field('rationale:' + key)).fill('Allocation was concealed and matched between the arms.');
+      }
+      await page.locator(field('overall')).selectOption('low');
+      await page.locator(field('overall_rationale')).fill('No domain raises a concern.');
+    }
+    const openFormOfRow = async (page, action) => {
+      await page.locator('#anTeamRobAct-0-' + action).click();
+      await waitFor(page, () => !document.getElementById('anTeamRobForm').hidden, 'the form of the assessment');
+    };
+    /* The page is reloaded and the review opened again, as the coder would after a while. */
+    const openAgain = async (page, task) => {
+      await page.reload();
+      await page.waitForFunction(() => typeof S !== 'undefined' && typeof loadTasks === 'function', null, { timeout: 25000 });
+      await waitFor(page, () => !!S.user && Array.isArray(S.tasks), 'the session is loaded');
+      await pickTheTask(page, task);
+      await learned(page);
+      await review(page);
+    };
+    /* Two studies with one result each in one result scope, made through the API as the owner: the
+     * catalog of the review reads the owner's library, so these are what a coder may assess. */
+    async function reviewResults(task, token) {
+      const keys = (await must(task.base + '/articles', { token })).articles.map(article => article.zotero_key);
+      const studies = (await must(task.base + '/analysis/studies', { token })).studies;
+      for (const [id, label, at] of [['TR-S1', 'River study', 0], ['TR-S2', 'Mountain study', 1]]) {
+        if (!studies.some(study => study.id === id)) {
+          await must(task.base + '/analysis/studies', { method: 'POST', token, body: { id, label, reports: [keys[at]] } });
+        }
+      }
+      const effect = (study, at, estimate) => ({ study_id: study, comparison: 'Treatment vs control', outcome: 'Mortality', timepoint: '12 months',
+        measure: 'MD', estimate, se: 0.2, source_key: keys[at], effect_direction: 'first_vs_second' });
+      for (const [study, at, estimate] of [['TR-S1', 0, 1.0], ['TR-S2', 1, 1.5]]) await must(task.base + '/analysis/effects', { method: 'POST', token, body: effect(study, at, estimate) });
+      return { keys, effect };
+    }
+
+    let mine, seeded;
+    await check('the coder sees the list of the coder\'s own assessments: the result scope, every study of it, and the form of a new assessment', async () => {
+      seeded = await reviewResults(team, owner.token);
+      mine = await open(browser, coder.token);
+      pages.push(mine);
+      await pickTheTask(mine, team);
+      await learned(mine);
+      await review(mine);
+      await waitFor(mine, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the coder\'s own assessments');
+      assert.deepEqual(await mine.evaluate(() => [...document.querySelectorAll('#anTeamRobMine th')].map(cell => cell.textContent)), ['研究', '评价工具', '状态', '操作']);
+      assert.deepEqual(await listRows(mine), [['River study', '—', '未评'], ['Mountain study', '—', '未评']]);
+      assert.equal(await mine.locator('#anTeamRobScope option:checked').textContent(), 'Treatment vs control · Mortality · 12 months');
+      await shot(mine, 'team-rob-13-mine-list');
+      await openFormOfRow(mine, 'start');
+      assert.equal(await mine.locator(field('study')).inputValue(), 'TR-S1', 'the study of the row is chosen');
+      assert.equal(await mine.evaluate(() => document.activeElement === document.querySelector('[data-an-team-field="study"]')), true, 'the focus falls on the first field');
+      assert.equal(await mine.locator(field('source')).inputValue(), seeded.keys[0], 'the one report of the study is cited');
+      assert.equal(await mine.locator('#anTeamRobForm input[type="checkbox"]').first().isChecked(), true, 'the result is linked at its current version');
+      assert.match(await mine.locator(field('links')).textContent(), /结果 \d+（当前版本：第 1 版） · MD · River study/);
+      await shot(mine, 'team-rob-14-mine-form-new');
+    });
+
+    await check('what is left empty is marked red and nothing is sent; filled in, the assessment is saved and listed as revision 1', async () => {
+      const sent = sentWrites(mine);
+      await mine.locator('#anTeamRobSave').click();
+      await waitFor(mine, () => document.querySelector('[data-an-team-field="tool"]').getAttribute('aria-invalid') === 'true', 'the tool is marked');
+      assert.equal(await mine.locator('#anTeamRobFormStatus').textContent(), '请填写：评估工具和版本');
+      assert.equal(await mine.evaluate(() => document.activeElement === document.querySelector('[data-an-team-field="tool"]')), true, 'the focus is on the field that is wrong');
+      await mine.locator(field('tool')).selectOption({ label: 'RoB 2 · 2019-08-22 · 分配效应' });
+      await mine.locator('#anTeamRobSave').click();
+      await waitFor(mine, () => document.querySelectorAll('#anTeamRobForm [aria-invalid="true"]').length >= 12, 'every empty judgement is marked');
+      assert.equal(await mine.locator('#anTeamRobForm [aria-invalid="true"]').count(), 12, 'five domains, five rationales, the overall judgement and its basis');
+      assert.equal(await mine.evaluate(() => document.activeElement === document.querySelector('[data-an-team-field="domain:randomization process"]')), true,
+        'the focus jumps to the first field that is wrong');
+      const said = await mine.locator('#anTeamRobFormStatus').textContent();
+      note('what is said about the first empty field', said);
+      assert.match(said, /^请选择「.+」的判定。$/);
+      await shot(mine, 'team-rob-15-mine-form-red');
+      await fillJudgements(mine);
+      await mine.locator(field('locator')).fill('Table 2, page 5');
+      await mine.locator('#anTeamRobSave').click();
+      await waitFor(mine, () => document.getElementById('anTeamRobForm').hidden && document.querySelector('#anTeamRobMine tbody tr .an-team-rob-state').textContent === '第 1 版', 'the assessment is saved and listed');
+      assert.deepEqual(sent, ['POST'], 'one request, and none while a field was empty');
+      assert.deepEqual(await listRows(mine), [['River study', 'RoB 2 · 2019-08-22 · 分配效应', '第 1 版'], ['Mountain study', '—', '未评']]);
+      assert.equal(await mine.locator('#anTeamRobMineStatus').textContent(), '评估已保存；可在下方核对已存内容。');
+      const own = await must(team.base + RECORDS, { token: coder.token });
+      note('what the list of the records answers the coder', own.records.map(row => [row.revision, row.reviewer_id, row.framework, row.result_links.length]));
+      assert.equal(own.records.length, 1);
+      assert.equal(own.records[0].revision, 1);
+      assert.equal(own.records[0].reviewer_id, coder.username);
+      assert.equal(typeof own.records[0].result_links[0].effect_version_id, 'string', 'the version of a link is text, as the contract asks');
+      assert.equal(own.records[0].source.locator, 'Table 2, page 5');
+      await shot(mine, 'team-rob-16-mine-list-saved');
+    });
+
+    await check('the coder revises it from the list: the form comes filled, the change is saved as revision 2, and the adjudicator\'s account is answered revision 2', async () => {
+      const sent = sentWrites(mine);
+      await openFormOfRow(mine, 'edit');
+      assert.equal(await mine.locator(field('study')).count(), 0, 'the study is no field of a revision');
+      assert.match(await mine.locator('#anTeamRobForm').textContent(), /研究: River study/);
+      assert.equal(await mine.locator(field('rationale:randomization process')).inputValue(), 'Allocation was concealed and matched between the arms.');
+      await mine.locator(field('rationale:deviations from intended interventions')).fill('Revised after a second look at the protocol.');
+      await mine.locator('#anTeamRobSave').click();
+      await waitFor(mine, () => document.getElementById('anTeamRobForm').hidden && document.querySelector('#anTeamRobMine tbody tr .an-team-rob-state').textContent === '第 2 版', 'the revision is listed');
+      assert.deepEqual(sent, ['PATCH'], 'a revision, not another assessment');
+      await shot(mine, 'team-rob-17-mine-list-revised');
+      const seen = await must(team.base + RECORDS, { token: adjudicator.token });
+      note('what the list of the records answers the adjudicator', seen.records.map(row => [row.revision, row.reviewer_id, row.domains['deviations from intended interventions'].rationale]));
+      assert.equal(seen.records.length, 1);
+      assert.equal(seen.records[0].revision, 2);
+      assert.equal(seen.records[0].reviewer_id, coder.username);
+      assert.equal(seen.records[0].domains['deviations from intended interventions'].rationale, 'Revised after a second look at the protocol.');
+    });
+
+    await check('one assessment per person per result scope and tool: the form says so and sends nothing', async () => {
+      const sent = sentWrites(mine);
+      await mine.locator('#anTeamRobNew').click();
+      await waitFor(mine, () => !document.getElementById('anTeamRobForm').hidden, 'the form of a new assessment');
+      await mine.locator(field('study')).selectOption({ label: 'River study' });
+      await mine.locator(field('tool')).selectOption({ label: 'RoB 2 · 2019-08-22 · 分配效应' });
+      await mine.locator('#anTeamRobAct-0-clash').waitFor({ state: 'visible', timeout: 8000 });
+      assert.match(await mine.locator('#anTeamRobAct-0-clash').evaluate(button => button.parentElement.textContent), /^你在这个范围、这个工具下已经有一份评估。要改内容请点「修改」。/);
+      await fillJudgements(mine);
+      await mine.locator('#anTeamRobSave').click();
+      await waitFor(mine, () => document.getElementById('anTeamRobFormStatus').textContent.includes('已经有一份评估'), 'the form says the assessment is there');
+      assert.deepEqual(sent, [], 'no second assessment is sent');
+      assert.equal(await mine.locator(field('tool')).getAttribute('aria-invalid'), 'true');
+      await shot(mine, 'team-rob-18-mine-one-per-scope');
+      /* Cancel: what was typed is given up only on the owner's word. */
+      await mine.locator('#anTeamRobCancel').click();
+      await confirmDialog(mine);
+      await waitFor(mine, () => document.getElementById('anTeamRobForm').hidden, 'the form folds');
+      assert.equal((await must(team.base + RECORDS, { token: coder.token })).records.length, 1);
+    });
+
+    await check('an assessment linked to an older version of its result says so, and is updated to the current version as its next revision', async () => {
+      /* The owner saves the same result again: a second, current version of it (the catalog numbers
+       * versions across every result, so the current one is read from the catalog). */
+      await must(team.base + '/analysis/effects', { method: 'POST', token: owner.token, body: seeded.effect('TR-S1', 0, 1.1) });
+      const catalog = await must(team.base + '/analysis/risk-of-bias/v2/shared/catalog', { token: coder.token });
+      const current = catalog.strata.flatMap(stratum => stratum.results).find(item => item.study_id === 'TR-S1' && item.is_current);
+      assert.ok(current, 'the catalog knows the current version of the result');
+      const now = String(current.effect_version_id);
+      assert.notEqual(now, '1', 'the result has a newer version than the assessment links');
+      await go(mine, { page: 'analysis', group: 'data', tool: 'risk-of-bias' });
+      await go(mine, { page: 'analysis', group: 'data', tool: 'team-rob' });
+      await waitFor(mine, () => document.querySelector('#anTeamRobMine tbody tr .an-team-rob-state').textContent.includes('关联的是旧版本'), 'the list says the assessment is behind');
+      assert.equal(await mine.locator('#anTeamRobMine tbody tr:first-child .an-team-rob-state').textContent(), `第 2 版 关联的是旧版本（第 1 版，当前第 ${now} 版）`);
+      await shot(mine, 'team-rob-19-mine-stale');
+      const sent = sentWrites(mine);
+      await mine.locator('#anTeamRobAct-0-relink').click();
+      await waitFor(mine, () => document.querySelector('#anTeamRobMine tbody tr .an-team-rob-state').textContent === '第 3 版', 'updated, and listed as its next revision');
+      assert.deepEqual(sent, ['PATCH']);
+      const own = await must(team.base + RECORDS, { token: coder.token });
+      assert.equal(own.records[0].revision, 3);
+      assert.equal(String(own.records[0].result_links[0].effect_version_id), now, 'linked to the current version');
+    });
+
+    await check('a form that was not saved is put back on screen after the page is reloaded, and can be given up', async () => {
+      await openFormOfRow(mine, 'edit');
+      await mine.locator(field('rationale:missing outcome data')).fill('Typed, then the page was reloaded.');
+      await openAgain(mine, team);
+      await waitFor(mine, () => !document.getElementById('anTeamRobForm').hidden, 'the form is back');
+      assert.equal(await mine.locator(field('rationale:missing outcome data')).inputValue(), 'Typed, then the page was reloaded.');
+      assert.equal(await mine.locator('#anTeamRobMineStatus').textContent(), '已恢复当前任务和账号的未保存评估。');
+      assert.equal(await mine.locator('#anTeamRobDiscard').isVisible(), true);
+      await shot(mine, 'team-rob-20-mine-draft-restored');
+      await mine.locator('#anTeamRobDiscard').click();
+      await confirmDialog(mine);
+      await waitFor(mine, () => document.querySelector('[data-an-team-field="rationale:missing outcome data"]').value === 'Allocation was concealed and matched between the arms.',
+        'the draft is given up and the form is what was saved');
+      assert.equal(await mine.locator('#anTeamRobDiscard').isVisible(), false);
+      assert.equal(await mine.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('rf_team_rob_draft:')).length), 0, 'no draft is left');
+      await mine.locator('#anTeamRobCancel').click();
+      await waitFor(mine, () => document.getElementById('anTeamRobForm').hidden, 'the form folds without a question');
+    });
+
+    await check('the same on an English interface: the list and the form of a revision speak English', async () => {
+      const englishMine = await open(browser, coder.token, { language: 'en' });
+      pages.push(englishMine);
+      await pickTheTask(englishMine, team);
+      await learned(englishMine);
+      await review(englishMine);
+      await waitFor(englishMine, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the coder\'s own assessments');
+      assert.deepEqual(await englishMine.evaluate(() => [...document.querySelectorAll('#anTeamRobMine th')].map(cell => cell.textContent)), ['Study', 'Appraisal tool', 'Status', 'Actions']);
+      assert.deepEqual(await listRows(englishMine), [['River study', 'RoB 2 · 2019-08-22 · Assignment effect', 'Revision 3'], ['Mountain study', '—', 'Not assessed']]);
+      await openFormOfRow(englishMine, 'edit');
+      assert.equal(await englishMine.locator('#anTeamRobSave').textContent(), 'Save');
+      assert.equal(await englishMine.locator('#anTeamRobCancel').textContent(), 'Cancel');
+      await shot(englishMine, 'team-rob-21-english-mine-form');
     });
 
     await check('no script error on the way', async () => {

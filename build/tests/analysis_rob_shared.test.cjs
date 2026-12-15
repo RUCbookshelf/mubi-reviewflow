@@ -79,6 +79,11 @@ function node(nameIn, tag) {
       for (const child of added) if (child && typeof child !== 'string') child.parentElement = at;
     },
     replaceChildren(...added) { this.children = []; this._text = ''; this.append(...added); },
+    replaceWith(next) {
+      const at = this.parentElement;
+      at.children[at.children.indexOf(this)] = next;
+      next.parentElement = at;
+    },
     focus() { this.focused = true; },
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
     /* The word of an element reaches the element and then those around it, as on a page. */
@@ -99,14 +104,14 @@ function node(nameIn, tag) {
       return null;
     },
     querySelector(selector) { return this.querySelectorAll(selector)[0] || null; },
+    /* A selector is a tag, an id, or an attribute with or without a value ("[data-x]", '[data-x="y"]'),
+       or a tag with one of those ("input[data-x]"). */
     querySelectorAll(selector) {
       const found = [];
       const visit = current => {
         for (const child of current.children) {
           if (typeof child === 'string') continue;
-          const part = selector.split(',')[0].trim();
-          const ok = part[0] === '#' ? child.id === part.slice(1) : child[nameIn] === part;
-          if (ok) found.push(child);
+          if (matches(child, selector.split(',')[0].trim())) found.push(child);
           visit(child);
         }
       };
@@ -115,15 +120,28 @@ function node(nameIn, tag) {
     },
   };
   item[nameIn] = tag;
+  item.nameIn = nameIn;
   Object.defineProperties(item, {parentElement: {value: null, writable: true}});
   return item;
 }
+function matches(node, selector) {
+  const parts = /^([a-z0-9-]*)(?:#([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\])?$/.exec(selector);
+  if (!parts || (!parts[1] && parts[2] === undefined && parts[3] === undefined)) {
+    throw new Error('the small page does not know this selector: ' + selector);
+  }
+  if (parts[1] && node[node.nameIn] !== parts[1].toLowerCase()) return false;
+  if (parts[2] !== undefined) return node.id === parts[2];
+  if (parts[3] === undefined) return true;
+  return parts[4] === undefined ? parts[3] in node.attrs : node.getAttribute(parts[3]) === parts[4];
+}
 
-/* ---------- the real dictionary of the review, read through a T() of the page's kind ---------- */
+/* ---------- the real dictionary of the review, read through a T() of the page's kind ----------
+ * The sentences of the personal tool the review reuses (robEditor.*) are in the personal tool's own
+ * dictionary, so both files are read. */
 const LANGUAGES = ['zh', 'en', 'fr', 'ru', 'es', 'ja', 'pt', 'de', 'sr', 'ko'];
-function dictionary() {
+function dictionary(files = ['analysis_rob_editor_locale.js', 'analysis_rob_shared_locale.js']) {
   const context = {rows: new Map(), RFLang: {register(pairs) { for (const row of pairs) for (const alias of row.aliases || []) context.rows.set(alias, row); }}};
-  vm.runInNewContext(read('analysis_rob_shared_locale.js'), context, {filename: 'analysis_rob_shared_locale.js'});
+  for (const file of files) vm.runInNewContext(read(file), context, {filename: file});
   return context.rows;
 }
 function translateFrom(rows, language) {
@@ -148,14 +166,30 @@ function registryPage() {
  * username, is_owner, can_submit, can_reconcile; the owner reads everything whatever the owner's
  * role, so can_reconcile is true for the owner). ownerRole: the business role the owner chose for
  * the owner's own account (GET …/collaboration/business-role lists a row with "role" per account).
- * refused: the catalog answers 403 (an account with no role). */
+ * refused: the catalog answers 403 (an account with no role).
+ * catalog: the rest of the catalog's answer (mappings, studies, strata). records: what the list of
+ * the records answers at first (every record, whoever's it is; the route answers a coder the coder's
+ * own only, so a test that is not the owner puts only the coder's in). A record the page saves is
+ * kept as the storage keeps it (coscreen.rob_storage.save_record, coscreen.risk_of_bias_contract:
+ * revision 1 when it is created, the next revision when it is revised, the expected revision wrong
+ * → 409 revision_conflict). What was sent is in writes. */
 const CATALOG = '/analysis/risk-of-bias/v2/shared/catalog';
-function serverFor({team = true, teamFails = false, me = null, ownerRole = null, refused = false, hold = () => null} = {}) {
-  const calls = [];
-  const state = {ownerRole};
-  const api = async url => {
+const RECORDS = '/analysis/risk-of-bias/v2/shared';
+const refusal = (status, code, message, params = {}) => Object.assign(new Error(message), {status, errorCode: code, messageKey: 'analysis.rob.' + code, params});
+function serverFor({team = true, teamFails = false, me = null, ownerRole = null, refused = false, hold = () => null,
+  catalog = null, records = [], onWrite = null, listFails = null} = {}) {
+  const calls = [], writes = [];
+  const state = {ownerRole, records: plain(records), ids: records.length};
+  const kept = body => ({
+    record_id: 'r' + (++state.ids), revision: 1, record_kind: 'independent', reviewer_id: me.username,
+    created_by: me.username, updated_by: me.username, assessed_at: '2026-12-16T00:00:00+00:00', created_at: '2026-12-16T00:00:00+00:00',
+    updated_at: '2026-12-16T00:00:00+00:00', contract_version: 'reviewflow.rob-record/1', mapping_version: 'reviewflow.rob-mapping/1',
+    mapping_id: 'mapping', mapping_status: 'supported', ...plain(body),
+    domains: Object.fromEntries(Object.entries(body.domains || {}).map(([key, value]) => [key, {type: 'risk_of_bias', ...plain(value)}])),
+    overall: body.overall ? {status: 'recorded', classification: 'manual_framework_judgement', ...plain(body.overall)} : null});
+  const api = async (url, opts = {}) => {
     calls.push(url);
-    const gate = hold(url);
+    const gate = hold(url, opts);
     if (gate) await gate.promise;
     if (url.endsWith('/team-progress')) {
       if (teamFails) throw Object.assign(new Error('Task collaboration state is unavailable.'), {status: 503});
@@ -166,12 +200,37 @@ function serverFor({team = true, teamFails = false, me = null, ownerRole = null,
         config: state.ownerRole ? 'ok' : 'unconfigured', conflict: false, grants: []}]};
     }
     if (url.endsWith(CATALOG)) {
-      if (refused) throw Object.assign(new Error('Task RoB access denied.'), {status: 403, messageKey: 'analysis.rob.rob_access_denied'});
-      return {me, required_assessors: 2, assessor_count: me?.can_reconcile ? 2 : 0, assessors: [], mappings: [], studies: [], strata: []};
+      if (refused) throw refusal(403, 'rob_access_denied', 'Task RoB access denied.');
+      return {me, required_assessors: 2, assessor_count: me?.can_reconcile ? 2 : 0, assessors: [], mappings: [], studies: [], strata: [], ...catalog};
     }
-    throw new Error('unexpected request ' + url);
+    if (!url.includes(RECORDS)) throw new Error('unexpected request ' + url);
+    const method = (opts.method || 'GET').toUpperCase();
+    if (method === 'GET') {
+      if (listFails) throw listFails();
+      return {records: state.records.map(row => plain(row)), legacy_pending: []};
+    }
+    const body = plain(opts.body);
+    writes.push({method, url, body});
+    const answer = onWrite?.({method, url, body});
+    if (answer) throw answer;
+    if (method === 'POST') {
+      const record = kept(body);
+      state.records.push(record);
+      return plain(record);
+    }
+    const [, id, query] = /\/shared\/([^/?]+)\?(.+)$/.exec(url);
+    const record = state.records.find(row => row.record_id === id);
+    if (!record) throw refusal(404, 'record_not_found', 'RoB record does not exist');
+    const expected = Number(new URLSearchParams(query).get('expected_revision'));
+    if (expected !== record.revision) throw refusal(409, 'revision_conflict', 'Assessment has changed since it was read',
+      {expected_revision: expected, actual_revision: record.revision});
+    record.revision += 1;
+    for (const [key, value] of Object.entries(body)) {
+      record[key] = key === 'domains' ? Object.fromEntries(Object.entries(value).map(([name, item]) => [name, {type: 'risk_of_bias', ...plain(item)}])) : plain(value);
+    }
+    return plain(record);
   };
-  return {api, calls, state};
+  return {api, calls, writes, state};
 }
 
 /* ---------- the review on the small page ----------
@@ -179,7 +238,9 @@ function serverFor({team = true, teamFails = false, me = null, ownerRole = null,
  * runtime: what the page knows when the app was entered: "on" (the server's switch is on), "off",
  * "older" (an older server whose /api/runtime has no item for it: the page is not told).
  * me: what the catalog says about the one who asks; the test may change it on the way (a role that
- * the owner changes while the page is open). */
+ * the owner changes while the page is open).
+ * storage: what sessionStorage holds (a Map), to bring a draft of an earlier visit or to look at
+ * the draft the page kept. answer: what the confirm dialog answers (true unless a test says otherwise). */
 function makeEl(make) {
   return (tag, attrs, ...children) => {
     const item = make(tag);
@@ -187,6 +248,7 @@ function makeEl(make) {
       if (value === null || value === undefined) continue;
       if (name === 'class') item.className = value;
       else if (name === 'text') item.textContent = value;
+      else if (name === 'value') { item.setAttribute(name, value); item.value = String(value); }
       else if (name.startsWith('on')) item.addEventListener(name.slice(2), value);
       else item.setAttribute(name, value);
     }
@@ -194,7 +256,7 @@ function makeEl(make) {
     return item;
   };
 }
-async function harness({nameIn = 'tag', runtime = 'on', language = 'zh', me = null, ownerRole = null, ...server} = {}) {
+async function harness({nameIn = 'tag', runtime = 'on', language = 'zh', me = null, ownerRole = null, storage = new Map(), answer = true, ...server} = {}) {
   const make = tag => node(nameIn, tag);
   const elements = {};
   const document = {
@@ -220,7 +282,9 @@ async function harness({nameIn = 'tag', runtime = 'on', language = 'zh', me = nu
   const rows = dictionary();
   const S = {page: 'analysis', user: {user_id: me?.user_id ?? 1, username: me?.username ?? 'zhang'}, task: {task_id: 't1'}};
   const route = {page: 'analysis', group: 'data', tool: 'studies'};
-  const effects = {refreshOffer: 0, navigate: [], applied: [], rendered: [], replaced: [], go: []};
+  const effects = {refreshOffer: 0, navigate: [], applied: [], rendered: [], replaced: [], go: [], confirms: []};
+  /* The confirm dialog of the page: what it was asked and what it answered. */
+  const answers = options => { effects.confirms.push(plain(options)); return typeof answer === 'function' ? answer(options) : answer; };
   const sandbox = {
     console, document, S,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
@@ -231,6 +295,9 @@ async function harness({nameIn = 'tag', runtime = 'on', language = 'zh', me = nu
     runtimeMode: 'server',
     taskApi: () => '/api/tasks/' + S.task.task_id,
     go: async page => { effects.go.push(page); S.page = page; return true; },
+    sessionStorage: {getItem: key => storage.has(key) ? storage.get(key) : null, setItem: (key, value) => storage.set(key, String(value)),
+      removeItem: key => storage.delete(key)},
+    RFConfirm: async options => answers(options),
     window: null,
   };
   sandbox.window = sandbox;
@@ -256,8 +323,24 @@ async function harness({nameIn = 'tag', runtime = 'on', language = 'zh', me = nu
     fire('reviewflow:analysis-view-changed', {...route});
     await flush();
   };
+  /* The control of a field of the form on screen. */
+  const control = name => host.querySelector('[data-an-team-field="' + name + '"]');
+  /* Type into a field (the word of an input or a textarea) or choose in one (the word of a select or
+     a check box), as the one who fills the form would. */
+  const fill = async (name, value) => {
+    const item = control(name);
+    assert.ok(item, 'the form has a field ' + name);
+    if (item.getAttribute('type') === 'checkbox') item.checked = value; else item.value = value;
+    item.dispatchEvent({type: item[item.nameIn] === 'select' || item.getAttribute('type') === 'checkbox' ? 'change' : 'input'});
+    await flush();
+    return item;
+  };
+  const click = async item => { assert.ok(item, 'the thing to click is on screen'); await item.dispatchEvent({type: 'click'}); await flush(); };
+  const invalid = () => host.querySelectorAll('[aria-invalid]').map(item => item.getAttribute('data-an-team-field')).filter(Boolean);
   return {
-    sandbox, shared, effects, calls: real.calls, document, host, personal, elements, rows, S, route, fire, show, me,
+    sandbox, shared, effects, calls: real.calls, writes: real.writes, served: real.state, document, host, personal, elements, rows, S, route, fire, show, me,
+    storage, control, fill, click, invalid,
+    drafts: () => [...storage.keys()].filter(key => key.startsWith('rf_team_rob_draft:')),
     ownerRole: role => { real.state.ownerRole = role; },
     byId: id => [personal, host, document.body, panel].map(root => root.querySelector('#' + id)).find(Boolean) || elements[id] || null,
     banner: () => host.querySelector('#anTeamRobBanner'),
@@ -267,6 +350,14 @@ async function harness({nameIn = 'tag', runtime = 'on', language = 'zh', me = nu
     status: () => host.querySelector('#anTeamRobStatus').textContent,
     panel: () => host.querySelector('#anTeamRobPanel'),
     notice: () => personal.querySelector('#anRobTeamNotice'),
+    /* The rows of the list of one's own assessments: study, tool, state and the words of its buttons. */
+    rows: () => host.querySelector('#anTeamRobMine').querySelector('tbody').querySelectorAll('tr').map(row => {
+      const cells = row.querySelectorAll('td');
+      return {study: cells[0].textContent, tool: cells[1].textContent, state: cells[2].textContent,
+        buttons: cells[3].querySelectorAll('button').map(button => button.textContent), id: cells[3].querySelectorAll('button').map(button => button.id)[0]};
+    }),
+    formNote: () => host.querySelector('#anTeamRobFormStatus')?.textContent || '',
+    mineNote: () => host.querySelector('#anTeamRobMineStatus')?.textContent || '',
   };
 }
 
@@ -311,7 +402,8 @@ test('a coder sees the banner of a coder and one tab, and nothing is asked until
   assert.equal(page.shared.teamTask(), true, 'the server said this is a team task');
   assert.equal(page.calls.filter(url => url.endsWith(CATALOG)).length, 0, 'nothing is asked of the review while another tool is on screen');
   await page.show(TOOL);
-  assert.deepEqual(page.calls, ['/api/tasks/t1/team-progress', '/api/tasks/t1' + CATALOG]);
+  assert.deepEqual(page.calls, ['/api/tasks/t1/team-progress', '/api/tasks/t1' + CATALOG, '/api/tasks/t1' + RECORDS],
+    'a coder may write assessments, so the list of the coder\'s own is asked for as well');
   assert.equal(page.banner().textContent, '你是编码者：先独立完成自己的评估。你看不到别人的评估，别人也看不到你的；核对员汇总后才会并排比较。');
   assert.equal(page.banner().hidden, false);
   assert.deepEqual(page.tabKeys(), ['mine']);
@@ -319,7 +411,10 @@ test('a coder sees the banner of a coder and one tab, and nothing is asked until
   assert.equal(page.shared.role(), 'coder');
   assert.equal(page.status(), '');
   assert.equal(page.panel().hidden, false);
-  assert.equal(page.panel().textContent, '这里还没有内容。');
+  assert.equal(page.host.querySelector('#anTeamRobNothing').textContent,
+    '这个任务里还没有可以评估的结果：团队共评只能关联负责人工作库里已保存的结果。结果保存好以后，这里会列出可以评估的研究。',
+    'nothing to assess yet: the catalog has no result');
+  assert.equal(page.host.querySelector('#anTeamRobForm').hidden, true, 'no form until one is opened');
 });
 
 test('an adjudicator sees the banner of an adjudicator and the tabs of the whole review', async () => {
@@ -549,7 +644,7 @@ test('on an English interface the card and the notice speak English', async () =
 
 /* ---------- the dictionary ---------- */
 test('every sentence of the review is in the dictionary with ten languages, and is registered under its key only', () => {
-  const rows = dictionary();
+  const rows = dictionary(['analysis_rob_shared_locale.js']);
   assert.ok(rows.size >= 70, 'the sentences of the plan are all there: ' + rows.size);
   for (const [key, row] of rows) {
     assert.match(key, /^robTeam\.[a-z_]+$/, key);
@@ -571,6 +666,10 @@ test('every sentence of the review is in the dictionary with ten languages, and 
     'robTeam.personal_notice': ['个人记录：只保存在你自己的工作库里，团队其他人看不到，团队的分析也不用它。',
       'Personal records: they live only in your own workspace, other members cannot see them, and team analyses do not use them.'],
     'robTeam.go_team': ['去团队共评', 'Open team consensus review'],
+    'robTeam.result_current': ['结果 {0}（当前版本：第 {1} 版）', 'Result {0} (current version: revision {1})'],
+    'robTeam.no_results': ['这个任务里还没有可以评估的结果：团队共评只能关联负责人工作库里已保存的结果。结果保存好以后，这里会列出可以评估的研究。',
+      'No result can be assessed in this task yet: the team review can only link results saved in the task owner\'s workspace. Once results are saved, the studies to assess are listed here.'],
+    'robTeam.discard_draft_ask': ['放弃这份还没保存的内容？已经保存的评估不受影响。', 'Give up what was typed and not saved? Saved assessments are not affected.'],
   };
   for (const [key, [zh, en]] of Object.entries(pinned)) assert.deepEqual(plain(rows.get(key).slice(0, 2)), [zh, en], key);
 });
@@ -753,4 +852,621 @@ test('the menu of the breadcrumb offers the review only when it is listed, and t
   assert.match(appraisal, /button\('polish\.open_legacy_rob',[^\n]*\n\s*\.\.\.entry,\n\s*recommendationCards\(\), linkedTools\(\)\);/,
     'the button comes right after the way to the personal tool, and nothing (not a null) when there is none');
   assert.match(appraisal, /document\.addEventListener\('reviewflow:team-rob-offer-changed', \(\) => render\(\)\);/);
+});
+
+/* ---------- the tab of one's own assessments ----------
+ * The list of one's own assessments, the form that records or revises one, the draft of a form that
+ * was not saved, the mark of an assessment linked to an older version of its result with the way to
+ * update it, one assessment per person per result scope and tool, and the fields marked red. The
+ * functions the page works with are cut out of the page script and run as they are. */
+
+/* A catalog as the catalog route answers it (custom_backend.rob_shared_api.shared_catalog): the
+   mappings in the order coscreen.risk_of_bias_contract.mapping_catalog gives them, the studies with
+   their live reports, and the strata with every saved version of every result, the current one
+   marked (result 25 was saved again). */
+const ASSIGN = 'individually_randomized_parallel_group_assignment_effect';
+const START = 'individually_randomized_parallel_group_starting_and_adhering_effect';
+const ROB2_KEYS = ['randomization process', 'deviations from intended interventions', 'missing outcome data', 'measurement of outcome', 'selection of reported result'];
+const QUADAS_KEYS = ['patient selection', 'index test', 'reference standard', 'flow and timing',
+  'applicability: patient selection', 'applicability: index test', 'applicability: reference standard'];
+const ROB2 = ['low', 'some concerns', 'high'];
+const mapping = (framework, tool_version, variant, keys, judgements, overall_supported) => ({framework, tool_version, variant,
+  mapping_id: framework + ':' + variant,
+  domains: keys.map((key, index) => ({key, label: key, type: key.startsWith('applicability') ? 'applicability' : 'risk_of_bias', column: 'D' + (index + 1), judgements})),
+  judgements: {domain: judgements, overall: overall_supported ? judgements : []}, overall_supported});
+const MAPPINGS = [mapping('QUADAS-2', '2011', 'standard', QUADAS_KEYS, ['low', 'high', 'unclear'], false),
+  mapping('ROBINS-I', '2016', 'not_applicable', ['confounding', 'selection of participants'], ['low', 'moderate', 'serious', 'critical', 'no information'], true),
+  mapping('RoB 2', '2019-08-22', ASSIGN, ROB2_KEYS, ROB2, true),
+  mapping('RoB 2', '2019-08-22', START, ROB2_KEYS, ROB2, true)];
+const toolKey = item => JSON.stringify([item.framework, item.tool_version, item.variant]);
+const scopeKeyOf = scope => JSON.stringify([scope.comparison, scope.outcome, scope.timepoint]);
+const version = (result_id, study_id, effect_version_id, measure, is_current) => ({result_id, study_id, effect_version_id, revision: effect_version_id, measure, selected: true, is_current});
+const SCOPE = {comparison: 'A vs B', outcome: 'Death', timepoint: '12 months', results: [
+  version(17, 'Chen 2021', 2, 'MD', true), version(18, 'Chen 2021', 1, 'SMD', true),
+  version(25, 'Wang 2019', 1, 'MD', false), version(25, 'Wang 2019', 2, 'MD', true),
+  version(31, 'Li 2020', 1, 'RR', true)]};
+const OTHER_SCOPE = {comparison: 'A vs B', outcome: 'Pain', timepoint: '6 months', results: [version(40, 'Zhao 2018', 1, 'MD', true)]};
+const STUDIES = [
+  {study_id: 'Chen 2021', label: 'Chen 2021', reports: [{report_id: 'PMC1', title: 'Chen report'}, {report_id: 'PMC2', title: 'Chen second report'}]},
+  {study_id: 'Wang 2019', label: 'Wang 2019', reports: [{report_id: 'PMC3', title: 'Wang report'}]},
+  {study_id: 'Li 2020', label: 'Li 2020', reports: [{report_id: 'PMC4', title: ''}]},
+  {study_id: 'Zhao 2018', label: 'Zhao 2018', reports: [{report_id: 'PMC5', title: 'Zhao report'}]}];
+const DATA = {mappings: MAPPINGS, studies: STUDIES, strata: [SCOPE, OTHER_SCOPE]};
+const CODER = {user_id: 7, username: 'zhang', is_owner: false, can_submit: true, can_reconcile: false};
+/* A record as the storage keeps it (coscreen.risk_of_bias_contract.create_assessment): zhang's
+   assessment of Chen 2021 in the first result scope, revision 2. */
+const record = (over = {}) => ({record_id: 'r1', revision: 2, record_kind: 'independent', reviewer_id: 'zhang',
+  study_id: 'Chen 2021', comparison: 'A vs B', outcome: 'Death', timepoint: '12 months',
+  framework: 'RoB 2', tool_version: '2019-08-22', variant: ASSIGN, result_links: [{result_id: 17, effect_version_id: '2'}],
+  source: {report_id: 'PMC1', locator: 'p. 5'},
+  domains: Object.fromEntries(ROB2_KEYS.map(key => [key, {type: 'risk_of_bias', status: 'recorded', judgement: 'low', rationale: 'because'}])),
+  overall: {status: 'recorded', judgement: 'low', rationale: 'fine', classification: 'manual_framework_judgement'}, ...over});
+const LIST = '/api/tasks/t1' + RECORDS;
+const DRAFT_KEY = 'rf_team_rob_draft:t1|7|zhang';
+
+/* The functions of the tab, cut out of the page script as they are. */
+function purePage() {
+  const context = {T: translateFrom(dictionary(), 'zh')};
+  vm.createContext(context);
+  vm.runInContext(between("  /* ---------- the tab of one's own assessments: what follows from the data alone ----------\n",
+    '  /* ---------- end of the block the page script tests cut out ---------- */', read('analysis_rob_shared.js')), context, {filename: 'rob-shared-functions.js'});
+  return vm.runInContext('({rowsOf, linkState, formOf, blankForm, linkOptions, missingOf, complaintOf, bodyOf, changesOf, fieldOfFailure, toolLabel, resultLabel, ownOf, toolOfKey, judgementLabel})', context);
+}
+/* A new assessment of the study of a row, filled in as the one who assesses would (RoB 2, the
+   assignment effect; the one report of the study is cited by the form itself). */
+async function fillNew(page, index) {
+  await page.click(page.byId('anTeamRobAct-' + index + '-start'));
+  await page.fill('tool', toolKey(MAPPINGS[2]));
+  for (const key of ROB2_KEYS) { await page.fill('domain:' + key, 'low'); await page.fill('rationale:' + key, 'plausible'); }
+  await page.fill('overall', 'low');
+  await page.fill('overall_rationale', 'plausible');
+}
+
+/* ---------- the functions as they are in the page script ---------- */
+test('the functions of the tab as the page script has them: rows, the state of the links, the values of a form', () => {
+  const f = purePage();
+  const catalog = {mappings: MAPPINGS, studies: STUDIES, strata: [SCOPE, OTHER_SCOPE]};
+  const mine = [record(), record({record_id: 'r2', variant: START}),
+    record({record_id: 'r3', study_id: 'Zhao 2018', comparison: OTHER_SCOPE.comparison, outcome: OTHER_SCOPE.outcome, timepoint: OTHER_SCOPE.timepoint})];
+  assert.deepEqual(plain(f.rowsOf(catalog, mine, SCOPE)).map(row => [row.study_id, row.label, row.record?.record_id || null]),
+    [['Chen 2021', 'Chen 2021', 'r1'], ['Chen 2021', 'Chen 2021', 'r2'], ['Wang 2019', 'Wang 2019', null], ['Li 2020', 'Li 2020', null]],
+    'a row per study, and one per tool the study was assessed with');
+  assert.deepEqual(plain(f.rowsOf(catalog, mine, OTHER_SCOPE)).map(row => [row.study_id, row.record?.record_id || null]), [['Zhao 2018', 'r3']]);
+  assert.deepEqual(plain(f.rowsOf(catalog, [record({study_id: 'Old 2017'})], SCOPE)).map(row => [row.study_id, row.record ? row.record.record_id : null]),
+    [['Chen 2021', null], ['Wang 2019', null], ['Li 2020', null], ['Old 2017', 'r1']],
+    'an assessment of a study the catalog no longer offers in this scope is a row all the same');
+  assert.deepEqual(plain(f.rowsOf(catalog, mine, null)), []);
+  assert.deepEqual(plain(f.ownOf({records: [record(), record({record_id: 'x', reviewer_id: 'li'}),
+    {record_id: 'c', record_kind: 'consensus', reviewer_id: 'zhang'}]}, 'zhang')).map(row => row.record_id), ['r1'], 'the one who asks\'s own, and no consensus');
+  assert.deepEqual(plain(f.ownOf({}, 'zhang')), []);
+  /* The links: current, older (with the links that update), and of a result no longer offered. */
+  assert.equal(f.linkState(record(), catalog), null, 'linked to the current version');
+  assert.deepEqual(plain(f.linkState(record({result_links: [{result_id: 17, effect_version_id: '1'}, {result_id: 25, effect_version_id: '1'}]}), catalog)),
+    {old: ['1', '1'], now: ['2', '2'], updatable: true, links: [{result_id: 17, effect_version_id: '2'}, {result_id: 25, effect_version_id: '2'}]});
+  assert.deepEqual(plain(f.linkState(record({result_links: [{result_id: 17, effect_version_id: '2'}, {result_id: 99, effect_version_id: '1'}]}), catalog)),
+    {old: ['2', '1'], now: ['2'], updatable: false, links: null});
+  /* The values of the form of a revision, and what it offers to link. */
+  assert.deepEqual(plain(f.formOf(record())), {editing: 'r1', revision: 2, study_id: 'Chen 2021', scope: scopeKeyOf(SCOPE), tool: toolKey(MAPPINGS[2]),
+    versions: {'17': '2'}, links: [{result_id: 17, effect_version_id: '2'}], report_id: 'PMC1', locator: 'p. 5',
+    domains: Object.fromEntries(ROB2_KEYS.map(key => [key, {judgement: 'low', rationale: 'because'}])),
+    overall: {judgement: 'low', rationale: 'fine'}, hasOverall: true});
+  assert.deepEqual(plain(f.formOf(record({overall: null}))).overall, {judgement: '', rationale: ''});
+  assert.deepEqual(plain(f.blankForm(undefined, SCOPE)), {editing: null, revision: 0, study_id: '', scope: scopeKeyOf(SCOPE), tool: '', versions: {}, links: [],
+    report_id: '', locator: '', domains: {}, overall: {judgement: '', rationale: ''}, hasOverall: true});
+  assert.deepEqual(plain(f.linkOptions(f.blankForm('Wang 2019', SCOPE), [SCOPE.results[3]])),
+    [{result_id: 25, effect_version_id: '2', measure: 'MD', latest: '2', current: true, checked: false}]);
+  assert.deepEqual(plain(f.linkOptions(f.formOf(record({result_links: [{result_id: 17, effect_version_id: '1'}]})), SCOPE.results.slice(0, 2))), [
+    {result_id: 17, effect_version_id: '1', measure: 'MD', latest: '2', current: false, checked: true},
+    {result_id: 18, effect_version_id: '1', measure: 'SMD', latest: '1', current: true, checked: false}],
+    'a revision offers the version the record links, not the current one');
+  assert.equal(f.toolLabel(MAPPINGS[2]), 'RoB 2 · 2019-08-22 · 分配效应');
+  assert.equal(f.toolLabel(MAPPINGS[3]), 'RoB 2 · 2019-08-22 · 起始并依从效应');
+  assert.equal(f.toolLabel(MAPPINGS[1]), 'ROBINS-I · 2016');
+  assert.equal(f.resultLabel({result_id: 17, effect_version_id: '2', measure: 'MD', current: true}, 'Chen 2021'), '结果 17（当前版本：第 2 版） · MD · Chen 2021');
+  assert.equal(f.resultLabel({result_id: 17, effect_version_id: '1', measure: '', current: false}, 'Chen 2021'), '结果 17（第 1 版） · Chen 2021');
+  /* The judgements in the words of the review (the common dictionary has no row for "low" or "high"). */
+  assert.equal(f.judgementLabel('low'), '低');
+  assert.equal(f.judgementLabel('some concerns'), '有一些问题');
+  assert.equal(f.judgementLabel('no information'), '无信息');
+  assert.equal(f.judgementLabel('unclear'), '不清楚');
+});
+
+test('the body that records an assessment is the contract\'s: versions as text, every domain recorded, nothing the storage assigns, QUADAS-2 without an overall judgement', () => {
+  const f = purePage();
+  const filled = {...f.blankForm('Wang 2019', SCOPE), tool: toolKey(MAPPINGS[2]), report_id: 'PMC3', locator: '  p. 5, table 2  ',
+    links: [{result_id: 25, effect_version_id: '2'}],
+    domains: Object.fromEntries(ROB2_KEYS.map(key => [key, {judgement: 'some concerns', rationale: ' short '}]))};
+  filled.overall = {judgement: 'high', rationale: ' because '};
+  const body = f.bodyOf(filled, MAPPINGS[2], SCOPE);
+  assert.deepEqual(plain(body), {study_id: 'Wang 2019', comparison: 'A vs B', outcome: 'Death', timepoint: '12 months',
+    framework: 'RoB 2', tool_version: '2019-08-22', variant: ASSIGN, source: {report_id: 'PMC3', locator: 'p. 5, table 2'},
+    result_links: [{result_id: 25, effect_version_id: '2'}],
+    domains: Object.fromEntries(ROB2_KEYS.map(key => [key, {status: 'recorded', judgement: 'some concerns', rationale: 'short'}])),
+    overall: {judgement: 'high', rationale: 'because'}});
+  for (const forbidden of ['record_id', 'revision', 'record_kind', 'reviewer_id', 'consensus_set_id', 'created_by', 'updated_by']) {
+    assert.equal(forbidden in body, false, 'the body carries no ' + forbidden);
+  }
+  assert.equal(typeof body.result_links[0].effect_version_id, 'string', 'the version of a link is text, as the contract asks');
+  const several = f.bodyOf({...filled, links: [{result_id: 31, effect_version_id: '1'}, {result_id: 25, effect_version_id: '2'}]}, MAPPINGS[2], SCOPE);
+  assert.deepEqual(plain(several.result_links), [{result_id: 25, effect_version_id: '2'}, {result_id: 31, effect_version_id: '1'}], 'by result');
+  const quadas = {...filled, tool: toolKey(MAPPINGS[0]), domains: Object.fromEntries(QUADAS_KEYS.map(key => [key, {judgement: 'unclear', rationale: 'ok'}]))};
+  const other = f.bodyOf(quadas, MAPPINGS[0], SCOPE);
+  assert.equal(other.overall, null, 'QUADAS-2 has no overall judgement');
+  assert.deepEqual(Object.keys(other.domains), QUADAS_KEYS);
+  assert.equal(other.framework, 'QUADAS-2');
+  assert.equal(other.variant, 'standard');
+});
+
+test('a revision sends only what changed, the domains whole when one of them changed, and nothing of what cannot change', () => {
+  const f = purePage();
+  const current = record();
+  assert.deepEqual(plain(f.changesOf(current, f.formOf(current), MAPPINGS[2], SCOPE)), {}, 'nothing changed: nothing is sent');
+  const sameWords = f.formOf(record());
+  const trimmed = {...sameWords, domains: {...sameWords.domains, 'randomization process': {judgement: 'low', rationale: '  because '}}};
+  assert.deepEqual(plain(f.changesOf(current, trimmed, MAPPINGS[2], SCOPE)), {}, 'the same words around spaces: nothing changed');
+  const one = {...sameWords, domains: {...sameWords.domains, 'randomization process': {judgement: 'high', rationale: 'changed'}}};
+  const changed = f.changesOf(current, one, MAPPINGS[2], SCOPE);
+  assert.deepEqual(Object.keys(changed), ['domains']);
+  assert.deepEqual(Object.keys(changed.domains), ROB2_KEYS, 'the domains go whole');
+  assert.deepEqual(plain(changed.domains['randomization process']), {status: 'recorded', judgement: 'high', rationale: 'changed'});
+  assert.deepEqual(plain(changed.domains['missing outcome data']), {status: 'recorded', judgement: 'low', rationale: 'because'});
+  const more = {...one, locator: 'p. 6', report_id: 'PMC2', versions: {...sameWords.versions, '18': '1'},
+    links: [{result_id: 17, effect_version_id: '2'}, {result_id: 18, effect_version_id: '1'}], overall: {judgement: 'high', rationale: 'fine'}};
+  const everything = f.changesOf(current, more, MAPPINGS[2], SCOPE);
+  assert.deepEqual(Object.keys(everything), ['result_links', 'source', 'domains', 'overall']);
+  assert.deepEqual(plain(everything.result_links), [{result_id: 17, effect_version_id: '2'}, {result_id: 18, effect_version_id: '1'}]);
+  assert.deepEqual(plain(everything.source), {report_id: 'PMC2', locator: 'p. 6'});
+  assert.deepEqual(plain(everything.overall), {judgement: 'high', rationale: 'fine'});
+  for (const key of ['study_id', 'comparison', 'outcome', 'timepoint', 'framework', 'tool_version', 'variant', 'record_id', 'revision', 'reviewer_id']) {
+    assert.equal(key in everything, false, 'a revision carries no ' + key);
+  }
+});
+
+test('what a form leaves empty, in the order of the form, and what is said about it', () => {
+  const f = purePage();
+  assert.deepEqual(plain(f.missingOf(f.blankForm('', SCOPE), null)), ['study', 'tool', 'links', 'source']);
+  assert.deepEqual(plain(f.missingOf(f.blankForm('', null), null)), ['study', 'tool', 'scope', 'links', 'source']);
+  const chosen = {...f.blankForm('Wang 2019', SCOPE), tool: toolKey(MAPPINGS[2]), links: [{result_id: 25, effect_version_id: '2'}], report_id: 'PMC3',
+    domains: {'randomization process': {judgement: 'low', rationale: '  '}}};
+  assert.deepEqual(plain(f.missingOf(chosen, MAPPINGS[2])), ['rationale:randomization process',
+    ...ROB2_KEYS.slice(1).flatMap(key => ['domain:' + key, 'rationale:' + key]), 'overall', 'overall_rationale']);
+  assert.equal(f.complaintOf('rationale:randomization process'), '请填写「randomization process」的判断依据。');
+  assert.equal(f.complaintOf('domain:randomization process'), '请选择「randomization process」的判定。');
+  assert.equal(f.complaintOf('overall'), '请填写：总体判定');
+  assert.equal(f.complaintOf('overall_rationale'), '请填写总体判定的依据。');
+  assert.equal(f.complaintOf('tool'), '请填写：评估工具和版本');
+  assert.equal(f.complaintOf('links'), '请填写：关联的结果（这条评估对应哪些结果，默认用当前版本）');
+  assert.equal(f.complaintOf('source'), '请填写：来源报告');
+  assert.equal(f.complaintOf('study'), '请填写：研究');
+  const full = {...chosen, domains: Object.fromEntries(ROB2_KEYS.map(key => [key, {judgement: 'low', rationale: 'ok'}])), overall: {judgement: 'low', rationale: 'ok'}};
+  assert.deepEqual(plain(f.missingOf(full, MAPPINGS[2])), []);
+  assert.deepEqual(plain(f.missingOf({...full, tool: toolKey(MAPPINGS[0])}, MAPPINGS[0])).filter(name => name.startsWith('overall')), [],
+    'QUADAS-2 asks for no overall judgement');
+});
+
+test('the field a refusal of the server names', () => {
+  const f = purePage();
+  const named = (code, params) => f.fieldOfFailure({errorCode: code, params});
+  assert.equal(named('invalid_field', {field: 'study_id'}), 'study');
+  assert.equal(named('invalid_field', {field: 'outcome'}), 'scope');
+  assert.equal(named('invalid_field', {field: 'source.report_id'}), 'source');
+  assert.equal(named('invalid_field', {field: 'source.locator'}), 'locator');
+  assert.equal(named('invalid_field', {field: 'overall.judgement'}), 'overall');
+  assert.equal(named('invalid_field', {field: 'overall.rationale'}), 'overall_rationale');
+  assert.equal(named('invalid_field', {field: 'domains.randomization process.rationale'}), 'rationale:randomization process');
+  assert.equal(named('invalid_field', {field: 'domains.applicability: index test.judgement'}), 'domain:applicability: index test');
+  assert.equal(named('invalid_json_value', {field: 'domains'}), null);
+  assert.equal(named('invalid_judgement', {domain: 'confounding', judgement: 'low', allowed: []}), 'domain:confounding');
+  assert.equal(named('invalid_judgement', {framework: 'RoB 2', judgement: 'no information'}), 'overall');
+  assert.equal(named('invalid_domain', {domains: ['x'], mapping_id: 'm'}), 'domain:x');
+  assert.equal(named('invalid_domain_status', {domain: 'confounding', status: 'x'}), 'domain:confounding');
+  assert.equal(named('unsupported_not_applicable', {domain: 'confounding'}), 'domain:confounding');
+  assert.equal(named('invalid_overall', {}), 'overall');
+  for (const code of ['unsupported_framework', 'unsupported_mapping', 'immutable_mapping']) assert.equal(named(code, {framework: 'RoB 2'}), 'tool', code);
+  for (const code of ['invalid_source', 'source_unlinked']) assert.equal(named(code, {}), 'source', code);
+  for (const code of ['result_link_required', 'invalid_result_link', 'duplicate_result_link', 'result_version_missing', 'result_scope_mismatch', 'run_link_mismatch']) {
+    assert.equal(named(code, {result_id: 17}), 'links', code);
+  }
+  for (const code of ['revision_conflict', 'reviewer_forbidden', 'record_not_found', 'invalid_assessment', 'rob_access_denied']) {
+    assert.equal(named(code, {}), null, code + ' names no field');
+  }
+  assert.equal(f.fieldOfFailure(null), null);
+  assert.equal(f.fieldOfFailure(new Error('no structure')), null);
+});
+
+/* ---------- the tab on the page ---------- */
+test('the list of one\'s own assessments: a row per study of the result scope on screen, with the assessment of the one who asks and nobody else\'s', async () => {
+  const page = await harness({me: CODER, catalog: DATA, records: [record(), record({record_id: 'x9', reviewer_id: 'li', study_id: 'Li 2020'}),
+    record({record_id: 'r7', study_id: 'Old 2017', comparison: 'C vs D'})]});
+  await page.show(TOOL);
+  assert.deepEqual(page.host.querySelector('#anTeamRobMine').querySelectorAll('th').map(cell => cell.textContent), ['研究', '评价工具', '状态', '操作']);
+  assert.deepEqual(page.rows(), [
+    {study: 'Chen 2021', tool: 'RoB 2 · 2019-08-22 · 分配效应', state: '第 2 版', buttons: ['载入并编辑'], id: 'anTeamRobAct-0-edit'},
+    {study: 'Wang 2019', tool: '—', state: '未评', buttons: ['开始评估'], id: 'anTeamRobAct-1-start'},
+    {study: 'Li 2020', tool: '—', state: '未评', buttons: ['开始评估'], id: 'anTeamRobAct-2-start'}], 'li\'s assessment of Li 2020 is not zhang\'s row');
+  assert.equal(page.byId('anTeamRobNew').textContent, '新建评估');
+  assert.equal(page.byId('anTeamRobForm').hidden, true, 'no form until one is opened');
+  assert.equal(page.byId('anTeamRobScope').value, scopeKeyOf(SCOPE));
+  assert.deepEqual(page.byId('anTeamRobScope').querySelectorAll('option').map(option => option.textContent),
+    ['A vs B · Death · 12 months', 'A vs B · Pain · 6 months', 'C vs D · Death · 12 months'], 'the scopes of the catalog, then those of zhang\'s own assessments');
+  /* Another result scope on screen: its studies. */
+  const choose = page.byId('anTeamRobScope');
+  choose.value = scopeKeyOf(OTHER_SCOPE);
+  await choose.dispatchEvent({type: 'change'});
+  await flush();
+  assert.deepEqual(page.rows().map(row => [row.study, row.state]), [['Zhao 2018', '未评']]);
+  choose.value = scopeKeyOf({comparison: 'C vs D', outcome: 'Death', timepoint: '12 months'});
+  await choose.dispatchEvent({type: 'change'});
+  await flush();
+  assert.deepEqual(page.rows().map(row => [row.study, row.state]), [['Old 2017', '第 2 版']]);
+});
+
+test('the owner who is an assessor as well is shown the owner\'s own assessments only, though the server answers everyone\'s', async () => {
+  const page = await harness({ownerRole: 'coder', catalog: DATA,
+    me: {user_id: 1, username: 'owner', is_owner: true, can_submit: true, can_reconcile: true},
+    records: [record(), record({record_id: 'o1', reviewer_id: 'owner'})]});
+  await page.show(TOOL);
+  assert.deepEqual(page.tabKeys(), ['mine', ...VIEW]);
+  assert.deepEqual(page.rows().map(row => [row.study, row.state, row.buttons]), [
+    ['Chen 2021', '第 2 版', ['载入并编辑']], ['Wang 2019', '未评', ['开始评估']], ['Li 2020', '未评', ['开始评估']]]);
+  assert.equal(page.host.querySelector('#anTeamRobOwnerHint').hidden, false);
+});
+
+test('a task without any result to assess says so, and offers neither a list nor a new assessment', async () => {
+  const page = await harness({me: CODER});
+  await page.show(TOOL);
+  assert.equal(page.byId('anTeamRobNothing').textContent, '这个任务里还没有可以评估的结果：团队共评只能关联负责人工作库里已保存的结果。结果保存好以后，这里会列出可以评估的研究。');
+  for (const id of ['anTeamRobNew', 'anTeamRobScope']) assert.equal(page.byId(id), null, id);
+  assert.equal(page.byId('anTeamRobForm').hidden, true);
+  assert.deepEqual(page.rows.length, 0);
+});
+
+test('when the list of the one\'s own assessments cannot be read it is said, and no tab is offered', async () => {
+  const page = await harness({me: CODER, listFails: () => Object.assign(new Error('The library is busy.'), {status: 503})});
+  await page.show(TOOL);
+  assert.deepEqual(page.tabKeys(), []);
+  assert.equal(page.status(), 'The library is busy.');
+  assert.equal(page.banner().hidden, true);
+});
+
+test('a new assessment: the form opens from the row of its study with the current results linked, what is left empty is marked red and nothing is sent, then the body sent is the contract\'s', async () => {
+  const page = await harness({me: CODER, catalog: DATA});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobAct-1-start'));
+  const form = () => page.byId('anTeamRobForm');
+  assert.equal(form().hidden, false);
+  assert.equal(form().children[0].textContent, '新建评估');
+  assert.equal(page.control('study').value, 'Wang 2019', 'the study of the row is chosen');
+  assert.equal(page.control('study').focused, true, 'the focus falls on the first field');
+  assert.deepEqual(page.control('study').querySelectorAll('option').map(option => option.textContent), ['请选择', 'Chen 2021', 'Wang 2019', 'Li 2020'], 'the studies with a result in the scope');
+  assert.deepEqual(page.control('tool').querySelectorAll('option').map(option => option.textContent),
+    ['请选择', 'QUADAS-2 · 2011', 'ROBINS-I · 2016', 'RoB 2 · 2019-08-22 · 分配效应', 'RoB 2 · 2019-08-22 · 起始并依从效应']);
+  assert.equal(page.control('scope').value, scopeKeyOf(SCOPE));
+  assert.deepEqual(form().querySelectorAll('input[type="checkbox"]').map(box => [box.value, box.checked]), [['25', true]], 'every result of the study at its current version, linked');
+  assert.equal(page.control('links').textContent, '关联的结果（这条评估对应哪些结果，默认用当前版本） *结果 25（当前版本：第 2 版） · MD · Wang 2019');
+  assert.equal(page.control('source').value, 'PMC3', 'the one report of the study is cited');
+  assert.deepEqual(page.control('source').querySelectorAll('option').map(option => option.textContent), ['请选择', 'Wang report (PMC3)']);
+  assert.equal(page.control('locator').getAttribute('aria-required'), null, 'the locator may stay empty');
+  /* Save with the tool and every judgement empty: the empty field is marked, said, and nothing is sent. */
+  await page.click(page.byId('anTeamRobSave'));
+  assert.deepEqual(page.writes, []);
+  assert.deepEqual(page.invalid(), ['tool']);
+  assert.equal(page.formNote(), '请填写：评估工具和版本');
+  await page.fill('tool', toolKey(MAPPINGS[2]));
+  assert.deepEqual(page.invalid(), [], 'the mark goes with the word');
+  assert.deepEqual(page.control('domain:randomization process').querySelectorAll('option').map(option => option.textContent), ['请选择', '低', '有一些问题', '高'],
+    'the judgements in the words of the review');
+  assert.deepEqual(form().querySelectorAll('[data-an-team-field]').map(item => item.getAttribute('data-an-team-field')), ['study', 'tool', 'scope', 'links', 'source', 'locator',
+    ...ROB2_KEYS.flatMap(key => ['domain:' + key, 'rationale:' + key]), 'overall', 'overall_rationale']);
+  await page.click(page.byId('anTeamRobSave'));
+  assert.deepEqual(page.writes, []);
+  assert.deepEqual(page.invalid(), [...ROB2_KEYS.flatMap(key => ['domain:' + key, 'rationale:' + key]), 'overall', 'overall_rationale'], 'every empty field is marked at once');
+  assert.equal(page.formNote(), '请选择「randomization process」的判定。', 'the first of them is said');
+  assert.equal(page.control('domain:randomization process').getAttribute('aria-invalid'), 'true');
+  assert.equal(page.control('domain:randomization process').focused, true, 'the focus jumps to the first field that is wrong');
+  for (const key of ROB2_KEYS) { await page.fill('domain:' + key, 'some concerns'); await page.fill('rationale:' + key, 'short and plausible'); }
+  await page.fill('overall', 'some concerns');
+  await page.fill('overall_rationale', 'one domain unclear');
+  await page.fill('locator', 'p. 5');
+  assert.deepEqual(page.invalid(), []);
+  await page.click(page.byId('anTeamRobSave'));
+  assert.equal(page.writes.length, 1);
+  assert.equal(page.writes[0].method, 'POST');
+  assert.equal(page.writes[0].url, LIST);
+  assert.deepEqual(page.writes[0].body, {study_id: 'Wang 2019', comparison: 'A vs B', outcome: 'Death', timepoint: '12 months',
+    framework: 'RoB 2', tool_version: '2019-08-22', variant: ASSIGN, source: {report_id: 'PMC3', locator: 'p. 5'},
+    result_links: [{result_id: 25, effect_version_id: '2'}],
+    domains: Object.fromEntries(ROB2_KEYS.map(key => [key, {status: 'recorded', judgement: 'some concerns', rationale: 'short and plausible'}])),
+    overall: {judgement: 'some concerns', rationale: 'one domain unclear'}});
+  assert.equal(form().hidden, true, 'the form folds');
+  assert.deepEqual(page.rows()[1], {study: 'Wang 2019', tool: 'RoB 2 · 2019-08-22 · 分配效应', state: '第 1 版', buttons: ['载入并编辑'], id: 'anTeamRobAct-1-edit'});
+  assert.equal(page.mineNote(), '评估已保存；可在下方核对已存内容。');
+  assert.equal(page.byId('anTeamRobAct-1-edit').focused, true, 'the focus comes back to the row');
+  assert.deepEqual(page.drafts(), [], 'nothing is kept as a draft');
+});
+
+test('QUADAS-2 has no overall judgement: the form has no such fields, and the body says null', async () => {
+  const page = await harness({me: CODER, catalog: DATA});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobAct-2-start'));
+  await page.fill('tool', toolKey(MAPPINGS[0]));
+  assert.equal(page.control('overall'), null);
+  assert.equal(page.control('overall_rationale'), null);
+  for (const key of QUADAS_KEYS) { await page.fill('domain:' + key, 'low'); await page.fill('rationale:' + key, 'plausible'); }
+  await page.click(page.byId('anTeamRobSave'));
+  assert.equal(page.writes[0].body.overall, null);
+  assert.equal(page.writes[0].body.framework, 'QUADAS-2');
+  assert.deepEqual(Object.keys(page.writes[0].body.domains), QUADAS_KEYS);
+  assert.equal(page.rows()[2].tool, 'QUADAS-2 · 2011');
+});
+
+test('a revision: study, tool and result scope stay as they were; what changed is sent with the revision that was read, and the list shows the next one', async () => {
+  const page = await harness({me: CODER, catalog: DATA, records: [record()]});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobAct-0-edit'));
+  const form = () => page.byId('anTeamRobForm');
+  assert.deepEqual(form().children.slice(0, 4).map(node => node.textContent),
+    ['载入并编辑', '研究: Chen 2021', '评估工具和版本: RoB 2 · 2019-08-22 · 分配效应', '结果范围（比较 × 结局 × 时间点）: A vs B · Death · 12 months']);
+  assert.equal(page.control('study'), null, 'the study is no field of a revision');
+  assert.equal(page.control('tool'), null);
+  assert.equal(page.control('scope'), null);
+  assert.equal(page.control('links').focused, true, 'the focus falls on the first field');
+  assert.deepEqual(form().querySelectorAll('input[type="checkbox"]').map(box => [box.value, box.checked]), [['17', true], ['18', false]]);
+  assert.equal(page.control('source').value, 'PMC1');
+  assert.equal(page.control('locator').value, 'p. 5');
+  assert.equal(page.control('rationale:randomization process').value, 'because');
+  assert.equal(page.control('overall').value, 'low');
+  assert.equal(page.byId('anTeamRobDiscard').hidden, true, 'nothing to give up while nothing changed');
+  /* Nothing changed: nothing is sent, and the form folds. */
+  await page.click(page.byId('anTeamRobSave'));
+  assert.deepEqual(page.writes, []);
+  assert.equal(form().hidden, true);
+  assert.equal(page.mineNote(), '评估已保存；可在下方核对已存内容。');
+  await page.click(page.byId('anTeamRobAct-0-edit'));
+  await page.fill('rationale:randomization process', 'changed after a second read');
+  assert.equal(page.byId('anTeamRobDiscard').hidden, false, 'the button that gives up the draft is shown once there is a draft');
+  assert.equal(page.byId('anTeamRobDiscard').textContent, '放弃草稿');
+  await page.click(page.byId('anTeamRobSave'));
+  assert.equal(page.writes.length, 1);
+  assert.equal(page.writes[0].method, 'PATCH');
+  assert.equal(page.writes[0].url, LIST + '/r1?expected_revision=2', 'the revision that was read');
+  assert.deepEqual(Object.keys(page.writes[0].body), ['domains']);
+  assert.equal(page.writes[0].body.domains['randomization process'].rationale, 'changed after a second read');
+  assert.equal(page.writes[0].body.domains['missing outcome data'].rationale, 'because');
+  for (const key of ['study_id', 'comparison', 'outcome', 'timepoint', 'framework', 'tool_version', 'variant', 'record_id', 'revision']) {
+    assert.equal(key in page.writes[0].body, false, 'a revision sends no ' + key);
+  }
+  assert.equal(page.rows()[0].state, '第 3 版');
+  assert.equal(form().hidden, true);
+  assert.deepEqual(page.drafts(), []);
+});
+
+test('one assessment per person per result scope and tool: the form says so, sends nothing, and leads to the assessment there is', async () => {
+  const page = await harness({me: CODER, catalog: DATA, records: [record()]});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobNew'));
+  assert.equal(page.control('study').value, '', 'nothing is chosen from the list\'s own button');
+  assert.equal(page.control('scope').value, scopeKeyOf(SCOPE), 'the result scope on screen');
+  assert.equal(page.control('study').focused, true);
+  await page.fill('study', 'Chen 2021');
+  assert.equal(page.control('source').value, '', 'two reports: one is chosen');
+  assert.deepEqual(formOptions(page, 'source'), ['请选择', 'Chen report (PMC1)', 'Chen second report (PMC2)']);
+  assert.deepEqual(page.byId('anTeamRobForm').querySelectorAll('input[type="checkbox"]').map(box => [box.value, box.checked]), [['17', true], ['18', true]]);
+  await page.fill('tool', toolKey(MAPPINGS[3]));
+  assert.equal(page.byId('anTeamRobAct-0-clash'), null, 'the other variant of RoB 2 is another tool');
+  await page.fill('tool', toolKey(MAPPINGS[2]));
+  assert.equal(page.byId('anTeamRobAct-0-clash').parentElement.textContent, '你在这个范围、这个工具下已经有一份评估。要改内容请点「修改」。 载入并编辑');
+  for (const key of ROB2_KEYS) { await page.fill('domain:' + key, 'low'); await page.fill('rationale:' + key, 'again'); }
+  await page.fill('overall', 'low');
+  await page.fill('overall_rationale', 'again');
+  await page.fill('source', 'PMC1');
+  await page.click(page.byId('anTeamRobSave'));
+  assert.deepEqual(page.writes, [], 'no second assessment is sent');
+  assert.deepEqual(page.invalid(), ['tool']);
+  assert.equal(page.formNote(), '你在这个范围、这个工具下已经有一份评估。要改内容请点「修改」。');
+  assert.equal(page.served.records.length, 1);
+  await page.click(page.byId('anTeamRobAct-0-clash'));
+  assert.equal(page.effects.confirms.length, 1, 'what was typed in the new form is given up only on the owner\'s word');
+  assert.equal(page.byId('anTeamRobForm').children[0].textContent, '载入并编辑', 'the assessment there is, opened for a revision');
+  assert.equal(page.control('rationale:randomization process').value, 'because');
+  assert.deepEqual(page.drafts(), []);
+});
+function formOptions(page, name) {
+  return page.control(name).querySelectorAll('option').map(option => option.textContent);
+}
+
+test('a revision that meets the record changed elsewhere is said, with the way to read the list again; what was typed is given up only on the owner\'s word', async () => {
+  const conflict = async (answer) => {
+    const page = await harness({me: CODER, catalog: DATA, records: [record()], answer});
+    await page.show(TOOL);
+    await page.click(page.byId('anTeamRobAct-0-edit'));
+    await page.fill('rationale:randomization process', 'typed in this window');
+    /* The same record was revised in another window meanwhile: the list on the server has revision 3. */
+    const elsewhere = record({revision: 3, domains: {...record().domains,
+      'randomization process': {type: 'risk_of_bias', status: 'recorded', judgement: 'high', rationale: 'changed in the other window'}}});
+    page.served.records[0] = elsewhere;
+    await page.click(page.byId('anTeamRobSave'));
+    assert.equal(page.writes.length, 1);
+    assert.equal(page.writes[0].url, LIST + '/r1?expected_revision=2', 'the revision that was read');
+    assert.equal(page.formNote(), '这条评估已经在别处改过，请重新载入。重新载入');
+    assert.equal(page.byId('anTeamRobFormStatusReload').textContent, '重新载入');
+    assert.equal(page.served.records[0].revision, 3, 'nothing of this window reached the record');
+    return page;
+  };
+  const page = await conflict(true);
+  const reads = page.calls.filter(url => url === LIST).length;
+  await page.click(page.byId('anTeamRobFormStatusReload'));
+  assert.equal(page.effects.confirms.length, 1, 'typed and not saved: asked');
+  assert.equal(page.effects.confirms[0].title, 'robTeam.discard_draft');
+  assert.equal(page.effects.confirms[0].message, '放弃这份还没保存的内容？已经保存的评估不受影响。');
+  assert.equal(page.calls.filter(url => url === LIST).length, reads + 1, 'the list was read again');
+  assert.equal(page.control('rationale:randomization process').value, 'changed in the other window');
+  assert.equal(page.control('domain:randomization process').value, 'high');
+  assert.equal(page.formNote(), '已载入评估。保持研究、比较、结局、时间点和工具不变时，保存会修订这一条记录。');
+  assert.equal(page.byId('anTeamRobFormStatusReload'), null);
+  assert.equal(page.byId('anTeamRobDiscard').hidden, true);
+  assert.deepEqual(page.drafts(), []);
+  await page.fill('rationale:randomization process', 'typed again');
+  await page.click(page.byId('anTeamRobSave'));
+  assert.equal(page.writes[1].url, LIST + '/r1?expected_revision=3', 'now on the revision that is current');
+  assert.equal(page.rows()[0].state, '第 4 版');
+  /* Refused: everything stays as it was. */
+  const kept = await conflict(false);
+  await kept.click(kept.byId('anTeamRobFormStatusReload'));
+  assert.equal(kept.effects.confirms.length, 1);
+  assert.equal(kept.control('rationale:randomization process').value, 'typed in this window');
+  assert.equal(kept.formNote(), '这条评估已经在别处改过，请重新载入。重新载入');
+  assert.equal(kept.calls.filter(url => url === LIST).length, 1, 'the list was not read again');
+});
+
+test('an assessment linked to an older version of its result says so and is updated to the current version as its next revision; a result the catalog no longer offers says so and is not', async () => {
+  const page = await harness({me: CODER, catalog: DATA, records: [record({result_links: [{result_id: 17, effect_version_id: '1'}]}),
+    record({record_id: 'r9', study_id: 'Li 2020', result_links: [{result_id: 77, effect_version_id: '1'}]})]});
+  await page.show(TOOL);
+  assert.deepEqual(page.rows().map(row => [row.study, row.state, row.buttons]), [
+    ['Chen 2021', '第 2 版 关联的是旧版本（第 1 版，当前第 2 版）', ['载入并编辑', '更新到当前版本']],
+    ['Wang 2019', '未评', ['开始评估']],
+    ['Li 2020', '第 2 版 结果版本对不上', ['载入并编辑']]]);
+  await page.click(page.byId('anTeamRobAct-0-relink'));
+  assert.equal(page.writes.length, 1);
+  assert.equal(page.writes[0].method, 'PATCH');
+  assert.equal(page.writes[0].url, LIST + '/r1?expected_revision=2');
+  assert.deepEqual(page.writes[0].body, {result_links: [{result_id: 17, effect_version_id: '2'}]}, 'only the links go');
+  assert.equal(page.rows()[0].state, '第 3 版');
+  assert.deepEqual(page.rows()[0].buttons, ['载入并编辑'], 'nothing left to update');
+  assert.equal(page.mineNote(), '评估已保存；可在下方核对已存内容。');
+  /* The form of a revision keeps the version the record links, and says so when it is an older one. */
+  await page.click(page.byId('anTeamRobAct-2-edit'));
+  assert.equal(page.control('links').textContent,
+    '关联的结果（这条评估对应哪些结果，默认用当前版本） *结果 31（当前版本：第 1 版） · RR · Li 2020结果 77（第 1 版） · Li 2020');
+  await page.click(page.byId('anTeamRobCancel'));
+  assert.equal(page.byId('anTeamRobForm').hidden, true);
+  /* The update meets the record changed elsewhere as well. */
+  const stale = await harness({me: CODER, catalog: DATA, records: [record({result_links: [{result_id: 17, effect_version_id: '1'}]})]});
+  await stale.show(TOOL);
+  stale.served.records[0].revision = 5;
+  await stale.click(stale.byId('anTeamRobAct-0-relink'));
+  assert.equal(stale.writes[0].url, LIST + '/r1?expected_revision=2');
+  assert.equal(stale.mineNote(), '这条评估已经在别处改过，请重新载入。重新载入');
+  await stale.click(stale.byId('anTeamRobMineStatusReload'));
+  assert.equal(stale.effects.confirms.length, 0, 'nothing unsaved is on screen: no question');
+  assert.equal(stale.rows()[0].state, '第 5 版 关联的是旧版本（第 1 版，当前第 2 版）');
+  await stale.click(stale.byId('anTeamRobAct-0-relink'));
+  assert.equal(stale.writes[1].url, LIST + '/r1?expected_revision=5');
+  assert.equal(stale.rows()[0].state, '第 6 版');
+  assert.equal(stale.mineNote(), '评估已保存；可在下方核对已存内容。');
+});
+
+test('a form that was not saved is kept as a draft for the task and the account, and is put back on screen with a word', async () => {
+  const storage = new Map();
+  const page = await harness({me: CODER, catalog: DATA, storage});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobAct-1-start'));
+  assert.deepEqual(page.drafts(), [], 'a form that is what it was when it was opened has no draft');
+  await page.fill('tool', toolKey(MAPPINGS[2]));
+  assert.deepEqual(page.drafts(), [DRAFT_KEY], 'a choice made in the form is kept for this task and this account');
+  await page.fill('rationale:randomization process', 'typed before the page was reloaded');
+  assert.equal(JSON.parse(storage.get(DRAFT_KEY)).form.domains['randomization process'].rationale, 'typed before the page was reloaded');
+  assert.equal(JSON.parse(storage.get(DRAFT_KEY)).form.study_id, 'Wang 2019');
+  /* The card is left and come back to: the form is on screen again with what was typed. */
+  await page.show('studies');
+  await page.show(TOOL);
+  assert.equal(page.byId('anTeamRobForm').hidden, false, 'the form is back');
+  assert.equal(page.control('rationale:randomization process').value, 'typed before the page was reloaded');
+  assert.equal(page.control('tool').value, toolKey(MAPPINGS[2]));
+  assert.equal(page.mineNote(), '已恢复当前任务和账号的未保存评估。');
+  /* A new visit of the page (the draft outlives it). */
+  const again = await harness({me: CODER, catalog: DATA, storage});
+  await again.show(TOOL);
+  assert.equal(again.control('rationale:randomization process').value, 'typed before the page was reloaded');
+  assert.equal(again.byId('anTeamRobDiscard').textContent, '放弃草稿');
+  /* Cancel asks before giving up what was typed; refused, everything stays. */
+  const kept = await harness({me: CODER, catalog: DATA, storage, answer: false});
+  await kept.show(TOOL);
+  await kept.click(kept.byId('anTeamRobCancel'));
+  assert.equal(kept.effects.confirms.length, 1);
+  assert.equal(kept.byId('anTeamRobForm').hidden, false);
+  assert.equal(kept.drafts().length, 1);
+  /* Discard the draft: asked, then the form is what it was when it was opened and no draft is left. */
+  await again.click(again.byId('anTeamRobDiscard'));
+  assert.equal(again.effects.confirms[0].title, 'robTeam.discard_draft');
+  assert.equal(again.control('tool').value, '');
+  assert.equal(again.control('rationale:randomization process'), null, 'no tool chosen, as when the form was opened');
+  assert.deepEqual(again.drafts(), []);
+  assert.equal(again.byId('anTeamRobDiscard').hidden, true);
+  /* Cancel with nothing to lose folds the form without a question. */
+  await again.click(again.byId('anTeamRobCancel'));
+  assert.equal(again.effects.confirms.length, 1);
+  assert.equal(again.byId('anTeamRobForm').hidden, true);
+  assert.equal(again.byId('anTeamRobNew').focused, true, 'the focus is back on the button a restored form answers to');
+});
+
+test('a refusal of the server that names a field marks that field red, says why and sends the focus there; one that names no field is only said', async () => {
+  let answer = refusal(400, 'invalid_judgement', 'Judgement is not valid for the selected domain',
+    {domain: 'measurement of outcome', judgement: 'low', allowed: ROB2});
+  const page = await harness({me: CODER, catalog: DATA, onWrite: () => answer});
+  await page.show(TOOL);
+  await fillNew(page, 1);
+  await page.click(page.byId('anTeamRobSave'));
+  assert.deepEqual(page.invalid(), ['domain:measurement of outcome']);
+  assert.equal(page.control('domain:measurement of outcome').getAttribute('aria-invalid'), 'true');
+  assert.equal(page.control('domain:measurement of outcome').focused, true);
+  assert.equal(page.formNote(), 'Judgement is not valid for the selected domain');
+  assert.equal(page.byId('anTeamRobForm').hidden, false, 'what was typed stays on screen');
+  assert.equal(page.byId('anTeamRobSave').disabled, false);
+  assert.equal(page.served.records.length, 0);
+  await page.fill('domain:measurement of outcome', 'high');
+  assert.deepEqual(page.invalid(), [], 'the mark goes with the word');
+  answer = refusal(400, 'invalid_assessment', 'Assessment must be an object');
+  await page.click(page.byId('anTeamRobSave'));
+  assert.deepEqual(page.invalid(), []);
+  assert.equal(page.formNote(), 'Assessment must be an object');
+  assert.equal(page.byId('anTeamRobForm').hidden, false);
+});
+
+test('what is typed while a save is on its way stays on screen as a draft of the assessment that was saved', async () => {
+  let release;
+  const gate = {promise: new Promise(resolve => { release = resolve; })};
+  const page = await harness({me: CODER, catalog: DATA, hold: (url, opts) => (opts?.method === 'POST' ? gate : null)});
+  await page.show(TOOL);
+  await fillNew(page, 1);
+  await page.click(page.byId('anTeamRobSave'));
+  assert.equal(page.formNote(), '正在保存评估…');
+  assert.equal(page.byId('anTeamRobSave').disabled, true);
+  await page.fill('rationale:randomization process', 'typed while saving');
+  release();
+  await flush();
+  assert.equal(page.byId('anTeamRobForm').hidden, false, 'the form stays: there is something new in it');
+  assert.equal(page.formNote(), '先前提交的输入已保存；保存期间的新修改仍保留为草稿。');
+  assert.equal(page.rows()[1].state, '第 1 版');
+  assert.deepEqual(page.drafts(), [DRAFT_KEY]);
+  await page.click(page.byId('anTeamRobSave'));
+  assert.equal(page.writes.length, 2);
+  assert.equal(page.writes[1].method, 'PATCH');
+  assert.equal(page.writes[1].url, LIST + '/r1?expected_revision=1', 'the assessment just saved, at its revision');
+  assert.deepEqual(Object.keys(page.writes[1].body), ['domains']);
+  assert.equal(page.writes[1].body.domains['randomization process'].rationale, 'typed while saving');
+  assert.equal(page.rows()[1].state, '第 2 版');
+  assert.equal(page.byId('anTeamRobForm').hidden, true);
+  assert.deepEqual(page.drafts(), []);
+});
+
+test('on an English interface the list and the form speak English', async () => {
+  const page = await harness({me: CODER, catalog: DATA, records: [record()], language: 'en'});
+  await page.show(TOOL);
+  assert.deepEqual(page.host.querySelector('#anTeamRobMine').querySelectorAll('th').map(cell => cell.textContent), ['Study', 'Appraisal tool', 'Status', 'Actions']);
+  assert.deepEqual(page.rows()[0], {study: 'Chen 2021', tool: 'RoB 2 · 2019-08-22 · Assignment effect', state: 'Revision 2', buttons: ['Load and edit'], id: 'anTeamRobAct-0-edit'});
+  assert.equal(page.byId('anTeamRobNew').textContent, 'New assessment');
+  await page.click(page.byId('anTeamRobAct-1-start'));
+  assert.equal(page.byId('anTeamRobForm').children[0].textContent, 'New assessment');
+  assert.equal(page.control('links').textContent, 'Linked results (which results this assessment covers; the current version is used by default) *Result 25 (current version: revision 2) · MD · Wang 2019');
+  assert.equal(page.control('source').parentElement.children[0].textContent, 'Source report *');
+  assert.equal(page.control('locator').parentElement.children[0].textContent, 'Locator (page or table)');
+  await page.fill('tool', toolKey(MAPPINGS[2]));
+  assert.equal(page.control('overall').parentElement.children[0].textContent, 'Overall judgment *');
+  assert.equal(page.control('rationale:randomization process').parentElement.children[0].textContent, 'Rationale *');
+  await page.click(page.byId('anTeamRobSave'));
+  assert.equal(page.formNote(), 'Choose a judgment for randomization process.', 'the first empty field is said in English');
+  assert.equal(page.byId('anTeamRobSave').textContent, 'Save');
+  assert.equal(page.byId('anTeamRobCancel').textContent, 'Cancel');
 });

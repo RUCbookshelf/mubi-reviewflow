@@ -29,6 +29,20 @@ workspace has the button next to the way to the personal tool; no script
 error; the same on an English interface; the name of the review in Arabic; an
 older server whose /api/runtime has no item for the switch shows the review.
 
+The coder's assessments (the second segment of the page): the coder sees the
+list of the coder's own assessments (the result scope on screen, every study
+of it), opens the form of a new assessment from the row of a study with the
+current results linked, is told of every empty field (marked red, the focus on
+the first, nothing sent), saves the assessment (revision 1 listed) and revises
+it from the list (revision 2, which the adjudicator's account is answered by
+the records route); a second assessment for the same result scope and tool is
+refused by the form; an assessment linked to an older version of its result
+says so and is updated to the current version as its next revision; a form
+that was not saved is put back after the page is reloaded and can be given
+up; the same on an English interface. The studies and the results are made
+through the API as the owner: the catalog of the review reads the owner's
+library.
+
 The second test starts the instance with the switch really off
 (REVIEWFLOW_TEAM_ROB_PAGE=off) and runs the two checks the .cjs has for that:
 nothing of the review is offered on a team task and its address leads to the
@@ -52,12 +66,12 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_team_rob_browser.cjs"
-SERVER_PORT = 19731
+SERVER_PORT = 19791
 READY_TIMEOUT = 90.0
 # Four accounts are registered and the limit of five a minute is waited out when it is met: the
 # gate is given twenty minutes before it counts as hung.
 GATE_TIMEOUT = 1200
-EXPECTED_CHECKS = 16
+EXPECTED_CHECKS = 23
 EXPECTED_CHECKS_SWITCH_OFF = 2
 
 

@@ -302,3 +302,31 @@ body[data-workspace="analysis"] #whoName {min-width:0;overflow-wrap:anywhere}
 .page[data-p="analysis"] .an-team-rob-tab:hover {color:var(--ink)}
 .page[data-p="analysis"] .an-team-rob-tab[aria-selected="true"] {color:var(--ink);border-bottom-color:var(--primary);font-weight:600}
 .page[data-p="analysis"] .an-team-rob-panel {margin:10px 0;padding:4px 0 0 2px}
+/* The same card, the tab of one's own assessments (analysis_rob_shared.js): the list, the form, and
+   the red mark of a field the page or the server found wrong. The mark is never the only sign: the
+   status line says what is wrong. */
+.page[data-p="analysis"] .an-team-rob-form[hidden],
+.page[data-p="analysis"] .an-team-rob-note[hidden],
+.page[data-p="analysis"] .an-team-rob-form .btn[hidden] {display:none}
+.page[data-p="analysis"] .an-team-rob-mine {overflow-x:auto}
+.page[data-p="analysis"] .an-team-rob-list {width:100%;border-collapse:collapse;font-size:13px}
+.page[data-p="analysis"] .an-team-rob-list th,
+.page[data-p="analysis"] .an-team-rob-list td {text-align:left;padding:6px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+.page[data-p="analysis"] .an-team-rob-act {white-space:nowrap}
+.page[data-p="analysis"] .an-team-rob-act .btn + .btn {margin-left:6px}
+.page[data-p="analysis"] .an-team-rob-stale {color:var(--danger);font-weight:600}
+.page[data-p="analysis"] .an-team-rob-error {color:var(--danger)}
+.page[data-p="analysis"] .an-team-rob-note {display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:8px 0}
+.page[data-p="analysis"] .an-team-rob-form {margin:12px 0;padding:12px 14px;border:1px solid var(--border);border-radius:10px;background:var(--surface)}
+.page[data-p="analysis"] .an-team-rob-form > b {font-size:1.05rem}
+.page[data-p="analysis"] .an-team-rob-field {display:block;margin:10px 0;max-width:760px}
+.page[data-p="analysis"] .an-team-rob-field > span {display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
+.page[data-p="analysis"] .an-team-rob-field .input {display:block;width:100%}
+.page[data-p="analysis"] .an-team-rob-fixed {margin:10px 0}
+.page[data-p="analysis"] .an-team-rob-fixed > span {color:var(--muted);font-size:12px}
+.page[data-p="analysis"] .an-team-rob-links {margin:10px 0;max-width:760px;padding:6px 10px;border:1px solid transparent;border-radius:8px}
+.page[data-p="analysis"] .an-team-rob-links > .an-team-rob-label {display:block;color:var(--muted);font-size:12px;margin-bottom:4px}
+.page[data-p="analysis"] .an-team-rob-check {display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin:4px 0}
+.page[data-p="analysis"] .an-team-rob-domain {display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:0 16px;max-width:1100px}
+.page[data-p="analysis"] .an-team-rob-actions {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
+.page[data-p="analysis"] .an-team-rob-form [aria-invalid="true"] {border-color:var(--danger);outline:2px solid var(--danger);outline-offset:1px}
