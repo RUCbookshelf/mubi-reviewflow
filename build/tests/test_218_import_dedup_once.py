@@ -250,6 +250,10 @@ BREAKAGES = [
     ("the second matching compares the new ones with the whole library again", api_mod.ImportRuntime, "legacy_plan",
      "            known.seed(compared, existing)", "            pass",
      "test_importing_more_after_the_library_changed_still_writes_what_a_full_run_writes"),
+    ("the processor's own comparison reads the wrong columns", dedup_mod, "find_duplicates",
+     "else process.cdist(\n                    titles[start:end], titles[start:],",
+     "else process.cdist(\n                    titles[start:end], titles[:start],",
+     "test_one_file_with_duplicates_inside"),
 ]
 
 

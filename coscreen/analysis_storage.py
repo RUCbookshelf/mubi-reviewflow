@@ -330,10 +330,10 @@ def set_effect_design(conn: sqlite3.Connection, result_id: int, cluster_id: str,
 def _result_id_selection(result_ids: object, label: str = "result") -> list[int]:
     """Shared 1..500 unique-positive-integer guard for the result-id readers.
 
-    ``effect_history`` and ``result_moderators`` already applied exactly this
+    ``effect_history`` already applied exactly this
     rule; ``effect_designs`` accepted any sequence (501 ids returned 501 rows,
     and non-integer ids fell through to a per-row lookup). One helper keeps the
-    three readers on the same contract.
+    two readers on the same contract.
     """
     if not isinstance(result_ids, (list, tuple)) or not result_ids \
             or len(result_ids) > 500 or len(set(result_ids)) != len(result_ids) \
@@ -356,83 +356,6 @@ def effect_designs(conn: sqlite3.Connection, result_ids: list[int]) -> list[dict
         rows.append(dict(zip(("cluster_id", "sample_id", "structure_note", "revision"), row),
                          result_id=result_id))
     return rows
-
-
-def save_result_moderator(conn: sqlite3.Connection, result_id: int, name: str,
-                          value: float | str, value_type: str, source_key: str,
-                          source_locator: str, expected_revision: int) -> dict:
-    """Append an explicitly sourced result-level covariate revision."""
-    import math
-    if type(result_id) is not int or result_id <= 0 or type(expected_revision) is not int \
-            or expected_revision < 0:
-        raise ValueError("positive result ID and nonnegative expected revision required")
-    if not isinstance(name, str) or not name.strip() or len(name) > 120:
-        raise ValueError("moderator name is required (at most 120 characters)")
-    name = name.strip()
-    if value_type == "continuous":
-        # ``math.isfinite`` raises OverflowError on an int outside the float
-        # range (10**400), which escaped the ValueError→4xx contract as a 500.
-        # Validate through ``float`` first so an out-of-range integer is a
-        # plain domain error like ``nan``/``inf`` already were.
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ValueError("continuous moderator needs a finite number")
-        try:
-            finite = math.isfinite(value)
-        except OverflowError:
-            finite = False
-        if not finite:
-            raise ValueError("continuous moderator needs a finite number")
-    elif value_type == "categorical":
-        if not isinstance(value, str) or not value.strip() or len(value) > 300:
-            raise ValueError("categorical moderator needs a nonempty level")
-        value = value.strip()
-    else:
-        raise ValueError("moderator type must be continuous or categorical")
-    if not isinstance(source_key, str) or not source_key.strip() or \
-            not isinstance(source_locator, str) or not source_locator.strip():
-        raise ValueError("moderator source report and locator are required")
-    effect = conn.execute("SELECT study_id FROM review_effects WHERE result_id=?", (result_id,)).fetchone()
-    if effect is None:
-        raise ValueError("unknown result ID")
-    linked = conn.execute(
-        "SELECT 1 FROM review_reports WHERE study_id=? AND zotero_key=?",
-        (effect[0], source_key.strip()),
-    ).fetchone()
-    if linked is None:
-        raise ValueError("moderator source report is not linked to this study")
-    previous = conn.execute(
-        "SELECT revision FROM review_result_moderators WHERE result_id=? AND name=? "
-        "ORDER BY revision DESC LIMIT 1", (result_id, name)).fetchone()
-    revision = previous[0] if previous else 0
-    if revision != expected_revision:
-        raise ValueError("result moderator revision conflict")
-    cursor = conn.execute(
-        "INSERT INTO review_result_moderators "
-        "(result_id,name,revision,value_json,value_type,source_key,source_locator,changed_at) "
-        "VALUES (?,?,?,?,?,?,?,?)",
-        (result_id, name, revision + 1, json.dumps(value, allow_nan=False), value_type,
-         source_key.strip(), source_locator.strip(), datetime.now(timezone.utc).isoformat()))
-    return {"moderator_version_id": cursor.lastrowid, "result_id": result_id,
-            "name": name, "revision": revision + 1, "value": value,
-            "value_type": value_type, "source_key": source_key.strip(),
-            "source_locator": source_locator.strip()}
-
-
-def result_moderators(conn: sqlite3.Connection, result_ids: list[int]) -> list[dict]:
-    result_ids = _result_id_selection(result_ids)
-    rows = conn.execute(
-        "".join((
-            "SELECT moderator_version_id,result_id,name,revision,value_json,value_type,",
-            "source_key,source_locator,changed_at FROM review_result_moderators ",
-            "WHERE result_id IN (", ",".join("?" for _ in result_ids), ") ",
-            "ORDER BY result_id,name,revision",
-        )), result_ids).fetchall()
-    names = ("moderator_version_id", "result_id", "name", "revision", "value",
-             "value_type", "source_key", "source_locator", "changed_at")
-    items = [dict(zip(names, row)) for row in rows]
-    for item in items:
-        item["value"] = json.loads(item["value"])
-    return items
 
 
 def save_analysis_run(conn: sqlite3.Connection, specification: dict,

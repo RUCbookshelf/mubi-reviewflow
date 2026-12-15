@@ -559,32 +559,6 @@ class F114StratumSnapshotTests(unittest.TestCase):
         self.assertEqual([step["through_year"] for step in steps], [2002, 2003, 2004])
 
 
-# 修前实测：value=1…(401 digits) → 500，栈顶
-# analysis_storage.py:329 OverflowError: int too large to convert to float。
-class F253ModeratorOverflowTests(unittest.TestCase):
-    """b03·F2-53：连续型调节变量的超范围整数必须 4xx。"""
-
-    def test_huge_integer_is_a_valueerror(self):
-        db = _task_db("rf_r9_l5a_mod_", ["R1"])
-        review_analysis.save_study(db, "S1", "Study 1", ["R1"])
-        review_analysis.save_effect(db, "S1", "cmp", "out", "tp", "MD", 0.1, 0.1, "R1")
-        with _connect(db) as conn:
-            with self.assertRaises(ValueError, msg="10**400 不得再抛 OverflowError（500）"):
-                analysis_storage.save_result_moderator(
-                    conn, 1, "age", 10 ** 400, "continuous", "R1", "p1", 0)
-
-    def test_regular_values_bit_identical(self):
-        """常规对照（修复前绿，修复后必须仍绿）：常规调节变量照常保存。"""
-        db = _task_db("rf_r9_l5a_mod2_", ["R1"])
-        review_analysis.save_study(db, "S1", "Study 1", ["R1"])
-        review_analysis.save_effect(db, "S1", "cmp", "out", "tp", "MD", 0.1, 0.1, "R1")
-        with _connect(db) as conn:
-            saved = analysis_storage.save_result_moderator(
-                conn, 1, "age", 42.5, "continuous", "R1", "p1", 0)
-            self.assertEqual((saved["value"], saved["revision"]), (42.5, 1))
-            self.assertEqual(analysis_storage.result_moderators(conn, [1])[0]["value"], 42.5)
-
-
 # 修前实测：effect_designs(501 ids) → 501 行无上限；[0] 被接受；
 # effect_history 同输入 ValueError。
 class F250EffectDesignsGuardTests(unittest.TestCase):
