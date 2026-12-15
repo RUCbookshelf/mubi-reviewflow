@@ -5387,7 +5387,7 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261215-arabic-team-rob-srfix32-readonly"></script>
+<script src="./arabic_locale.js?v=20261215-arabic-polish-two"></script>
 <script src="./analysis_locale.js?v=20261126-manuscript-scope"></script>
 <script src="./interface_locale.js?v=20261215-srfix13-readonly"></script>
 <script src="./research_trace_locale.js?v=20261215-srfix18"></script>
@@ -7976,7 +7976,7 @@ async function renderScreen() {
     screenTitle(r, score),
     window.RFRetraction?.badgeSlot(r.zotero_key),
     el('div', { class: 'hint scr-meta' },
-      el('span', {class:'scr-authors', title:nz(r.authors), text: nz(r.authors) || '—'}),
+      el('span', {class:'scr-authors', title:nz(r.authors), text: nz(r.authors) || '—', translate:'no'}),
       el('span', { class: 'chip scr-journal', title:nz(r.journal), text: nz(r.journal) || '—' }),
       r.year != null && r.year !== '' ? el('span', { class: 'chip scr-year', title:String(r.year), text: String(r.year) }) : null,
       el('span', { class: 'chip scr-type', title:nz(r.item_type), text: nz(r.item_type) || '—' }),
@@ -9755,7 +9755,7 @@ $('#mergeFiles').addEventListener('change', async e => {
   wrap.textContent = '';
   $('#mergeFilesHint').textContent = files.map(f => f.name).join(' · ');
   const fd = new FormData();
-  for (const f of files) { fd.append('files', f, f.name); wrap.append(el('div', { class: 'slot ok' }, el('b', { text: f.name.replace(/\.csv$/i, '') }), el('span', { class: 'st', text: T('✓ 已选择（{0} 字节）', f.size) }))); }
+  for (const f of files) { fd.append('files', f, f.name); wrap.append(el('div', { class: 'slot ok' }, el('b', { text: f.name.replace(/\.csv$/i, ''), translate:'no' }), el('span', { class: 'st', text: T('✓ 已选择（{0} 字节）', f.size) }))); }
   setMergeBusy(true);
   try {
     /* 选了任务时把任务和阶段一起带上：服务器据此在合并表里标出裁决已生效的行
@@ -9792,7 +9792,12 @@ function renderMergeResult(d) {
   const head = $('#confHead');
   head.textContent = '';
   const names = Object.keys(d.summary.participation);
-  ['zotero_key', ...names, '状态', '仲裁'].forEach(h => head.append(el('th', { text: h })));
+  /* The name of the key column is a sentence of the dictionary (the name of the data column in
+     English, the usual word of the other pages in the other languages); the names of the screeners
+     are their own and stay as they are. */
+  head.append(el('th', { text: '文献键（zotero_key）' }));
+  for (const name of names) head.append(el('th', { text: name, translate: 'no' }));
+  for (const word of ['状态', '仲裁']) head.append(el('th', { text: word }));
   renderConf();
   $('#mergeCard').style.display = '';
 }
@@ -12288,7 +12293,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 </script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_guide_locale.js?v=20261121-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./title_duplicate_review.js?v=20261028-r7-frontsec1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./coding_scheme_workspace.js?v=20261212-entries-followups1"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./coding_scheme_workspace.js?v=20261215-coding-fields-verbatim"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_runner.js?v=20261121-product-audit"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_forest.js?v=20261030-r8fl4-2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dose_nonlinear.js?v=20261125-216"></script><script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_ipd_survival.js?v=20260929-ui3"></script>

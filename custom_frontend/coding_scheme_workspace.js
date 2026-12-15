@@ -87,9 +87,9 @@
         finally { end(scope); }
       }});
       body.append(el('tr', {},
-        el('td', {}, el('b', {text:dimension.name}), dimension.description ? el('div', {class:'hint', style:'margin:2px 0 0', text:dimension.description}) : null),
+        el('td', {translate:'no'}, el('b', {text:dimension.name}), dimension.description ? el('div', {class:'hint', style:'margin:2px 0 0', text:dimension.description}) : null),
         el('td', {text:T(dimension.multi_select ? '多选' : typeLabel[dimension.dtype] || dimension.dtype) + (dimension.unit ? '（' + dimension.unit + '）' : '')}),
-        el('td', {}, dimension.options?.length ? dimension.options.map(option => el('span', {class:'chip', text:option})) : el('span', {class:'hint', text:'—'})),
+        el('td', {translate:'no'}, dimension.options?.length ? dimension.options.map(option => el('span', {class:'chip', text:option})) : el('span', {class:'hint', text:'—'})),
         el('td', {}, rename, describe, remove)));
     }
   }
