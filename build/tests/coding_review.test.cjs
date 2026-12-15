@@ -145,11 +145,12 @@ function node(tag) {
       else if (name === 'hidden' || name === 'disabled') this[name] = true;
     },
     getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; },
-    /* The nearest element above (or this one) a plain selector names: a tag or a class. */
+    /* The nearest element above (or this one) a plain selector names: a tag or a class. The tag is
+       read the way a real element keeps it too (``localName``, as ``live`` makes a node). */
     closest(selector) {
       for (let at = this; at; at = at.parentElement) {
         const name = selector.replace(/^\./, '');
-        if (selector.startsWith('.') ? at.classList.contains(name) : at.tag === name) return at;
+        if (selector.startsWith('.') ? at.classList.contains(name) : (at.tag ?? at.localName) === name) return at;
       }
       return null;
     },
@@ -3007,4 +3008,199 @@ test('a coder, a personal task and an account the server refuses get neither the
   assert.equal(old.worklist.dialog.open, false);
   assert.equal(old.dialog.open, false, 'the desk is not opened from it');
   assert.deepEqual(old.rendered, [1], 'the record opens on the coding page, as before the desk');
+});
+
+/* ---------- the analysis page: the two models that take effects with a design ---------- */
+/* The panel that saves one of the two models (``model``), as analysis_complex_runs.js makes it:
+   the note of the scope, the line of what is unavailable, the form — hidden until its effects are
+   read, unless ``read`` says they are — whose last row holds the save button, and the line of the
+   status. The save button makes the request of that script itself, through the request helper of
+   the page; what the server said when it did not go is written in the status, as that script does.
+   ``request`` is the very object that script hands to the helper. */
+const modelPanel = (page, { model = 'dependent-gls', read = true } = {}) => {
+  const request = { measure: 'MD', construct_confirmed: true, effect_refs: [{ result_id: 7, effect_version_id: 3 }] };
+  const errors = [];
+  const status = el('div', {role: 'status', class: 'analysis-run-status'});
+  const save = el('button', {type: 'button', class: 'btn b-go', text: 'save',
+    onclick: async () => {
+      try { await page.api('/api/tasks/T1/analysis/' + model + '/runs', {method: 'POST', body: request}); }
+      catch (error) { errors.push(error); status.textContent = error.message; }
+    }});
+  const row = el('div', {class: 'row'}, save);
+  const form = el('fieldset', {class: 'analysis-run-form'}, el('ol', {class: 'analysis-run-effects'}, el('li')), el('p', {class: 'hint', text: 'order'}), row);
+  form.hidden = !read;
+  const content = el('div', {class: 'analysis-r-content'}, el('p', {class: 'hint', text: 'C · MD'}), el('p', {role: 'alert'}), form, status);
+  const dialog = el('dialog', {class: 'analysis-r-dialog'}, el('h2', {id: 'analysis-complex-title'}), content, el('div', {class: 'row'}, el('button')));
+  dialog.showModal();
+  return {dialog, content, form, row, save, status, request, errors};
+};
+const shape = node => plain(node.children.map(child => (child.tag ?? child.localName) + (child.className ? '.' + child.className : '')));
+const lastPost = page => plain(page.requests.at(-1));
+
+test('the panel of one of the two models that take effects with a design gets the choice right above the row of its save button, once the form is shown: the version frozen last of all is chosen to begin with, and nothing is asked while the form is hidden', async () => {
+  const page = await openPage({freezes: LISTED});
+  /* The effects are not read yet: the form is hidden, nothing is asked. */
+  const panel = modelPanel(page, {read: false});
+  assert.equal(await page.desk.dressReproduction(panel.dialog), false, 'nothing is added to a form that is hidden');
+  assert.deepEqual(page.calls, [], 'nothing is asked while the form is hidden');
+  assert.equal(panel.save.disabled, false);
+  /* The effects came: the form is shown, and the choice goes right above the row of the button. */
+  panel.form.hidden = false;
+  assert.equal(await page.desk.dressReproduction(panel.dialog), true, 'the choice was added');
+  assert.deepEqual(shape(panel.form), ['ol.analysis-run-effects', 'p.hint', 'div.rf-coding-review-cite', 'div.row'],
+    'the row of the save button is still the last one; the choice is right before it');
+  const {block, select, note} = citeParts(panel.form);
+  assert.equal(select.id, 'rf-coding-review-cite');
+  assert.deepEqual(optionsOf(select), ['=不引用', '22=Pilot · 第 2 版 · 12-13 09:30', '21=Pilot · 第 1 版 · 12-12 09:30',
+    '12=Final · 第 2 版 · 12-10 08:00', '11=Final · 第 1 版 · 12-01 08:00']);
+  assert.equal(select.value, '22', 'the version frozen last of all is chosen to begin with');
+  assert.equal(block.children[1].textContent, '冻结只作为“当时编码已定稿”的凭证记在这次分析里，不改变计算结果。');
+  assert.equal(note.hidden, true);
+  assert.equal(panel.save.disabled, false, 'the save button can be used again');
+  assert.deepEqual(page.calls.map(call => call.split('/').pop()), ['access', 'freezes?offset=0&limit=100'], 'asked for once each');
+  assert.equal(await page.desk.dressReproduction(panel.dialog), false, 'dressing again adds nothing');
+  assert.equal(shape(panel.form).filter(name => name === 'div.rf-coding-review-cite').length, 1);
+  await choose(select, '21');
+  assert.equal(note.textContent, '这个名字已经有更新的第 2 版。', 'a version that is not the newest of its name says so');
+  /* The other model; and the words are those of the interface. */
+  for (const [lang, model, title, none] of [[0, 'multilevel-reml', '依据的编码冻结', '=不引用'], [1, 'dependent-gls', 'Coding freeze cited', '=None'],
+    [1, 'multilevel-reml', 'Coding freeze cited', '=None']]) {
+    const other = await openPage({freezes: LISTED, lang});
+    const made = modelPanel(other, {model});
+    assert.equal(await other.desk.dressReproduction(made.dialog), true, model);
+    const parts = citeParts(made.form);
+    assert.equal(parts.block.children[0].children[0].textContent, title);
+    assert.equal(optionsOf(parts.select)[0], none);
+    assert.equal(parts.select.value, '22');
+  }
+  /* The panel is made of real elements, whose tag sits in localName and not in tag. */
+  const real = await openPage({freezes: LISTED});
+  const made = modelPanel(real);
+  live(made.dialog);
+  assert.equal('tag' in made.save, false);
+  assert.equal(await real.desk.dressReproduction(made.dialog), true, 'the choice was added on real elements');
+  assert.deepEqual(shape(made.form), ['ol.analysis-run-effects', 'p.hint', 'div.rf-coding-review-cite', 'div.row']);
+  assert.equal(citeParts(made.form).select.value, '22');
+  /* Nothing is added when the server does not let this account cite a version, when the task has
+     no version, or with the switch off: the panel is as it was. */
+  const owner = await openPage({verdict: OWNER, freezes: LISTED});
+  const kept = modelPanel(owner);
+  assert.equal(await owner.desk.dressReproduction(kept.dialog), false);
+  assert.deepEqual(shape(kept.form), ['ol.analysis-run-effects', 'p.hint', 'div.row']);
+  const bare = await openPage();
+  bare.desk.setSwitch(false);
+  const shut = modelPanel(bare);
+  assert.equal(await bare.desk.dressReproduction(shut.dialog), false);
+  assert.deepEqual(bare.calls, []);
+  assert.deepEqual(plain(page.desk.faults()), []);
+});
+
+test('the request of the two models goes out with the number of the version chosen in their panel, as a copy that leaves the request of the other script untouched; "none", a panel that went, and any other request go without', async () => {
+  const page = await openPage({freezes: LISTED});
+  const panel = modelPanel(page);
+  await page.desk.dressReproduction(panel.dialog);
+  const {select} = citeParts(panel.form);
+  await page.click(panel.save);
+  assert.deepEqual(lastPost(page), {path: '/api/tasks/T1/analysis/dependent-gls/runs', route: 'other', method: 'POST',
+    body: {measure: 'MD', construct_confirmed: true, effect_refs: [{result_id: 7, effect_version_id: 3}], coding_freeze_id: 22}, requestId: null},
+    'the version chosen to begin with goes with the save, by its number');
+  assert.equal('coding_freeze_id' in panel.request, false, 'the request of the other script is not touched');
+  assert.deepEqual(panel.errors, []);
+  await choose(select, '12');
+  await page.click(panel.save);
+  assert.equal(lastPost(page).body.coding_freeze_id, 12, 'the version chosen goes with the save');
+  assert.deepEqual(lastPost(page).body.effect_refs, panel.request.effect_refs, 'the rest of the request is the same');
+  await choose(select, '');
+  await page.click(panel.save);
+  assert.equal('coding_freeze_id' in lastPost(page).body, false, '"none" saves without a version');
+  /* The other model. */
+  const multi = modelPanel(page, {model: 'multilevel-reml'});
+  await page.desk.dressReproduction(multi.dialog);
+  await page.api('/api/tasks/T1/analysis/multilevel-reml/runs?x=1', {method: 'post', body: {measure: 'MD'}});
+  assert.equal(lastPost(page).body.coding_freeze_id, 22, 'the choice of the panel dressed last goes with the other model');
+  assert.equal(citeParts(panel.form).select.value, '', 'and not the choice of the panel before, which said none');
+  /* The panel went: its choice is not asked any more. */
+  multi.dialog.close();
+  await page.api('/api/tasks/T1/analysis/multilevel-reml/runs', {method: 'POST', body: {measure: 'MD'}});
+  assert.equal('coding_freeze_id' in lastPost(page).body, false);
+  /* What is not the saving of one of the two models passes as it came, choice open or not: a body
+     that is not a plain object, another route, a read. */
+  const again = modelPanel(page);
+  await page.desk.dressReproduction(again.dialog);
+  await page.api('/api/tasks/T1/analysis/dependent-gls/runs', {method: 'POST', body: new URLSearchParams({q: 'x'})});
+  assert.deepEqual(lastPost(page).body, {}, 'a body that is not a plain object is not touched');
+  await page.api('/api/tasks/T1/coding/consensus', {method: 'POST', body: {item_key: 'K1'}});
+  assert.equal('coding_freeze_id' in lastPost(page).body, false, 'another route is not touched');
+  await page.api('/api/tasks/T1/analysis/dependent-gls/runs', {method: 'GET'});
+  assert.equal(lastPost(page).body, null, 'a read is not touched');
+  /* The verdict and the versions thrice, the three saves, the other model twice, and the three
+     calls that pass as they came: each once. */
+  assert.equal(page.requests.length, 14, 'every call goes out once');
+  assert.equal(page.calls.length, 14);
+  assert.deepEqual(plain(page.desk.faults()), []);
+});
+
+test('when the server refuses a save that cited a version, the choice goes from the panel that is open and what the server said is passed on to the page; a save refused that cited nothing leaves the choice where it is', async () => {
+  const refused = {other: request => request.method === 'POST' && request.body && request.body.coding_freeze_id
+    ? Object.assign(new Error('Task coding access denied.'), {status: 403}) : null};
+  const page = await openPage({freezes: LISTED, failures: refused});
+  const panel = modelPanel(page);
+  await page.desk.dressReproduction(panel.dialog);
+  await page.click(panel.save);
+  assert.deepEqual(panel.errors.map(error => [error.message, error.status]), [['Task coding access denied.', 403]], 'what the server said is passed on');
+  assert.equal(panel.status.textContent, 'Task coding access denied.', 'the page says it, in its own way');
+  assert.deepEqual(shape(panel.form), ['ol.analysis-run-effects', 'p.hint', 'div.row'], 'the choice is gone from the panel');
+  assert.equal(await page.desk.dressReproduction(panel.dialog), false, 'and it does not come back while the panel is open');
+  assert.equal(page.calls.filter(call => call.endsWith('/access')).length, 1, 'the verdict is not asked again for it');
+  /* The save can go on without a version. */
+  await page.click(panel.save);
+  assert.equal('coding_freeze_id' in lastPost(page).body, false);
+  assert.deepEqual(panel.errors.length, 1, 'the save without a version went through');
+  assert.equal(plain(page.desk.looks()).at(-1), 'the choice of a frozen version was taken away: the server refused the version it cited');
+  /* The synthesis of the page is saved by the page itself, with the number in its request: refused
+     the same way, the choice goes from its panel too. */
+  const synthesis = await openPage({freezes: LISTED, synthesis: true, failures: refused});
+  const saved = savePanel(synthesis);
+  await synthesis.desk.dressReproduction(saved.dialog);
+  await assert.rejects(synthesis.api('/api/tasks/T1/analysis/runs', {method: 'POST', body: {measure: 'MD', coding_freeze_id: 22}}),
+    {status: 403, message: 'Task coding access denied.'});
+  assert.equal(citeBlockOf(saved.content), undefined, 'the choice is gone from the panel of the synthesis');
+  /* Refused for another reason (not found), or a save that cited nothing: the choice stays. */
+  const kept = await openPage({freezes: LISTED, failures: {other: () => Object.assign(new Error('Coding freeze not found.'), {status: 404})}});
+  const panel4 = modelPanel(kept);
+  await kept.desk.dressReproduction(panel4.dialog);
+  await kept.click(panel4.save);
+  assert.equal(shape(panel4.form).includes('div.rf-coding-review-cite'), true, 'a refusal that is not about the role leaves the choice');
+  const other = await openPage({freezes: LISTED, failures: refused});
+  const panel5 = modelPanel(other);
+  await other.desk.dressReproduction(panel5.dialog);
+  await choose(citeParts(panel5.form).select, '');
+  await other.click(panel5.save);
+  assert.equal(shape(panel5.form).includes('div.rf-coding-review-cite'), true, 'a save that cited nothing leaves the choice');
+  assert.deepEqual(plain(page.desk.faults()), []);
+});
+
+test('a second look at a panel while the versions are read for its choice adds no second choice: not to the panel of one of the two models, not to the one of the synthesis', async () => {
+  let release = null;
+  const page = await openPage({freezes: LISTED, hold: {freezes: () => new Promise(resolve => { release = resolve; })}});
+  const panel = modelPanel(page);
+  const pending = page.desk.dressReproduction(panel.dialog);
+  await flush();
+  assert.equal(panel.save.disabled, true, 'the save button waits while it is found out whether a version can be cited');
+  assert.equal(await page.desk.dressReproduction(panel.dialog), false, 'a second look in the meantime adds nothing');
+  assert.equal(page.calls.filter(call => call.endsWith('/freezes?offset=0&limit=100')).length, 1, 'the versions are read once');
+  release();
+  assert.equal(await pending, true);
+  assert.equal(shape(panel.form).filter(name => name === 'div.rf-coding-review-cite').length, 1, 'one choice');
+  assert.equal(panel.save.disabled, false);
+  let go = null;
+  const other = await openPage({freezes: LISTED, hold: {freezes: () => new Promise(resolve => { go = resolve; })}});
+  const saved = savePanel(other);
+  const waiting = other.desk.dressReproduction(saved.dialog);
+  await flush();
+  assert.equal(await other.desk.dressReproduction(saved.dialog), false);
+  go();
+  assert.equal(await waiting, true);
+  assert.equal(shape(saved.content).filter(name => name === 'div.rf-coding-review-cite').length, 1);
+  assert.deepEqual(shape(saved.content), ['p', 'div.rf-coding-review-cite', 'button.btn b-go']);
 });

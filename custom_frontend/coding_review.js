@@ -1689,11 +1689,54 @@
      The preview makes the server verify the run in R, so reading it a second time for the row
      would keep the row back as long again: it is read again only when nothing was kept for the
      run on screen (a panel filled another way). */
+  /* The two models that take effects with a design (the dependent GLS and the multilevel model)
+     are saved by another script, which makes its request itself: the version chosen in their panel
+     goes with that request here. The synthesis of the page is saved by the page, which puts the
+     version into its request itself. Both are a save that may cite a version. */
+  const COMPLEX_SAVE = /\/analysis\/(?:dependent-gls|multilevel-reml)\/runs(?:[?#]|$)/;
+  const CITED_SAVE = /\/analysis\/(?:runs|dependent-gls\/runs|multilevel-reml\/runs)(?:[?#]|$)/;
+  const isPost = options => String(options?.method || 'GET').toUpperCase() === 'POST';
+  /* The choice of the panel that is open and its number; a choice left in a panel that went is
+     not asked. */
+  const openChoice = () => citeSelect?.closest('dialog')?.open === true ? citeSelect : null;
+  /* The request of the saving of one of the two models with the version chosen in the panel, as a
+     copy: the request of the other script is not touched. Any other request passes as it came. */
+  const withCitation = (path, options) => {
+    if (typeof path !== 'string' || !COMPLEX_SAVE.test(path) || !isPost(options)) return options;
+    const body = options?.body;
+    /* Asked of the object itself, not of the prototype of this page: the answer is the same for
+       an object made by another script. */
+    const plainObject = !!body && typeof body === 'object' && Object.prototype.toString.call(body) === '[object Object]';
+    if (!plainObject || !openChoice()) return options;
+    const id = chosenCitation();
+    return id ? {...options, body: {...body, coding_freeze_id: id}} : options;
+  };
+  /* The contents of the panels from which the choice was taken: it is not put back into them. */
+  const withdrawn = new WeakSet();
+  /* The choice goes from the panel it was made in: the server refused the version it cited (the
+     role that lets an account cite one was taken away meanwhile). What the server said is passed
+     on to the page, which says it; the save can go on without a version. */
+  const withdrawCitation = () => {
+    const block = citeSelect?.closest('.rf-coding-review-cite');
+    const content = block?.closest('.analysis-r-content');
+    citeSelect = null;
+    if (content) withdrawn.add(content);
+    if (block) block.remove();
+    looked('the choice of a frozen version was taken away: the server refused the version it cited');
+  };
   const previews = new Map();
   const pageApi = typeof window.api === 'function' ? window.api : null;
   if (pageApi) {
     window.api = async (path, options) => {
-      const answer = await pageApi(path, options);
+      const sent = withCitation(path, options);
+      let answer;
+      try {
+        answer = await pageApi(path, sent);
+      } catch (error) {
+        const cited = typeof path === 'string' && CITED_SAVE.test(path) && isPost(sent) && sent?.body?.coding_freeze_id != null;
+        if (error?.status === 403 && cited) withdrawCitation();
+        throw error;
+      }
       const run = typeof path === 'string' ? path.match(/\/analysis\/runs\/([^/?#]+)\/reproduction/) : null;
       if (run) {
         const id = decodeURIComponent(run[1]);
@@ -1831,17 +1874,42 @@
     looked('the run ' + run + ' cites version ' + freeze.id + ': the row was added');
     return true;
   }
+  /* The first node under ``root`` that ``keep`` holds, ``root`` itself not counted; real elements
+     and the nodes of the page tests both keep their children in ``children``. */
+  const within = (root, keep) => {
+    for (const child of [...(root?.children || [])]) {
+      if (keep(child)) return child;
+      const below = within(child, keep);
+      if (below) return below;
+    }
+    return null;
+  };
+  /* The contents of the panels whose choice is being made: a second look while the versions are
+     read does not add a second choice. */
+  const choosing = new WeakSet();
   /* What the panel of the analysis on screen still needs, and whether something was added. The
-     save button waits while it is found out whether a version can be cited. */
+     save button waits while it is found out whether a version can be cited. Two panels save: the
+     synthesis of the page, whose save button is a child of the content of the panel, and one of the
+     two models that take effects with a design, whose save button sits in the last row of its form
+     (the form is hidden until its effects are read). The choice goes right above the save button. */
   async function dressReproduction(panel) {
     const content = [...(panel?.children || [])].find(node => node.classList?.contains('analysis-r-content'));
     if (!content) return false;
     const kids = () => [...content.children];
-    const added = () => kids().some(node => node.classList.contains('rf-coding-review-cite'));
+    const added = () => !!within(content, node => node.classList.contains('rf-coding-review-cite'));
+    const isSave = node => tagOf(node) === 'button' && node.classList.contains('b-go');
     const facts = kids().find(node => tagOf(node) === 'dl' && node.classList.contains('analysis-r-facts'));
     if (facts) return citeRow(facts);
-    const save = kids().find(node => tagOf(node) === 'button' && node.classList.contains('b-go'));
-    if (!save || added()) return false;
+    let save = kids().find(isSave);
+    let form = null;
+    if (!save) {
+      form = kids().find(node => tagOf(node) === 'fieldset' && node.classList.contains('analysis-run-form'));
+      /* No form of the two models, or its effects are not read yet: nothing is asked. */
+      if (!form || form.hidden) return false;
+      save = within(form, isSave);
+    }
+    if (!save || added() || choosing.has(content) || withdrawn.has(content)) return false;
+    choosing.add(content);
     save.disabled = true;
     let rows = [];
     try {
@@ -1849,12 +1917,20 @@
     } catch (error) {
       fault('the choice of a frozen version could not be made', error);
     }
+    choosing.delete(content);
     save.disabled = false;
     /* The panel went, or was filled otherwise, while the server answered. */
     if (!save.parentElement || added()) return false;
     if (!rows.length) return false;
-    save.remove();
-    content.append(citeBlock(rows), save);
+    if (form) {
+      /* The row of the save button stays the last one of the form; the choice goes before it. */
+      const row = save.parentElement;
+      row.remove();
+      form.append(citeBlock(rows), row);
+    } else {
+      save.remove();
+      content.append(citeBlock(rows), save);
+    }
     looked('the choice of ' + rows.length + ' frozen versions was added above the save button');
     return true;
   }
