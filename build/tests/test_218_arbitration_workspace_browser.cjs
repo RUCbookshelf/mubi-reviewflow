@@ -161,8 +161,17 @@ async function must(route, options) {
 const hex = size => crypto.randomBytes(size).toString('hex');
 async function register(prefix) {
   const username = prefix + hex(4);
-  const account = await must('/api/auth/register', { method: 'POST', body: { username, password: PASSWORD } });
-  return { username, token: account.token, user_id: (account.user || {}).id ?? account.user_id };
+  /* One address may register five accounts a minute, and the gate makes its accounts in
+     small bursts: when the server refuses one as too frequent, the remainder of that
+     minute is waited out before the same registration is tried again — the account is
+     still required, never skipped. */
+  let made = { status: 0 };
+  for (let attempt = 0; attempt < 4 && !(made.status >= 200 && made.status < 300); attempt += 1) {
+    if (attempt) await new Promise(resolve => setTimeout(resolve, 62000));
+    made = await http('/api/auth/register', { method: 'POST', body: { username, password: PASSWORD } });
+  }
+  assert.ok(made.status >= 200 && made.status < 300, `registering ${username}: ${made.status} ${made.text.slice(0, 200)}`);
+  return { username, token: made.data.token, user_id: (made.data.user || {}).id ?? made.data.user_id };
 }
 async function businessRole(token, taskId, userId, role) {
   await must(`/api/tasks/${taskId}/collaboration/business-role/${userId}`, {
