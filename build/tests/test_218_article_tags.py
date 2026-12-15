@@ -519,7 +519,10 @@ class ArticleTagTests(unittest.TestCase):
             same = self.put_marks(self.owner, task_id, key, add=[rct], remove=[design["tags"][1]["tag_id"]])
             self.assertEqual(same["changes"], [])
             self.assertEqual(same["before"], same["after"])
-            self.put_marks(self.owner, task_id, key, add=[rct], remove=[rct], expect=400)
+            conflict = self.call(self.owner, "PUT", f"/api/tasks/{task_id}{ROOT}/marks/{key}",
+                                 json_body={"add": [rct], "remove": [rct]})
+            self.assertEqual(conflict.status_code, 400, conflict.text)
+            self.assertEqual(conflict.json()["detail"]["message_key"], "article_tags.mark_conflict")
             self.lookup(self.owner, task_id, [], expect=400)
             self.lookup(self.owner, task_id, [f"k{i}" for i in range(201)], expect=400)
             self.lookup(self.owner, task_id, [key, key], expect=200)

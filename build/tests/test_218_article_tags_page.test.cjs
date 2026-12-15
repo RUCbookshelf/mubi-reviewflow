@@ -657,6 +657,19 @@ test('the plain list reads the tags of its rows in one request and keeps them', 
   assert.equal(reads().length, 1);
   same(lines(), [['重点', '背景', '方法参考', '+1'], ['重点'], null]);
 });
+test('a list the page keeps in memory reads its rows through the same read-only request', async () => {
+  const view = await openPage();
+  const reports = ['K2', 'K3'].map(zotero_key => ({zotero_key}));
+  await view.page.RFArticleTags.listTags('screen', reports);
+  const reads = () => view.calls.filter(call => call.url.endsWith('/article-tags/marks/keyed'));
+  assert.equal(reads().length, 1, 'one request for the whole list');
+  same(reads()[0].body, {zotero_keys: ['K2', 'K3']});
+  assert.equal(reads()[0].method, 'POST');
+  /* The read of a kept list carries the readOnly mark like the read of the plain list: the page
+     does not count it as a save that is on its way. */
+  assert.equal(reads()[0].readOnly, true, 'the read of the kept list is marked as a read');
+  assert.equal(view.calls.filter(call => call.readOnly).length, 1, 'no other request of the tags is marked so');
+});
 
 /* ---------- the filter panel ---------- */
 /* One filter panel of the title/abstract page on the page of ``view``; the words come back as

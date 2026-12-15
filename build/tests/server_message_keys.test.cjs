@@ -105,6 +105,12 @@ const teamRepair = [
   ...teamCodes.filter(code => code.startsWith('invalid_')).map(code => 'team.repair.' + code),
   ...repairRecovery.map(code => 'team.repair.' + code),
 ];
+/* The gates of the team arbitration session: every _TeamArbitrationHttp refusal whose message_key
+   is written out literally (the few that go through arbitration_correction constants cannot be
+   picked up this way). */
+const teamArbitration = [...read('custom_backend/arbitration_session_api.py').matchAll(
+  /_TeamArbitrationHttp\([^,]*,[^,]*,\s*\n?\s*"([a-z_.]+)"/g)]
+  .map(m => m[1]);
 
 /* 今天已按键/按句有译文的键：不得在新语料重复登记。 */
 const ALREADY_LOCALIZED = new Set([
@@ -156,6 +162,8 @@ const PENDING_PAGE_SENTENCES = new Set([]);
    渲染结果（main.py 的批量决定校验，常量定义于同文件顶部）；更正已生效裁决
    写入步的七句在写入步的后端提交里（本提交只带词典，后端稍后合入）。 */
 const VERBATIM_MANUAL = new Set([
+  /* 这句现在只住在词典里：后端对「既打上又去掉」只发编号，不发中文原话。 */
+  '同一个标签不能既打上又去掉。',
   '一次最多提交 50 条判定。',
   '这条裁决是另一位现任仲裁员生效的，只能由他本人更正。',
   '更正后的结论只能是「纳入」或「排除」。',
@@ -241,7 +249,7 @@ const allBackendKeys = () => new Set([
   ...literal,
   ...robContract, ...robSensitivity, ...robShared,
   ...taskPackage, ...searchQuality, ...searchStrategy, ...highlight, ...retraction,
-  ...teamManagement, ...teamRepair, ...retirementKeys,
+  ...teamManagement, ...teamRepair, ...teamArbitration, ...retirementKeys,
 ]);
 
 /* 后端源码全文（Python 相邻字面量隐式拼接归一化：去 "换行" 缝）。 */
@@ -256,7 +264,7 @@ const NEW_FILE = 'custom_frontend/server_messages_locale.js';
 test('按键注册的键全部解析，且键总数与文件一致', () => {
   const mine = loadNewCorpus(makeHarness()); // 仅本文件：键集合不被其它文件干扰
   const keyed = new Set(mine.aliasRows.flatMap(entry => entry.aliases || []));
-  assert.equal(keyed.size, 133, '按键注册的键总数应为 133');
+  assert.equal(keyed.size, 139, '按键注册的键总数应为 139');
   const harness = loadNewCorpus(loadBaseline(makeHarness()));
   const missing = [];
   for (const key of keyed) {
