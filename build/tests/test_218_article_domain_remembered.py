@@ -375,8 +375,8 @@ class RememberedCatalogTests(unittest.TestCase):
             self.assertEqual(task_writes.state_of(task_id).done, before + 1)
 
     def test_an_owner_library_without_the_catalogue_revision_column_still_syncs(self):
-        """旧库的 workflow_state 缺 catalog_revision 这一列：修订号当读不出来（那边抛的
-        是 IndexError），照旧交给原来的同步，成员打开「全部文献」不得报错。"""
+        """旧库的 workflow_state 缺 catalog_revision 这一列：修订号读不出来时当 0（和没有
+        workflow_state 表时同一个默认值，不抛错），照旧交给原来的同步，成员打开「全部文献」不得报错。"""
         owner, member = self.builder.actor("legacyowner"), self.builder.actor("legacymember")
         task_id, base, library = self.builder.new_task(owner, "legacycatalogue")
         self.builder.import_reports(owner, base, "plain.ris", common.SECOND)
@@ -390,8 +390,7 @@ class RememberedCatalogTests(unittest.TestCase):
                     ("DROP TABLE workflow_state", ()),
                     ("ALTER TABLE workflow_state_kept RENAME TO workflow_state", ()))
         from coscreen import review_workflow as store
-        with self.assertRaises(IndexError):
-            store.catalog_revision(library)            # 手工搭的这种库：读修订号就是 IndexError
+        self.assertEqual(store.catalog_revision(library), 0)   # 手工搭的这种库：读修订号得当 0，不抛错
         with mock.patch.object(runtime_switches, "DECISIONS_VERSION", True):
             listed = self.client.get(f"{base}/articles", headers=member.headers)
         self.assertEqual(listed.status_code, 200, listed.text[:400])
