@@ -196,3 +196,10 @@ IMPORT_PREPARE_LEAN = _switch("IMPORT_PREPARE_LEAN")
 #: 接口本身照常能调。/api/runtime 的回答里报告这个开关（custom_backend.main.runtime）；
 #: 老服务器的回答里没有这一项时页面照显示。
 CODING_REVIEW_PAGE = _switch("CODING_REVIEW_PAGE")
+#: 团队共评的页面：分析页「数据准备」里的「团队共评」和它的卡片、个人工具「偏倚风险评价」
+#: 顶部的提示和跳转按钮、文献评价工作台里的「团队共评」按钮、首页那一步进共评
+#: （custom_frontend.analysis_rob_shared、analysis_navigation、appraisal_workspace、index）。
+#: 只管页面：关着时这些都不出现，直接访问它的地址改道到「偏倚风险评价」，共评的接口
+#: 本身照常能调。/api/runtime 的回答里报告这个开关（custom_backend.main.runtime）；
+#: 老服务器的回答里没有这一项时页面照显示。
+TEAM_ROB_PAGE = _switch("TEAM_ROB_PAGE")

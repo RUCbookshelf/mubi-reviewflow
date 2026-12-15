@@ -2150,7 +2150,13 @@ def runtime() -> dict:
             # The page reads this once as well: may it show the entry button of the coding review
             # desk and open the desk? Off: no entry and the desk does not open. An answer without
             # the item (an older server), or none that can be read: the page shows the entry.
-            "coding_review_page": runtime_switches.CODING_REVIEW_PAGE}
+            "coding_review_page": runtime_switches.CODING_REVIEW_PAGE,
+            # The page reads this once as well: may it show the team consensus review of risk of
+            # bias (its entry in the analysis page, the notice and the button on the personal tool,
+            # the button of the appraisal workspace)? Off: none of them, and the address of the
+            # review leads to the personal tool. An answer without the item (an older server), or
+            # none that can be read: the page shows them.
+            "team_rob_page": runtime_switches.TEAM_ROB_PAGE}
 
 
 _desktop_restart_callback = None
