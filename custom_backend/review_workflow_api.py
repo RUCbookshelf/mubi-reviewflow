@@ -253,7 +253,10 @@ class WorkflowRuntime:
         owner_db = info.dir / (tasks.slugify_screener(owner["owner_username"]) + ".db")
         return WorkflowContext(info, user, owner, owner_db, actor_db,
                                owner["owner_user_id"] == user["user_id"],
-                               self._readonly_task_kind(info, owner), collab)
+                               self._readonly_task_kind(
+                                   info, owner,
+                                   asker_is_owner=owner["owner_user_id"] == user["user_id"]),
+                               collab)
 
     @staticmethod
     def _screener_library_503() -> HTTPException:
@@ -291,7 +294,7 @@ class WorkflowRuntime:
         except sqlite3.DatabaseError as exc:
             raise WorkflowRuntime._screener_library_503() from exc
 
-    def _readonly_task_kind(self, info, owner) -> str:
+    def _readonly_task_kind(self, info, owner, *, asker_is_owner: bool = True) -> str:
         """只读派生 task_kind（2.1.6 FLOW II-A；fix-r1 R6 与 context 事实一致）。
 
         与 :meth:`context` 同一判定**事实**——``team_latched==1`` 或协作库存在
@@ -318,9 +321,11 @@ class WorkflowRuntime:
                 # fail-closed 503 自述与 tables_api「个人库不可读各端点 503」
                 # 承诺。词条=个人库不可读标准 503（前端 locale 已注册）。
                 # 属主库文件本身读不出来（不是数据库、损坏、缺表、空文件）
-                # 时照实说那一句（params.libraries 说明是谁的库）；被占用等
-                # 其余原因还是「可能正被占用」；开关关着 / 桌面模式回到原句。
-                refusal = library_unreadable.own_library_refusal(owner_db)
+                # 而问的人又不是属主本人时，照实说那一句（params.libraries
+                # 说明是谁的库）；属主问自己的坏库、被占用、开关关着、桌面
+                # 模式都还是「可能正被占用」那句。
+                refusal = (None if asker_is_owner
+                           else library_unreadable.own_library_refusal(owner_db))
                 if refusal is not None:
                     raise library_unreadable.unreadable_http(
                         params={"libraries": [str(owner["owner_username"])]}) from exc
@@ -347,21 +352,28 @@ class WorkflowRuntime:
         # CollaborationStoreCorruptError 原样上抛（desktop 409 修库 / server 503）。
         return "personal"
 
-    def is_team(self, task_id: str) -> bool:
+    def is_team(self, task_id: str, user: dict | None = None) -> bool:
         """task_kind 是否 team（只读派生；供角色门/投影调用，不进 context 热路径）。
 
         规范 task_id + 属主绑定照 context() 口径；legacy（无属主）恒 False。
         判定事实＝``team_latched==1`` 或协作库存在当前非属主 grant（fix-r1 R6：
         与 context() 的 latch 写入前事实一致，grant/latch 两步窗口不再误判
         personal）；撤销全员的已 latch 团队仍为 team（team_latched append-only，
-        不能用"当前还有 grant" 替代）。读失败按 503 契约上抛，不折叠成 False。"""
+        不能用"当前还有 grant" 替代）。读失败按 503 契约上抛，不折叠成 False。
+        带上 ``user``（读入口）时，属主库文件本身读不出来而问的人不是属主
+        本人，就照实说「文件坏了，恢复原库」；属主问自己的坏库、没带 user
+        的内部调用，都还是「可能正被占用」那句。"""
         info = self.task_lookup(task_id)
         task_id = info.task_id
         collab = task_collaboration.shared_store_path(info.dir)
         owner = task_collaboration.get_owner(collab, task_id=task_id)
         if owner is None:
             return False
-        return self._readonly_task_kind(info, owner) == "team"
+        asker_is_owner = True
+        if user is not None:
+            asker_is_owner = int(owner["owner_user_id"]) == int(user["user_id"])
+        return self._readonly_task_kind(info, owner,
+                                        asker_is_owner=asker_is_owner) == "team"
 
     def _require_owner_business_role(self, task_id: str) -> None:
         """R4（用户裁定 (a)）：属主业务角色未配置时团队业务写前置 409 typed。
@@ -1587,7 +1599,7 @@ class WorkflowRuntime:
         # 包 L：team 任务走按键 keyed 口径（与 P23 keyed_work_items/coding_result
         # 同一通道）；solo/legacy 分支保持既有 path 口径字节不变。
         with self.lock(task_id):
-            if self.is_team(task_id):
+            if self.is_team(task_id, user):
                 return self._team_queue(task_id, user, stage, source_id, order,
                                         shuffle=shuffle, view=view)
             ctx = self.context(task_id, user)
