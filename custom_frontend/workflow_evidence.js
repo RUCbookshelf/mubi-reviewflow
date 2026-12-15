@@ -132,8 +132,7 @@
       if(readOnlyKey===cur.zotero_key)item.writable=false;
       current=item;const dims=mode==='canonical'?item.dimensions:S.dims;
       if(!dims.length){forms.append(node('p','方案为空 —— 请先到「编码方案」添加维度。'),btn('polish.open_scheme',()=>go('scheme')));baseline=signature();$('#cbStatus').textContent='';return;}
-      /* 前导话交中文那一句去问词典（和筛选页的 decorateStage 一样）：十种语言和阿拉伯语里早有这一句。 */
-      if(!item.writable)forms.append(node('p','只读：当前策略或来源范围不允许保存。',{class:'wf-readonly'}),node('p',W.reason(item.reason)));
+      if(!item.writable)forms.append(node('p','Read-only: current policy or source scope does not allow saving.',{class:'wf-readonly'}),node('p',W.reason(item.reason)));
       const gaps = [];
       const missingEvidence = new Set((item.missing_evidence || []).map(gap => String(gap.dimension_id)));
       for(const d of dims){
