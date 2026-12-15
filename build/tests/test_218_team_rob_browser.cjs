@@ -28,6 +28,19 @@
  *    team to that page, and when the page comes back to the review and asks everything again,
  *    neither word is in anything the server answered that page nor in anything it pushed to it;
  *    the adjudicator's session is answered the first coder's assessment with the word.
+ *  - the progress and the comparison: the adjudicator, entering the card afresh in the adjudicator's
+ *    own session, sees the summary line, a row per study, a column per assessor and the state of
+ *    each row; once the second coder revises one judgement, the adjudicator (leaving the card and
+ *    coming back) compares the two assessments side by side, the one line that differs marked, and
+ *    only that line on request; the owner who is an assessor as well sees the owner's own
+ *    assessments only until the owner asks for everyone's (the server's answer to the owner holds
+ *    every assessment already; the page shows none of the others until then); the same on an
+ *    English interface; the page of a coder keeps its one tab and asks the catalog and the list
+ *    only; asked again while on screen, what the progress and the comparison show stays and the
+ *    focus comes back to its control (the focus is read from the browser: the small page of the
+ *    page-script tests has none). The search for a word (wordOnPage) looks in the markup, in what
+ *    the fields hold, in what the select controls show as chosen, in the storage of the tab and in
+ *    the local storage of the origin.
  *
  * With REVIEWFLOW_TEAM_ROB_OFF=1 (the instance was started with the switch off): nothing of the
  * review is offered on a team task and the address leads to the personal tool.
@@ -356,13 +369,18 @@ function recordPushes(context) {
     };
   });
 }
-/* Is a word anywhere on the page: in its markup, in what its fields hold, in what the browser
- * storage of this tab keeps. */
+/* Is a word anywhere on the page: in its markup, in what its fields hold, in what its select
+ * controls show as chosen, in what the browser storage of this tab keeps and in what this origin
+ * keeps in its local storage. */
 const wordOnPage = (page, word) => page.evaluate(word => ({
   markup: document.documentElement.innerHTML.includes(word),
   fields: [...document.querySelectorAll('input, textarea')].some(node => String(node.value || '').includes(word)),
+  picks: [...document.querySelectorAll('select')].some(node => [node.value, node.options[node.selectedIndex]?.text || ''].some(text => String(text).includes(word))),
   storage: Object.keys(sessionStorage).some(key => String(sessionStorage.getItem(key) || '').includes(word)),
+  local: Object.keys(localStorage).some(key => String(localStorage.getItem(key) || '').includes(word)),
 }), word);
+/* A word that is nowhere on a page, as wordOnPage tells it. */
+const NOWHERE = { markup: false, fields: false, picks: false, storage: false, local: false };
 
 /* ---------- the checks ---------- */
 async function main() {
@@ -956,8 +974,8 @@ async function main() {
        * form of the second coder's own assessment), so the search is a real one. */
       const nowhere = await wordOnPage(pageB, wordA), ownWord = await wordOnPage(pageB, wordB);
       note('the words on the page of the second coder', {firstCodersWord: nowhere, secondCodersWord: ownWord});
-      assert.deepEqual(nowhere, {markup: false, fields: false, storage: false}, 'the word of the first coder is nowhere on the page');
-      assert.deepEqual(ownWord, {markup: false, fields: true, storage: false}, 'the second coder\'s own word is in the second coder\'s own form');
+      assert.deepEqual(nowhere, NOWHERE, 'the word of the first coder is nowhere on the page');
+      assert.deepEqual(ownWord, { ...NOWHERE, fields: true }, 'the second coder\'s own word is in the second coder\'s own form');
       /* What the review routes answered this page. */
       const routes = [...new Set(network.answers.map(answer => answer.route.slice(answer.route.indexOf('/risk-of-bias/v2/shared') + '/risk-of-bias/v2/shared'.length)))].sort();
       note('the routes of the review the second coder\'s page was answered by', routes);
@@ -1034,7 +1052,7 @@ async function main() {
       }
       assert.deepEqual(await listRows(pageB), [['River study', '—', '未评'], ['Mountain study', 'RoB 2 · 2019-08-22 · 分配效应', '第 1 版']],
         'the list of the second coder is what it was');
-      assert.deepEqual(await wordOnPage(pageB, wordA), { markup: false, fields: false, storage: false });
+      assert.deepEqual(await wordOnPage(pageB, wordA), NOWHERE);
       await shot(pageB, 'team-rob-25-blind-second-coder-after-push');
     });
 
@@ -1126,6 +1144,349 @@ async function main() {
       await review(adjudicatorPage);
       await settled(adjudicatorPage, 'reconciler');
       await shot(adjudicatorPage, 'team-rob-26-blind-adjudicator');
+    });
+
+    /* ---- the progress of the review and the comparison side by side (the fourth segment of the
+     * page). The adjudicator enters the card afresh in the adjudicator's own session (the card does
+     * not ask the review again when the server pushes a change of a role: a known matter, left as it
+     * is here) and sees the progress: the summary line, a row per study, a column per assessor and
+     * the state of each row. The second coder revises one judgement; the adjudicator leaves the card
+     * and comes back to it and compares the row: the two assessments side by side, the judgement in
+     * the words of the review with the reason under it, the one line that differs marked, and only
+     * that line on request. The owner takes the role of an assessor, records an assessment, and is
+     * shown the owner's own only in the progress and the comparison until the owner asks for
+     * everyone's. The same on an English interface. The page of a coder keeps the one tab and asks
+     * nothing of the progress and the comparison. Five checks. ---- */
+    const OVERVIEW = '#anTeamRobOverview', COMPARE = '#anTeamRobCompare';
+    const sharedRoute = route => route.slice(route.indexOf('/risk-of-bias/v2/shared') + '/risk-of-bias/v2/shared'.length);
+    /* What the progress shows. */
+    const progressShown = page => page.evaluate(selector => {
+      const table = document.querySelector(selector)?.querySelector('table');
+      return { summary: document.getElementById('anTeamRobSummary')?.textContent || '',
+        head: table ? [...table.querySelectorAll('thead th')].map(cell => cell.textContent.trim()) : [],
+        rows: table ? [...table.querySelectorAll('tbody tr')].map(row => ({ state: row.getAttribute('data-an-team-state'),
+          cells: [...row.querySelectorAll('td')].map(cell => cell.textContent.trim()) })) : [] };
+    }, OVERVIEW);
+    /* What the comparison shows; shade: the background the browser gives the first cell of a line. */
+    const comparisonShown = page => page.evaluate(selector => {
+      const box = document.querySelector(selector), table = box?.querySelector('table');
+      const pick = document.getElementById('anTeamRobComparePick');
+      return { picked: pick ? [...pick.querySelectorAll('option')].filter(option => option.selected).map(option => option.textContent)[0] || '' : '',
+        head: table ? [...table.querySelectorAll('thead th')].map(cell => cell.textContent.trim()) : [],
+        lines: table ? [...table.querySelectorAll('tbody tr')].map(row => ({ differs: row.classList.contains('an-team-rob-diff'),
+          cells: [...row.querySelectorAll('th, td')].map(cell => cell.textContent.trim()),
+          chips: [...row.querySelectorAll('.an-team-rob-judgement')].map(node => node.textContent.trim()),
+          shade: getComputedStyle(row.querySelector('th')).backgroundColor })) : [],
+        onlyDiff: document.getElementById('anTeamRobOnlyDiff')?.checked ?? null,
+        status: document.getElementById('anTeamRobCompareStatus')?.textContent || '',
+        notes: [...(box?.querySelectorAll('.an-team-rob-explain') || [])].map(node => node.textContent.trim()),
+        text: box?.textContent || '' };
+    }, COMPARE);
+    const comparisonDrawn = page => waitFor(page, selector => !!document.querySelector(selector)?.querySelector('table'), 'the comparison is drawn', { arg: COMPARE });
+    const progressDrawn = page => waitFor(page, selector => {
+      const table = document.querySelector(selector)?.querySelector('table');
+      return !!(table && table.querySelectorAll('tbody tr').length >= 2 && document.getElementById('anTeamRobSummary').textContent);
+    }, 'the progress is drawn', { arg: OVERVIEW });
+    /* The card drawn whole: the banner said and the six tabs there (while the review is asked again
+       the banner is empty and the tabs are gone for a moment; what the panel shows stays). */
+    const cardWhole = page => waitFor(page, () => !document.getElementById('anTeamRobBanner').hidden
+      && document.getElementById('anTeamRobBanner').textContent && document.querySelectorAll('#anTeamRobTabs [role="tab"]').length === 6,
+    'the card is drawn whole', { timeout: 15000 });
+    /* Leaves the review and comes back to it, as the one who asks would after a while: the review
+       is asked again from the start. */
+    const comeBack = async (page, role) => {
+      await go(page, { page: 'analysis', group: 'data', tool: 'risk-of-bias' });
+      await review(page);
+      await settled(page, role);
+    };
+    /* The core data of the analysis page arrive while the card is on screen: the review is asked
+       again, the answer of the catalog held for a moment (so that what is on screen meanwhile can
+       be read). answeredAgain waits for the tabs to be back and lets the catalog answer at once. */
+    const CATALOG_ROUTE = '**/analysis/risk-of-bias/v2/shared/catalog';
+    const askAgain = async page => {
+      await page.route(CATALOG_ROUTE, async route => { await new Promise(resolve => setTimeout(resolve, 1500)); await route.continue(); });
+      await page.evaluate(() => document.dispatchEvent(new CustomEvent('reviewflow:analysis-core-loaded')));
+    };
+    const answeredAgain = async page => {
+      await waitFor(page, () => document.querySelectorAll('#anTeamRobTabs [role="tab"]').length === 6, 'the tabs are back once the answer came', { timeout: 15000 });
+      await page.unroute(CATALOG_ROUTE);
+    };
+
+    let progressPage, progressNetwork;
+    await check('the adjudicator, entering the card afresh in the adjudicator\'s own session, sees the progress: the summary line, a row per study, a column per assessor and the state of each row', async () => {
+      progressPage = await open(browser, adjudicator.token);
+      pages.push(progressPage);
+      progressNetwork = watchAnswers(progressPage);
+      await pickTheTask(progressPage, team);
+      await learned(progressPage);
+      const seen = await review(progressPage);
+      assert.equal(seen.role, 'reconciler');
+      await settled(progressPage, 'reconciler');
+      await progressDrawn(progressPage);
+      await cardWhole(progressPage);
+      const progress = await progressShown(progressPage);
+      note('the progress the adjudicator sees', progress);
+      assert.equal(progress.summary, '共 2 个研究范围；已共识 0 个；可以核对 1 个；还没评完 1 个。');
+      assert.deepEqual(progress.head.slice(0, 3), ['研究', '结果范围（比较 × 结局 × 时间点）', '评估工具和版本']);
+      assert.deepEqual(progress.head.slice(-3), ['共识', '状态', '操作']);
+      const names = progress.head.slice(3, -3);
+      assert.ok(names.includes(coder.username) && names.includes(other.username), 'a column per assessor: ' + names.join(', '));
+      assert.deepEqual(progress.rows.map(row => row.state), ['waiting', 'ready'], 'the state of each row, on the row itself');
+      const tool = ['RoB 2 · 2019-08-22 · 分配效应'], scope = ['Treatment vs control · Mortality · 12 months'];
+      assert.deepEqual(progress.rows.map(row => [row.cells[0], row.cells[1], row.cells[2], row.cells.at(-2)]),
+        [['River study', ...scope, ...tool, '等人评（1/2）'], ['Mountain study', ...scope, ...tool, '可以核对']]);
+      const cellOf = (row, name) => row.cells[3 + names.indexOf(name)];
+      assert.deepEqual([cellOf(progress.rows[0], coder.username), cellOf(progress.rows[0], other.username)], ['已评', '未评'],
+        'the first coder assessed the River study, the second did not');
+      assert.deepEqual([cellOf(progress.rows[1], coder.username), cellOf(progress.rows[1], other.username)], ['已评', '已评'],
+        'both assessed the Mountain study');
+      assert.deepEqual(progress.rows.map(row => row.cells.at(-3)), ['—', '—'], 'no consensus recorded');
+      assert.equal(await progressPage.locator(OVERVIEW + ' button').count(), 2, 'the way to the comparison is on every row');
+      assert.equal(await progressPage.locator('#anTeamRobOwnerHint, #anTeamRobShowAll').evaluateAll(nodes => nodes.filter(node => !node.hidden).length), 0,
+        'nothing of the owner who is an assessor is said to the adjudicator');
+      await shot(progressPage, 'team-rob-30-progress-adjudicator');
+    });
+
+    await check('the adjudicator compares the Mountain study: the two coders side by side, the judgement in the words of the review with the reason under it, the one line that differs marked, and only that line on request', async () => {
+      /* The second coder revises one judgement of the Mountain study, in the coder's own session. */
+      await review(pageB);
+      await settled(pageB, 'coder');
+      await waitFor(pageB, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the second coder');
+      await pageB.locator('#anTeamRobAct-1-edit').click();
+      await waitFor(pageB, () => !document.getElementById('anTeamRobForm').hidden, 'the form of the second coder\'s assessment');
+      await pageB.locator(field('domain:measurement of outcome')).selectOption('high');
+      await pageB.locator(field('rationale:measurement of outcome')).fill('The clinicians reported the outcome themselves; see ' + wordB + '.');
+      await pageB.locator('#anTeamRobSave').click();
+      await waitFor(pageB, () => document.getElementById('anTeamRobForm').hidden
+        && document.querySelector('#anTeamRobMine tbody tr:nth-child(2) .an-team-rob-state').textContent === '第 2 版',
+        'the revision of the second coder is saved and listed');
+      recordB = await listedTo(other.token, 'TR-S2', other.username);
+      assert.equal(recordB.domains['measurement of outcome'].judgement, 'high');
+      /* The adjudicator leaves the card and comes back to it: everything is asked again. */
+      await comeBack(progressPage, 'reconciler');
+      await progressDrawn(progressPage);
+      await progressPage.locator('#anTeamRobCompare-1').click();
+      await waitFor(progressPage, () => document.querySelector('#anTeamRobTabs [aria-selected="true"]')?.textContent.trim() === '并排核对', 'the tab of the comparison is chosen');
+      await comparisonDrawn(progressPage);
+      const whole = await comparisonShown(progressPage);
+      note('the comparison the adjudicator sees', { ...whole, text: undefined });
+      assert.match(whole.picked, /^Mountain study · Treatment vs control · Mortality · 12 months · RoB 2 · 2019-08-22 · 分配效应$/);
+      assert.equal(whole.head[0], '评估域');
+      const columns = whole.head.slice(1, -1);
+      assert.deepEqual([...columns].sort(), [coder.username, other.username].sort(), 'the two coders side by side');
+      assert.equal(whole.head.at(-1), '是否一致');
+      assert.equal(whole.lines.length, 6, 'five domains and the overall judgement');
+      const differing = whole.lines.filter(line => line.differs);
+      assert.equal(differing.length, 1, 'one line differs');
+      assert.equal(differing[0].cells.at(-1), '不一致');
+      assert.deepEqual([...differing[0].chips].sort(), ['低', '高'], 'the judgements in the words of the review');
+      const words = whole.lines.flatMap(line => line.chips);
+      assert.ok(words.length === 12 && words.every(word => ['低', '有一些问题', '高'].includes(word)),
+        'no English of the personal tool on a Chinese page: ' + words.join(','));
+      assert.ok(whole.lines.filter(line => !line.differs).every(line => line.cells.at(-1) === '一致' && new Set(line.chips).size === 1),
+        'the lines whose judgements are the same do not differ');
+      /* Both assessments are there with their reasons: each coder's word is in that coder's column and in no other. */
+      const first = columns.indexOf(coder.username) + 1, second = columns.indexOf(other.username) + 1;
+      assert.ok(whole.lines.some(line => line.cells[first].includes(wordA)) && whole.lines.every(line => !line.cells[second].includes(wordA)));
+      assert.ok(whole.lines.some(line => line.cells[second].includes(wordB)) && whole.lines.every(line => !line.cells[first].includes(wordB)));
+      /* The line that differs is shaded apart from the others. */
+      assert.notEqual(differing[0].shade, whole.lines.find(line => !line.differs).shade, 'the line that differs is marked');
+      assert.equal(whole.onlyDiff, false);
+      assert.equal(whole.status, '');
+      await shot(progressPage, 'team-rob-31-compare-side-by-side');
+      /* Only the line that differs. */
+      await progressPage.locator('#anTeamRobOnlyDiff').check();
+      await waitFor(progressPage, selector => document.querySelectorAll(selector + ' tbody tr').length === 1, 'only the line that differs is shown', { arg: COMPARE });
+      const only = await comparisonShown(progressPage);
+      assert.deepEqual(only.lines.map(line => [line.differs, line.cells.at(-1)]), [[true, '不一致']]);
+      assert.equal(only.onlyDiff, true);
+      assert.equal(await progressPage.evaluate(() => document.activeElement?.id), 'anTeamRobOnlyDiff',
+        'the focus stays on the box: only the part below it is drawn again');
+      await shot(progressPage, 'team-rob-32-compare-only-differing');
+      await progressPage.locator('#anTeamRobOnlyDiff').uncheck();
+      await waitFor(progressPage, selector => document.querySelectorAll(selector + ' tbody tr').length === 6, 'the whole comparison again', { arg: COMPARE });
+      /* The River study: one assessment, one column, and what is needed said under the table. The
+         picker is focused as the one who chooses would have it, then another row is chosen. */
+      await progressPage.locator('#anTeamRobComparePick').focus();
+      await progressPage.locator('#anTeamRobComparePick').selectOption({ index: 0 });
+      await waitFor(progressPage, selector => document.querySelectorAll(selector + ' thead th').length === 2
+        && document.querySelectorAll(selector + ' tbody tr').length === 6, 'the comparison of the River study with one assessor', { arg: COMPARE });
+      const alone = await comparisonShown(progressPage);
+      assert.match(alone.picked, /^River study/);
+      assert.equal(await progressPage.evaluate(() => document.activeElement?.id), 'anTeamRobComparePick', 'the focus stays on the picker');
+      /* The core data of the analysis page arrive while the comparison is on screen: the review is
+         asked again (the answer of the catalog held for a moment). What the comparison shows stays
+         while the answer is on its way, and once it came the tab is drawn again with the focus back
+         on the picker (a new node, found by its id). */
+      await askAgain(progressPage);
+      const during = await comparisonShown(progressPage);
+      assert.equal(during.lines.length, 6, 'the comparison stays on screen while the review is asked again');
+      assert.equal(during.picked, alone.picked);
+      assert.equal(await progressPage.evaluate(() => document.activeElement?.id), 'anTeamRobComparePick', 'and the focus with it');
+      await answeredAgain(progressPage);
+      await comparisonDrawn(progressPage);
+      const after = await comparisonShown(progressPage);
+      assert.equal(after.lines.length, 6);
+      assert.equal(after.picked, alone.picked, 'the row picked before is the row on screen after');
+      assert.equal(await progressPage.evaluate(() => document.activeElement?.id), 'anTeamRobComparePick', 'the focus is back on the picker');
+      /* The same on the progress, with the focus on the way to the comparison of a row. */
+      await progressPage.locator('#anTeamRobTab-overview').click();
+      await progressDrawn(progressPage);
+      const summaryBefore = (await progressShown(progressPage)).summary;
+      await progressPage.locator('#anTeamRobCompare-1').focus();
+      await askAgain(progressPage);
+      const where = () => progressPage.evaluate(() => ({ tag: document.activeElement?.tagName, id: document.activeElement?.id || '', cls: document.activeElement?.className || '' }));
+      const focusDuring = await where();
+      assert.equal((await progressShown(progressPage)).summary, summaryBefore, 'the progress stays on screen while the review is asked again');
+      await answeredAgain(progressPage);
+      await progressDrawn(progressPage);
+      assert.equal((await progressShown(progressPage)).summary, summaryBefore);
+      const focusAfter = await where();
+      note('the focus on the progress, during the re-ask and after it', { during: focusDuring, after: focusAfter });
+      assert.deepEqual(focusDuring, { tag: 'BUTTON', id: 'anTeamRobCompare-1', cls: 'btn b-out sm' },
+        'the focus stays where it was while the answer is on its way: ' + JSON.stringify(focusDuring));
+      assert.equal(focusAfter.id, 'anTeamRobCompare-1',
+        'the focus is back on the way to the comparison of the same row: ' + JSON.stringify({ during: focusDuring, after: focusAfter }));
+      assert.deepEqual(alone.notes, ['至少要有两位不同人的评估才能录共识，现在有 1 份。']);
+      assert.match(alone.text, /Allocation was concealed/, 'the first coder\'s assessment of this study, with its reason');
+      assert.equal(alone.text.includes(wordB), false, 'and nothing of the second coder\'s: that coder did not assess this study');
+      /* The adjudicator's page asked the catalog and the list of the records and nothing else of the review. */
+      await progressNetwork.settle();
+      const routes = [...new Set(progressNetwork.answers.map(answer => sharedRoute(answer.route)))].sort();
+      note('the routes of the review the adjudicator\'s page was answered by', routes);
+      assert.deepEqual(routes, ['', '/catalog']);
+    });
+
+    await check('the owner who is an assessor as well is shown the owner\'s own assessments in the progress and the comparison until the owner asks for everyone\'s', async () => {
+      await must(team.base + '/collaboration/business-role/' + owner.userId, { method: 'PUT', token: owner.token, body: { business_role: 'coder' } });
+      /* The page is opened afresh in the owner's own session. */
+      const assessor = await open(browser, owner.token);
+      pages.push(assessor);
+      const network = watchAnswers(assessor);
+      await pickTheTask(assessor, team);
+      await learned(assessor);
+      const seen = await review(assessor);
+      note('the owner who is an assessor sees', seen);
+      assert.equal(seen.role, 'owner');
+      assert.deepEqual(seen.tabs.map(text => text.trim()), [SENTENCES.zh.mine, ...SENTENCES.zh.view], 'the owner\'s own assessments come first');
+      await settled(assessor, 'owner');
+      /* The owner records an assessment of the River study, with a word of the owner's own. */
+      const wordC = wordOf('Capri');
+      await waitFor(assessor, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the owner\'s own assessments');
+      await assessor.locator('#anTeamRobAct-0-start').click();
+      await waitFor(assessor, () => !document.getElementById('anTeamRobForm').hidden, 'the form of the owner\'s assessment');
+      await fillWithWord(assessor, wordC);
+      await assessor.locator('#anTeamRobSave').click();
+      await waitFor(assessor, () => document.getElementById('anTeamRobForm').hidden
+        && document.querySelector('#anTeamRobMine tbody tr:nth-child(1) .an-team-rob-state')?.textContent === '第 1 版',
+        'the owner\'s assessment is saved and listed as revision 1');
+      /* The progress shows the owner's own column only, and says why. */
+      await assessor.locator('#anTeamRobTab-overview').click();
+      await progressDrawn(assessor);
+      const folded = await progressShown(assessor);
+      note('the progress as the owner who is an assessor sees it at first', folded);
+      assert.deepEqual(folded.head, ['研究', '结果范围（比较 × 结局 × 时间点）', '评估工具和版本', owner.username, '共识', '状态', '操作'],
+        'the owner\'s own column only');
+      assert.equal(folded.summary, '共 2 个研究范围；已共识 0 个；可以核对 0 个；还没评完 2 个。', 'the others\' assessments are not counted');
+      assert.deepEqual(folded.rows.map(row => [row.cells[0], row.cells[3], row.cells.at(-2)]),
+        [['River study', '已评', '等人评（1/2）'], ['Mountain study', '未评', '等人评（0/2）']]);
+      assert.equal(await shown(assessor, '#anTeamRobOwnerHint'), true, 'the reason is said');
+      assert.equal((await assessor.locator('#anTeamRobOwnerHint').textContent()).trim(),
+        '你本人也是评估者，所以你有权限看到所有人的评估。下面默认只显示你自己的。');
+      assert.equal(await shown(assessor, '#anTeamRobShowAll'), true, 'and the way to ask for everyone\'s assessments');
+      assert.equal((await assessor.locator('#anTeamRobShowAll').textContent()).trim(), '查看所有人的评估');
+      /* Nothing of the two coders' assessments on the owner's page. */
+      for (const word of [wordA, wordB]) assert.deepEqual(await wordOnPage(assessor, word), NOWHERE, word);
+      /* The server answers the owner every assessment: the words of the two coders are in that
+         answer, in the browser already. The page shows none of them until the owner asks. */
+      await network.settle();
+      const answered = network.answers.filter(answer => answer.method === 'GET' && answer.route.endsWith(RECORDS)).map(answer => answer.text).join('\n');
+      note('the answers of the list of the records to the owner hold the words of the two coders',
+        { firstCodersWord: answered.includes(wordA), secondCodersWord: answered.includes(wordB) });
+      assert.equal(answered.includes(wordA) && answered.includes(wordB), true,
+        'the others\' assessments are in the browser already; the page keeps them folded until the owner asks');
+      await assessor.locator('#anTeamRobCompare-0').click();
+      await comparisonDrawn(assessor);
+      const own = await comparisonShown(assessor);
+      assert.deepEqual(own.head, ['评估域', owner.username], 'the comparison shows the owner\'s own assessment only');
+      assert.equal(own.text.includes(wordC), true, 'the owner\'s own assessment with its word');
+      for (const word of [wordA, wordB]) assert.equal(own.text.includes(word), false);
+      await shot(assessor, 'team-rob-33-owner-assessor-folded');
+      /* Everyone's, once the owner asks. */
+      await assessor.locator('#anTeamRobTab-overview').click();
+      await progressDrawn(assessor);
+      await assessor.locator('#anTeamRobShowAll').click();
+      await waitFor(assessor, name => [...document.querySelectorAll('#anTeamRobOverview thead th')].some(th => th.textContent.trim() === name),
+        'the column of the first coder', { arg: coder.username });
+      const everyone = await progressShown(assessor);
+      note('the progress once the owner asked for everyone\'s', everyone);
+      const names = everyone.head.slice(3, -3);
+      assert.ok([coder.username, other.username, owner.username].every(name => names.includes(name)),
+        'a column per assessor now (the catalog names every coder of the team, assessed or not): ' + names.join(', '));
+      assert.equal(everyone.summary, '共 2 个研究范围；已共识 0 个；可以核对 2 个；还没评完 0 个。');
+      const cellOf = (row, name) => row.cells[3 + names.indexOf(name)];
+      assert.deepEqual([cellOf(everyone.rows[0], coder.username), cellOf(everyone.rows[0], other.username), cellOf(everyone.rows[0], owner.username)],
+        ['已评', '未评', '已评'], 'the River study: the first coder and the owner');
+      assert.deepEqual(everyone.rows.map(row => row.cells.at(-2)), ['可以核对', '可以核对']);
+      assert.equal(await shown(assessor, '#anTeamRobShowAll'), false, 'asked once is enough while the card is on screen');
+      assert.equal(await shown(assessor, '#anTeamRobOwnerHint'), true, 'the reason stays said');
+      await shot(assessor, 'team-rob-34-owner-assessor-everyone');
+      await assessor.locator('#anTeamRobCompare-1').click();
+      await waitFor(assessor, selector => document.querySelectorAll(selector + ' thead th').length === 4, 'the comparison of the Mountain study with both coders', { arg: COMPARE });
+      const side = await comparisonShown(assessor);
+      assert.equal(side.text.includes(wordA) && side.text.includes(wordB), true, 'now the two coders\' assessments, words and all');
+      await network.settle();
+      const routes = [...new Set(network.answers.map(answer => sharedRoute(answer.route)))].sort();
+      note('the routes of the review the owner\'s page was answered by', routes);
+      assert.deepEqual(routes, ['', '/catalog'], 'the catalog, the list of the records and the owner\'s own save, and nothing else of the review');
+    });
+
+    await check('on an English interface the adjudicator sees the progress and the comparison in English', async () => {
+      const english = await open(browser, adjudicator.token, { language: 'en' });
+      pages.push(english);
+      await pickTheTask(english, team);
+      await learned(english);
+      await review(english);
+      await settled(english, 'reconciler');
+      await progressDrawn(english);
+      await cardWhole(english);
+      const progress = await progressShown(english);
+      note('the progress on an English interface', progress);
+      assert.equal(progress.summary, '2 study scopes; 0 with a consensus; 2 ready to compare; 0 still being assessed.');
+      assert.deepEqual(progress.head, ['Study', 'Result scope (comparison × outcome × time point)', 'Assessment tool and version',
+        ...progress.head.slice(3, -3), 'Consensus', 'Status', 'Actions']);
+      assert.deepEqual(progress.rows.map(row => row.cells.at(-2)), ['Ready to compare', 'Ready to compare']);
+      await shot(english, 'team-rob-35-progress-english');
+      await english.locator('#anTeamRobCompare-1').click();
+      await waitFor(english, selector => document.querySelectorAll(selector + ' tbody tr').length === 6, 'the comparison is drawn', { arg: COMPARE });
+      const side = await comparisonShown(english);
+      assert.equal(side.head[0], 'Assessment domain');
+      assert.equal(side.head.at(-1), 'Agreement');
+      const differing = side.lines.filter(line => line.differs);
+      assert.deepEqual(differing.map(line => line.cells.at(-1)), ['Differs']);
+      assert.deepEqual([...differing[0].chips].sort(), ['High', 'Low']);
+      assert.equal((await english.locator('label.an-team-rob-check').textContent()).trim(), 'Show only differing domains');
+      await shot(english, 'team-rob-36-compare-english');
+    });
+
+    await check('the page of a coder keeps the one tab of the coder\'s own assessments and asks the catalog and the list and no other route of the review', async () => {
+      recordA = recordA || await listedTo(coder.token, 'TR-S2', coder.username);
+      const network = watchAnswers(pageB);
+      await comeBack(pageB, 'coder');
+      await waitFor(pageB, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the second coder');
+      assert.deepEqual((await pageB.locator(TABS).allTextContents()).map(text => text.trim()), [SENTENCES.zh.mine],
+        'no tab of the progress or of the comparison');
+      assert.equal(await pageB.locator(OVERVIEW + ', ' + COMPARE + ', #anTeamRobTab-overview, #anTeamRobTab-compare').count(), 0);
+      await network.settle();
+      const routes = [...new Set(network.answers.map(answer => answer.method + ' ' + sharedRoute(answer.route)))].sort();
+      note('the routes of the review the second coder\'s page was answered by', routes);
+      assert.deepEqual(routes, ['GET ', 'GET /catalog'], 'the catalog and the list of the records: the progress and the comparison are made of these two');
+      const last = JSON.parse(network.answers.filter(answer => answer.route.endsWith(RECORDS)).at(-1).text);
+      assert.deepEqual(last.records.map(row => row.reviewer_id), [other.username], 'the coder\'s own assessment only, though others assessed too');
+      for (const answer of network.answers) {
+        assert.equal(answer.text.includes(wordA), false, 'the word of the first coder is in no answer');
+        assert.equal(answer.text.includes(recordA.record_id), false, 'nor the first coder\'s record');
+      }
     });
     await check('no script error on the way either', async () => {
       for (const opened of pages) assert.deepEqual(opened.pageErrors, [], opened.pageErrors.join('\n'));

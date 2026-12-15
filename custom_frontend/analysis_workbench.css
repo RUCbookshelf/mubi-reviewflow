@@ -330,3 +330,35 @@ body[data-workspace="analysis"] #whoName {min-width:0;overflow-wrap:anywhere}
 .page[data-p="analysis"] .an-team-rob-domain {display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:0 16px;max-width:1100px}
 .page[data-p="analysis"] .an-team-rob-actions {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px}
 .page[data-p="analysis"] .an-team-rob-form [aria-invalid="true"] {border-color:var(--danger);outline:2px solid var(--danger);outline-offset:1px}
+/* The same card, the progress and the comparison (analysis_rob_shared.js): the state of a row, the
+   cells of the assessors, a line whose judgements differ, and the judgement chips. The colour of a
+   chip or of a line is never the only sign: the word is always there. */
+.page[data-p="analysis"] #anTeamRobShowAll[hidden] {display:none}
+.page[data-p="analysis"] .an-team-rob-summary {font-weight:600;margin:8px 0}
+.page[data-p="analysis"] .an-team-rob-progress tr[data-an-team-state="ready"] .an-team-rob-state {color:var(--primary);font-weight:600}
+.page[data-p="analysis"] .an-team-rob-progress tr[data-an-team-state="blocked"] .an-team-rob-state,
+.page[data-p="analysis"] .an-team-rob-progress tr[data-an-team-state="stale"] .an-team-rob-state {color:var(--danger);font-weight:600}
+.page[data-p="analysis"] .an-team-rob-progress tr[data-an-team-state="done"] .an-team-rob-state {color:var(--muted)}
+.page[data-p="analysis"] .an-team-rob-assessed {color:var(--primary);font-weight:600}
+.page[data-p="analysis"] .an-team-rob-unassessed {color:var(--muted)}
+.page[data-p="analysis"] .an-team-rob-progress .an-team-rob-state {white-space:nowrap}
+.page[data-p="analysis"] .an-team-rob-side {overflow-x:auto}
+.page[data-p="analysis"] .an-team-rob-compare {width:100%;border-collapse:collapse;font-size:13px}
+.page[data-p="analysis"] .an-team-rob-compare th,
+.page[data-p="analysis"] .an-team-rob-compare td {text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+.page[data-p="analysis"] .an-team-rob-compare thead th {white-space:nowrap}
+.page[data-p="analysis"] .an-team-rob-compare tr.an-team-rob-diff > * {background:color-mix(in srgb,var(--danger) 9%,transparent)}
+.page[data-p="analysis"] .an-team-rob-differs {color:var(--danger);font-weight:600}
+.page[data-p="analysis"] .an-team-rob-same {color:var(--muted)}
+.page[data-p="analysis"] .an-team-rob-judgement {display:inline-block;padding:1px 8px;border-radius:999px;border:1px solid var(--border);font-size:12px;font-weight:600;white-space:nowrap}
+.page[data-p="analysis"] .an-team-rob-judgement.t-low {border-color:var(--primary);color:var(--primary)}
+.page[data-p="analysis"] .an-team-rob-judgement.t-mid {border-color:var(--accent);color:var(--accent)}
+.page[data-p="analysis"] .an-team-rob-judgement.t-high {border-color:var(--danger);color:var(--danger)}
+.page[data-p="analysis"] .an-team-rob-judgement.t-none {color:var(--muted);font-weight:400}
+.page[data-p="analysis"] .an-team-rob-reason {color:var(--muted);font-size:12px;margin-top:3px;min-width:220px;white-space:pre-wrap}
+.page[data-p="analysis"] .an-team-rob-explain {margin:8px 0}
+@media (forced-colors:active) {
+  .page[data-p="analysis"] .an-team-rob-compare tr.an-team-rob-diff > * {background:Canvas}
+  .page[data-p="analysis"] .an-team-rob-compare tr.an-team-rob-diff,
+  .page[data-p="analysis"] .an-team-rob-differs {outline:1px solid CanvasText;outline-offset:-1px}
+}

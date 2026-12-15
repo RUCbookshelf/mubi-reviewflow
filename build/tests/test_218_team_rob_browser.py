@@ -62,6 +62,21 @@ the page leaves the review and comes back to it, so that it asks everything agai
 is in anything the server answered that page since it was opened nor in anything it pushed to
 it. Five checks.
 
+The progress and the comparison (the fourth segment of the page): the adjudicator enters the
+card afresh in the adjudicator's own session and sees the progress (the summary line, a row per
+study, a column per assessor, the state of each row); after the second coder revises one
+judgement, the adjudicator leaves the card and comes back to it and sees the two assessments
+side by side with the judgement in the words of the review and the reason under it, the one line
+that differs marked, and only that line when asked; the owner who is an assessor as well sees
+the owner's own assessments only in the progress and the comparison until the owner asks for
+everyone's (the server's answer to the owner holds every assessment already; the page shows none
+of the others until then); the same on an English interface; the page of a coder keeps its one
+tab and asks the catalog and the list only; asked again while on screen, what the progress and
+the comparison show stays and the focus comes back to its control (read from the browser). The
+search for a coder's word looks in the markup, in what the fields hold, in what the select
+controls show as chosen, in the storage of the tab and in the local storage of the origin.
+Five checks.
+
 The second test starts the instance with the switch really off
 (REVIEWFLOW_TEAM_ROB_PAGE=off) and runs the two checks the .cjs has for that:
 nothing of the review is offered on a team task and its address leads to the
@@ -91,7 +106,7 @@ READY_TIMEOUT = 90.0
 # minutes later; the limit of five a minute is waited out when it is met: the gate is given twenty
 # minutes before it counts as hung.
 GATE_TIMEOUT = 1200
-EXPECTED_CHECKS = 28
+EXPECTED_CHECKS = 33
 EXPECTED_CHECKS_SWITCH_OFF = 2
 
 

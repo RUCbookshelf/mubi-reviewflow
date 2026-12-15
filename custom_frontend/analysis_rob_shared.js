@@ -17,7 +17,15 @@
  * studies of one result scope with the one who asks's own assessments, the form that records or
  * revises one, the draft of a form that was not saved, the mark of an assessment linked to an older
  * version of its result with the way to update it, one assessment per person per result scope and
- * tool, and the fields marked red when a save is refused. */
+ * tool, and the fields marked red when a save is refused.
+ *
+ * The tabs of the adjudicator and of the task owner (the progress, the comparison): the list of the
+ * records answers them every record. The progress is one row per study in each result scope, with a
+ * column per assessor and the state of the row (waiting, ready, done, blocked, stale); the
+ * comparison puts the assessments of one row side by side, a line per assessment domain, and marks
+ * the lines whose judgements differ. All of it follows from the records on the page; nothing else
+ * is asked of the server. The owner who is an assessor as well is shown the owner's own assessments
+ * only until the owner asks for everyone's. */
 (function () {
   'use strict';
   const host = document.getElementById('anJumpTeamRob');
@@ -114,16 +122,21 @@
   const lede = el('p', {class: 'hint', id: 'anTeamRobLede', text: T('robTeam.lede')});
   const banner = el('p', {class: 'an-team-rob-banner', id: 'anTeamRobBanner', role: 'note'});
   const ownerHint = el('p', {class: 'hint', id: 'anTeamRobOwnerHint', hidden: true, text: T('robTeam.owner_assessor_hint')});
+  /* The owner who is an assessor asks for the others' assessments with this; until then the progress
+     and the comparison show the owner's own only. */
+  const showAll = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobShowAll', hidden: true, text: T('robTeam.show_all')});
+  showAll.addEventListener('click', () => { showEveryone = true; draw(); });
   const tabs = el('div', {class: 'an-team-rob-tabs', id: 'anTeamRobTabs', role: 'tablist', 'aria-labelledby': 'anTeamRobLede'});
   const status = el('p', {class: 'hint', id: 'anTeamRobStatus', role: 'status', 'aria-live': 'polite'});
   const panel = el('div', {class: 'an-team-rob-panel', id: 'anTeamRobPanel', role: 'tabpanel', tabindex: '-1'});
-  (headingOf(host) || host).after(lede, banner, ownerHint, tabs, status, panel);
+  (headingOf(host) || host).after(lede, banner, ownerHint, showAll, tabs, status, panel);
   let me = null, known = false, failure = '', loading = false, loadTicket = 0, active = '';
   const onScreen = () => S?.page === 'analysis' && window.RFAnalysisWorkspace?.currentRoute?.().tool === TOOL;
   async function load() {
     if (!onScreen() || !teamEntry() || loading) return;
-    /* Both addresses are fixed now: the catalog and, for the one who may write assessments, the list
-       of the records (which answers the one who asks's own assessments and nothing of anyone else's). */
+    /* Both addresses are fixed now: the catalog and, for the one who may write assessments or may
+       read everything, the list of the records (which answers a coder the coder's own assessments
+       and nothing of anyone else's, and the adjudicator and the owner every record). */
     const url = taskApi() + CATALOG, list = taskApi() + RECORDS, mine = ++loadTicket, id = taskId();
     me = null; known = false; failure = ''; loading = true; draw();
     try {
@@ -132,14 +145,15 @@
       me = data?.me || null;
       known = true;
       catalog = data || null;
-      if (me?.can_submit === true) {
+      if (me?.can_submit === true || me?.can_reconcile === true) {
         try {
           const listed = await api(list);
           if (mine !== loadTicket || id !== taskId()) return;
+          everyone = Array.isArray(listed?.records) ? listed.records : [];
           records = ownOf(listed, me.username);
         } catch (error) {
           if (mine !== loadTicket || id !== taskId()) return;
-          /* The list of the one's own assessments cannot be read: said as it came, and the tabs wait. */
+          /* The list of the records cannot be read: said as it came, and the tabs wait. */
           failure = errorText(error);
         }
       }
@@ -160,14 +174,17 @@
     const url = taskApi() + RECORDS, id = taskId(), mine = ++loadTicket;
     const listed = await api(url);
     if (mine !== loadTicket || id !== taskId()) return false;
+    everyone = Array.isArray(listed?.records) ? listed.records : [];
     records = ownOf(listed, me?.username);
     return true;
   }
   function forget() {
     loadTicket++; me = null; known = false; failure = ''; loading = false;
-    catalog = null; records = [];
+    catalog = null; records = []; everyone = [];
     form = null; baseline = null; scopeChoice = null; draftRead = false; invalid = new Set();
     note = {text: '', reload: false}; formNote = {text: '', reload: false};
+    /* The owner who is an assessor sees the others' assessments folded again; the row on screen in the comparison is not kept. */
+    showEveryone = false; compareKey = null; onlyDiff = false;
   }
   function selectTab(key, focus = false) {
     const keys = tabKeys();
@@ -187,7 +204,22 @@
   /* The tabs there are: none while the review may not be shown on this task or the server has not
      said who the one who asks is. */
   const tabKeys = () => teamEntry() && (known || me) && !loading && !failure ? tabsFor(roleOf(me)) : [];
+  /* The tabs whose table is drawn again in place. */
+  const TABLE_TABS = {overview: 'anTeamRobOverview', compare: 'anTeamRobCompare'};
+  /* The control inside the panel that has the focus, by its id ("" when the focus is elsewhere). */
+  const heldInPanel = () => document.activeElement?.id && panel.querySelector('#' + document.activeElement.id) ? document.activeElement.id : '';
+  /* The control of the progress or the comparison that had the focus when the review was asked
+     again, or when the panel was emptied on the way: the focus goes back to it once the panel is
+     drawn, unless somebody else took the focus meanwhile. Found by its id: it is a new node then. */
+  let resumeFocus = '';
   function drawPanel() {
+    /* While the review is asked again (the core data of the analysis page arrived), what the
+       progress or the comparison shows stays on screen until the answer comes: only a card that
+       holds nothing of the task yet (entered just now, or left and come back to) is emptied. */
+    const kept = TABLE_TABS[active];
+    if (loading && kept && catalog && byId(kept)) { resumeFocus = heldInPanel() || resumeFocus; return; }
+    const focused = kept ? heldInPanel() : '';
+    if (focused) resumeFocus = focused;
     panel.replaceChildren(); panel.hidden = true; status.textContent = '';
     /* Loading as well while the server has not yet said whether this is a team task. */
     if (loading || (offers() && teamTask() === null)) { status.textContent = T('robTeam.loading'); return; }
@@ -195,7 +227,15 @@
     if (!tabKeys().length) return;
     panel.hidden = false;
     if (active === 'mine') drawMine();
+    else if (active === 'overview') drawOverview();
+    else if (active === 'compare') drawCompare();
     else panel.append(el('p', {class: 'hint', text: T('robTeam.empty')}));
+    /* The focus comes back to the control of the table that had it: the one found before the panel
+       was emptied, or (when it was emptied on the way and the focus fell to the body) the one
+       remembered from before that. A control that is gone gets nothing. */
+    const back = focused || (document.activeElement === document.body ? resumeFocus : '');
+    if (back && byId(back)) byId(back).focus();
+    resumeFocus = '';
   }
   function draw() {
     if (!onScreen()) return;
@@ -203,8 +243,9 @@
     /* The banner says who the one who asks is once the server said it; a member with no role is told so. */
     banner.textContent = answered ? T(BANNERS[role]) : '';
     banner.hidden = !banner.textContent;
-    /* The owner is an assessor too: say why the others' assessments stay folded. */
+    /* The owner is an assessor too: say why the others' assessments stay folded, and offer to show them. */
     ownerHint.hidden = !answered || role !== 'owner' || me.can_submit !== true;
+    showAll.hidden = ownerHint.hidden || showEveryone;
     const changedTabs = tabs.dataset.keys !== keys.join(' ');
     if (changedTabs) {
       tabs.replaceChildren(); tabs.dataset.keys = keys.join(' ');
@@ -451,10 +492,92 @@
   const resultLabel = (option, study) => [
     T(option.current ? 'robTeam.result_current' : 'robTeam.result_version', option.result_id, option.effect_version_id),
     option.measure, study].filter(Boolean).join(' · ');
+  /* ---------- the progress of the review and the comparison side by side: what follows from the
+   * data alone (the page script tests cut this block out with the one above) ----------
+   * A row of the progress is one study in one result scope: every assessment of it, whoever made
+   * it, and the newest consensus made of them. The assessments of a row can be compared only when
+   * they use one tool and link the same exact result versions. */
+  const isIndependent = row => row?.record_kind === 'independent';
+  const isConsensus = row => row?.record_kind === 'consensus';
+  /* The result links of a record as one comparable value. */
+  const linksOf = record => JSON.stringify((record?.result_links || [])
+    .map(link => [String(link.result_id), String(link.effect_version_id)]).sort());
+  /* The study and the result scope a record belongs to, as the key of its row. */
+  const rowKeyOf = record => JSON.stringify([String(record.study_id), scopeKey(record)]);
+  /* The sources of a consensus that changed since it was recorded: a consensus keeps a copy of each
+   * source assessment as it was, and an assessment that was revised since (or is gone) no longer
+   * matches it. */
+  const changedSince = (consensus, assessments) => (consensus?.source_assessments || []).flatMap(snapshot => {
+    const now = assessments.find(row => row.record_id === snapshot.record_id) || null;
+    return !now || now.revision > snapshot.revision ? [{snapshot, now}] : [];
+  });
+  /* The rows of the progress from the catalog and the list of the records (every record, whoever
+   * made it). A row per study with a result in each result scope of the catalog, and per study
+   * assessed in a scope the catalog no longer lists. required: how many people must assess before
+   * a consensus may be recorded. The state of a row is one of waiting (too few people have
+   * assessed), ready (enough people, and their assessments can be compared), blocked (they cannot:
+   * a tool or a result version differs), done (a consensus is recorded and is current) and stale
+   * (a source assessment changed since the consensus was recorded). */
+  function progressOf(catalog, listed, required) {
+    const all = Array.isArray(listed?.records) ? listed.records : [], independent = all.filter(isIndependent);
+    const strata = [...(catalog?.strata || [])];
+    for (const row of independent) if (!strata.some(item => inScope(row, item))) strata.push(row);
+    const assessors = (catalog?.assessors || []).map(item => item.username);
+    for (const row of independent) if (row.reviewer_id && !assessors.includes(row.reviewer_id)) assessors.push(row.reviewer_id);
+    const rows = strata.flatMap(stratum => {
+      const studies = [...new Set([...(stratum.results || []).map(item => String(item.study_id)),
+        ...independent.filter(row => inScope(row, stratum)).map(row => String(row.study_id))])];
+      return studies.map(study_id => {
+        const assessments = independent.filter(row => sameText(row.study_id, study_id) && inScope(row, stratum));
+        const consensus = all.filter(row => isConsensus(row) && sameText(row.study_id, study_id) && inScope(row, stratum))
+          .sort((a, b) => String(a.updated_at || '').localeCompare(String(b.updated_at || ''))).at(-1) || null;
+        /* What keeps the assessments of the row apart: more than one tool, or more than one set of result versions. */
+        const apart = new Set(assessments.map(toolKey)).size > 1 ? 'tool' : new Set(assessments.map(linksOf)).size > 1 ? 'version' : null;
+        const people = new Set(assessments.map(row => row.reviewer_id)).size;
+        const changed = changedSince(consensus, assessments);
+        const state = consensus ? (changed.length ? 'stale' : 'done')
+          : people < required ? 'waiting' : apart ? 'blocked' : 'ready';
+        const first = assessments[0] || consensus || null;
+        return {key: JSON.stringify([study_id, scopeKey(stratum)]), study_id, label: studyOf(catalog, study_id)?.label || study_id,
+          scope: {comparison: stratum.comparison, outcome: stratum.outcome, timepoint: stratum.timepoint},
+          tool: first ? {framework: first.framework, tool_version: first.tool_version, variant: first.variant} : null,
+          apart, assessments, consensus, changed, state, people, needed: required};
+      });
+    });
+    const count = state => rows.filter(row => row.state === state).length;
+    return {assessors, rows, summary: {total: rows.length, done: count('done'), ready: count('ready'), waiting: count('waiting')}};
+  }
+  /* The comparison of one row: a line per assessment domain (the overall judgement last) with the
+   * judgement and the reason each assessor gave. A line differs when the judgements recorded on it
+   * are not all the same: two people who judged alike do not differ, whoever else left the domain
+   * blank. */
+  function comparisonOf(row, mapping) {
+    const columns = [...(row.assessments || [])].sort((a, b) => String(a.reviewer_id).localeCompare(String(b.reviewer_id)));
+    const keys = [];
+    for (const domain of mapping?.domains || []) if (!keys.includes(domain.key)) keys.push(domain.key);
+    for (const record of columns) for (const key of Object.keys(record.domains || {})) if (!keys.includes(key)) keys.push(key);
+    const line = key => {
+      const cells = columns.map(record => {
+        const value = key === 'overall' ? record.overall : record.domains?.[key];
+        return value ? {judgement: value.status === 'recorded' ? value.judgement || '' : '', rationale: value.rationale || ''} : null;
+      });
+      return {key, label: key === 'overall' ? T('robEditor.overall') : T(key), cells, differs: new Set(cells.flatMap(cell => cell?.judgement || [])).size > 1};
+    };
+    const domains = keys.map(line);
+    const overall = mapping?.overall_supported !== false && columns.some(record => record.overall && record.overall.status !== 'not_recorded') ? line('overall') : null;
+    const lines = overall ? [...domains, overall] : domains;
+    return {columns, lines, differing: lines.filter(item => item.differs).length};
+  }
+  /* The tone of a judgement chip: the colour is a second signal only, the word says it. */
+  const toneOf = value => /^(high|serious|critical)$/.test(String(value)) ? 'high'
+    : /^(some concerns|moderate)$/.test(String(value)) ? 'mid' : value === 'low' ? 'low' : '';
   /* ---------- end of the block the page script tests cut out ---------- */
 
   /* ---------- the tab of one's own assessments ---------- */
-  let catalog = null, records = [], scopeChoice = null, form = null, baseline = null, openerId = '', saving = false, draftRead = false;
+  let catalog = null, records = [], everyone = [], scopeChoice = null, form = null, baseline = null, openerId = '', saving = false, draftRead = false;
+  /* The owner who is an assessor sees everyone's assessments only after asking for them; which row
+     the comparison shows and whether it shows only the lines that differ. */
+  let showEveryone = false, compareKey = null, onlyDiff = false;
   /* The fields found wrong (by the page or by the server): marked red while the form is on screen. */
   let invalid = new Set();
   /* What the status lines say; reload: a conflict was met, so a button to read the list again is offered. */
@@ -462,6 +585,12 @@
   const DRAFT = 'rf_team_rob_draft:';
   const draftKey = () => DRAFT + [S?.task?.task_id, S?.user?.user_id, S?.user?.username].join('|');
   const recordOf = id => records.find(row => row.record_id === id) || null;
+  /* A record as the server kept it goes into the list of the one who asks and into every record
+     the progress and the comparison are made of, so that what was just saved is there at once. */
+  const takeIn = saved => {
+    records = [...records.filter(row => row.record_id !== saved.record_id), saved];
+    everyone = [...everyone.filter(row => row.record_id !== saved.record_id), saved];
+  };
   /* The result scopes on offer: those of the catalog, then those of the one who asks's assessments
      whose results the catalog no longer lists. */
   function scopeOptions() {
@@ -598,7 +727,7 @@
     let done = false;
     try {
       const saved = await api(url, {method: 'PATCH', body: {result_links: state.links}});
-      if (id === taskId()) { records = [...records.filter(row => row.record_id !== saved.record_id), saved]; done = true; }
+      if (id === taskId()) { takeIn(saved); done = true; }
     } catch (error) {
       if (id === taskId()) note = error?.status === 409 ? {text: T('robTeam.reload_conflict'), reload: true} : {text: errorText(error), reload: false};
     } finally { saving = false; }
@@ -632,7 +761,7 @@
       saved = open.editing && !Object.keys(changes).length ? recordOf(open.editing)
         : await api(url, open.editing ? {method: 'PATCH', body: changes} : {method: 'POST', body: changes});
       if (id !== taskId()) return true;
-      records = [...records.filter(row => row.record_id !== saved.record_id), saved];
+      takeIn(saved);
     } catch (error) {
       if (id !== taskId()) return false;
       if (error?.status === 409) formNote = {text: T('robTeam.reload_conflict'), reload: true};
@@ -844,6 +973,124 @@
     paintNote('anTeamRobMineStatus', note);
   }
 
+  /* ---------- the tab of the progress: a row per study in each result scope ---------- */
+  /* Is the owner who is an assessor shown the owner's own assessments only? */
+  const folded = () => roleOf(me) === 'owner' && me?.can_submit === true && !showEveryone;
+  /* What the progress and the comparison are made of: every record, or (folded) the owner's own. */
+  const progress = () => progressOf(catalog, {records: folded() ? everyone.filter(row => isIndependent(row) && row.reviewer_id === me.username) : everyone},
+    catalog?.required_assessors ?? 2);
+  const stateText = row => ({waiting: T('robTeam.st_waiting', row.people, row.needed), ready: T('robTeam.st_ready'), done: T('robTeam.st_done'),
+    blocked: T('robTeam.st_blocked'), stale: T('robTeam.st_stale')})[row.state];
+  function drawOverview() {
+    const view = progress(), names = folded() ? [me.username] : view.assessors;
+    const node = el('div', {class: 'an-team-rob-overview', id: 'anTeamRobOverview'});
+    node.append(el('p', {class: 'hint an-team-rob-summary', id: 'anTeamRobSummary', role: 'status',
+      text: T('robTeam.summary', view.summary.total, view.summary.done, view.summary.ready, view.summary.waiting)}));
+    if (!view.rows.length) node.append(el('p', {class: 'hint', text: T('robTeam.no_results')}));
+    else {
+      const head = el('tr', {});
+      for (const key of ['robEditor.study_id', 'robTeam.result_scope', 'robTeam.tool_version']) head.append(el('th', {scope: 'col', text: T(key)}));
+      for (const name of names) head.append(el('th', {scope: 'col', translate: 'no', text: name}));
+      for (const key of ['robTeam.view_consensus', 'robTeam.status_col', 'robTeam.actions_col']) head.append(el('th', {scope: 'col', text: T(key)}));
+      const body = el('tbody');
+      view.rows.forEach((row, index) => {
+        /* The way to the comparison of this row; the tab opens on it. */
+        const button = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobCompare-' + index, text: T('robTeam.tab_compare')});
+        button.addEventListener('click', () => { compareKey = row.key; onlyDiff = false; selectTab('compare', true); });
+        const cells = [el('td', {class: 'an-team-rob-study', translate: 'no', text: row.label}),
+          el('td', {translate: 'no', text: scopeLabel(row.scope)}), el('td', {text: row.tool ? toolLabel(row.tool) : '—'})];
+        for (const name of names) {
+          const own = row.assessments.find(item => item.reviewer_id === name);
+          cells.push(el('td', {class: own ? 'an-team-rob-assessed' : 'an-team-rob-unassessed', title: own ? T('robTeam.revision', own.revision) : '',
+            text: T(own ? 'robTeam.assessed' : 'robTeam.not_assessed')}));
+        }
+        cells.push(el('td', {class: 'an-team-rob-consensus', text: row.consensus ? T('robTeam.revision', row.consensus.revision) : '—'}),
+          el('td', {class: 'an-team-rob-state', text: stateText(row)}), el('td', {class: 'an-team-rob-act'}, button));
+        body.append(el('tr', {class: 'an-team-rob-row', 'data-an-team-state': row.state, 'data-an-team-row': row.key}, ...cells));
+      });
+      /* The table sits in the page's own scroll wrapper (rf-table-scroll): the analysis interface
+         wraps every other table once it is on screen, and moving it would drop the focus of a
+         control inside it. */
+      node.append(el('div', {class: 'an-team-rob-scroll rf-table-scroll'}, el('table', {class: 'an-team-rob-list an-team-rob-progress'}, el('thead', {}, head), body)));
+    }
+    /* The tab is drawn again in place: whatever it showed before goes. */
+    const shown = byId('anTeamRobOverview');
+    if (shown) shown.replaceWith(node); else panel.append(node);
+  }
+  /* ---------- the tab of the comparison: one row of the progress, the assessors side by side ---------- */
+  /* "Mountain study · Treatment vs control · Mortality · 12 months · RoB 2 · 2019-08-22 · 分配效应". */
+  const compareLabel = row => [row.label, scopeLabel(row.scope), row.tool ? toolLabel(row.tool) : ''].filter(Boolean).join(' · ');
+  /* The tool of a row as the form meets it: the mapping of the catalog for its tool, or (a tool the
+     catalog no longer knows) the domains the assessments name. */
+  const mappingOfRow = row => mappingFor({tool: row.tool ? toolKey(row.tool) : '', editing: row.tool ? 'row' : null,
+    hasOverall: row.assessments.some(item => item.overall?.status === 'recorded'),
+    domains: Object.assign({}, ...row.assessments.map(item => item.domains || {}))});
+  function drawCompare() {
+    const rows = progress().rows.filter(row => row.assessments.length || row.consensus);
+    const node = el('div', {class: 'an-team-rob-side', id: 'anTeamRobCompare'});
+    if (!rows.length) node.append(el('p', {class: 'hint', text: T('robTeam.empty')}));
+    else {
+      if (!rows.some(row => row.key === compareKey)) compareKey = rows[0].key;
+      /* The row on screen and whether only the lines that differ are shown are kept in the state
+         of the card; what follows is drawn again from them. */
+      const pick = el('select', {class: 'input', id: 'anTeamRobComparePick'});
+      for (const item of rows) pick.append(el('option', {value: item.key, text: compareLabel(item)}));
+      pick.value = compareKey;
+      /* Another row: shown whole again, and the box says so (it stays on screen). */
+      pick.addEventListener('change', () => { compareKey = pick.value; onlyDiff = false; box.checked = false; render(); });
+      node.append(el('label', {class: 'an-team-rob-field'}, el('span', {text: T('robTeam.result_scope')}), pick));
+      const box = el('input', {type: 'checkbox', id: 'anTeamRobOnlyDiff'});
+      box.checked = onlyDiff;
+      box.addEventListener('change', () => { onlyDiff = box.checked; render(); });
+      node.append(el('label', {class: 'an-team-rob-check'}, box, el('span', {text: T('robTeam.only_diff')})));
+      node.append(el('div', {id: 'anTeamRobCompareBody'}));
+      /* What the comparison shows. When another row is picked, or only the lines that differ are
+         asked for, this part alone is drawn again in place: the two controls above stay as they
+         are, the focus with them. */
+      const render = () => {
+        const row = rows.find(item => item.key === compareKey);
+        const side = comparisonOf(row, mappingOfRow(row));
+        const lines = onlyDiff ? side.lines.filter(line => line.differs) : side.lines;
+        const body = el('div', {id: 'anTeamRobCompareBody'});
+        /* Asked for the lines that differ and there are none: said. */
+        body.append(el('p', {class: 'hint an-team-rob-note', id: 'anTeamRobCompareStatus', role: 'status', text: onlyDiff && !lines.length ? T('robTeam.agree') : ''}));
+        if (lines.length) {
+          const head = el('tr', {}, el('th', {scope: 'col', text: T('robTeam.domain_col')}));
+          for (const column of side.columns) head.append(el('th', {scope: 'col', translate: 'no', text: column.reviewer_id}));
+          /* Whether the judgements agree is a column only when there is more than one assessor to compare. */
+          if (side.columns.length > 1) head.append(el('th', {scope: 'col', text: T('robTeam.agreement_col')}));
+          const listed = el('tbody');
+          for (const line of lines) {
+            const cells = [el('th', {scope: 'row', text: line.label})];
+            for (const cell of line.cells) {
+              /* No entry for this domain: an empty cell. */
+              cells.push(!cell ? el('td') : el('td', {class: 'an-team-rob-given'}, [
+                cell.judgement ? el('span', {class: 'an-team-rob-judgement t-' + toneOf(cell.judgement), text: judgementLabel(cell.judgement)})
+                  : el('span', {class: 'an-team-rob-judgement t-none', text: T('robTeam.not_assessed')}),
+                cell.rationale ? el('div', {class: 'an-team-rob-reason', text: cell.rationale}) : null].filter(Boolean)));
+            }
+            if (side.columns.length > 1) cells.push(el('td', {class: line.differs ? 'an-team-rob-differs' : 'an-team-rob-same', text: T(line.differs ? 'robTeam.disagree' : 'robTeam.agree')}));
+            listed.append(el('tr', {class: line.differs ? 'an-team-rob-line an-team-rob-diff' : 'an-team-rob-line'}, ...cells));
+          }
+          body.append(el('div', {class: 'an-team-rob-scroll rf-table-scroll'}, el('table', {class: 'an-team-rob-compare'}, el('thead', {}, head), listed)));
+        }
+        /* What is said under the table: too few assessments to compare, assessments that cannot be
+           compared, a consensus that is behind its sources. */
+        const notes = [];
+        if (side.columns.length < row.needed) notes.push(T('robTeam.need_two', side.columns.length));
+        if (row.apart) notes.push(T(row.apart === 'tool' ? 'robTeam.not_comparable_tool' : 'robTeam.not_comparable'));
+        for (const {snapshot, now} of row.changed) if (now) notes.push(T('robTeam.source_updated', now.revision, snapshot.revision));
+        for (const text of notes) body.append(el('p', {class: 'hint an-team-rob-explain', text}));
+        /* The part as it was shown: in the panel once the tab is on screen, in the node being built at first. */
+        const shown = byId('anTeamRobCompareBody') || node.querySelector('#anTeamRobCompareBody');
+        if (shown) shown.replaceWith(body); else node.append(body);
+      };
+      render();
+    }
+    const shown = byId('anTeamRobCompare');
+    if (shown) shown.replaceWith(node); else panel.append(node);
+  }
+
   /* ---------- what the page tells ---------- */
   document.addEventListener('reviewflow:task-context-changed', () => { forget(); learnTeam(); });
   document.addEventListener('reviewflow:analysis-task-changed', () => { forget(); draw(); });
@@ -856,6 +1103,7 @@
   document.addEventListener('reviewflow:analysis-core-loaded', () => { if (onScreen()) load(); });
   document.addEventListener('reviewflow:language-changed', () => {
     lede.textContent = T('robTeam.lede'); ownerHint.textContent = T('robTeam.owner_assessor_hint');
+    showAll.textContent = T('robTeam.show_all');
     notice.querySelector('span').textContent = T('robTeam.personal_notice'); goButton.textContent = T('robTeam.go_team');
     sensitivityNote.textContent = T('robTeam.personal_sensitivity_notice');
     tabs.dataset.keys = ''; draw();

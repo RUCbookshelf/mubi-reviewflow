@@ -438,8 +438,8 @@ test('the owner sees everything but records no consensus; an owner who is an ass
   assert.deepEqual(plain1.tabKeys(), VIEW, 'no tab of the owner\'s own assessments without the role');
   assert.equal(plain1.host.querySelector('#anTeamRobOwnerHint').hidden, true);
   assert.equal(plain1.shared.role(), 'owner');
-  assert.deepEqual(plain1.calls, ['/api/tasks/t1/team-progress', '/api/tasks/t1/collaboration/business-role', '/api/tasks/t1' + CATALOG],
-    'the catalog lets the owner read everything whatever the role, so the owner\'s own role is asked for as well');
+  assert.deepEqual(plain1.calls, ['/api/tasks/t1/team-progress', '/api/tasks/t1/collaboration/business-role', '/api/tasks/t1' + CATALOG, LIST],
+    'the catalog lets the owner read everything whatever the role, so the owner\'s own role is asked for as well, and the list of the records answers every record');
   const assessor = await harness({ownerRole: 'coder', me: {...catalog, can_submit: true}});
   await assessor.show(TOOL);
   assert.equal(assessor.banner().textContent, plain1.banner().textContent, 'the banner of the owner');
@@ -913,7 +913,7 @@ function purePage() {
   vm.createContext(context);
   vm.runInContext(between("  /* ---------- the tab of one's own assessments: what follows from the data alone ----------\n",
     '  /* ---------- end of the block the page script tests cut out ---------- */', read('analysis_rob_shared.js')), context, {filename: 'rob-shared-functions.js'});
-  return vm.runInContext('({rowsOf, linkState, formOf, blankForm, linkOptions, missingOf, complaintOf, bodyOf, changesOf, fieldOfFailure, toolLabel, resultLabel, ownOf, toolOfKey, judgementLabel})', context);
+  return vm.runInContext('({rowsOf, linkState, formOf, blankForm, linkOptions, missingOf, complaintOf, bodyOf, changesOf, fieldOfFailure, toolLabel, resultLabel, ownOf, toolOfKey, judgementLabel, progressOf, comparisonOf, changedSince, linksOf, toneOf})', context);
 }
 /* A new assessment of the study of a row, filled in as the one who assesses would (RoB 2, the
    assignment effect; the one report of the study is cited by the form itself). */
@@ -1574,9 +1574,8 @@ test('the card asks the catalog and the list of the records and nothing of the r
   await coder.show(TOOL);
   assert.deepEqual(coder.writes.map(write => write.method), ['PATCH', 'POST', 'PATCH', 'PATCH'], 'the coder\'s ways were gone');
   assert.deepEqual(askedOfAdjudicator(coder.calls), []);
-  /* The adjudicator: every tab on the card, and the card left and come back to. The tabs have no
-     content yet (the progress, the comparison, the consensus, the chart, the sensitivity analysis and
-     the export are later segments), so nothing of them is asked for. */
+  /* The adjudicator: every tab on the card, and the card left and come back to. The progress and
+     the comparison are made of the list of the records alone. */
   const adjudicator = await harness({me: {user_id: 8, username: 'li', is_owner: false, can_submit: false, can_reconcile: true}, catalog: DATA});
   await adjudicator.show(TOOL);
   for (const key of VIEW) await adjudicator.click(adjudicator.byId('anTeamRobTab-' + key));
@@ -1584,8 +1583,9 @@ test('the card asks the catalog and the list of the records and nothing of the r
   await adjudicator.show('studies');
   await adjudicator.show(TOOL);
   assert.deepEqual(adjudicator.tabKeys(), VIEW);
-  assert.deepEqual(adjudicator.calls.filter(url => url.includes(RECORDS)).map(url => url.slice(url.indexOf(RECORDS) + RECORDS.length)), ['/catalog', '/catalog'],
-    'the adjudicator\'s card is asked the catalog only until its tabs have content');
+  assert.deepEqual(adjudicator.calls.filter(url => url.includes(RECORDS)).map(url => url.slice(url.indexOf(RECORDS) + RECORDS.length)),
+    ['/catalog', '', '/catalog', ''],
+    'the adjudicator\'s card is asked the catalog and the list of the records, which the progress and the comparison are made of');
 });
 
 test('a draft is kept for its own account: on the same browser storage, another account is shown nothing of it', async () => {
@@ -1612,4 +1612,373 @@ test('a draft is kept for its own account: on the same browser storage, another 
   const again = await harness({me: CODER, catalog: DATA, storage});
   await again.show(TOOL);
   assert.equal(again.control('rationale:randomization process')?.value, 'typed by zhang ' + secret);
+});
+
+/* ---------- the progress of the review and the comparison side by side ---------- */
+const ADJUDICATOR = {user_id: 8, username: 'li', is_owner: false, can_submit: false, can_reconcile: true};
+const OWNER_ASSESSOR = {user_id: 1, username: 'owner', is_owner: true, can_submit: true, can_reconcile: true};
+const scopeOf = scope => ({comparison: scope.comparison, outcome: scope.outcome, timepoint: scope.timepoint});
+const inStratum = (stratum, over = {}) => ({...scopeOf(stratum), ...over});
+const say = translateFrom(dictionary(), 'zh');
+const zhOf = key => say(key);
+const TOOL_NAME = ['RoB 2', '2019-08-22', zhOf('robTeam.variant_assignment')].join(' · ');
+/* A third result scope of the catalog, with a study whose consensus is current and one whose
+   consensus is behind its assessments. */
+const THIRD_SCOPE = {comparison: 'A vs B', outcome: 'Pain', timepoint: '3 months', results: [version(51, 'Done 2019', 1, 'MD', true), version(52, 'Stale 2020', 1, 'MD', true)]};
+const PROGRESS_DATA = {mappings: MAPPINGS, strata: [SCOPE, OTHER_SCOPE, THIRD_SCOPE], required_assessors: 2,
+  assessors: [{user_id: 7, username: 'zhang'}, {user_id: 8, username: 'li'}],
+  studies: [...STUDIES.filter(study => study.study_id !== 'Zhao 2018'),
+    {study_id: 'Done 2019', label: 'Done study', reports: [{report_id: 'PMC6', title: ''}]},
+    {study_id: 'Stale 2020', label: 'Stale study', reports: [{report_id: 'PMC7', title: ''}]}]};
+const byLi = (over = {}) => record({record_id: 'li-' + (over.study_id || 'Chen 2021'), reviewer_id: 'li', created_by: 'li', updated_by: 'li', ...over});
+const ZHAO = inStratum(OTHER_SCOPE, {study_id: 'Zhao 2018', result_links: [{result_id: 40, effect_version_id: '1'}]});
+const THIRD = inStratum(THIRD_SCOPE, {result_links: [{result_id: 51, effect_version_id: '1'}]});
+const THIRD_STALE = inStratum(THIRD_SCOPE, {result_links: [{result_id: 52, effect_version_id: '1'}]});
+const OLD = {comparison: 'C vs D', outcome: 'Death', timepoint: '12 months', result_links: [{result_id: 60, effect_version_id: '1'}]};
+/* One consensus made of two assessments as they were when it was recorded. */
+const consensusOf = (record_id, study_id, sources, over = {}) => ({record_id, revision: 1, record_kind: 'consensus', reviewer_id: null,
+  reconciled_by: 'li', consensus_set_id: 'set-' + record_id, consensus_rationale: 'agreed',
+  study_id, ...scopeOf(sources[0]), framework: 'RoB 2', tool_version: '2019-08-22', variant: ASSIGN,
+  result_links: sources[0].result_links, source_record_ids: sources.map(row => row.record_id), source_assessments: sources,
+  domains: sources[0].domains, overall: sources[0].overall, updated_at: '2026-12-16T01:00:00+00:00', ...over});
+const doneZhang = record({record_id: 'z-done', study_id: 'Done 2019', ...THIRD, result_links: [{result_id: 51, effect_version_id: '1'}]});
+const doneLi = byLi({study_id: 'Done 2019', ...THIRD});
+const staleLi = byLi({study_id: 'Stale 2020', ...THIRD_STALE});
+/* The assessment of Stale 2020 as the consensus found it, and as it is now (revised once more). */
+const staleThen = record({record_id: 'z-stale', study_id: 'Stale 2020', revision: 2, ...THIRD_STALE});
+const staleNow = record({record_id: 'z-stale', study_id: 'Stale 2020', revision: 3, ...THIRD_STALE});
+/* Every record of the task, in the state the adjudicator is answered them. */
+const PROGRESS_RECORDS = [
+  /* Chen 2021: two people, one tool, the same result versions: ready; they differ on one domain. */
+  record(), byLi({domains: {...record().domains, 'measurement of outcome': {type: 'risk_of_bias', status: 'recorded', judgement: 'high', rationale: 'the outcome was self-reported'}}}),
+  /* Li 2020: zhang only. */
+  record({record_id: 'z-li', study_id: 'Li 2020', result_links: [{result_id: 31, effect_version_id: '1'}]}),
+  /* Zhao 2018: two people who link different result versions. */
+  record({record_id: 'z-zhao', ...ZHAO}), byLi({study_id: 'Zhao 2018', ...ZHAO, result_links: [{result_id: 40, effect_version_id: '2'}]}),
+  /* Done 2019: a consensus that matches its sources. Stale 2020: zhang revised after the consensus. */
+  doneZhang, doneLi, consensusOf('c-done', 'Done 2019', [doneZhang, doneLi]),
+  staleNow, staleLi, consensusOf('c-stale', 'Stale 2020', [staleThen, staleLi]),
+  /* Old 2017, in a result scope the catalog no longer lists: two people with two tools. */
+  record({record_id: 'z-old', study_id: 'Old 2017', ...OLD}),
+  byLi({record_id: 'li-old', study_id: 'Old 2017', ...OLD, framework: 'QUADAS-2', tool_version: '2011', variant: 'standard',
+    domains: Object.fromEntries(QUADAS_KEYS.map(key => [key, {type: key.startsWith('applicability') ? 'applicability' : 'risk_of_bias', status: 'recorded', judgement: 'low', rationale: 'plausible'}])),
+    overall: null}),
+];
+
+test('the progress: a row per study in each result scope, with everyone\'s assessments, the consensus, and one of five states', () => {
+  const f = purePage();
+  const view = plain(f.progressOf(PROGRESS_DATA, {records: PROGRESS_RECORDS}, 2));
+  assert.deepEqual(view.assessors, ['zhang', 'li']);
+  assert.deepEqual(view.rows.map(row => [row.study_id, row.state, row.apart, row.people]),
+    [['Chen 2021', 'ready', null, 2], ['Wang 2019', 'waiting', null, 0], ['Li 2020', 'waiting', null, 1], ['Zhao 2018', 'blocked', 'version', 2],
+      ['Done 2019', 'done', null, 2], ['Stale 2020', 'stale', null, 2], ['Old 2017', 'blocked', 'tool', 2]],
+    'a row per study with a result in each scope of the catalog, then one per study assessed in a scope it no longer lists');
+  assert.deepEqual(view.summary, {total: 7, done: 1, ready: 1, waiting: 2}, 'the four numbers of the summary line');
+  const chen = view.rows[0];
+  assert.deepEqual(chen.assessments.map(row => row.record_id), ['r1', 'li-Chen 2021']);
+  assert.equal(chen.consensus, null);
+  assert.deepEqual(chen.tool, {framework: 'RoB 2', tool_version: '2019-08-22', variant: ASSIGN});
+  assert.equal(view.rows[1].tool, null, 'nothing assessed: no tool');
+  assert.equal(view.rows[4].consensus.record_id, 'c-done');
+  assert.deepEqual(view.rows[5].changed.map(item => [item.snapshot.record_id, item.snapshot.revision, item.now.revision]), [['z-stale', 2, 3]],
+    'the assessment revised after the consensus was recorded');
+  /* The newest consensus of a row is the one that counts; an assessor the catalog does not name is a column all the same. */
+  const newer = consensusOf('c-newer', 'Done 2019', [doneZhang, doneLi], {revision: 2, updated_at: '2026-12-16T02:00:00+00:00'});
+  const wang = record({record_id: 'w', reviewer_id: 'wang', study_id: 'Wang 2019', result_links: [{result_id: 25, effect_version_id: '2'}]});
+  const more = plain(f.progressOf(PROGRESS_DATA, {records: [...PROGRESS_RECORDS, newer, wang]}, 2));
+  assert.equal(more.rows.filter(row => row.study_id === 'Done 2019')[0].consensus.record_id, 'c-newer');
+  assert.deepEqual(more.assessors, ['zhang', 'li', 'wang']);
+  assert.equal(more.rows.filter(row => row.study_id === 'Wang 2019')[0].state, 'waiting');
+  /* Too few people is said before anything else: one person with two tools waits, two people with two tools cannot be compared. */
+  const alone = record({record_id: 'z-old2', study_id: 'Old 2017', ...OLD, framework: 'QUADAS-2', tool_version: '2011', variant: 'standard', overall: null});
+  assert.equal(plain(f.progressOf(PROGRESS_DATA, {records: [alone]}, 2)).rows.at(-1).state, 'waiting');
+  assert.deepEqual(plain(f.progressOf(null, {records: []}, 2)).summary, {total: 0, done: 0, ready: 0, waiting: 0});
+});
+
+test('the comparison: a line per assessment domain with everyone\'s judgement and reason; a line differs only when the judgements recorded are not the same', () => {
+  const f = purePage();
+  const row = plain(f.progressOf(PROGRESS_DATA, {records: PROGRESS_RECORDS}, 2)).rows[0];
+  const side = plain(f.comparisonOf(row, MAPPINGS[2]));
+  assert.deepEqual(side.columns.map(column => [column.record_id, column.reviewer_id]), [['li-Chen 2021', 'li'], ['r1', 'zhang']], 'the assessors in the order of their names');
+  assert.deepEqual(side.lines.map(line => [line.key, line.differs]),
+    [...ROB2_KEYS.map(key => [key, key === 'measurement of outcome']), ['overall', false]], 'five domains, the overall judgement last, one line differs');
+  assert.equal(side.differing, 1);
+  assert.equal(side.lines[0].label, zhOf('randomization process'), 'the name of the domain in the language of the page');
+  assert.equal(side.lines.at(-1).label, '总体判定', 'the words of the personal tool for the overall judgement');
+  assert.deepEqual(side.lines[3].cells, [{judgement: 'high', rationale: 'the outcome was self-reported'}, {judgement: 'low', rationale: 'because'}]);
+  assert.deepEqual(side.lines[0].cells.map(cell => cell.judgement), ['low', 'low']);
+  /* Two people who judged alike do not differ, whoever else left the domain blank. */
+  const blank = record({record_id: 'w', reviewer_id: 'wang', domains: {...record().domains, 'randomization process': {type: 'risk_of_bias', status: 'not_recorded', rationale: 'not sure'}}});
+  const three = plain(f.comparisonOf({...row, assessments: [...row.assessments, blank]}, MAPPINGS[2]));
+  assert.equal(three.lines[0].differs, false);
+  assert.deepEqual(three.lines[0].cells[1], {judgement: '', rationale: 'not sure'}, 'what was typed without a judgement is shown, unjudged');
+  assert.deepEqual(three.lines[0].cells.map(cell => cell.judgement), ['low', '', 'low']);
+  /* One assessment: nothing to compare, so no line differs. Two tools: every domain either named. */
+  const alone = plain(f.comparisonOf({...row, assessments: [row.assessments[0]]}, MAPPINGS[2]));
+  assert.equal(alone.columns.length, 1);
+  assert.equal(alone.lines.some(line => line.differs), false);
+  const old = plain(f.progressOf(PROGRESS_DATA, {records: PROGRESS_RECORDS}, 2)).rows.at(-1);
+  const twoTools = plain(f.comparisonOf(old, MAPPINGS[2]));
+  assert.deepEqual(twoTools.lines.map(line => line.key), [...ROB2_KEYS, ...QUADAS_KEYS.filter(key => !ROB2_KEYS.includes(key)), 'overall']);
+  assert.equal(twoTools.lines.at(-1).cells[0], null, 'QUADAS-2 has no overall judgement');
+  assert.deepEqual(twoTools.lines.at(-1).cells[1], {judgement: 'low', rationale: 'fine'}, 'the other tool has one');
+  /* QUADAS-2 alone has no line for the overall judgement; a tool the catalog no longer knows still has its domains. */
+  const quadasOnly = plain(f.comparisonOf({...row, assessments: [PROGRESS_RECORDS.at(-1)]}, {domains: [{key: 'patient selection'}], overall_supported: false}));
+  assert.deepEqual(quadasOnly.lines.map(line => line.key), [...QUADAS_KEYS]);
+  assert.deepEqual([f.toneOf('low'), f.toneOf('some concerns'), f.toneOf('moderate'), f.toneOf('high'), f.toneOf('critical'), f.toneOf('unclear'), f.toneOf('no information')],
+    ['low', 'mid', 'mid', 'high', 'high', '', '']);
+  assert.equal(f.linksOf(record()), f.linksOf(record({result_links: [{result_id: 17, effect_version_id: 2}]})), 'the version of a link is compared as text');
+  assert.deepEqual(plain(f.changedSince(consensusOf('c', 'X', [record(), record({record_id: 'r2', reviewer_id: 'li'})]), [record({revision: 3}), record({record_id: 'r2', reviewer_id: 'li'})]))
+    .map(item => [item.snapshot.record_id, item.now?.revision ?? null]), [['r1', 3]]);
+});
+
+/* The rows of the progress as the card shows them: the state, the words of the cells, and what a cell says on hover. */
+const progressRows = page => page.host.querySelector('#anTeamRobOverview').querySelector('tbody').querySelectorAll('tr')
+  .map(row => ({state: row.dataset.anTeamState, cells: row.querySelectorAll('td').map(cell => cell.textContent),
+    titles: row.querySelectorAll('td').map(cell => cell.getAttribute('title'))}));
+/* The lines of the comparison as the card shows them. */
+/* The classes of an element of the small page as a list. */
+const classesOf = node => ' ' + node.className + ' ';
+/* The lines of the comparison as the card shows them (none when there is no table: asked for the
+   lines that differ and there are none). */
+const compareLines = page => {
+  const body = page.host.querySelector('#anTeamRobCompare').querySelector('tbody');
+  return body ? body.querySelectorAll('tr')
+    .map(row => ({differs: classesOf(row).includes(' an-team-rob-diff '), cells: row.children.filter(child => ['th', 'td'].includes(child.tag)).map(cell => cell.textContent)})) : [];
+};
+const compareHead = page => page.host.querySelector('#anTeamRobCompare').querySelector('thead').querySelectorAll('th').map(cell => cell.textContent);
+const picked = async (page, index) => {
+  const pick = page.byId('anTeamRobComparePick');
+  pick.value = pick.querySelectorAll('option')[index].value;
+  await pick.dispatchEvent({type: 'change'});
+  await flush();
+};
+const chooseOnlyDiff = async (page, on) => {
+  const box = page.byId('anTeamRobOnlyDiff');
+  box.checked = on;
+  await box.dispatchEvent({type: 'change'});
+  await flush();
+};
+const selectedTab = page => page.host.querySelector('#anTeamRobTabs').children.filter(tab => tab.getAttribute('aria-selected') === 'true').map(tab => tab.dataset.anTeamTab);
+
+test('the adjudicator sees the progress: the summary line, a row per study, a column per assessor, and the state of each row; the way to the comparison is on every row', async () => {
+  const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS});
+  await page.show(TOOL);
+  assert.deepEqual(page.tabKeys()[0], 'overview', 'the progress is the first tab of the adjudicator');
+  assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围；已共识 1 个；可以核对 1 个；还没评完 2 个。');
+  assert.deepEqual(page.host.querySelector('#anTeamRobOverview').querySelectorAll('th').map(cell => cell.textContent),
+    ['研究', '结果范围（比较 × 结局 × 时间点）', '评估工具和版本', 'zhang', 'li', '共识', '状态', '操作']);
+  const rows = progressRows(page);
+  assert.deepEqual(rows.map(row => row.state), ['ready', 'waiting', 'waiting', 'blocked', 'done', 'stale', 'blocked']);
+  assert.deepEqual(rows.map(row => row.cells[6]), ['可以核对', '等人评（0/2）', '等人评（1/2）', '没法核对（工具或结果版本不同）', '已共识', '评估改过，共识要更新', '没法核对（工具或结果版本不同）'],
+    'the five states of a row, each in its own words');
+  assert.deepEqual(rows[0].cells.slice(0, 6), ['Chen 2021', 'A vs B · Death · 12 months', TOOL_NAME, '已评', '已评', '—']);
+  assert.deepEqual(rows[0].titles.slice(3, 5), ['第 2 版', '第 2 版'], 'what revision each assessor is at is said on the cell');
+  assert.deepEqual(rows[1].cells.slice(0, 6), ['Wang 2019', 'A vs B · Death · 12 months', '—', '未评', '未评', '—']);
+  assert.deepEqual(rows[4].cells.slice(3, 5), ['已评', '已评']);
+  assert.equal(rows[4].cells[5], '第 1 版', 'the revision of the consensus');
+  assert.equal(rows[6].cells[0], 'Old 2017', 'a study assessed in a result scope the catalog no longer lists is a row all the same');
+  const buttons = page.host.querySelector('#anTeamRobOverview').querySelectorAll('button');
+  assert.deepEqual(buttons.map(button => button.textContent), Array(7).fill('并排核对'));
+  /* Nothing of the owner who is an assessor: no way to ask for everyone's assessments. */
+  assert.equal(page.byId('anTeamRobShowAll').hidden, true);
+  assert.equal(page.byId('anTeamRobOwnerHint').hidden, true);
+  /* The way to the comparison of a row opens the tab of the comparison on that row. */
+  await page.click(page.byId('anTeamRobCompare-4'));
+  assert.deepEqual(selectedTab(page), ['compare']);
+  assert.match(page.byId('anTeamRobComparePick').querySelectorAll('option').map(option => option.textContent)[page.byId('anTeamRobComparePick').querySelectorAll('option').findIndex(option => option.value === page.byId('anTeamRobComparePick').value)],
+    /^Done study · A vs B · Pain · 3 months · RoB 2 · 2019-08-22 · 分配效应$/);
+  /* Back on the progress: nothing new was asked of the review. */
+  const asked = page.calls.length;
+  await page.click(page.byId('anTeamRobTab-overview'));
+  assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围；已共识 1 个；可以核对 1 个；还没评完 2 个。');
+  assert.equal(page.calls.length, asked, 'the progress and the comparison are made of what the card already holds');
+  assert.deepEqual(askedOfAdjudicator(page.calls), []);
+});
+
+/* The chips of a judgement of one tone in the comparison. */
+const chips = (page, tone) => page.host.querySelector('#anTeamRobCompare').querySelectorAll('span')
+  .filter(node => classesOf(node).includes(' an-team-rob-judgement ') && classesOf(node).includes(' t-' + tone + ' ')).map(node => node.textContent);
+
+test('the comparison of one row: every assessor side by side, the judgement in the words of the review with the reason under it, the lines that differ marked, and only those on request', async () => {
+  const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobCompare-0'));
+  assert.deepEqual(compareHead(page), ['评估域', 'li', 'zhang', '是否一致']);
+  let lines = compareLines(page);
+  assert.equal(lines.length, 6, 'five domains and the overall judgement');
+  assert.deepEqual(lines.map(line => line.differs), [false, false, false, true, false, false]);
+  assert.deepEqual(lines[0].cells, [zhOf('randomization process'), '低because', '低because', '一致']);
+  assert.deepEqual(lines[3].cells, [zhOf('measurement of outcome'), '高the outcome was self-reported', '低because', '不一致']);
+  assert.deepEqual(chips(page, 'high'), ['高']);
+  assert.deepEqual(chips(page, 'low'), Array(11).fill('低'), 'the words of the review for the judgements, never the English of the personal tool');
+  assert.equal(page.byId('anTeamRobOnlyDiff').checked, false);
+  assert.equal(page.byId('anTeamRobCompareStatus').textContent, '');
+  /* Only the lines that differ. */
+  await chooseOnlyDiff(page, true);
+  lines = compareLines(page);
+  assert.deepEqual(lines.map(line => line.cells[0]), [zhOf('measurement of outcome')]);
+  assert.equal(page.byId('anTeamRobOnlyDiff').checked, true, 'the box stays as it was chosen while the tab is drawn again');
+  await chooseOnlyDiff(page, false);
+  assert.equal(compareLines(page).length, 6);
+  /* The rows on offer: those with an assessment or a consensus, in the order of the progress. */
+  const offered = page.byId('anTeamRobComparePick').querySelectorAll('option').map(option => option.textContent.slice(0, option.textContent.indexOf(' · ')));
+  assert.deepEqual(offered, ['Chen 2021', 'Li 2020', 'Zhao 2018', 'Done study', 'Stale study', 'Old 2017']);
+  /* A row whose two assessments agree on everything: asked for the lines that differ, the table is empty and that is said. */
+  await picked(page, 3);
+  assert.equal(compareLines(page).some(line => line.differs), false);
+  assert.equal(page.byId('anTeamRobOnlyDiff').checked, false, 'another row: shown whole again');
+  await chooseOnlyDiff(page, true);
+  assert.deepEqual(compareLines(page), []);
+  assert.equal(page.byId('anTeamRobCompareStatus').textContent, '一致');
+  /* One assessor: one column, no column of agreement, and the number of assessments that are needed. */
+  await picked(page, 1);
+  assert.deepEqual(compareHead(page), ['评估域', 'zhang']);
+  assert.equal(compareLines(page).length, 6);
+  assert.equal(page.byId('anTeamRobCompareStatus').textContent, '');
+  assert.match(page.host.querySelector('#anTeamRobCompare').textContent, /至少要有两位不同人的评估才能录共识，现在有 1 份。/);
+  /* Assessments that cannot be compared, and a consensus behind its assessments: said under the table. */
+  await picked(page, 2);
+  assert.deepEqual(compareHead(page), ['评估域', 'li', 'zhang', '是否一致']);
+  assert.match(page.host.querySelector('#anTeamRobCompare').textContent, /这几份评估关联的结果版本不同，不能放在一起录共识。请评估者先把关联更新到同一版本。/);
+  await picked(page, 4);
+  assert.match(page.host.querySelector('#anTeamRobCompare').textContent, /这份评估在共识录好之后又改过（现在第 3 版，共识引用的是第 2 版）。请重新核对并修改共识。/);
+  /* Two tools: every domain either assessment names, the overall judgement last (QUADAS-2 gives none, the other does). */
+  await picked(page, 5);
+  assert.equal(compareLines(page).length, 5 + 7 + 1);
+  assert.deepEqual(compareLines(page).at(-1).cells, [zhOf('robEditor.overall'), '', '低fine', '一致'], 'the one whose tool is QUADAS-2 has no overall judgement; the other has one');
+  assert.match(page.host.querySelector('#anTeamRobCompare').textContent, /这几份评估用的不是同一种评估工具，不能放在一起录共识。/);
+});
+
+test('the owner who is an assessor is shown the owner\'s own assessments in the progress and the comparison until the owner asks for everyone\'s; the card left and come back to folds them again', async () => {
+  const own = record({record_id: 'ow', reviewer_id: 'owner', created_by: 'owner', updated_by: 'owner', study_id: 'Wang 2019', result_links: [{result_id: 25, effect_version_id: '2'}]});
+  const page = await harness({ownerRole: 'coder', me: OWNER_ASSESSOR, catalog: PROGRESS_DATA, records: [...PROGRESS_RECORDS, own]});
+  await page.show(TOOL);
+  assert.deepEqual(page.tabKeys(), ['mine', ...VIEW]);
+  assert.equal(page.byId('anTeamRobOwnerHint').hidden, false);
+  assert.equal(page.byId('anTeamRobShowAll').hidden, false, 'the way to ask for everyone\'s assessments');
+  assert.equal(page.byId('anTeamRobShowAll').textContent, '查看所有人的评估');
+  /* Folded: the owner's own column only, and the progress as if the owner had assessed alone (a scope
+     nobody of the owner's assessed in is a row all the same; the scope only others assessed in is not). */
+  await page.click(page.byId('anTeamRobTab-overview'));
+  assert.deepEqual(page.host.querySelector('#anTeamRobOverview').querySelectorAll('th').map(cell => cell.textContent).slice(3, 4), ['owner']);
+  assert.equal(page.byId('anTeamRobSummary').textContent, '共 6 个研究范围；已共识 0 个；可以核对 0 个；还没评完 6 个。', 'no consensus, nothing ready: the others\' assessments are not counted');
+  const foldedRows = progressRows(page);
+  assert.deepEqual(foldedRows.map(row => [row.cells[0], row.state]), [['Chen 2021', 'waiting'], ['Wang 2019', 'waiting'], ['Li 2020', 'waiting'],
+    ['Zhao 2018', 'waiting'], ['Done study', 'waiting'], ['Stale study', 'waiting']]);
+  assert.deepEqual(foldedRows[1].cells.slice(3, 5), ['已评', '—'], 'the owner\'s own assessment is the one shown');
+  assert.deepEqual(foldedRows[0].cells.slice(3, 5), ['未评', '—']);
+  await page.click(page.byId('anTeamRobCompare-1'));
+  assert.deepEqual(compareHead(page), ['评估域', 'owner'], 'the comparison shows the owner\'s own assessment only');
+  assert.equal(page.byId('anTeamRobComparePick').querySelectorAll('option').length, 1, 'only the row the owner assessed is on offer');
+  await page.click(page.byId('anTeamRobTab-overview'));
+  /* Everyone's: the columns of the other assessors, their cells, and the states that follow. */
+  await page.click(page.byId('anTeamRobShowAll'));
+  assert.equal(page.byId('anTeamRobShowAll').hidden, true, 'asked once is enough while the card is on screen');
+  assert.equal(page.byId('anTeamRobOwnerHint').hidden, false, 'the reason stays said');
+  assert.deepEqual(page.host.querySelector('#anTeamRobOverview').querySelectorAll('th').map(cell => cell.textContent).slice(3, 6), ['zhang', 'li', 'owner']);
+  assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围；已共识 1 个；可以核对 1 个；还没评完 2 个。');
+  assert.deepEqual(progressRows(page).map(row => row.state), ['ready', 'waiting', 'waiting', 'blocked', 'done', 'stale', 'blocked']);
+  assert.deepEqual(progressRows(page)[0].cells.slice(3, 6), ['已评', '已评', '未评']);
+  /* The card left and come back to: folded again. */
+  await page.show('studies');
+  await page.show(TOOL);
+  assert.equal(page.byId('anTeamRobShowAll').hidden, false);
+  assert.deepEqual(selectedTab(page), ['overview'], 'the tab on screen stays');
+  assert.deepEqual(page.host.querySelector('#anTeamRobOverview').querySelectorAll('th').map(cell => cell.textContent).slice(3, 4), ['owner']);
+  /* The owner without the role of an assessor is shown everyone's from the start. */
+  const plainOwner = await harness({ownerRole: null, me: {...OWNER_ASSESSOR, can_submit: false}, catalog: PROGRESS_DATA, records: [...PROGRESS_RECORDS, own]});
+  await plainOwner.show(TOOL);
+  assert.equal(plainOwner.byId('anTeamRobShowAll').hidden, true);
+  assert.equal(plainOwner.byId('anTeamRobOwnerHint').hidden, true);
+  assert.deepEqual(plainOwner.host.querySelector('#anTeamRobOverview').querySelectorAll('th').map(cell => cell.textContent).slice(3, 6), ['zhang', 'li', 'owner']);
+  /* An assessment the owner records on the owner's own tab is in the progress at once, without the
+     list being asked again. */
+  const fresh = await harness({ownerRole: 'coder', me: OWNER_ASSESSOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS});
+  await fresh.show(TOOL);
+  await fillNew(fresh, 1);
+  const lists = () => fresh.calls.filter(url => url.endsWith(RECORDS)).length, listsBefore = lists();
+  await fresh.click(fresh.byId('anTeamRobSave'));
+  assert.equal(fresh.writes.length, 1, 'one request records it');
+  await fresh.click(fresh.byId('anTeamRobTab-overview'));
+  assert.deepEqual(progressRows(fresh)[1].cells.slice(3, 5), ['已评', '—'], 'the assessment just recorded is in the progress');
+  assert.equal(progressRows(fresh)[1].state, 'waiting');
+  assert.equal(lists() - listsBefore, 1, 'the save itself is the only request that reached the list: it was not asked again for it');
+});
+
+test('on an English interface the progress and the comparison speak English', async () => {
+  const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS, language: 'en'});
+  await page.show(TOOL);
+  assert.equal(page.byId('anTeamRobSummary').textContent, '7 study scopes; 1 with a consensus; 1 ready to compare; 2 still being assessed.');
+  assert.deepEqual(page.host.querySelector('#anTeamRobOverview').querySelectorAll('th').map(cell => cell.textContent),
+    ['Study', 'Result scope (comparison × outcome × time point)', 'Assessment tool and version', 'zhang', 'li', 'Consensus', 'Status', 'Actions']);
+  assert.deepEqual(progressRows(page).map(row => row.cells[6]).slice(0, 3),
+    ['Ready to compare', 'Waiting for assessments (0/2)', 'Waiting for assessments (1/2)']);
+  await page.click(page.byId('anTeamRobCompare-0'));
+  assert.deepEqual(compareHead(page), ['Assessment domain', 'li', 'zhang', 'Agreement']);
+  const lines = compareLines(page);
+  assert.deepEqual(lines[0].cells.slice(1), ['Lowbecause', 'Lowbecause', 'Same']);
+  assert.deepEqual(lines[3].cells.slice(1), ['Highthe outcome was self-reported', 'Lowbecause', 'Differs']);
+  assert.equal(page.byId('anTeamRobOnlyDiff').parentElement.textContent, 'Show only differing domains');
+});
+
+test('what the progress and the comparison show stays on screen while the review is asked again, and the two controls of the comparison stay as they are when the table below is drawn again; a card that holds nothing of the task yet is emptied as before', async () => {
+  /* The answer of the catalog is held from the second time on (the first load is not held). */
+  let held = null, asks = 0;
+  const hold = url => {
+    if (!url.endsWith(CATALOG) || ++asks < 2) return null;
+    let release;
+    held = {promise: new Promise(resolve => { release = resolve; }), release: () => release()};
+    return held;
+  };
+  const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS, hold});
+  await page.show(TOOL);
+  const before = page.byId('anTeamRobSummary').textContent;
+  /* The core data of the analysis page arrived: the review is asked again, and the answer is held. */
+  page.fire('reviewflow:analysis-core-loaded', {});
+  await flush();
+  assert.equal(page.byId('anTeamRobSummary')?.textContent, before, 'the progress stays on screen while the answer is on its way');
+  assert.equal(page.host.querySelector('#anTeamRobOverview').querySelector('tbody').querySelectorAll('tr').length, 7);
+  held.release();
+  await flush();
+  assert.equal(page.calls.filter(url => url.endsWith(CATALOG)).length, 2, 'the review was asked again');
+  assert.equal(page.byId('anTeamRobSummary').textContent, before, 'and is drawn again, the same, once the answer came');
+  /* In the comparison, the box and the picker stay as they are: only the part below them is drawn again. */
+  await page.click(page.byId('anTeamRobCompare-0'));
+  const box = page.byId('anTeamRobOnlyDiff'), pick = page.byId('anTeamRobComparePick');
+  const shown = () => page.host.querySelector('#anTeamRobCompareBody').querySelector('tbody').querySelectorAll('tr').length;
+  assert.equal(shown(), 6);
+  await chooseOnlyDiff(page, true);
+  assert.equal(page.byId('anTeamRobOnlyDiff'), box, 'the box is the same node: whatever has the focus on it keeps it');
+  assert.equal(page.byId('anTeamRobComparePick'), pick);
+  assert.equal(shown(), 1, 'the part below is drawn again');
+  await picked(page, 3);
+  assert.equal(page.byId('anTeamRobComparePick'), pick, 'the picker is the same node');
+  assert.equal(page.byId('anTeamRobOnlyDiff'), box);
+  assert.equal(box.checked, false, 'another row: shown whole again');
+  /* Asked again while the comparison is on screen (the row whose assessments agree on everything,
+     asked for the lines that differ: none, and said): the whole of it stays while the answer is on
+     its way; once the answer came the tab is drawn again from what was chosen. */
+  await chooseOnlyDiff(page, true);
+  page.fire('reviewflow:analysis-core-loaded', {});
+  await flush();
+  assert.equal(page.byId('anTeamRobOnlyDiff'), box, 'nothing of the comparison was replaced while the answer was on its way');
+  assert.equal(page.byId('anTeamRobCompareStatus').textContent, '一致');
+  held.release();
+  await flush();
+  assert.equal(page.byId('anTeamRobOnlyDiff').checked, true);
+  assert.equal(page.byId('anTeamRobCompareStatus').textContent, '一致', 'drawn again from what was chosen');
+  assert.equal(page.host.querySelector('#anTeamRobCompareBody').querySelector('tbody'), null, 'no table: nothing differs');
+  assert.notEqual(page.byId('anTeamRobComparePick'), pick, 'the picker of before gave way to a new one, drawn from what was chosen');
+  /* The card left and come back to holds nothing of the task: the panel is emptied while the answer
+     is on its way, and nothing of the task left behind is shown. */
+  await page.show('studies');
+  await page.show(TOOL);
+  assert.equal(page.byId('anTeamRobSummary'), null, 'emptied');
+  assert.equal(page.status(), '正在载入团队共评…');
+  held.release();
+  await flush();
+  assert.ok(page.byId('anTeamRobComparePick'), 'drawn again once the answer came');
+  assert.equal(page.byId('anTeamRobOnlyDiff').checked, false, 'from the start: nothing of what was chosen before is kept');
+  assert.equal(shown(), 6);
 });
