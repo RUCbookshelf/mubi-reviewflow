@@ -4,8 +4,9 @@
   「现在整理」。只有负责人看得到——能改流程设置的人（workflow-settings 的 can_manage）；
   别人连空壳都没有。
 - 导入被整理挡住的时候（导入接口回 409 library_compaction_in_progress）：导入页上写服务器
-  那句话，下面一行当前进度；整理一结束换成「可以重新导入了」，导入按钮恢复，选好的文件
-  还在。不自动重新导入。读不到状态（比如没有权限）就只有服务器那句话。
+  那句话，下面一行当前进度；整理一结束那句话收起来（它说的是「正在整理」），换成「可以重新
+  导入了」，导入按钮恢复，选好的文件还在。不自动重新导入。读不到状态（比如没有权限）就只有
+  服务器那句话。
 
 什么时候什么都不出现、一个请求都不发：/api/runtime 没报 library_compaction（开关关着、
 老服务器、读不到）——进入应用时读一次。桌面模式和服务器模式是同一块界面。
@@ -281,6 +282,9 @@
   }
   function paintProgress() {
     if (!refused.node) return;
+    /* 服务器那句话说的是「正在整理」：整理一结束它就不对了，收起来，只留「可以重新导入了」那一句怎么说
+       结束的（读不到状态时不知道结束没有，那句话照旧留着）。 */
+    refused.said.hidden = refused.over;
     refused.node.classList.toggle('is-over', refused.over);
     if (refused.over) {
       const [tone, words_] = endedWords(refused.view?.state);

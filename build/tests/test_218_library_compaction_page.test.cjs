@@ -801,6 +801,7 @@ test('a refused import: the sentence of the server, under it the progress; the b
     assert.equal(notice.parentElement.id, 'io-upload');
     assert.equal(notice.nextElementSibling.className, 'upload-submit', 'under the chosen files, above the import button');
     assert.equal(notice.querySelector('.rf-libcomp-import-said').textContent, '任务库正在后台整理，请稍等片刻再试。', 'the sentence of the server, as it came');
+    assert.equal(notice.querySelector('.rf-libcomp-import-said').hidden, false, 'on show while the pass runs');
     same(view.noticeLines(), ['正在整理，已处理 60 / 共 300 条'], 'the progress, in the words of the block');
     assert.equal(view.compaction.importHeld(), true, 'the import button waits');
     assert.ok(view.queue.rendered >= 1, 'the list of files was drawn again with the button waiting');
@@ -812,7 +813,9 @@ test('a refused import: the sentence of the server, under it the progress; the b
     await view.fire();
     assert.equal(view.timers.size, 0, 'the pass is over');
     same(view.noticeLines(), ['任务库整理完了，可以重新导入了。']);
-    assert.equal(view.notice().querySelector('.rf-libcomp-import-said').textContent, '任务库正在后台整理，请稍等片刻再试。', 'the sentence of the server stays');
+    /* The sentence of the server says the tidying is on its way: once the pass is over it would
+       contradict the line under it, so it is taken off show. */
+    assert.equal(view.notice().querySelector('.rf-libcomp-import-said').hidden, true, 'the sentence of the server is taken off show when the pass is over');
     assert.equal(view.compaction.importHeld(), false, 'the button is let go');
     assert.equal(view.notice().classList.contains('is-over'), true);
     assert.equal(files.textContent, chosen, 'the files are still there for the next try');
@@ -862,8 +865,8 @@ test('the pass is already over when the status is read: the line says how it end
     assert.equal(view.compaction.importRefused(refusal()), true);
     await flush();
     same(view.noticeLines(), [line], name + ' (' + JSON.stringify(answer.state) + ')');
-    assert.equal(view.notice().querySelector('.rf-libcomp-import-said').textContent, '任务库正在后台整理，请稍等片刻再试。',
-      name + ': the sentence of the server stays');
+    assert.equal(view.notice().querySelector('.rf-libcomp-import-said').hidden, true,
+      name + ': the sentence of the server (the tidying on its way) is not on show once the pass is over');
     assert.equal(view.compaction.importHeld(), false, name + ': the button is let go');
     assert.equal(view.notice().classList.contains('is-over'), true, name);
     same(view.timers.size, 0, name + ': nothing is followed');
@@ -889,24 +892,63 @@ test('the pass is followed and does not finish: the line says the tidying stoppe
       assert.equal(view.compaction.importRefused(refusal()), true);
       await flush();
       same(view.noticeLines(), ['正在整理，已处理 6 / 共 30 条'], 'while the pass runs: its progress');
+      assert.equal(view.notice().querySelector('.rf-libcomp-import-said').hidden, false, 'while the pass runs: the sentence of the server is on show');
       assert.equal(view.compaction.importHeld(), true, 'the import button waits');
       await view.fire();
       assert.equal(view.timers.size, 0, 'the pass is over: nothing more is read');
       same(view.noticeLines(), [line], 'the line says how the pass ended (' + end.state + ')');
-      assert.equal(view.notice().querySelector('.rf-libcomp-import-said').textContent, '任务库正在后台整理，请稍等片刻再试。');
+      assert.equal(view.notice().querySelector('.rf-libcomp-import-said').hidden, true, 'the pass is over: the sentence of the server is taken off show');
       assert.equal(view.compaction.importHeld(), false, 'the button is let go');
       assert.equal(view.notice().classList.contains('is-over'), true);
       assert.equal(files.textContent, chosen, 'the files are still there for the next try');
       same(view.posts(), [], 'nothing was imported again by itself');
       same(view.toasts, []);
-      /* A change of language says the line again in the new words. */
+      /* A change of language says the line again in the new words, and keeps the sentence of the server away. */
       const words = key => 'EN:' + key;
       view.page.T = (key, ...args) => words(args.length ? key.replace(/\{(\d)\}/g, (_, index) => args[+index] ?? '') : key);
       view.page.RFLang.get = () => 'en';
       await view.emit('reviewflow:language-changed');
       same(view.noticeLines(), ['EN:' + line], 'translated again after a change of language');
+      assert.equal(view.notice().querySelector('.rf-libcomp-import-said').hidden, true, 'a change of language does not bring the sentence back');
     }
   });
+
+/* After a pass is over the person may try again while the next pass is on its way: the sentence of the
+   server is on show again, with the progress under it, and goes once more when that pass is over. */
+test('a second refusal after the pass was over: the sentence of the server is on show again, then taken off with the end', async () => {
+  const answers = [job('failed', {error: {code: 'library_busy'}}), job('running', {phase: 'check'}), job('done', {records_total: 2, records_done: 2})];
+  const view = await openPage({answer: () => answers.length > 1 ? answers.shift() : answers[0]});
+  view.S.page = 'import';
+  assert.equal(view.compaction.importRefused(refusal()), true);
+  await flush();
+  same(view.noticeLines(), [STOPPED], 'the pass was already over when its status was read');
+  assert.equal(view.notice().querySelector('.rf-libcomp-import-said').hidden, true, 'its sentence is not on show');
+  assert.equal(view.compaction.importRefused(refusal()), true, 'a second refusal');
+  await flush();
+  assert.equal(view.notice().querySelector('.rf-libcomp-import-said').hidden, false, 'the sentence of the server is back');
+  assert.equal(view.notice().querySelector('.rf-libcomp-import-said').textContent, '任务库正在后台整理，请稍等片刻再试。');
+  same(view.noticeLines(), ['正在整理：检查记录…'], 'the pass is followed');
+  assert.equal(view.compaction.importHeld(), true);
+  assert.equal(view.notice().classList.contains('is-over'), false);
+  await view.fire();
+  assert.equal(view.timers.size, 0);
+  same(view.noticeLines(), [DONE]);
+  assert.equal(view.notice().querySelector('.rf-libcomp-import-said').hidden, true, 'and taken off again with the end');
+  assert.equal(view.compaction.importHeld(), false);
+});
+
+/* Whether the pass is over is known only from its status: when the status cannot be read the sentence
+   of the server stays on show, it being all the page has. */
+test('the status cannot be read after a refusal: the sentence of the server stays on show', async () => {
+  const view = await openPage({answer: () => { throw Object.assign(new Error('没有权限'), {status: 403}); }});
+  view.S.page = 'import';
+  assert.equal(view.compaction.importRefused(refusal()), true);
+  await flush();
+  assert.equal(view.notice().querySelector('.rf-libcomp-import-said').hidden, false);
+  assert.equal(view.notice().querySelector('.rf-libcomp-import-said').textContent, '任务库正在后台整理，请稍等片刻再试。');
+  same(view.noticeLines(), []);
+  assert.equal(view.notice().classList.contains('is-over'), false);
+});
 
 test('only the refusal of a running pass is taken; anything else is left to the page', async () => {
   const view = await openPage();

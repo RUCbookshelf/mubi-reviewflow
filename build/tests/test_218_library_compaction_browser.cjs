@@ -10,7 +10,8 @@
  *  - leaving the page (another page, another task, a reload) stops or takes up the reading again;
  *  - an import refused by a running pass, the synchronous answer and the background job alike: the
  *    sentence of the server, under it the progress, the import button waits, the chosen files stay;
- *    when the pass is over the line says so and the button is back; nothing is imported again;
+ *    when the pass is over the line says so, the sentence of the server goes (it says the tidying is
+ *    on its way) and the button is back; nothing is imported again;
  *    when the pass ends another way, failed or interrupted, the line says that instead (only a
  *    pass that got done says the tidying is finished), and the Arabic interface says it in Arabic;
  *  - a server that does not report the switch: nothing of the tidying, not one request, and the
@@ -649,17 +650,27 @@ const justDone = (page, status) => page.evaluate(arg => T('刚刚整理完。处
           body: JSON.stringify({ job_id: jobId, status: 'queued', status_url: `${base}/import-jobs/${jobId}` }) });
       });
       if (way === 'background') await tab.route(isJob, answerJob);
-      /* The Arabic page is not compared word by word: both lines are said, in Arabic. */
+      /* The Arabic page is not compared word by word: the lines are said, in Arabic. */
       const arabic = tab !== page;
-      const saidInArabic = (state, label) => {
+      const noChinese = (state, label) => {
         assert.equal(/[\u4e00-\u9fff]/.test(state.said + state.progress), false, `${label}: no Chinese is left on the Arabic interface`);
+      };
+      const bothLinesInArabic = (state, label) => {
+        noChinese(state, label);
         assert.ok(state.said.length > 10 && state.progress.length > 10, `${label}: both lines are said (${JSON.stringify(state)})`);
+      };
+      const endLineInArabic = (state, label) => {
+        noChinese(state, label);
+        assert.ok(state.progress.length > 10, `${label}: the line of the end is said (${JSON.stringify(state)})`);
       };
       const look = () => tab.evaluate(selector => {
         const notice = document.querySelector(selector);
+        const said = notice?.querySelector('.rf-libcomp-import-said');
         const start = document.getElementById('ioImportStart');
         return { shown: !!notice && !notice.hidden,
-          said: notice?.querySelector('.rf-libcomp-import-said')?.textContent || '',
+          said: said?.textContent || '',
+          /* On show means seen: not hidden, and with a place on the page. */
+          saidShown: !!said && !said.hidden && said.getClientRects().length > 0,
           progress: notice?.querySelector('.rf-libcomp-import-progress')?.textContent || '',
           bar: !!notice?.querySelector('.rf-libcomp-track:not([hidden])'),
           disabled: start.disabled,
@@ -682,7 +693,8 @@ const justDone = (page, status) => page.evaluate(arg => T('刚刚整理完。处
       const waiting = await look();
       note(`the refused import (${way}, ${ending}), waiting`, waiting);
       assert.equal(waiting.shown, true);
-      if (arabic) saidInArabic(waiting, 'while waiting');
+      assert.equal(waiting.saidShown, true, 'while the pass runs the sentence of the server is on show');
+      if (arabic) bothLinesInArabic(waiting, 'while waiting');
       else {
         assert.equal(waiting.said, SAID, 'the sentence of the server');
         assert.equal(waiting.progress, '正在整理，已处理 60 / 共 300 条', 'under it the progress');
@@ -708,9 +720,11 @@ const justDone = (page, status) => page.evaluate(arg => T('刚刚整理完。处
       const over = await look();
       note(`the refused import (${way}, ${ending}), over`, over);
       assert.equal(over.shown, true);
-      if (arabic) saidInArabic(over, 'at the end');
+      /* The sentence of the server says the tidying is on its way: once the pass is over it would
+         contradict the line under it, so it is not on show any more (looked at, not only read). */
+      assert.equal(over.saidShown, false, `${way}, ${ending}: the sentence of the server is taken off show when the pass is over`);
+      if (arabic) endLineInArabic(over, 'at the end');
       else {
-        assert.equal(over.said, SAID);
         /* Of the three lines only the one of how the pass ended is said. */
         for (const [kind, line] of Object.entries(ENDED)) {
           assert.equal(over.progress.includes(line), kind === ending, `${ending}: the line of "${kind}" is ${kind === ending ? '' : 'not '}said`);
