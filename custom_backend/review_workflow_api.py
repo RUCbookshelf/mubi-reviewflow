@@ -2197,33 +2197,56 @@ class WorkflowRuntime:
                 rows[key] = {"present": True, "decision": decision}
         return rows
 
+    @staticmethod
+    def _article_summary_blocks(conn: sqlite3.Connection, keys) -> dict[str, dict]:
+        """articles 表的按键窄读（≤200/块，一块一条语句）。"""
+        rows: dict[str, dict] = {}
+        for i in range(0, len(keys), _KEYED_READ_PAGE):
+            block = list(keys[i:i + _KEYED_READ_PAGE])
+            marks = ",".join("?" for _ in block)
+            found = conn.execute(
+                "SELECT zotero_key,title,authors,journal,year,doi,"
+                f"item_type FROM articles WHERE zotero_key IN ({marks})",
+                block).fetchall()
+            rows.update({row[0]: dict(row) for row in found})
+        return rows
+
     def _compact_articles_on_scope(self, scope, keys) -> dict[str, dict]:
-        """owner 分页域文章摘要：经 plan 保留的 holder 见证 reader 按键窄读
-        （≤200/块）；无可用保留 reader 的键摘要缺省（gate 事实仍完整）。"""
+        """按键文章摘要：属主目录先（与非团队队列同一来源）——经 plan 保留
+        的 owner 连接成批窄读（≤200/块）；属主目录覆盖不到的键再从 plan 保留
+        的 holder 见证 reader 补（同款窄读；单条坏了照旧跳过，不遮蔽其他键）；
+        两边都取不到的键摘要缺省（gate 事实仍完整）。属主目录本身读不出来
+        → 503（包 I 同款收口），不再静默落空——落空曾让刚导入完的团队任务
+        的工作队列行题录几列全 null（那时没有任何完成见证，selected_paths
+        为空，摘要整表取不到）。"""
         plan = scope.keyed_plan()
         if plan is None:
             return {}
-        for path in plan.selected_paths:
-            conn = scope.witness_connection(path)
-            if conn is None:
-                continue
+        keys = list(dict.fromkeys(keys))
+        rows: dict[str, dict] = {}
+        if keys:
             try:
-                if not store.has_table(conn, "articles"):
+                conn = scope._owner_conn_or_none()
+                if conn is not None and store.has_table(conn, "articles"):
+                    rows = self._article_summary_blocks(conn, keys)
+            except sqlite3.Error as exc:
+                raise self._screener_library_503() from exc
+            missing = [key for key in keys if key not in rows]
+            for path in plan.selected_paths:
+                if not missing:
+                    break
+                wconn = scope.witness_connection(path)
+                if wconn is None:
                     continue
-                rows: dict[str, dict] = {}
-                for i in range(0, len(keys), _KEYED_READ_PAGE):
-                    block = list(keys[i:i + _KEYED_READ_PAGE])
-                    marks = ",".join("?" for _ in block)
-                    found = conn.execute(
-                        "SELECT zotero_key,title,authors,journal,year,doi,"
-                        f"item_type FROM articles WHERE zotero_key IN ({marks})",
-                        block).fetchall()
-                    rows.update({row[0]: dict(row) for row in found})
-                if rows:
-                    return rows
-            except sqlite3.Error:
-                continue
-        return {}
+                try:
+                    if not store.has_table(wconn, "articles"):
+                        continue
+                    found = self._article_summary_blocks(wconn, missing)
+                except sqlite3.Error:
+                    continue
+                rows.update(found)
+                missing = [key for key in missing if key not in found]
+        return rows
 
     @staticmethod
     def _keyed_counts(keys, items_by_key, item_errors) -> dict:
