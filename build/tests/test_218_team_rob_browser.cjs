@@ -2728,6 +2728,59 @@ async function main() {
       try { await theFlow(); } catch (error) { flowStopped = [String(error.message || error).split('\n')[0].slice(0, 300), String(error.stack || '').split('\n').slice(1, 3).join(' ').slice(0, 300)]; throw error; }
     });
 
+    /* ---- A run of the analysis, then a control changed: the result gives way. ---- */
+    await check('after a run of the analysis a control changed gives the result up: the table, the caption and the status line go, and the focus stays on the control', async () => {
+      const page = await open(browser, adjudicator.token);
+      pages.push(page);
+      await pickTheTask(page, team);
+      await learned(page);
+      await review(page);
+      await settled(page, 'reconciler');
+      await toSensitivity(page);
+      /* RoB 2 read by the consensus, on its overall judgement: the boxes of what to exclude on are the three judgements then (QUADAS-2 records no overall judgement). */
+      await page.locator('#anTeamRobSenTool').selectOption({ label: 'RoB 2 · 2019-08-22 · 分配效应' });
+      const consensusLabel = (await page.locator('#anTeamRobSenWhose option').evaluateAll(nodes => nodes.map(node => node.textContent))).find(text => text.startsWith('共识'));
+      await page.locator('#anTeamRobSenWhose').selectOption({ label: consensusLabel });
+      await page.locator('#anTeamRobSenTarget').selectOption('overall');
+      /* The judgement only the study of the flow carries: excluding it leaves two studies. */
+      const carried = (await must(team.base + RECORDS, { token: adjudicator.token })).records
+        .filter(row => row.record_kind === 'consensus' && ['TR-S1', 'TR-S2'].includes(row.study_id) && row.framework === 'RoB 2').map(row => row.overall?.judgement);
+      const word = ['low', 'some concerns', 'high'].find(judgement => !carried.includes(judgement));
+      await page.locator('#anTeamRobSenModel').selectOption('fixed');
+      await page.locator('[data-an-team-exclude="' + word + '"]').check();
+      const runOnce = async () => {
+        await page.locator('#anTeamRobSenRun').click();
+        try { await resultDrawn(page, 2); }
+        catch (error) {
+          /* What the page says instead of the result: the refusal of the server, or a control that is not what it was meant to be. */
+          const seen = await sensitivityShown(page);
+          note('the analysis did not draw two lines', { status: seen.status, studies: seen.studies, why: seen.why, run: seen.run,
+            whose: seen.whose && seen.whose[0], target: seen.target && seen.target[0], model: seen.model && seen.model[0], interval: seen.interval && seen.interval[0],
+            boxes: seen.boxes.map(box => box.slice(0, 2)), rows: seen.rows });
+          await shot(page, 'team-rob-83-run-not-drawn');
+          throw error;
+        }
+      };
+      const given = async id => {
+        assert.equal(await page.locator('#anTeamRobSensitivityBody table').count(), 0, id + ': the table of the result is gone');
+        assert.equal(await page.locator('#anTeamRobSensitivityCaption, #anTeamRobSensitivityViewing').count(), 0, id + ': the caption is gone');
+        assert.equal((await page.locator('#anTeamRobSensitivityStatus').textContent()).trim(), '', id + ': the status line is empty');
+        assert.deepEqual(await focusOn(page), { id, field: '' }, id + ': the focus stays on the control');
+      };
+      /* This task has one result scope only: the scope is not among the controls changed here (the
+         page-script test changes all six); the model and the interval are. */
+      await runOnce();
+      await page.locator('#anTeamRobSenModel').focus();
+      await page.locator('#anTeamRobSenModel').selectOption('random');
+      await given('anTeamRobSenModel');
+      await runOnce();
+      await page.locator('#anTeamRobSenInterval').focus();
+      await page.locator('#anTeamRobSenInterval').selectOption('hksj');
+      await given('anTeamRobSenInterval');
+      await shot(page, 'team-rob-83-result-gave-way');
+      await closePages([page]);
+    });
+
 
     await check('two consensus records of one study in one set: the server refuses one row per study, the page says why and names the study, and offers one row per assessment, which is drawn with the revision of each record; robvis would not take it', async () => {
       /* A second consensus of the Mountain study, made through the API as the adjudicator, in the set of the first. (The River study has a consensus of its own by now, in the same set: it is one more row where the chart goes one row per record.) */
@@ -3143,50 +3196,6 @@ async function main() {
       await shot(page, 'team-rob-82-saved-while-asked-again');
       await page.unroute(saveRoute);
       await page.unroute(listRoute);
-      await closePages([page]);
-    });
-
-    /* ---- A run of the analysis, then a control changed: the result gives way. ---- */
-    await check('after a run of the analysis a control changed gives the result up: the table, the caption and the status line go, and the focus stays on the control', async () => {
-      const page = await open(browser, adjudicator.token);
-      pages.push(page);
-      await pickTheTask(page, team);
-      await learned(page);
-      await review(page);
-      await settled(page, 'reconciler');
-      await toSensitivity(page);
-      /* RoB 2 read by the consensus, on its overall judgement: the boxes of what to exclude on are the three judgements then (QUADAS-2 records no overall judgement). */
-      await page.locator('#anTeamRobSenTool').selectOption({ label: 'RoB 2 · 2019-08-22 · 分配效应' });
-      const consensusLabel = (await page.locator('#anTeamRobSenWhose option').evaluateAll(nodes => nodes.map(node => node.textContent))).find(text => text.startsWith('共识'));
-      await page.locator('#anTeamRobSenWhose').selectOption({ label: consensusLabel });
-      await page.locator('#anTeamRobSenTarget').selectOption('overall');
-      /* The judgement only the study of the flow carries: excluding it leaves two studies. */
-      const carried = (await must(team.base + RECORDS, { token: adjudicator.token })).records
-        .filter(row => row.record_kind === 'consensus' && ['TR-S1', 'TR-S2'].includes(row.study_id) && row.framework === 'RoB 2').map(row => row.overall?.judgement);
-      const word = ['low', 'some concerns', 'high'].find(judgement => !carried.includes(judgement));
-      await page.locator('#anTeamRobSenModel').selectOption('fixed');
-      await page.locator('[data-an-team-exclude="' + word + '"]').check();
-      const runOnce = async () => {
-        await page.locator('#anTeamRobSenRun').click();
-        await resultDrawn(page, 2);
-      };
-      const given = async id => {
-        assert.equal(await page.locator('#anTeamRobSensitivityBody table').count(), 0, id + ': the table of the result is gone');
-        assert.equal(await page.locator('#anTeamRobSensitivityCaption, #anTeamRobSensitivityViewing').count(), 0, id + ': the caption is gone');
-        assert.equal((await page.locator('#anTeamRobSensitivityStatus').textContent()).trim(), '', id + ': the status line is empty');
-        assert.deepEqual(await focusOn(page), { id, field: '' }, id + ': the focus stays on the control');
-      };
-      /* This task has one result scope only: the scope is not among the controls changed here (the
-         page-script test changes all six); the model and the interval are. */
-      await runOnce();
-      await page.locator('#anTeamRobSenModel').focus();
-      await page.locator('#anTeamRobSenModel').selectOption('random');
-      await given('anTeamRobSenModel');
-      await runOnce();
-      await page.locator('#anTeamRobSenInterval').focus();
-      await page.locator('#anTeamRobSenInterval').selectOption('hksj');
-      await given('anTeamRobSenInterval');
-      await shot(page, 'team-rob-83-result-gave-way');
       await closePages([page]);
     });
 
