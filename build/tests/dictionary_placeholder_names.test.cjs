@@ -272,3 +272,13 @@ test('placeholder order follows each language word order and every divergence is
   assert.ok(ORDER_EXCEPTIONS.length >= 30, 'the order exception list lost entries');
   assert.deepEqual(problems, [], `\n${problems.join('\n')}`);
 });
+
+test('The long Serbian sign-in copyright uses the localized brand and keeps the author credit', {timeout: 5000}, () => {
+  const matches = inlineTables().map(row => row.slots)
+    .filter(row => row[0]?.startsWith?.('© 2026 木笔 ReviewFlow · '));
+  assert.equal(matches.length, 1);
+  const [row] = matches;
+  const credit = row[0].split('developed by ')[1];
+  assert.ok(credit);
+  assert.equal(row[8], '© 2026 Mubi ReviewFlow · Платформа за заједнички одабир литературе. Аутор: ' + credit);
+});
