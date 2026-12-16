@@ -246,10 +246,12 @@
     drawPanel();
   }
   /* The tabs there are: none while the review may not be shown on this task or the server has not
-     said who the one who asks is. */
-  const tabKeys = () => teamEntry() && (known || me) && !loading && !failure ? tabsFor(roleOf(me)) : [];
-  /* The tabs whose content is drawn again in place. */
-  const TABLE_TABS = {overview: 'anTeamRobOverview', compare: 'anTeamRobCompare', consensus: 'anTeamRobConsensus', chart: 'anTeamRobChart',
+     said who the one who asks is. While the review is asked again they stay as they were (the strip
+     is not emptied first): a tab that is no longer the one who asks's goes once the answer is in. */
+  const tabKeys = () => teamEntry() && (known || me) && !failure ? tabsFor(roleOf(me)) : [];
+  /* The tabs whose content is drawn again in place: the list of one's own assessments, with the form
+     being filled on it, stays on screen while the review is asked again, as the others do. */
+  const TABLE_TABS = {mine: 'anTeamRobMine', overview: 'anTeamRobOverview', compare: 'anTeamRobCompare', consensus: 'anTeamRobConsensus', chart: 'anTeamRobChart',
     sensitivity: 'anTeamRobSensitivity', export: 'anTeamRobExport'};
   /* The control inside the panel that has the focus: its id; the name it gives its field (with or
      without a colon: an assessment domain's "rationale:…" or a consensus note's "consensus_rationale");
@@ -273,9 +275,9 @@
      field name: it is a new node then. */
   let resumeFocus = '';
   function drawPanel() {
-    /* While the review is asked again (the core data of the analysis page arrived), what the
-       progress, the comparison or the consensus shows stays on screen until the answer comes: only a
-       card that holds nothing of the task yet (entered just now, or left and come back to) is emptied. */
+    /* While the review is asked again (the core data of the analysis page arrived, or a role changed),
+       what is on screen stays until the answer comes: only a card that holds nothing of the task yet
+       (entered just now, or left and come back to) is emptied. */
     const kept = TABLE_TABS[active];
     if (loading && kept && catalog && byId(kept)) { resumeFocus = heldInPanel() || resumeFocus; return; }
     const focused = kept ? heldInPanel() : '';
@@ -304,8 +306,8 @@
   }
   function draw() {
     if (!onScreen()) return;
-    const role = roleOf(me), keys = tabKeys(), answered = teamEntry() && !loading && !failure && (known || me);
-    /* The banner says who the one who asks is once the server said it; a member with no role is told so. */
+    const role = roleOf(me), keys = tabKeys(), answered = teamEntry() && !failure && (known || me);
+    /* The banner says who the one who asks is once the server said it; a member with no role is told so. It stays while the review is asked again. */
     banner.textContent = answered ? T(BANNERS[role]) : '';
     banner.hidden = !banner.textContent;
     /* The owner is an assessor too: say why the others' assessments stay folded, and offer to show them. */

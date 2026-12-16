@@ -3696,3 +3696,26 @@ test('the focus comes back, after the review was asked again, to a control of th
   await flush();
   assert.equal(page.host.querySelector('[data-an-team-exclude="high"]').focused, true, 'and the box of what to exclude on');
 });
+
+test('a form being filled stays on screen while the review is asked again: the tabs stay, nothing is cleared, what is typed meanwhile goes in, and the focus stays in the field', async () => {
+  const {hold, held} = heldCatalog();
+  const page = await harness({me: CODER, catalog: DATA, records: [record()], hold});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobAct-1-start'));
+  await page.fill('tool', toolKey(MAPPINGS[2]));
+  const field = await page.fill('rationale:randomization process', 'typed before');
+  const tabs = page.tabs(), strip = page.tabKeys(), banner = page.banner().textContent;
+  field.focus();
+  page.fire('reviewflow:analysis-core-loaded', {});
+  await flush();
+  assert.deepEqual([page.tabKeys(), page.tabs() === tabs, page.banner().textContent, !!page.byId('anTeamRobForm'), page.status()], [strip, true, banner, true, ''], 'the tabs are the same nodes, the banner stays, the form is on screen and nothing says it is loading');
+  const during = await page.fill('rationale:missing outcome data', 'typed while the answer was on its way');
+  during.focus();
+  held.release();
+  await flush();
+  assert.ok(page.byId('anTeamRobForm'), 'the form is drawn again');
+  assert.equal(page.control('rationale:missing outcome data').value, 'typed while the answer was on its way');
+  assert.equal(page.control('rationale:randomization process').value, 'typed before');
+  assert.equal(page.control('rationale:missing outcome data').focused, true, 'the focus stays in the field that had it');
+});
+
