@@ -28,13 +28,13 @@ status.pending_review|还没核对|Not reviewed yet|Pas encore vérifié|Ещё 
 status.not_started|没人填|Not started|Pas commencé|Не начато|Sin empezar|未記入|Não iniciado|Nicht begonnen|Није започето|시작 안 됨
 status.consensus|已核对|Reviewed|Vérifié|Проверено|Revisado|確認済み|Revisado|Geprüft|Проверено|검토됨
 status.revision_mismatch|字段改过，需重核|Field changed; review again|Champ modifié ; à revérifier|Поле изменено; проверьте снова|Campo modificado; revisar de nuevo|項目が変更されました。要再確認|Campo alterado; revisar de novo|Feld geändert; erneut prüfen|Поље је промењено; проверити поново|항목이 변경됨. 다시 검토 필요
-agreement|一致率|Agreement|Accord|Согласие|Acuerdo|一致率|Concordância|Übereinstimmung|Слагање|일치율
+agreement|一致率|Agreement|Accord|Согласие|Acuerdo|一致率|Concordância|Übereinstimmung|Стопа сагласности|일치율
 agreement_pair|{0} 和 {1}：{2}%|{0} vs {1}: {2}%|{0} et {1} : {2} %|{0} и {1}: {2} %|{0} y {1}: {2} %|{0} と {1}：{2}%|{0} e {1}: {2}%|{0} und {1}: {2} %|{0} и {1}: {2}%|{0}와 {1}: {2}%
 agreement_none|这两位还没有都填过的文献。|These two coders have no records in common yet.|Ces deux codeurs n’ont pas encore de rapports en commun.|У этих двух кодировщиков пока нет общих отчётов.|Estos dos codificadores aún no tienen informes en común.|この 2 人のコーダーには、まだ両方が記入した文献がありません。|Estes dois codificadores ainda não têm relatórios em comum.|Diese beiden Kodierer haben noch keine gemeinsamen Berichte.|Ова два кодера још немају заједничке извештаје.|이 두 코더는 아직 함께 작성한 문헌이 없습니다.
 agreement_kappa|Kappa {0}|Kappa {0}|Kappa {0}|Kappa {0}|Kappa {0}|Kappa {0}|Kappa {0}|Kappa {0}|Kappa {0}|Kappa {0}
 agreement_mad|平均差 {0}|Mean difference {0}|Différence moyenne {0}|Средняя разность {0}|Diferencia media {0}|平均差 {0}|Diferença média {0}|Mittlere Differenz {0}|Средња разлика {0}|평균 차이 {0}
 unfilled|{0} 个字段没填|{0} fields unfilled|{0} champs non remplis|{0} полей не заполнено|{0} campos sin rellenar|{0} 個の項目が未記入|{0} campos sem preencher|{0} Felder nicht ausgefüllt|{0} поља нису попуњена|{0}개 항목 미입력
-unfilled_cell|没填|Not filled|Non rempli|Не заполнено|Sin rellenar|未記入|Não preenchido|Nicht ausgefüllt|Није попуњено|미입력
+unfilled_cell|没填|Not filled|Non rempli|Не заполнено|Sin rellenar|未記入|Não preenchido|Nicht ausgefüllt|Није унето|미입력
 coder_column|编码员|Coder|Codeur|Кодировщик|Codificador|コーダー|Codificador|Kodierer|Кодер|코더
 adopt|用{0}的|Use the value of {0}|Prendre la valeur de {0}|Взять значение {0}|Usar el de {0}|{0}の値を使う|Usar o de {0}|Wert von {0} übernehmen|Узети вредност од {0}|{0}의 값 사용
 manual|手改|Edit manually|Saisir soi-même|Вписать вручную|Editar a mano|手で入力|Editar manualmente|Selbst eingeben|Ручно унети|직접 입력
@@ -101,7 +101,7 @@ freeze_n|第 {0} 版|Version {0}|Version {0}|Версия {0}|Versión {0}|第 {
 freeze_list_version|版本|Version|Version|Версия|Versión|版|Versão|Version|Верзија|버전
 freeze_list_by|冻结人|Frozen by|Figé par|Кем заморожено|Congelada por|凍結者|Congelada por|Fixiert von|Замрзнуо|동결한 사람
 freeze_list_when|时间|Time|Date et heure|Время|Fecha y hora|日時|Data e hora|Zeit|Време|시각
-freeze_list_scale|规模|Size|Taille|Размер|Tamaño|規模|Tamanho|Umfang|Величина|규모
+freeze_list_scale|规模|Size|Taille|Размер|Tamaño|規模|Tamanho|Umfang|Обим|규모
 freeze_list_digest|校验码|Checksum|Somme de contrôle|Контрольная сумма|Suma de comprobación|チェックサム|Soma de verificação|Prüfsumme|Контролна сума|체크섬
 freeze_prev|上一版|Previous version|Version précédente|Предыдущая версия|Versión anterior|前の版|Versão anterior|Vorherige Version|Претходна верзија|이전 버전
 freeze_next|下一版|Next version|Version suivante|Следующая версия|Versión siguiente|次の版|Próxima versão|Nächste Version|Следећа верзија|다음 버전

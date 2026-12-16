@@ -2182,7 +2182,7 @@
     "原稿に収録する文献の範囲",
     "Âmbito das referências do manuscrito",
     "Literaturumfang des Manuskripts",
-    "Obuhvat literature u rukopisu",
+    "Обухват литературе у рукопису",
     "원고에 포함할 문헌 범위"
   ],
   [
@@ -2194,7 +2194,7 @@
     "採用文献のみ",
     "Apenas relatórios incluídos",
     "Nur eingeschlossene Berichte",
-    "Samo uključeni izveštaji",
+    "Само укључени извештаји",
     "포함된 문헌만"
   ],
   [
@@ -2206,7 +2206,7 @@
     "現在のライブラリの全件（未採用の文献を含む）",
     "Toda a biblioteca atual (incluindo relatórios não incluídos)",
     "Gesamte aktuelle Bibliothek (einschließlich nicht eingeschlossener Berichte)",
-    "Cela trenutna biblioteka (sa neuključenim izveštajima)",
+    "Цела тренутна библиотека (са неукљученим извештајима)",
     "현재 문헌함 전체 (미포함 문헌 포함)"
   ],
   [
@@ -2218,7 +2218,7 @@
     "フロー図には固定済みスナップショットを使用します。研究特性と参考文献は現在のライブラリに基づきます。",
     "O fluxograma usa o instantâneo congelado. As características dos estudos e as referências vêm da biblioteca atual.",
     "Das Flussdiagramm nutzt den eingefrorenen Stand. Studienmerkmale und Literaturangaben stammen aus der aktuellen Bibliothek.",
-    "Dijagram toka koristi zamrznuti snimak. Karakteristike studija i reference potiču iz trenutne biblioteke.",
+    "Дијаграм тока користи замрзнути снимак. Карактеристике студија и референце потичу из тренутне библиотеке.",
     "흐름도는 확정된 스냅샷을 사용합니다. 연구 특성과 참고문헌은 현재 문헌함을 사용합니다."
   ],
   [

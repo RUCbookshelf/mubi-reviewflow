@@ -381,8 +381,9 @@ class StaticGuardTests(unittest.TestCase):
         # the task library tidying sentences joined the interface dictionary
         # The import page says how a tidying pass that blocked the import ended (finished, stopped, stopped halfway)
         # the read-only task sentence of the tags block; re-pinned after the Serbian columns and this sentence met on the line
-        pinned_token = '20261215-srfix13-readonly'
-        pinned_sha256 = 'b3ec329b581bc9e5ed53fcf394f11243b5560a92280ea61e5a659f734c737fec'
+        # serbian cyrillic repairs of english and brand cells
+        pinned_token = '20261216-srf10'
+        pinned_sha256 = '13258dcaf3ebab741fc500b31e0d97ad09c51a8f367209086fcfcb54283e5af6'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')

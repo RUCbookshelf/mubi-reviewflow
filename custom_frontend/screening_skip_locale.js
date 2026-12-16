@@ -5,11 +5,11 @@
   const rows = [
     row(['workflow.skip', 'pilot.decision_skip', 'pilot.decision_maybe'], [
       '暂时跳过', 'Skip for now', 'Passer pour le moment', 'Пропустить пока', 'Omitir por ahora',
-      'いったんスキップ', 'Pular por enquanto', 'Vorerst überspringen', 'Preskoči za sada', '일단 건너뛰기',
+      'いったんスキップ', 'Pular por enquanto', 'Vorerst überspringen', 'Прескочи за сада', '일단 건너뛰기',
     ]),
     row(['workflow.skip_shortcut'], [
       '2 暂时跳过', '2 Skip for now', '2 Passer pour le moment', '2 Пропустить пока', '2 Omitir por ahora',
-      '2 いったんスキップ', '2 Pular por enquanto', '2 Vorerst überspringen', '2 Preskoči za sada', '2 일단 건너뛰기',
+      '2 いったんスキップ', '2 Pular por enquanto', '2 Vorerst überspringen', '2 Прескочи за сада', '2 일단 건너뛰기',
     ]),
     row(['workflow.skip_pending'], [
       '还有 {pending} 篇未筛选（其中 {skipped} 篇为跳过）',
@@ -20,13 +20,13 @@
       '未判定の文献は {pending} 件です（うちスキップ済み {skipped} 件）。',
       'Restam {pending} registros para triagem ({skipped} pulados).',
       'Noch {pending} Einträge zu prüfen (davon {skipped} übersprungen).',
-      'Preostalo je {pending} zapisa za pregled ({skipped} preskočeno).',
+      'Преостало је {pending} записа за преглед ({skipped} прескочено).',
       '미검토 문헌이 {pending}건 남았습니다(건너뛴 문헌 {skipped}건).',
     ]),
     row(['workflow.skip_next'], [
       '跳到下一篇', 'Go to the next pending record', 'Passer à la prochaine référence à examiner',
       'Перейти к следующей непроверенной записи', 'Ir al siguiente registro pendiente', '次の未判定文献へ',
-      'Ir para o próximo registro pendente', 'Zum nächsten offenen Eintrag', 'Idi na sledeći nerešeni zapis', '다음 미검토 문헌으로',
+      'Ir para o próximo registro pendente', 'Zum nächsten offenen Eintrag', 'Иди на следећи нерешени запис', '다음 미검토 문헌으로',
     ]),
     row(['workflow.reason_shortcuts'], [
       'Shift+方向键选理由，Shift+Enter 确认排除',
@@ -37,7 +37,7 @@
       'Shift+矢印キーで理由を選択し、Shift+Enter で除外を確定します。',
       'Shift+setas para escolher um motivo. Shift+Enter confirma a exclusão.',
       'Mit Umschalt+Pfeiltasten einen Grund wählen. Umschalt+Enter bestätigt den Ausschluss.',
-      'Shift+strelice biraju razlog. Shift+Enter potvrđuje isključenje.',
+      'Shift+стрелице бирају разлог. Shift+Enter потврђује искључење.',
       'Shift+방향키로 사유를 선택하고 Shift+Enter로 제외를 확정합니다.',
     ]),
     row(['workflow.skip_decision_exists'], [
@@ -49,7 +49,7 @@
       'この文献にはすでに判定があります。再判定するには取り消してください。',
       'Já há uma decisão sobre este registro. Desfaça-a para voltar a avaliá-lo.',
       'Für diesen Eintrag gibt es bereits eine Entscheidung. Machen Sie sie rückgängig, um erneut zu prüfen.',
-      'Ovaj zapis već ima odluku. Opozovite je za ponovni pregled.',
+      'Овај запис већ има одлуку. Опозовите је за поновни преглед.',
       '이 문헌은 이미 판정되었습니다. 다시 검토하려면 기존 판정을 취소하세요.',
     ]),
     row(['pilot.maybe_retired'], [
@@ -61,7 +61,7 @@
       '採用または除外を保存してください。後で判断する場合はいったんスキップしてください。',
       'Salve Incluir ou Excluir. Para decidir depois, escolha Pular por enquanto.',
       'Speichern Sie Einschließen oder Ausschließen. Wählen Sie Vorerst überspringen, um später zu entscheiden.',
-      'Sačuvajte odluku Uključi ili Isključi. Za kasniju odluku izaberite Preskoči za sada.',
+      'Сачувајте одлуку Укључи или Искључи. За каснију одлуку изаберите Прескочи за сада.',
       '포함 또는 제외를 저장하세요. 나중에 결정하려면 일단 건너뛰기를 선택하세요.',
     ]),
     row(['pilot.reanswer_maybe'], [
@@ -73,7 +73,7 @@
       '前回は保留でした。採用または除外で回答し直してください。',
       'A resposta anterior foi Em dúvida. Responda novamente com Incluir ou Excluir.',
       'Die vorherige Antwort war Unsicher. Antworten Sie erneut mit Einschließen oder Ausschließen.',
-      'Prethodni odgovor je bio Neodlučno. Odgovorite ponovo sa Uključi ili Isključi.',
+      'Претходни одговор је био Неодлучно. Одговорите поново са Укључи или Искључи.',
       '이전 답변은 보류였습니다. 포함 또는 제외를 다시 선택하세요.',
     ]),
     row(['pilot.gold_incomplete_maybe'], [
@@ -85,7 +85,7 @@
       '従来の基準回答の保留は未入力扱いです。採用または除外で付け直す必要があります。',
       'Respostas de referência antigas marcadas Em dúvida contam como ausentes. É preciso marcar Incluir ou Excluir.',
       'Alte unsichere Referenzantworten gelten als fehlend. Sie müssen als Einschließen oder Ausschließen markiert werden.',
-      'Stari neodlučni referentni odgovori smatraju se nedostajućim. Potrebna je odluka Uključi ili Isključi.',
+      'Стари неодлучни референтни одговори сматрају се недостајућим. Потребна је одлука Укључи или Искључи.',
       '기존 기준 답변 중 보류는 미표시로 간주합니다. 포함 또는 제외로 다시 표시해야 합니다.',
     ]),
     row(['pilot.item_already_answered'], [
@@ -93,7 +93,7 @@
       'Cette référence d’entraînement a déjà une réponse et ne peut pas être reportée.', 'На эту тренировочную запись уже ответили. Её нельзя пропустить.',
       'Este registro de práctica ya tiene respuesta y no se puede omitir.', 'この練習文献は回答済みのためスキップできません。',
       'Este registro de treino já foi respondido e não pode ser pulado.', 'Dieser Trainingseintrag wurde beantwortet und kann nicht übersprungen werden.',
-      'Na ovaj zapis za vežbanje već je odgovoreno i ne može se preskočiti.', '이미 답변한 훈련 문헌은 건너뛸 수 없습니다.',
+      'На овај запис за вежбање већ је одговорено и не може се прескочити.', '이미 답변한 훈련 문헌은 건너뛸 수 없습니다.',
     ]),
   ];
   RFLang.register(rows);
