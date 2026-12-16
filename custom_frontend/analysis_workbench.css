@@ -409,6 +409,12 @@ body[data-workspace="analysis"] #whoName {min-width:0;overflow-wrap:anywhere}
 .page[data-p="analysis"] .an-team-rob-controls {display:flex;flex-wrap:wrap;gap:10px 16px;align-items:flex-end;margin-bottom:12px}
 /* A control takes the width of its widest option, no more: in English too the button that asks stays on the row of the controls. */
 .page[data-p="analysis"] .an-team-rob-controls .an-team-rob-field {margin:0;max-width:none;min-width:190px;flex:0 1 auto}
+/* The chart on a window that is not narrow: its four controls share the row with the button that asks.
+   Sized by their widest option, in English, they pushed the button to a second row. (On a narrow
+   window every control takes its row, as above.) */
+@media (min-width:721px) {
+  .page[data-p="analysis"] #anTeamRobChart .an-team-rob-controls .an-team-rob-field {flex:1 1 150px;min-width:150px}
+}
 .page[data-p="analysis"] .an-team-rob-caption {margin:0 0 8px}
 .page[data-p="analysis"] .an-team-rob-traffic {width:100%;border-collapse:collapse;font-size:13px}
 .page[data-p="analysis"] .an-team-rob-traffic th,

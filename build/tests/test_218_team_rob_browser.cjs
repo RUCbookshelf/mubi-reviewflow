@@ -1613,6 +1613,21 @@ async function main() {
       assert.deepEqual([...differing[0].chips].sort(), ['High', 'Low']);
       assert.equal((await english.locator('label.an-team-rob-check').textContent()).trim(), 'Show only differing domains');
       await shot(english, 'team-rob-36-compare-english');
+      /* The chart: in English too the button that asks is on the row of the four controls (sized by
+         the widest option of each, they pushed the button to a second row at 1440 pixels wide). */
+      await english.locator('#anTeamRobTab-chart').click();
+      await waitFor(english, () => !!document.getElementById('anTeamRobChartGo'), 'the controls of the chart');
+      const controls = await english.evaluate(() => {
+        const box = document.querySelector('#anTeamRobChart .an-team-rob-controls');
+        const rect = node => { const at = node.getBoundingClientRect(); return [Math.round(at.left), Math.round(at.top), Math.round(at.right), Math.round(at.bottom)]; };
+        return { box: rect(box), picks: [...box.querySelectorAll('select')].map(rect), go: rect(document.getElementById('anTeamRobChartGo')) };
+      });
+      note('the controls of the chart on an English interface at 1440 pixels', controls);
+      assert.equal(controls.picks.length, 4, 'four controls');
+      assert.ok(controls.picks.every(at => Math.abs(at[1] - controls.picks[0][1]) <= 1), 'the four controls are on one row: ' + JSON.stringify(controls));
+      assert.ok(controls.go[1] >= controls.picks[0][1] - 1 && controls.go[1] <= controls.picks[0][1] + 12 && controls.go[3] <= controls.box[2] + 1,
+        'the button that asks is on the row of the controls, inside the card: ' + JSON.stringify(controls));
+      await shot(english, 'team-rob-84-chart-controls-english', { whole: true });
     });
 
     let consensusPage, noteWord;
