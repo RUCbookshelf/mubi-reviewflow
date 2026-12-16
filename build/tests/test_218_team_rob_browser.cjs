@@ -3590,8 +3590,8 @@ async function main() {
       await page.mouse.up();
       await page.unroute(CATALOG_ROUTE);
       await waitFor(page, () => document.getElementById('anTeamRobForm').hidden, 'the form closes after the release', { timeout: 8000 });
-      note('the press, the redraw and the release', { sent: sent.map(entry => [entry.method, entry.path, entry.state, entry.status]), revision: [before, await revision()] });
-      assert.deepEqual(sent.map(entry => entry.method), ['PATCH'], 'the save was asked for by the click that began before the redraw');
+      note('the press, the redraw and the release', { sent, revision: [before, await revision()] });
+      assert.deepEqual(sent, ['PATCH'], 'the save was asked for by the click that began before the redraw');
       assert.equal(await revision(), before + 1, 'and the revision is on the server');
     });
     await check('no script error on the way either', async () => {
