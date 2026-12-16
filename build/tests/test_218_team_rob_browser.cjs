@@ -3167,15 +3167,16 @@ async function main() {
         assert.equal((await page.locator('#anTeamRobSensitivityStatus').textContent()).trim(), '', id + ': the status line is empty');
         assert.deepEqual(await focusOn(page), { id, field: '' }, id + ': the focus stays on the control');
       };
-      const scopes = await page.locator('#anTeamRobSenScope option').evaluateAll(nodes => nodes.map(node => node.value));
-      assert.ok(scopes.length >= 2, 'more than one result scope to change to');
+      /* This task has one result scope only: the scope is not among the controls changed here (the
+         page-script test changes all six); the model and the interval are. */
       await runOnce();
       await page.locator('#anTeamRobSenModel').focus();
       await page.locator('#anTeamRobSenModel').selectOption('random');
       await given('anTeamRobSenModel');
       await runOnce();
-      await page.locator('#anTeamRobSenScope').selectOption(scopes[1]);
-      await given('anTeamRobSenScope');
+      await page.locator('#anTeamRobSenInterval').focus();
+      await page.locator('#anTeamRobSenInterval').selectOption('hksj');
+      await given('anTeamRobSenInterval');
       await shot(page, 'team-rob-83-result-gave-way');
       await closePages([page]);
     });
