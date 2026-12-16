@@ -305,6 +305,8 @@ async function open(browser, token, { language = null, width = 1440, height = 10
   return page;
 }
 async function pickTheTask(page, task) {
+  /* After a reload of the page the session may not be in yet (the page's own pick reads the account). */
+  await waitFor(page, () => !!window.S?.user, 'the session is loaded');
   await page.evaluate(async id => {
     for (let attempt = 0; attempt < 3 && !(S.tasks || []).some(item => item.task_id === id); attempt += 1) await loadTasks();
     await pickTask(id, { silent: true });
@@ -2982,9 +2984,12 @@ async function main() {
     await check('at 390 pixels wide the tabs are one select and every tab fits the window; the tables scroll sideways in a wrapper that can be focused; the first column of the progress stays put and no head of the table shrinks to a strip; the comparison is one card per domain', async () => {
       const narrow = await openNarrow({ width: 390, height: 844 }, 'reconciler');
       const seen = [];
+      /* The tab chosen stays on screen while the review is asked again, and what it shows is drawn once the answer is in (a reload may be on its way when the tab is chosen): the table of the progress and of the comparison is waited for before it is read. */
+      const tables = { overview: 'anTeamRobOverview', compare: 'anTeamRobCompare' };
       for (const key of OPEN_TABS) {
         await narrow.locator('#anTeamRobTabPick').selectOption(key);
         await waitFor(narrow, key => document.getElementById('anTeamRobTabPick').value === key && document.querySelector('#anTeamRobTabs [aria-selected="true"]')?.dataset.anTeamTab === key, 'the tab chosen from the select', { arg: key });
+        if (tables[key]) await waitFor(narrow, id => !!document.getElementById(id)?.querySelector('table'), 'the table of the tab on screen', { arg: tables[key] });
         await narrow.waitForTimeout(150);
         seen.push([key, await layoutOf(narrow)]);
       }
