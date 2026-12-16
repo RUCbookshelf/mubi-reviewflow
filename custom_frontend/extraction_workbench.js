@@ -76,7 +76,8 @@
     function safe(fn) { return function () { try { fn.apply(this, arguments); } catch (e) { /* 单点故障 */ } }; }
 
     /* ---- 状态 ---- */
-    let version = 0;              // 异步票据
+    let version = 0;              // 文献和保存请求
+    let templateVersion = 0;      // 模板只随新请求或切换任务、账号失效
     let templates = null;         // [{template_id,study_type,outcome_type,fields[...],effect_measure,...}]
     let currentTemplateId = '';
     let currentTaskId = typeof S !== 'undefined' ? S.task?.task_id : null;
@@ -153,13 +154,19 @@
     /* ---- 模板载入（GET /extraction/templates，会话内缓存） ---- */
     async function loadTemplates() {
       if (templates || typeof api !== 'function' || typeof taskApi !== 'function') return;
-      const ticket = ++version;
+      const ticket = ++templateVersion;
       try {
         const d = await api(taskApi() + '/extraction/templates');
-        if (ticket !== version) return;
+        if (ticket !== templateVersion) return false;
         templates = (d && Array.isArray(d.templates)) ? d.templates : [];
-      } catch (e) { templates = null; /* 拉取失败：保留未加载态（LUNA4-01），再次进入编码页时重拉，不固化为空数组 */ }
+      } catch (e) {
+        if (ticket !== templateVersion) return false;
+        templates = null; // 下一次进入编码页时重试
+      }
       renderTemplateOptions();
+    }
+    function loadTemplatesForArticle() {
+      loadTemplates().then(current => { if (current !== false) onArticleChanged(); }).catch(() => {});
     }
     function renderTemplateOptions() {
       tplSelect.textContent = '';
@@ -562,7 +569,7 @@
       (function poll() {
         try {   /* setTimeout 回调脱离 safe() 包裹，自行捕获 */
           if (typeof S !== 'undefined' && S.task && Array.isArray(S.cbQueue) && S.cbQueue.length) {
-            loadTemplates().then(onArticleChanged).catch(() => {});
+            loadTemplatesForArticle();
             return;
           }
           if (++tries > 60) return;                 // ~15s：无任务/加载失败则放弃
@@ -579,14 +586,14 @@
     }
 
     /* ---- 事件接入：规格事件 + 既有桥接 ---- */
-    document.addEventListener('reviewflow:coding-loaded', safe(() => { loadTemplates().then(onArticleChanged).catch(() => {}); }));
+    document.addEventListener('reviewflow:coding-loaded', safe(loadTemplatesForArticle));
     document.addEventListener('reviewflow:workspace-changed', safe(e => { if (e && e.detail === 'bench') waitForCoding(); }));
     function onTaskChanged() {
       const taskId = S.task?.task_id || null;
       const nextActor=[S.user?.user_id,S.screener].join('|');
       if (taskId === currentTaskId && nextActor===draftActor) return;
       stashDraft(currentKey);
-      version++;
+      version++; templateVersion++;
       currentTaskId = taskId;draftActor=nextActor;extractionDirty=false;
       if (!taskId) drafts.clear();
       currentKey = null; currentTemplateId = '';

@@ -34,7 +34,7 @@ NODE_CANDIDATES = (
 )
 
 ORIGINAL_CATCH = "} catch (e) { templates = []; /* 拉取失败：占位提示，不影响编码页 */ }"
-FIXED_CATCH = "} catch (e) { templates = null; /* 拉取失败：保留未加载态（LUNA4-01），再次进入编码页时重拉，不固化为空数组 */ }"
+FIXED_CATCH = "} catch (e) {\n        if (ticket !== templateVersion) return false;\n        templates = null; // 下一次进入编码页时重试\n      }"
 SUCCESS_ASSIGN = "templates = (d && Array.isArray(d.templates)) ? d.templates : [];"
 ENTRY_GUARD = "if (templates || typeof api !== 'function' || typeof taskApi !== 'function') return;"
 
@@ -54,7 +54,7 @@ class Luna401StaticTests(unittest.TestCase):
 
     def test_catch_keeps_unloaded_state_null(self):
         self.assertRegex(
-            self.src, r"catch\s*\(\s*e\s*\)\s*\{\s*templates\s*=\s*null\s*;",
+            self.src, r"catch\s*\(\s*e\s*\)\s*\{\s*if \(ticket !== templateVersion\) return false;\s*templates\s*=\s*null\s*;",
             "loadTemplates 的 catch 必须把 templates 恢复为 null（失败态保留可重试信号，LUNA4-01）")
 
     def test_bug_literal_templates_empty_array_gone(self):
