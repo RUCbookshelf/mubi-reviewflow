@@ -33,6 +33,10 @@ const EXEMPT = new Set([
   'Врста прегледа',
   'Модел',
   'Врста рада',
+  /* Both are button words: interface 停用 (Deactivate) and the mobile label
+   * 停止 (Stop) have shared Заустави since before the Cyrillic conversion;
+   * picking a distinct word for one of them needs a translation decision. */
+  'Заустави',
 ]);
 /* Values the team review shares with a row of another dictionary on purpose: it names the
  * judgements as the public dictionary does, and its head for the agreement of the assessors
@@ -49,12 +53,31 @@ function collect(file, rows) {
       for (const entry of Array.isArray(arg) ? arg : [arg]) collected.push(entry);
     },
   };
-  const window = {};
+  /* Seven dictionaries register through window.RFLang, so the sandbox needs the
+   * same handle on window as the page has. */
+  const window = { RFLang };
   const document = { addEventListener() {}, getElementById() { return null; },
     querySelector() { return null; } };
   runInNewContext(readFileSync(path.join(frontend, file), 'utf8'), { window, RFLang, document },
     { filename: file });
   for (const entry of collected) rows.push({ file, slots: entry });
+}
+
+/* mobile_concept_locale.js never registers: it hangs a plain label table off
+ * window.RFMobileLabels. Turn it into rows so it is checked like the rest. */
+const LANG_BY_CODE = { 'zh-CN': 0, en: 1, fr: 2, ru: 3, es: 4, ja: 5, pt: 6, de: 7, sr: 8, ko: 9 };
+function mobileRows() {
+  const window = {};
+  runInNewContext(readFileSync(path.join(frontend, 'mobile_concept_locale.js'), 'utf8'),
+    { window }, { filename: 'mobile_concept_locale.js' });
+  const labels = window.RFMobileLabels || {};
+  assert.ok(Object.keys(labels).length > 20, 'window.RFMobileLabels went missing');
+  return Object.entries(labels).map(([en, langs]) => {
+    const slots = [];
+    for (const [code, index] of Object.entries(LANG_BY_CODE)) slots[index] = langs[code];
+    if (!slots[1]) slots[1] = en;
+    return { file: 'mobile_concept_locale.js', slots };
+  });
 }
 
 function allRows() {
@@ -84,6 +107,7 @@ function allRows() {
     const table = runInNewContext('(' + html.slice(start, end + 1) + ')', {}, { timeout: 20000 });
     for (const row of table) rows.push({ file: `index.html ${name}`, slots: row });
   }
+  rows.push(...mobileRows());
   return rows;
 }
 
