@@ -3887,3 +3887,8 @@ test('asked again while the form of an assessment is open: the controls of the f
   assert.deepEqual(page.writes.map(write => write.method), ['PATCH'], 'the save pressed on the node that stayed is made');
   assert.equal(page.byId('anTeamRobForm').hidden, true, 'and the form closes');
 });
+
+test('the page calls no method of an array on the children of an element: in a browser they are a collection without them (the small page of these tests has an array there, and let one pass)', () => {
+  const called = [...read('analysis_rob_shared.js').matchAll(/\.children\.(filter|map|slice|forEach|find|findIndex|some|every|reduce|flat|includes|indexOf|at)\b/g)].map(match => match[0]);
+  assert.deepEqual(called, [], 'spread the children first, as the page does where it chooses among them');
+});

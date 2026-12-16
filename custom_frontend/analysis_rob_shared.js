@@ -1423,8 +1423,9 @@
     const kept = shown && open && form && form === drawnForm && !open.hidden;
     if (kept) {
       /* What was above the form goes once what replaces it is in its place. */
+      /* The children of an element are a collection in a browser, not an array: it is spread first. */
       const above = [...shown.children].filter(child => child !== open);
-      open.before(...view.children.filter(node => node !== host));
+      open.before(...[...view.children].filter(node => node !== host));
       for (const child of above) child.remove();
       paintForm();
     } else {
