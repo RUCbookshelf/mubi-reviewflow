@@ -186,6 +186,9 @@ ARBITRATION_FROZEN_OPEN_UNTOUCHED = _switch("ARBITRATION_FROZEN_OPEN_UNTOUCHED")
 #: 打开进行中的裁决会话时，队列、票面、题录和摘要都没变就不写库，更新时间
 #: 只反映实际变化。如果也无需补签，团队进度不必重算。关掉：每次都刷新、记账。
 ARBITRATION_OPEN_UNCHANGED = _switch("ARBITRATION_OPEN_UNCHANGED")
+#: 邀请时把新建成员库的工作流、二元筛选和编码字段一并准备好。
+#: 关掉：仍在成员首次使用时准备。
+INVITED_MEMBER_WORKFLOW = _switch("INVITED_MEMBER_WORKFLOW")
 #: 往已有大量文献的库里再导入一小批时，「准备」（coscreen.review_imports.prepare）
 #: 不再把整个库从头读一遍：来源记录清单只读参与判定的几列（DOI 由 SQLite 的
 #: json_extract 从工作副本里取，列空时按文献行取），要全文比对的少数几条才回读；

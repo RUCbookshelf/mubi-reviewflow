@@ -3943,6 +3943,15 @@ def _prepare_invited_member_storage(info, target: dict) -> dict:
         prepare_appraisal_storage_for(info, target["username"], _screener_db)
         team_lifecycle.prepare_team_protocol_storage(
             collab_path=_collaboration_store(info), source_paths=(member_db,))
+        if runtime_switches.INVITED_MEMBER_WORKFLOW and not existed_before:
+            from coscreen import binary_reset, coding_evidence, review_workflow
+
+            # 邀请建立的空库立即完成成员的首次准备。服务重启后就认不出它是
+            # 新库了。已有库和替换过的文件仍留给常规的升级、备份流程。
+            if review_workflow.is_fresh_database(member_db):
+                review_workflow.migrate(member_db)
+                binary_reset.migrate(member_db, task_id=info.task_id, actor_id=target["id"])
+                coding_evidence.ensure_fields(member_db)
         library_prepared = True
     except Exception as exc:  # noqa: BLE001 - 准备失败不回滚角色、不阻断响应
         logger.warning("member storage prepare failed: task=%s member=%s: %s",
