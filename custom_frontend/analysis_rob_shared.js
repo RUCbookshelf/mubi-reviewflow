@@ -188,6 +188,8 @@
     /* A consensus form on screen goes with what the card held of the task. */
     cform = null; cbase = null; copener = ''; cinvalid = new Set(); cnote = {text: '', reload: false};
     chartPick = null; chartData = null; chartBusy = false; chartNote = {text: '', studies: [], byRecord: false, error: false};
+    /* A sensitivity analysis on screen, the saved analyses and the choice of the export go with what the card held of the task. */
+    senPick = null; senResult = null; senView = null; senBusy = false; senNote = {text: '', studies: [], error: false}; runs = null; runPick = ''; exportNote = '';
   }
   function selectTab(key, focus = false) {
     const keys = tabKeys();
@@ -208,7 +210,8 @@
      said who the one who asks is. */
   const tabKeys = () => teamEntry() && (known || me) && !loading && !failure ? tabsFor(roleOf(me)) : [];
   /* The tabs whose content is drawn again in place. */
-  const TABLE_TABS = {overview: 'anTeamRobOverview', compare: 'anTeamRobCompare', consensus: 'anTeamRobConsensus', chart: 'anTeamRobChart'};
+  const TABLE_TABS = {overview: 'anTeamRobOverview', compare: 'anTeamRobCompare', consensus: 'anTeamRobConsensus', chart: 'anTeamRobChart',
+    sensitivity: 'anTeamRobSensitivity', export: 'anTeamRobExport'};
   /* The control inside the panel that has the focus: its id, or (a control of the consensus form,
      which is named and not numbered) the name it gives its field ("" when the focus is elsewhere).
      A field name always holds a colon; an id never does. */
@@ -244,6 +247,8 @@
     else if (active === 'compare') drawCompare();
     else if (active === 'consensus') drawConsensus();
     else if (active === 'chart') drawChart();
+    else if (active === 'sensitivity') drawSensitivity();
+    else if (active === 'export') drawExport();
     else panel.append(el('p', {class: 'hint', text: T('robTeam.empty')}));
     /* The focus comes back to the control that had it: the one found before the panel was emptied,
        or (when it was emptied on the way and the focus fell to the body) the one remembered from
@@ -818,6 +823,56 @@
   const fileSlug = text => String(text ?? '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'chart';
   const robvisFileNameOf = (scope, tool) => ['robvis', fileSlug(scopeLabel(scope)), fileSlug(toolLabel(tool))].join('-') + '.csv';
   const chartFileNameOf = (scope, tool) => ['chart', fileSlug(scopeLabel(scope)), fileSlug(toolLabel(tool))].join('-') + '.json';
+  /* ---------- the sensitivity analysis, the saved analyses and the export: what follows from the data alone ---------- */
+  const SENSITIVITY = '/analysis/risk-of-bias/v2/shared/sensitivity', RUNS = '/analysis/risk-of-bias/v2/shared/runs';
+  const MODELS = ['fixed', 'random', 'random_pm', 'random_reml'], INTERVALS = ['normal', 'hksj'];
+  const FORMATS = ['docx', 'pptx', 'csv', 'tex'];
+  const modelLabel = model => T({fixed: 'robTeam.model_fixed', random: 'robTeam.model_random', random_pm: 'robTeam.model_random_pm',
+    random_reml: 'robTeam.model_random_reml'}[model] || 'robTeam.model_fixed');
+  const intervalLabel = interval => T(interval === 'hksj' ? 'robTeam.ci_hksj' : 'robTeam.ci_normal');
+  /* What the analysis may exclude on: the overall judgement when the tool has one, then every domain of the tool in its order. */
+  const sensitivityTargets = mapping => (mapping?.overall_supported === false ? [] : [{key: 'overall', label: T('robTeam.target_overall')}])
+    .concat((mapping?.domains || []).map(domain => ({key: domain.key, label: T(domain.key)})));
+  /* The judgements a target takes: those of the tool for it. */
+  const judgementsOfTarget = (mapping, target) => (target === 'overall' ? mapping?.judgements?.overall : mapping?.judgements?.domain) || [];
+  /* The body the analysis is asked with: the references of the scope, the tool, whose judgements, what to exclude on and by, the model and the interval. */
+  const sensitivityBodyOf = ask => ({result_refs: ask.scope.refs, framework: ask.tool.framework, tool_version: ask.tool.tool_version, variant: ask.tool.variant,
+    selector: ask.whose.kind === 'consensus' ? {kind: 'consensus', consensus_set_id: ask.whose.value} : {kind: 'reviewer', reviewer_id: ask.whose.value},
+    judgement_target: ask.target, exclude_judgements: [...ask.exclude].sort(), model: ask.model, ci_method: ask.interval});
+  /* Why the analysis cannot run with what the controls say (a sentence of the page), or "" when it can. The fixed effect model has no modified HKSJ interval (the server refuses the pair); at least one judgement must be excluded. */
+  const sensitivityWhy = ask => !ask.exclude.length ? 'robTeam.no_exclusion' : ask.model === 'fixed' && ask.interval === 'hksj' ? 'robTeam.no_hksj_fixed' : '';
+  /* A number as the page shows it: three decimals at most, a dash for what is missing. */
+  const shownNumber = value => typeof value === 'number' && Number.isFinite(value) ? String(Number(value.toFixed(3))) : '—';
+  /* The two lines of a result: all studies, then after the exclusion; the studies count, the pooled estimate, its interval, the studies excluded (by their labels). */
+  const resultLines = (answer, labelOf) => [T('robTeam.all_studies'), T('robTeam.after_exclusion')].map((label, at) => {
+    const line = at ? answer?.result?.exclusion_sensitivity : answer?.result?.all_studies;
+    return {label, studies: line?.n_studies ?? 0, pooled: shownNumber(line?.pooled), low: shownNumber(line?.ci_low), high: shownNumber(line?.ci_high),
+      excluded: (line?.excluded_study_ids || []).map(labelOf).join(' · ') || '—'};
+  });
+  /* The saved analyses as the list route answers them, one row each, with the line that says what one
+     is. The time is shown in the machine's own time zone: the server writes UTC. */
+  const runWhen = text => { const date = new Date(String(text || '')); if (Number.isNaN(date.getTime())) return String(text || ''); const two = value => String(value).padStart(2, '0');
+    return two(date.getMonth() + 1) + '-' + two(date.getDate()) + ' ' + two(date.getHours()) + ':' + two(date.getMinutes()); };
+  const runRows = answer => (Array.isArray(answer?.runs) ? answer.runs : []).map(run => ({id: String(run.run_id), at: runWhen(run.created_at), n: run.n_studies ?? null,
+    target: run.judgement_target, exclude: run.exclude_judgements || [], model: run.model, interval: run.ci_method}));
+  const runTitle = run => [T('robTeam.run_row', (run.exclude || []).map(judgementLabel).join(' / ') || '—', run.n ?? 0),
+    run.target === 'overall' ? T('robTeam.target_overall') : T(run.target || ''), modelLabel(run.model), intervalLabel(run.interval)].join(' · ');
+  /* What the page says of a refusal of the analysis: the sentence of the server's key, or the page's own for the two answers that carry no key; the studies concerned (those to reconcile, those without an assessment in this view, those with more than one), by their labels. say: how the page speaks a key. */
+  const OWN_REFUSALS = {analysis_source_changed: 'robTeam.source_changed', analysis_review_state_unavailable: 'robTeam.state_unavailable'};
+  const refusalOf = (error, say, catalog) => {
+    const code = error?.errorCode || '';
+    const key = OWN_REFUSALS[code] || error?.messageKey || (code ? 'analysis.rob.' + code : '');
+    const said = key ? say(key) : '';
+    const params = error?.params || {};
+    const studyOfRef = ref => { for (const stratum of catalog?.strata || []) { const hit = (stratum.results || []).find(item => item.result_id === ref?.result_id); if (hit) return hit.study_id; } return ''; };
+    const studies = [...(params.pending || []).map(item => item.study_id), ...(params.missing_result_refs || []).map(studyOfRef), ...(params.ambiguous || []).map(item => studyOfRef(item.result_ref))]
+      .filter(Boolean).map(id => studyOf(catalog, id)?.label || id);
+    return {key, text: said && said !== key ? said : (error?.message || ''), studies: [...new Set(studies)]};
+  };
+  /* The files: a saved analysis in one of the four formats (the server names it), and the records of the review as JSON. */
+  const exportUrlOf = (run, format) => RUNS + '/' + encodeURIComponent(run.id) + '/export?format=' + format;
+  const exportNameOf = (run, format) => 'reviewflow_run_' + run.id + '.' + format;
+  const recordsFileNameOf = taskId => 'team-rob-records-' + String(taskId) + '.json';
   /* ---------- end of the block the page script tests cut out ---------- */
 
   /* ---------- the tab of one's own assessments ---------- */
@@ -833,6 +888,9 @@
      screen (null when the controls changed since), the note under it, and whether a request is on
      its way. */
   let chartPick = null, chartData = null, chartBusy = false;
+  /* The sensitivity analysis: what its own controls say (what to exclude on and by, the model and the interval; the scope, the tool and whose judgements are the chart's), the result on screen (of a run or of a saved analysis being viewed), the note under it, whether a request is on its way; the saved analyses (null until asked) and the one chosen for the export; what the export says. */
+  let senPick = null, senResult = null, senView = null, senBusy = false, runs = null, runPick = '', exportNote = '';
+  let senNote = {text: '', studies: [], error: false};
   let chartNote = {text: '', studies: [], byRecord: false, error: false};
   const mayRecord = () => roleOf(me) === 'reconciler';
   const cdirty = () => !!cform && JSON.stringify(cform) !== JSON.stringify(cbase);
@@ -1712,15 +1770,6 @@
   /* The button of the chart while the chart is on its way: not disabled (a button that is disabled
      lets the focus go); the ask itself does not start twice. */
   const paintChartGo = () => { const button = byId('anTeamRobChartGo'); if (button) button.setAttribute('aria-busy', String(chartBusy)); };
-  /* A text as a file the browser downloads. */
-  function download(name, text, mime, bom = false) {
-    if (typeof Blob === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) return false;
-    const url = URL.createObjectURL(new Blob([new TextEncoder().encode((bom ? '\ufeff' : '') + text)], {type: mime}));
-    const link = el('a', {href: url, download: name});
-    document.body.append(link); link.click(); link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    return true;
-  }
   /* Ask for the chart with what the controls say. The answer is drawn; a refusal is said: a study
      with several assessments in this view cannot be charted one row per study, and the way to chart
      one row per assessment is offered; anything else is said as it came. */
@@ -1901,6 +1950,329 @@
     if (shown) shown.replaceWith(node); else panel.append(node);
     /* Nothing to ask with: the empty sentence alone. */
     if (byId('anTeamRobChartGo')) renderChart();
+  }
+
+  /* ---------- the sensitivity analysis, the saved analyses and the export. The analysis is asked
+     of the sensitivity route with the scope, the tool and whose judgements the chart chose, what to
+     exclude on and by, the model and the interval; the server saves every run and the runs route
+     lists the saved ones. A saved analysis can be viewed and exported in four formats; the records
+     of the review can be downloaded as JSON. Only an adjudicator and the owner have these tabs. ---------- */
+  const sayKey = key => window.RFServerMessage?.(key) || T(key);
+  /* What the controls ask the analysis with right now: null when one of its parts is gone. */
+  function sensitivityAsk() {
+    const scope = chartScopes(catalog).find(item => item.key === chartPick?.scope) || null;
+    const tool = chartTools(everyone).find(item => toolKey(item) === chartPick?.tool) || null;
+    const split = String(chartPick?.whose || '').split(':');
+    const whose = tool ? chartWhos(everyone, tool).find(item => item.kind === split[0] && item.value === split.slice(1).join(':')) || null : null;
+    return scope && tool && whose && senPick ? {scope, tool, whose, target: senPick.target, exclude: senPick.exclude, model: senPick.model, interval: senPick.interval} : null;
+  }
+  /* The status line, the button of the analysis and the sentence that says why it cannot run, as the
+     state of the card says. The button is not disabled while the analysis is on its way (aria-busy
+     says so; the ask does not start twice): only when what the controls say cannot run. */
+  function paintSensitivity() {
+    const line = byId('anTeamRobSensitivityStatus');
+    if (line) {
+      line.replaceChildren();
+      const text = senBusy ? T('robTeam.running') : senNote.text;
+      if (text) line.append(el('span', {class: !senBusy && senNote.error ? 'an-team-rob-error' : '', text}));
+      line.hidden = !text;
+    }
+    const button = byId('anTeamRobSenRun'), why = byId('anTeamRobSenWhy');
+    if (!button) return;
+    const ask = sensitivityAsk();
+    const block = senBusy ? '' : ask ? sensitivityWhy(ask) : 'robTeam.empty';
+    button.disabled = !!block;
+    button.title = block ? T(block) : '';
+    button.setAttribute('aria-busy', String(senBusy));
+    if (why) { why.textContent = block ? T(block) : ''; why.hidden = !block; }
+  }
+  /* The saved analyses, read again (after a run, or the first time a tab that lists them is drawn). */
+  async function loadRuns() {
+    const id = taskId();
+    try {
+      const answer = await api(taskApi() + RUNS + '?limit=20');
+      if (id !== taskId()) return false;
+      runs = runRows(answer);
+      return true;
+    } catch (error) {
+      if (id !== taskId()) return false;
+      runs = [];
+      return false;
+    }
+  }
+  /* A run as the page names it: from the answer of the sensitivity route or of one saved analysis. */
+  const runOf = answer => ({id: String(answer?.run_id ?? ''), at: '', n: answer?.result?.all_studies?.n_studies ?? answer?.result?.n_studies ?? null, target: answer?.specification?.judgement_target,
+    exclude: answer?.specification?.exclude_judgements || [], model: answer?.specification?.model, interval: answer?.specification?.ci_method});
+  /* The result of a run: two lines, all studies and after the exclusion, in the card's own scroll container. */
+  function resultTable(result) {
+    const listed = el('tbody');
+    resultLines({result}, chartStudyLabel).forEach((line, at) => listed.append(el('tr', {'data-an-team-line': at ? 'after' : 'all'},
+      el('th', {scope: 'row', text: line.label}), el('td', {text: String(line.studies)}), el('td', {text: line.pooled}),
+      el('td', {text: '[' + line.low + ', ' + line.high + ']'}), el('td', {text: line.excluded}))));
+    const table = el('table', {class: 'an-team-rob-result'}, el('thead', {}, el('tr', {},
+      ...['robTeam.col_analysis', 'robTeam.col_studies', 'robTeam.col_pooled', 'robTeam.col_ci', 'robTeam.col_excluded'].map(key => el('th', {scope: 'col', text: T(key)})))), listed);
+    return scrollOf(table);
+  }
+  /* The saved analyses, one per line: when, what it is, the way to view it, and the four formats. */
+  function runsList() {
+    const box = el('div', {id: 'anTeamRobRuns'});
+    if (!runs) box.append(el('p', {class: 'hint', text: T('robTeam.loading')}));
+    else if (!runs.length) box.append(el('p', {class: 'hint', id: 'anTeamRobNoRuns', text: T('robTeam.no_runs')}));
+    else {
+      const list = el('ul', {class: 'an-team-rob-runs'});
+      runs.forEach((run, at) => {
+        const view = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobRun-' + at + '-view', text: T('robTeam.view_run')});
+        view.addEventListener('click', () => viewRun(run, at));
+        const actions = el('span', {class: 'an-team-rob-run-actions'}, view, el('span', {class: 'an-team-rob-run-report', text: T('robTeam.audit_report')}));
+        for (const format of FORMATS) {
+          const button = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobRun-' + at + '-' + format, text: T('robTeam.fmt_' + format)});
+          button.addEventListener('click', () => exportRun(run, format));
+          actions.append(button);
+        }
+        list.append(el('li', {class: 'an-team-rob-run', 'data-an-team-run': run.id},
+          el('span', {class: 'an-team-rob-run-when', text: run.at}), ' · ', el('span', {class: 'an-team-rob-run-title', text: runTitle(run)}), actions));
+      });
+      box.append(list);
+    }
+    return box;
+  }
+  /* Run the analysis with what the controls say. The answer is drawn and the list of the saved ones
+     read again; a refusal is said with the studies concerned. */
+  async function runSensitivity() {
+    const ask = sensitivityAsk();
+    if (!ask || senBusy || sensitivityWhy(ask)) return false;
+    const id = taskId(), focused = document.activeElement?.id || '';
+    senBusy = true; senNote = {text: T('robTeam.running'), studies: [], error: false}; senResult = null; senView = null;
+    paintSensitivity();
+    let answer = null, wrong = null;
+    try {
+      answer = await api(taskApi() + SENSITIVITY, {method: 'POST', body: sensitivityBodyOf(ask)});
+    } catch (error) { wrong = error; }
+    senBusy = false;
+    if (id !== taskId()) return false;
+    if (wrong) senNote = {...refusalOf(wrong, sayKey, catalog), error: true};
+    else {
+      senResult = answer?.result || null; senView = runOf(answer);
+      senNote = {text: senView.id ? T('robTeam.run_saved', senView.id) : '', studies: [], error: false};
+      await loadRuns();
+      if (id !== taskId()) return true;
+    }
+    renderSensitivity();
+    if (focused) (byId(focused) || byId('anTeamRobSenRun'))?.focus();
+    return !wrong;
+  }
+  /* View a saved analysis: its result is drawn where the result of a run is. */
+  async function viewRun(run, at) {
+    const id = taskId(), opener = 'anTeamRobRun-' + at + '-view';
+    senBusy = true; senNote = {text: T('robTeam.loading'), studies: [], error: false}; senResult = null; senView = null;
+    paintSensitivity();
+    let answer = null, wrong = null;
+    try { answer = await api(taskApi() + RUNS + '/' + encodeURIComponent(run.id)); } catch (error) { wrong = error; }
+    senBusy = false;
+    if (id !== taskId()) return false;
+    if (wrong) senNote = {...refusalOf(wrong, sayKey, catalog), error: true};
+    else { senResult = answer?.result || null; senView = runOf(answer); senNote = {text: '', studies: [], error: false}; }
+    renderSensitivity();
+    if (byId(opener)) byId(opener).focus();
+    return !wrong;
+  }
+  /* A file as the browser downloads it. */
+  function saveAs(name, blob) {
+    if (typeof Blob === 'undefined' || typeof URL === 'undefined' || !URL.createObjectURL) return false;
+    const url = URL.createObjectURL(blob);
+    const link = el('a', {href: url, download: name});
+    document.body.append(link); link.click(); link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  }
+  /* A text as a file the browser downloads. */
+  function download(name, text, mime, bom = false) {
+    if (typeof Blob === 'undefined' || typeof TextEncoder === 'undefined') return false;
+    return saveAs(name, new Blob([new TextEncoder().encode((bom ? '\ufeff' : '') + text)], {type: mime}));
+  }
+  /* A saved analysis in one of its formats as a file. The export route answers a file, so it is asked with fetch and the token, not with api(). What is said of a refusal follows the rule of the analysis. */
+  async function exportRun(run, format) {
+    const id = taskId();
+    if (typeof fetch !== 'function' || typeof Blob === 'undefined') return false;
+    let said = '';
+    try {
+      const response = await fetch(taskApi() + exportUrlOf(run, format), {headers: {Authorization: 'Bearer ' + (sessionStorage.getItem('rf_token') || '')}});
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        said = refusalOf({status: response.status, errorCode: body?.error_code || body?.detail?.error_code || '', messageKey: body?.message_key || body?.detail?.message_key || '',
+          params: body?.params || body?.detail?.params || {}, message: body?.detail?.message || body?.message || String(response.status)}, sayKey, catalog).text;
+      } else saveAs(exportNameOf(run, format), await response.blob());
+    } catch (error) { said = errorText(error); }
+    if (id !== taskId()) return false;
+    exportNote = said;
+    paintExport(); paintSensitivity();
+    return !said;
+  }
+  /* The records of the review (every record and the legacy ones pending) as JSON. */
+  async function exportRecords() {
+    const id = taskId();
+    let said = '';
+    try {
+      const answer = await api(taskApi() + RECORDS);
+      if (id !== taskId()) return false;
+      if (!saveAs(recordsFileNameOf(taskId()), new Blob([new TextEncoder().encode(JSON.stringify(answer, null, 2))], {type: 'application/json'}))) said = '';
+    } catch (error) { said = errorText(error); }
+    if (id !== taskId()) return false;
+    exportNote = said;
+    paintExport();
+    return !said;
+  }
+  /* The status line of the export. */
+  function paintExport() {
+    const line = byId('anTeamRobExportStatus');
+    if (!line) return;
+    line.replaceChildren();
+    if (exportNote) line.append(el('span', {class: 'an-team-rob-error', text: exportNote}));
+    line.hidden = !exportNote;
+  }
+  /* The body of the sensitivity tab, drawn again in place: the controls above it stay as they are, except what follows the tool and the target. */
+  function renderSensitivity() {
+    const ask = sensitivityAsk();
+    if (!byId('anTeamRobSensitivity') || !ask) return;
+    const mapping = mappingOf(catalog, ask.tool), targets = sensitivityTargets(mapping);
+    if (!targets.some(item => item.key === senPick.target)) senPick.target = targets[0].key;
+    const judgements = judgementsOfTarget(mapping, senPick.target);
+    senPick.exclude = senPick.exclude.filter(word => judgements.includes(word));
+    const targetPick = byId('anTeamRobSenTarget'), keys = toolKey(ask.tool) + ':' + targets.map(item => item.key).join(' ');
+    if (targetPick && targetPick.dataset.keys !== keys) {
+      targetPick.replaceChildren();
+      for (const item of targets) targetPick.append(el('option', {value: item.key, text: item.label}));
+      targetPick.dataset.keys = keys;
+    }
+    if (targetPick) targetPick.value = senPick.target;
+    const checks = byId('anTeamRobSenExclude'), boxes = toolKey(ask.tool) + ':' + senPick.target;
+    if (checks && checks.dataset.keys !== boxes) {
+      /* The box that had the focus is found again by its judgement: the boxes are new nodes. */
+      const held = document.activeElement?.getAttribute?.('data-an-team-exclude') || '';
+      checks.replaceChildren(); checks.dataset.keys = boxes;
+      for (const word of judgements) {
+        const box = el('input', {type: 'checkbox', 'data-an-team-exclude': word});
+        box.checked = senPick.exclude.includes(word);
+        box.addEventListener('change', () => {
+          senPick.exclude = box.checked ? [...senPick.exclude, word] : senPick.exclude.filter(item => item !== word);
+          paintSensitivity();
+        });
+        checks.append(el('label', {class: 'an-team-rob-check'}, box, el('span', {class: 'an-team-rob-judgement t-' + (toneOf(word) || 'mute'), text: judgementLabel(word)})));
+      }
+      if (held) checks.querySelector('[data-an-team-exclude="' + held + '"]')?.focus();
+    }
+    paintSensitivity();
+    const body = el('div', {id: 'anTeamRobSensitivityBody'});
+    body.append(el('p', {class: 'hint an-team-rob-note', id: 'anTeamRobSensitivityStatus', role: 'status', 'aria-live': 'polite'}));
+    if (senNote.studies.length) body.append(el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobSensitivityStudies', text: T('robTeam.chart_ambiguous_list', senNote.studies.join(' · '))}));
+    if (senResult) {
+      /* The scope, the tool and whose judgements are said of a run just made; a saved one being viewed says what it is instead. */
+      if (senNote.text) body.append(el('p', {class: 'hint an-team-rob-caption', id: 'anTeamRobSensitivityCaption',
+        text: scopeLabel(ask.scope.scope) + ' · ' + toolLabel(ask.tool) + ' · ' + (ask.whose.kind === 'consensus' ? T('robTeam.view_consensus') : ask.whose.value)}));
+      if (senView) body.append(el('p', {class: 'hint an-team-rob-caption', id: 'anTeamRobSensitivityViewing', text: T('robTeam.viewing_run', runTitle(senView))}));
+      body.append(resultTable(senResult));
+    }
+    /* What this version does not do: the analysis needs effect sizes; a team with 2×2 tables has the assessments and the chart only. */
+    body.append(el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobSensitivityLimit', text: T('robTeam.sensitivity_limit')}), el('b', {text: T('robTeam.saved_runs')}), runsList());
+    const shown = byId('anTeamRobSensitivityBody');
+    if (shown) shown.replaceWith(body); else byId('anTeamRobSensitivity')?.append(body);
+    paintSensitivity();
+  }
+  /* The sensitivity tab: the controls (the result scope, the tool, whose judgements, what to exclude on and by, the model and the interval) and the body below them. The scope, the tool and whose judgements are the chart's choices: changed here, they are changed there. */
+  function drawSensitivity() {
+    const node = el('div', {class: 'an-team-rob-side', id: 'anTeamRobSensitivity'});
+    const scopes = chartScopes(catalog), tools = chartTools(everyone).filter(tool => mappingOf(catalog, tool));
+    if (!scopes.length || !tools.length) node.append(el('p', {class: 'hint', id: 'anTeamRobSensitivityNothing', text: T('robTeam.empty')}));
+    else {
+      if (!chartPick || !scopes.some(item => item.key === chartPick.scope)) chartPick = {scope: scopes[0].key, tool: '', whose: '', unit: 'study'};
+      if (!tools.some(item => toolKey(item) === chartPick.tool)) chartPick.tool = toolKey(tools[0]);
+      const whosFor = tool => chartWhos(everyone, tool);
+      let whos = whosFor(toolOfKey(chartPick.tool));
+      if (!whos.some(item => item.kind + ':' + item.value === chartPick.whose)) chartPick.whose = whos[0].kind + ':' + whos[0].value;
+      if (!senPick) senPick = {target: '', exclude: [], model: 'random', interval: 'normal'};
+      const field = (control, key) => el('label', {class: 'an-team-rob-field'}, el('span', {text: T(key)}), control);
+      const scopePick = el('select', {class: 'input', id: 'anTeamRobSenScope'});
+      for (const item of scopes) scopePick.append(el('option', {value: item.key, text: scopeLabel(item.scope)}));
+      scopePick.value = chartPick.scope;
+      scopePick.addEventListener('change', () => { chartPick.scope = scopePick.value; chartData = null; renderSensitivity(); });
+      const toolPick = el('select', {class: 'input', id: 'anTeamRobSenTool'});
+      for (const item of tools) toolPick.append(el('option', {value: toolKey(item), text: toolLabel(item)}));
+      toolPick.value = chartPick.tool;
+      const whosePick = el('select', {class: 'input', id: 'anTeamRobSenWhose'});
+      const fillWhos = () => {
+        whosePick.replaceChildren();
+        whos = whosFor(toolOfKey(chartPick.tool));
+        const sets = whos.filter(item => item.kind === 'consensus');
+        for (const item of whos) whosePick.append(el('option', {value: item.kind + ':' + item.value, translate: 'no',
+          text: item.kind === 'consensus' ? T('robTeam.view_consensus') + (sets.length > 1 ? ' · ' + item.value.slice(-8) : '') : item.value}));
+        whosePick.value = chartPick.whose;
+      };
+      fillWhos();
+      toolPick.addEventListener('change', () => {
+        chartPick.tool = toolPick.value;
+        whos = whosFor(toolOfKey(chartPick.tool));
+        chartPick.whose = whos[0].kind + ':' + whos[0].value;
+        chartData = null; fillWhos(); renderSensitivity();
+      });
+      whosePick.addEventListener('change', () => { chartPick.whose = whosePick.value; chartData = null; renderSensitivity(); });
+      const targetPick = el('select', {class: 'input', id: 'anTeamRobSenTarget'});
+      targetPick.addEventListener('change', () => { senPick.target = targetPick.value; senPick.exclude = []; renderSensitivity(); });
+      const checks = el('div', {class: 'an-team-rob-checks', id: 'anTeamRobSenExclude', role: 'group', 'aria-label': T('robTeam.exclude')});
+      const modelPick = el('select', {class: 'input', id: 'anTeamRobSenModel'});
+      for (const model of MODELS) modelPick.append(el('option', {value: model, text: modelLabel(model)}));
+      modelPick.value = senPick.model;
+      modelPick.addEventListener('change', () => { senPick.model = modelPick.value; paintSensitivity(); });
+      const intervalPick = el('select', {class: 'input', id: 'anTeamRobSenInterval'});
+      for (const interval of INTERVALS) intervalPick.append(el('option', {value: interval, text: intervalLabel(interval)}));
+      intervalPick.value = senPick.interval;
+      intervalPick.addEventListener('change', () => { senPick.interval = intervalPick.value; paintSensitivity(); });
+      const run = el('button', {class: 'btn b-inc sm', type: 'button', id: 'anTeamRobSenRun', text: T('robTeam.run')});
+      run.addEventListener('click', runSensitivity);
+      const why = el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobSenWhy'});
+      why.hidden = true;
+      node.append(el('div', {class: 'an-team-rob-controls'},
+        field(scopePick, 'robTeam.result_scope'), field(toolPick, 'robTeam.tool_version'), field(whosePick, 'robTeam.view_whose'), field(targetPick, 'robTeam.target'),
+        field(checks, 'robTeam.exclude'), field(modelPick, 'robTeam.model'), field(intervalPick, 'robTeam.interval'), run), why, el('div', {id: 'anTeamRobSensitivityBody'}));
+    }
+    const shown = byId('anTeamRobSensitivity');
+    if (shown) shown.replaceWith(node); else panel.append(node);
+    if (byId('anTeamRobSenRun')) renderSensitivity();
+    if (runs === null && byId('anTeamRobSensitivity')) loadRuns().then(renderSensitivity);
+  }
+  /* The export tab: a saved analysis (one of the list) in four formats, and the records of the review as JSON; the sentence of what the consensus is not written into. */
+  function renderExport() {
+    if (!byId('anTeamRobExport')) return;
+    const body = el('div', {id: 'anTeamRobExportBody'});
+    body.append(el('p', {class: 'hint an-team-rob-note', id: 'anTeamRobExportStatus', role: 'status', 'aria-live': 'polite'}));
+    if (runs && runs.length) {
+      const pick = el('select', {class: 'input', id: 'anTeamRobExportRun'});
+      for (const run of runs) pick.append(el('option', {value: run.id, text: run.at + ' · ' + runTitle(run)}));
+      if (!runs.some(run => run.id === runPick)) runPick = runs[0].id;
+      pick.value = runPick;
+      pick.addEventListener('change', () => { runPick = pick.value; paintExport(); });
+      const chosen = () => runs.find(run => run.id === runPick) || runs[0];
+      const actions = el('div', {class: 'an-team-rob-actions'});
+      for (const format of FORMATS) {
+        const button = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobExport-' + format, text: T('robTeam.fmt_' + format)});
+        button.addEventListener('click', () => exportRun(chosen(), format));
+        actions.append(button);
+      }
+      body.append(el('label', {class: 'an-team-rob-field'}, el('span', {text: T('robTeam.pick_run')}), pick), actions);
+    } else if (runs) body.append(el('p', {class: 'hint', id: 'anTeamRobNoRuns', text: T('robTeam.no_runs')}));
+    else body.append(el('p', {class: 'hint', text: T('robTeam.loading')}));
+    const records = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobExportRecords', text: T('robTeam.export_records')});
+    records.addEventListener('click', exportRecords);
+    body.append(records);
+    const shown = byId('anTeamRobExportBody');
+    if (shown) shown.replaceWith(body); else byId('anTeamRobExport')?.append(body);
+    paintExport();
+  }
+  function drawExport() {
+    const node = el('div', {class: 'an-team-rob-side', id: 'anTeamRobExport'});
+    node.append(el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobSofNote', text: T('robTeam.sof_note')}));
+    const shown = byId('anTeamRobExport');
+    if (shown) shown.replaceWith(node); else panel.append(node);
+    if (runs === null) loadRuns().then(renderExport); else renderExport();
   }
 
   /* ---------- what the page tells ---------- */

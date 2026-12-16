@@ -437,3 +437,22 @@ body[data-workspace="analysis"] #whoName {min-width:0;overflow-wrap:anywhere}
   .page[data-p="analysis"] .an-team-rob-square {border:1px solid CanvasText}
   .page[data-p="analysis"] .an-team-rob-segment {border-right:1px solid CanvasText}
 }
+/* ---- The sensitivity analysis of the team review: the judgements to exclude as boxes with their
+   word, the two lines of a result, the saved analyses one per line with their formats. ---- */
+.page[data-p="analysis"] .an-team-rob-checks {display:flex;flex-wrap:wrap;gap:6px 14px;min-height:34px}
+.page[data-p="analysis"] .an-team-rob-check {display:inline-flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px}
+.page[data-p="analysis"] .an-team-rob-result {width:100%;border-collapse:collapse;font-size:13px}
+.page[data-p="analysis"] .an-team-rob-result th,
+.page[data-p="analysis"] .an-team-rob-result td {text-align:left;padding:6px 10px;border-bottom:1px solid var(--border);vertical-align:top}
+.page[data-p="analysis"] .an-team-rob-result thead th,
+.page[data-p="analysis"] .an-team-rob-result tbody th {white-space:nowrap}
+.page[data-p="analysis"] .an-team-rob-runs {list-style:none;margin:4px 0 12px;padding:0}
+.page[data-p="analysis"] .an-team-rob-run {display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);font-size:13px}
+.page[data-p="analysis"] .an-team-rob-run-when {color:var(--muted);white-space:nowrap}
+.page[data-p="analysis"] .an-team-rob-run-title {min-width:0;overflow-wrap:anywhere;flex:1 1 240px}
+.page[data-p="analysis"] .an-team-rob-run-actions {display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.page[data-p="analysis"] .an-team-rob-run-report {color:var(--muted);font-size:12px}
+.page[data-p="analysis"] .an-team-rob-actions {display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+@media (max-width:720px) {
+  .page[data-p="analysis"] .an-team-rob-run {flex-direction:column;align-items:flex-start}
+}

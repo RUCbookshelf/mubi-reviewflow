@@ -2101,9 +2101,303 @@ async function main() {
       await shot(narrow, 'team-rob-56-chart-forced-colours', { whole: true });
     });
 
+    /* ---- The sensitivity analysis, the saved analyses and the export. River gets a consensus of
+     * its own (recorded from the progress as the adjudicator would), so that both studies have one;
+     * the adjudicator runs the analysis (what cannot run is said; one request with the exact body;
+     * the two lines as the server pooled them; the run saved and listed; the focus back on the
+     * button); after the page is reloaded the run is still listed; a saved one is viewed; the four
+     * formats and the records are downloaded as files; the owner who is not an adjudicator runs and
+     * exports too; the same on an English interface, on a narrow screen and in forced colours. Four
+     * checks; the refusal with the studies concerned is in the check of the two consensus records
+     * after. ---- */
+    const SEN_BOX = '#anTeamRobSensitivity';
+    const sensitivityShown = page => page.evaluate(selector => {
+      const box = document.querySelector(selector), table = box?.querySelector('table');
+      const text = id => document.getElementById(id)?.textContent || '';
+      const run = document.getElementById('anTeamRobSenRun');
+      const shown = id => { const node = document.getElementById(id); return node ? [node.value, [...node.querySelectorAll('option')].map(option => option.textContent.trim())] : null; };
+      return { status: text('anTeamRobSensitivityStatus'), studies: text('anTeamRobSensitivityStudies'), caption: text('anTeamRobSensitivityCaption'), viewing: text('anTeamRobSensitivityViewing'),
+        head: table ? [...table.querySelectorAll('thead th')].map(cell => cell.textContent.trim()) : [],
+        rows: table ? [...table.querySelectorAll('tbody tr')].map(row => [...row.children].map(cell => cell.textContent.trim())) : [],
+        scroll: table ? [table.parentElement.tabIndex, table.parentElement.getAttribute('aria-label')] : null,
+        limit: text('anTeamRobSensitivityLimit'),
+        runs: [...(box?.querySelectorAll('#anTeamRobRuns li') || [])].map(item => [item.getAttribute('data-an-team-run'), item.querySelector('.an-team-rob-run-when').textContent.trim(), item.querySelector('.an-team-rob-run-title').textContent.trim()]),
+        runButtons: [...(box?.querySelectorAll('#anTeamRobRuns button') || [])].map(button => [button.id, button.textContent.trim()]),
+        noRuns: text('anTeamRobNoRuns'), why: text('anTeamRobSenWhy'),
+        run: run ? [run.textContent.trim(), run.disabled, run.title.trim()] : null,
+        target: shown('anTeamRobSenTarget'), model: shown('anTeamRobSenModel'), interval: shown('anTeamRobSenInterval'), whose: shown('anTeamRobSenWhose'),
+        boxes: [...(box?.querySelectorAll('[data-an-team-exclude]') || [])].map(input => [input.getAttribute('data-an-team-exclude'), input.checked, input.parentElement.textContent.trim()]) };
+    }, SEN_BOX);
+    const exportShown = page => page.evaluate(() => {
+      const box = document.getElementById('anTeamRobExport'), pick = document.getElementById('anTeamRobExportRun');
+      return { note: document.getElementById('anTeamRobSofNote')?.textContent || '', status: document.getElementById('anTeamRobExportStatus')?.textContent || '',
+        run: pick ? [pick.value, [...pick.querySelectorAll('option')].map(option => option.textContent.trim())] : null,
+        buttons: [...(box?.querySelectorAll('button') || [])].map(button => [button.id, button.textContent.trim()]), noRuns: document.getElementById('anTeamRobNoRuns')?.textContent || '' };
+    });
+    /* Every request of the page to the routes of the analysis and of the saved analyses. */
+    function watchSensitivity(page) {
+      const sent = [];
+      page.on('request', request => {
+        const url = new URL(request.url());
+        if (!url.pathname.includes(RECORDS + '/sensitivity') && !url.pathname.includes(RECORDS + '/runs')) return;
+        sent.push({ method: request.method(), route: url.pathname.slice(url.pathname.indexOf('/shared') + '/shared'.length) + url.search,
+          body: request.postData() ? JSON.parse(request.postData()) : null });
+      });
+      return sent;
+    }
+    const sensitivityDrawn = page => waitFor(page, selector => !!document.querySelector(selector)?.querySelector('#anTeamRobSenRun'), 'the controls of the sensitivity analysis', { arg: SEN_BOX });
+    /* The saved analyses are read after the tab is drawn: wait for the list to have the expected number of lines (or to say there is none). */
+    const runsListed = (page, count) => waitFor(page, count => document.querySelectorAll('#anTeamRobRuns li').length === count, 'the saved analyses are listed', { arg: count });
+    const resultDrawn = (page, lines) => waitFor(page, count => document.querySelectorAll('#anTeamRobSensitivity tbody tr').length === count, 'the result of the analysis with ' + lines + ' line(s)', { arg: lines });
+    const toSensitivity = async page => { await page.locator('#anTeamRobTab-sensitivity').click(); await sensitivityDrawn(page); };
+    const toExport = async page => { await page.locator('#anTeamRobTab-export').click(); await waitFor(page, () => !!document.getElementById('anTeamRobExportBody'), 'the export tab is drawn'); };
+    const three = value => Number.isFinite(value) ? String(Number(value.toFixed(3))) : '—';
+    /* A file the page downloads: its name, its size, its first bytes (a Word or PowerPoint file is a zip and starts with PK), its text when it has one. When a place for the shots is given, the file itself is kept beside them (under downloads/), to be opened by hand. */
+    const downloaded = async (page, click, text) => {
+      const [file] = await Promise.all([page.waitForEvent('download'), click()]);
+      const from = await file.path();
+      const name = file.suggestedFilename();
+      if (KEEP) {
+        const kept = path.join(process.env.REVIEWFLOW_TEAM_ROB_KEEP, 'downloads');
+        fs.mkdirSync(kept, { recursive: true });
+        fs.copyFileSync(from, path.join(kept, name));
+      }
+      return { name, bytes: fs.statSync(from).size, head: fs.readFileSync(from).subarray(0, 4).toString('latin1'), text: text ? fs.readFileSync(from, 'utf8') : '' };
+    };
+    /* The time of a saved analysis as the page shows it: in the machine's own time zone (the server writes UTC). */
+    const WHEN = createdAt => { const local = new Date(new Date(createdAt).getTime() - new Date(createdAt).getTimezoneOffset() * 60000); const two = value => String(value).padStart(2, '0');
+      return two(local.getUTCMonth() + 1) + '-' + two(local.getUTCDate()) + ' ' + two(local.getUTCHours()) + ':' + two(local.getUTCMinutes()); };
+    const NO_HKSJ = '固定效应模型没有改进的 HKSJ 区间：区间方法选「正态 95%」，或者换成随机效应模型。';
+    const LIMIT = '敏感性分析只适用于有效应量的结果；诊断准确性（2×2 表）的团队，这一版只能用评估和图表。';
+    let RUN_LINE = '';
+
+    let senPage, riverConsensus, senRun, savedRun, free, riverWord;
+    /* The judgement words as the review says them in the two languages. */
+    const WORD = { low: ['低', 'Low'], 'some concerns': ['有一些问题', 'Some concerns'], high: ['高', 'High'] };
+    await check('the adjudicator runs a sensitivity analysis: with nothing to exclude and with the pair the server refuses the button cannot run and says why; then one request with the exact body, the two lines as the server pooled them, the run saved and listed, the focus back on the button, and a refusal said in the server\'s words', async () => {
+      /* River gets a consensus of its own, with an overall judgement the Mountain study's consensus
+       * does not carry: recorded from the progress as the adjudicator would. With two studies every
+       * exclusion a study carries leaves one, so the run that works excludes the judgement neither
+       * carries (free), and the one refused excludes a judgement a study carries. */
+      senPage = chartPage;
+      const mountain = await consensusTo(adjudicator.token, 'consensus');
+      riverWord = mountain.overall.judgement === 'high' ? 'some concerns' : 'high';
+      free = ['low', 'some concerns'].find(word => word !== mountain.overall.judgement && word !== riverWord);
+      /* The page comes back on the tab it left (the chart): the way to a consensus is on the progress. */
+      await comeBack(senPage, 'reconciler');
+      await senPage.locator('#anTeamRobTab-overview').click();
+      await progressDrawn(senPage);
+      assert.deepEqual(await wayShown(senPage.locator('#anTeamRobRecord-0')), ['录共识', false, ''], 'the River study can be given a consensus: two people assessed it');
+      await senPage.locator('#anTeamRobRecord-0').click();
+      await formOnScreen(senPage);
+      await senPage.locator('#anTeamRobBase-0').click();
+      await senPage.locator(field('coverall')).selectOption(riverWord);
+      await senPage.locator(field('consensus_rationale')).fill('The randomisation could not be checked, so the whole study is judged ' + riverWord + '.');
+      await senPage.locator('#anTeamRobConsensusSave').click();
+      await listOnScreen(senPage);
+      riverConsensus = (await must(team.base + RECORDS, { token: adjudicator.token })).records.find(row => row.record_kind === 'consensus' && row.study_id === 'TR-S1');
+      assert.equal(riverConsensus.overall.judgement, riverWord);
+      RUN_LINE = '排除「' + WORD[free][0] + '」· 2 项研究 · 总体 · 固定效应（逆方差） · 正态 95%';
+      /* The analysis. */
+      const asked = watchSensitivity(senPage);
+      await toSensitivity(senPage);
+      await waitFor(senPage, () => !!document.getElementById('anTeamRobNoRuns'), 'no analysis saved yet');
+      let shown = await sensitivityShown(senPage);
+      const consensus = await consensusTo(adjudicator.token, 'consensus');
+      assert.deepEqual([shown.whose[0], shown.target[0], shown.target[1].length, shown.model[0], shown.interval[0], shown.run, shown.why, shown.limit, shown.boxes.map(box => box.slice(0, 2))],
+        ['consensus:' + consensus.consensus_set_id, 'overall', 1 + DOMAINS.length, 'random', 'normal', ['运行', true, '至少勾一个要排除的判定。'], '至少勾一个要排除的判定。', LIMIT,
+          [['low', false], ['some concerns', false], ['high', false]]], 'the consensus, the overall judgement, a random effects model with a normal interval; nothing to exclude: said');
+      assert.deepEqual([shown.target[1][0], shown.model[1], shown.interval[1]], ['总体', ['固定效应（逆方差）', '随机效应（DerSimonian–Laird）', '随机效应（Paule–Mandel）', '随机效应（REML）'], ['正态 95%', '改进的 HKSJ 95%']]);
+      /* The pair the server refuses: the fixed effect model with the modified HKSJ interval. */
+      await senPage.locator('[data-an-team-exclude="' + free + '"]').check();
+      shown = await sensitivityShown(senPage);
+      assert.deepEqual([shown.run[1], shown.why, shown.boxes.map(box => box[1])], [false, '', ['low', 'some concerns', 'high'].map(word => word === free)]);
+      await senPage.locator('#anTeamRobSenModel').selectOption('fixed');
+      await senPage.locator('#anTeamRobSenInterval').selectOption('hksj');
+      shown = await sensitivityShown(senPage);
+      assert.deepEqual([shown.run, shown.why, asked.filter(item => item.method === 'POST').length], [['运行', true, NO_HKSJ], NO_HKSJ, 0], 'the pair cannot run: the button is disabled and the reason is written; nothing was asked');
+      await shot(senPage, 'team-rob-59-sensitivity-cannot-run', { whole: true });
+      await senPage.locator('#anTeamRobSenInterval').selectOption('normal');
+      await senPage.locator('#anTeamRobSenRun').click();
+      await resultDrawn(senPage, 2);
+      /* The watcher holds the reads of the saved list too: what was asked of the analysis route is the POSTs. */
+      const posts = () => asked.filter(item => item.method === 'POST');
+      assert.equal(posts().length, 1, 'one request');
+      const body = posts()[0].body;
+      assert.deepEqual([posts()[0].method, posts()[0].route, Object.keys(body).sort()], ['POST', '/sensitivity',
+        ['ci_method', 'exclude_judgements', 'framework', 'judgement_target', 'model', 'result_refs', 'selector', 'tool_version', 'variant']]);
+      assert.deepEqual([body.result_refs, body.selector, body.judgement_target, body.exclude_judgements, body.model, body.ci_method],
+        [chartRefs, { kind: 'consensus', consensus_set_id: consensus.consensus_set_id }, 'overall', [free], 'fixed', 'normal'],
+        'the exact references of the scope, the set of the consensus, the overall judgement, the judgements excluded, the model and the interval');
+      const listed = (await must(team.base + RECORDS + '/runs?limit=20', { token: adjudicator.token })).runs;
+      assert.deepEqual([listed.length, listed[0].n_studies, listed[0].model], [1, 2, 'fixed'], 'the run is saved by the server');
+      senRun = listed[0];
+      savedRun = await must(team.base + RECORDS + '/runs/' + senRun.run_id, { token: adjudicator.token });
+      const catalogNow = await must(team.base + RECORDS + '/catalog', { token: adjudicator.token });
+      const label = id => (catalogNow.studies.find(study => study.study_id === id) || {}).label || id;
+      const line = result => [String(result.n_studies), three(result.pooled), '[' + three(result.ci_low) + ', ' + three(result.ci_high) + ']', (result.excluded_study_ids || []).map(label).join(' · ') || '—'];
+      shown = await sensitivityShown(senPage);
+      assert.deepEqual([shown.status, shown.caption, shown.viewing, shown.head], ['分析已保存，是编号 ' + senRun.run_id + '。', chartScope + ' · ' + chartTool + ' · 共识', '查看：' + RUN_LINE,
+        ['分析', '研究数', '合并值', '95% 区间', '被排除的研究']]);
+      assert.deepEqual(shown.rows, [['全部研究', ...line(savedRun.result.all_studies)], ['排除后', ...line(savedRun.result.exclusion_sensitivity)]], 'the two lines as the server pooled them');
+      assert.deepEqual([shown.scroll, shown.runs, shown.runButtons.map(button => button[1]), shown.noRuns],
+        [[0, '表格可横向滚动'], [[String(senRun.run_id), WHEN(senRun.created_at), RUN_LINE]], ['查看', 'Word', 'PowerPoint', 'CSV', 'LaTeX'], ''],
+        'the run is listed with the way to view it and the four formats');
+      assert.deepEqual(await focusOn(senPage), { id: 'anTeamRobSenRun', field: '' }, 'the focus is back on the button that asked');
+      await shot(senPage, 'team-rob-60-sensitivity-run', { whole: true });
+      /* An exclusion a study carries would leave one study: the server refuses, and the page says it in the server's words; nothing more is saved. */
+      await senPage.locator('[data-an-team-exclude="' + free + '"]').uncheck();
+      await senPage.locator('[data-an-team-exclude="' + riverWord + '"]').check();
+      await senPage.locator('#anTeamRobSenRun').click();
+      await waitFor(senPage, before => { const said = document.getElementById('anTeamRobSensitivityStatus')?.textContent || ''; return said && said !== '正在计算…' && said !== before; }, 'the server\'s refusal is said', { timeout: 15000, arg: '分析已保存，是编号 ' + senRun.run_id + '。' });
+      shown = await sensitivityShown(senPage);
+      note('what the adjudicator is told when one study would remain', shown.status);
+      assert.deepEqual([posts().length, posts()[1].body.exclude_judgements, posts()[1].body.model, shown.status.length > 4, shown.runs.length, shown.rows.length],
+        [2, [riverWord], 'fixed', true, 1, 0], 'a second request, refused; the page says why in the server\'s words; the list is as it was and the result on screen went with the new run');
+      assert.deepEqual(await focusOn(senPage), { id: 'anTeamRobSenRun', field: '' }, 'the focus is back on the button that asked');
+      await shot(senPage, 'team-rob-68-sensitivity-one-study-refused', { whole: true });
+    });
+
+    await check('after the page is reloaded the saved analysis is still listed; a saved one is viewed with its result; the four formats and the records of the review are downloaded as files of their own', async () => {
+      await senPage.reload();
+      await pickTheTask(senPage, team);
+      await learned(senPage);
+      await review(senPage);
+      await settled(senPage, 'reconciler');
+      const asked = watchSensitivity(senPage);
+      await toSensitivity(senPage);
+      await waitFor(senPage, id => !!document.querySelector('#anTeamRobRuns [data-an-team-run="' + id + '"]'), 'the saved analysis is listed after the reload', { arg: String(senRun.run_id) });
+      let shown = await sensitivityShown(senPage);
+      assert.deepEqual([shown.rows, shown.runs, shown.status], [[], [[String(senRun.run_id), WHEN(senRun.created_at), RUN_LINE]], ''], 'the result on screen went with the page; the list did not');
+      await senPage.locator('#anTeamRobRun-0-view').click();
+      await resultDrawn(senPage, 2);
+      shown = await sensitivityShown(senPage);
+      const label = id => id === 'TR-S1' ? 'River study' : id === 'TR-S2' ? 'Mountain study' : id;
+      const all = savedRun.result.all_studies;
+      assert.deepEqual([asked.map(item => item.method + ' ' + item.route), shown.viewing, shown.caption, shown.rows[0]],
+        [['GET /runs?limit=20', 'GET /runs/' + senRun.run_id], '查看：' + RUN_LINE, '',
+          ['全部研究', String(all.n_studies), three(all.pooled), '[' + three(all.ci_low) + ', ' + three(all.ci_high) + ']', (all.excluded_study_ids || []).map(label).join(' · ') || '—']],
+        'the saved one read by its number and drawn where a run is');
+      assert.deepEqual(await focusOn(senPage), { id: 'anTeamRobRun-0-view', field: '' }, 'the focus is back on the button that viewed it');
+      await shot(senPage, 'team-rob-61-sensitivity-saved-after-reload', { whole: true });
+      /* The export tab: the sentence of what the consensus is not written into, the saved one to choose, four formats as files, the records as JSON. */
+      await toExport(senPage);
+      const exported = await exportShown(senPage);
+      assert.deepEqual([exported.note, exported.run, exported.buttons.map(button => button[1])],
+        ['共识不会自动写进 GRADE 评估和 SoF 表的「研究局限性」列；那一列读的是文献评价的记录。', [String(senRun.run_id), [WHEN(senRun.created_at) + ' · ' + RUN_LINE]],
+          ['Word', 'PowerPoint', 'CSV', 'LaTeX', '下载共评记录（JSON）']]);
+      const files = {};
+      for (const format of ['docx', 'pptx', 'csv', 'tex']) {
+        files[format] = await downloaded(senPage, () => senPage.locator('#anTeamRobExport-' + format).click(), ['csv', 'tex'].includes(format));
+        note('the ' + format + ' file of the saved analysis', { name: files[format].name, bytes: files[format].bytes, head: files[format].head, text: files[format].text.slice(0, 300) });
+      }
+      assert.deepEqual(Object.keys(files).map(format => files[format].name), ['docx', 'pptx', 'csv', 'tex'].map(format => 'reviewflow_run_' + senRun.run_id + '.' + format), 'named after the run');
+      assert.deepEqual([files.docx.head, files.pptx.head, files.docx.bytes > 1000, files.pptx.bytes > 1000], ['PK\u0003\u0004', 'PK\u0003\u0004', true, true], 'Word and PowerPoint files are zip archives with something in them');
+      for (const format of ['csv', 'tex']) assert.ok(files[format].bytes > 100 && files[format].text.trim().length > 50, 'the ' + format + ' file has content: ' + files[format].text.slice(0, 120));
+      assert.deepEqual(await focusOn(senPage), { id: 'anTeamRobExport-tex', field: '' }, 'the focus stays on the last button of the formats');
+      await shot(senPage, 'team-rob-62-export-tab', { whole: true });
+      const records = await downloaded(senPage, () => senPage.locator('#anTeamRobExportRecords').click(), true);
+      const kept = JSON.parse(records.text);
+      assert.deepEqual([records.name, kept.records.filter(row => row.record_kind === 'consensus').length, kept.records.some(row => row.record_id === riverConsensus.record_id)],
+        ['team-rob-records-' + team.taskId + '.json', 2, true], 'the records of the review, as the list route answers them');
+      assert.equal(exported.status, '', 'nothing to complain about');
+    });
+
+    await check('the owner who is not an adjudicator runs the analysis and exports too; when one study would remain the server refuses and the page says it', async () => {
+      const page = await open(browser, owner.token);
+      pages.push(page);
+      const asked = watchSensitivity(page);
+      await pickTheTask(page, team);
+      await learned(page);
+      await review(page);
+      await settled(page, 'owner');
+      await toSensitivity(page);
+      await page.locator('#anTeamRobSenModel').selectOption('fixed');
+      /* Excluding the judgement River carries would leave one study: the server refuses, and the page says it in the server's words. */
+      await page.locator('[data-an-team-exclude="' + riverWord + '"]').check();
+      await page.locator('#anTeamRobSenRun').click();
+      await waitFor(page, () => { const said = document.getElementById('anTeamRobSensitivityStatus')?.textContent || ''; return said && said !== '正在计算…'; }, 'the server\'s refusal is said', { timeout: 15000 });
+      const refused = await sensitivityShown(page);
+      note('what the owner is told when one study would remain', refused.status);
+      assert.deepEqual([refused.rows, asked.filter(item => item.method === 'POST').length, asked.find(item => item.method === 'POST').body.exclude_judgements, refused.status.length > 4], [[], 1, [riverWord], true]);
+      /* Two studies remain when no study carries the judgement excluded: a run. */
+      await page.locator('[data-an-team-exclude="' + free + '"]').check();
+      await page.locator('[data-an-team-exclude="' + riverWord + '"]').uncheck();
+      await page.locator('#anTeamRobSenRun').click();
+      await resultDrawn(page, 2);
+      const shown = await sensitivityShown(page);
+      const newest = (await must(team.base + RECORDS + '/runs?limit=20', { token: owner.token })).runs[0];
+      const saved = await must(team.base + RECORDS + '/runs/' + newest.run_id, { token: owner.token });
+      const line = result => [String(result.n_studies), three(result.pooled), '[' + three(result.ci_low) + ', ' + three(result.ci_high) + ']'];
+      assert.deepEqual([shown.rows.map(row => [row[0], ...row.slice(1, 4)]), shown.runs.length, asked.filter(item => item.method === 'POST').length, shown.status],
+        [[['全部研究', ...line(saved.result.all_studies)], ['排除后', ...line(saved.result.exclusion_sensitivity)]], 2, 2, '分析已保存，是编号 ' + newest.run_id + '。'], 'a second saved analysis, listed with the first');
+      await toExport(page);
+      const file = await downloaded(page, () => page.locator('#anTeamRobExport-docx').click(), false);
+      assert.deepEqual([file.name, file.head], ['reviewflow_run_' + newest.run_id + '.docx', 'PK\u0003\u0004'], 'the owner downloads the Word file of the newest analysis');
+      await shot(page, 'team-rob-66-sensitivity-owner', { whole: true });
+    });
+
+    await check('on an English interface the analysis and the export speak English; on a narrow screen and in forced colours the words stay', async () => {
+      await comeBack(english, 'reconciler');
+      await toSensitivity(english);
+      await runsListed(english, 2);
+      let shown = await sensitivityShown(english);
+      assert.deepEqual([shown.run, shown.why, shown.target[1][0], shown.model[1], shown.interval[1], shown.limit, shown.runs.length],
+        [['Run', true, 'Tick at least one judgement to exclude.'], 'Tick at least one judgement to exclude.', 'Overall',
+          ['Fixed effect (inverse variance)', 'Random effects (DerSimonian–Laird)', 'Random effects (Paule–Mandel)', 'Random effects (REML)'], ['Normal 95%', 'Modified HKSJ 95%'],
+          'Sensitivity analysis applies to results with effect sizes only. Teams with diagnostic accuracy data (2×2 tables) can use only the assessments and the chart in this version.', 2]);
+      await english.locator('[data-an-team-exclude="' + free + '"]').check();
+      await english.locator('#anTeamRobSenModel').selectOption('fixed');
+      await english.locator('#anTeamRobSenInterval').selectOption('hksj');
+      assert.equal((await sensitivityShown(english)).why, 'The fixed effect model has no modified HKSJ interval: choose the normal 95% interval, or a random effects model.');
+      await english.locator('#anTeamRobSenInterval').selectOption('normal');
+      await english.locator('#anTeamRobSenRun').click();
+      await resultDrawn(english, 2);
+      shown = await sensitivityShown(english);
+      const LINE_EN = 'Excluding ' + WORD[free][1] + ' · 2 studies · Overall · Fixed effect (inverse variance) · Normal 95%';
+      assert.deepEqual([shown.status, shown.caption, shown.viewing, shown.head, shown.rows.map(row => row[0]), shown.scroll[1], shown.runButtons.slice(0, 5).map(button => button[1])],
+        ['Saved as run ' + shown.runs[0][0] + '.', 'Treatment vs control · Mortality · 12 months · RoB 2 · 2019-08-22 · Assignment effect · Consensus',
+          'Viewing: ' + LINE_EN,
+          ['Analysis', 'Studies', 'Pooled estimate', '95% interval', 'Excluded studies'], ['All studies', 'After exclusion'], 'Scrollable table', ['View', 'Word', 'PowerPoint', 'CSV', 'LaTeX']]);
+      assert.deepEqual([shown.runs[0][0], shown.runs[0][2]], [shown.runs[0][0], LINE_EN], 'the newest saved analysis is listed first with its line');
+      assert.match(shown.runs[0][1], /^\d{2}-\d{2} \d{2}:\d{2}$/);
+      await shot(english, 'team-rob-63-sensitivity-english', { whole: true });
+      await toExport(english);
+      assert.deepEqual((await exportShown(english)).buttons.map(button => button[1]), ['Word', 'PowerPoint', 'CSV', 'LaTeX', 'Download consensus records (JSON)']);
+      assert.match((await exportShown(english)).note, /^The consensus is not written into the Risk of bias column/);
+      /* A narrow screen: the controls each take the width, nothing runs out of the card sideways, the words of the boxes are on screen. */
+      const narrow = await open(browser, adjudicator.token, { width: 600, height: 900 });
+      pages.push(narrow);
+      await pickTheTask(narrow, team);
+      await learned(narrow);
+      await review(narrow);
+      await settled(narrow, 'reconciler');
+      await toSensitivity(narrow);
+      await narrow.locator('[data-an-team-exclude="' + free + '"]').check();
+      await narrow.locator('#anTeamRobSenModel').selectOption('fixed');
+      await narrow.locator('#anTeamRobSenRun').click();
+      await resultDrawn(narrow, 2);
+      const layout = await narrow.evaluate(selector => {
+        const box = document.querySelector(selector);
+        return { width: window.innerWidth, page: document.documentElement.scrollWidth,
+          tops: [...box.querySelectorAll('.an-team-rob-controls .an-team-rob-field')].map(node => Math.round(node.getBoundingClientRect().top)),
+          words: [...box.querySelectorAll('.an-team-rob-check span')].map(node => node.getBoundingClientRect().width) };
+      }, SEN_BOX);
+      note('the analysis on a narrow screen', { ...layout, tops: layout.tops.length, words: layout.words.length });
+      assert.deepEqual([layout.width, layout.page <= layout.width, layout.tops.length, layout.words.every(width => width > 0)], [600, true, 7, true], 'the seven controls are there, every word on screen, nothing wider than the screen');
+      assert.ok(new Set(layout.tops).size >= 4, 'the controls wrap onto several lines on a narrow screen: ' + layout.tops.join(','));
+      await shot(narrow, 'team-rob-64-sensitivity-narrow', { whole: true });
+      /* Forced colours: the colour of a judgement is taken away, its word stays. */
+      await narrow.emulateMedia({ forcedColors: 'active' });
+      await narrow.waitForTimeout(300);
+      const forced = await narrow.evaluate(selector => [...document.querySelectorAll(selector + ' .an-team-rob-check')].map(label => label.querySelector('span').getBoundingClientRect().width > 0), SEN_BOX);
+      assert.deepEqual([forced.length, forced.every(Boolean)], [3, true]);
+      await shot(narrow, 'team-rob-65-sensitivity-forced-colours', { whole: true });
+    });
+
     await check('two consensus records of one study in one set: the server refuses one row per study, the page says why and names the study, and offers one row per assessment, which is drawn with the revision of each record; robvis would not take it', async () => {
-      /* A second consensus of the Mountain study, made through the API as the adjudicator, in the set of the first. */
-      const first = await consensusTo(adjudicator.token, 'consensus');
+      /* A second consensus of the Mountain study, made through the API as the adjudicator, in the set of the first. (The River study has a consensus of its own by now, in the same set: it is one more row where the chart goes one row per record.) */
+      const first = (await must(team.base + RECORDS, { token: adjudicator.token })).records.find(row => row.record_kind === 'consensus' && row.study_id === 'TR-S2');
       const kept = ['record_id', 'revision', 'reviewer_id', 'created_by', 'updated_by', 'reconciled_by', 'source_record_ids', 'source_assessments', 'created_at', 'updated_at'];
       const assessment = Object.fromEntries(Object.entries(first).filter(([key]) => !kept.includes(key)));
       assessment.consensus_rationale = 'A second consensus of the same study, made to see the chart refuse one row per study.';
@@ -2123,16 +2417,36 @@ async function main() {
           [['anTeamRobChartGo', '出图', false], ['anTeamRobChartByRecord', '按记录出图', false]]]);
       await shot(chartPage, 'team-rob-57-chart-one-row-per-study-refused', { whole: true });
       await chartPage.locator('#anTeamRobChartByRecord').click();
-      await chartDrawn(chartPage, 2);
+      await chartDrawn(chartPage, 3);
       shown = await chartShown(chartPage);
       assert.deepEqual([asked.length, asked[1].body.statistical_unit, asked[1].body.result_refs, asked[1].body.selector], [2, 'assessment_record', chartRefs, asked[0].body.selector],
         'asked again with the same references, one row per assessment');
       assert.deepEqual([shown.rows.map(row => row.study).sort(), shown.status, shown.ambiguous, shown.limit, shown.picks.anTeamRobChartUnit.value, shown.caption],
-        [['Mountain study · 第 1 版', 'Mountain study · 第 3 版'].sort(), '', '', '这份数据不能直接导入 robvis：robvis 要一项研究一行，这里同一项研究不止一行', 'assessment_record', chartScope + ' · ' + chartTool + ' · 共识'],
-        'a row per record with its revision, and why robvis would not take it');
+        [['Mountain study · 第 1 版', 'Mountain study · 第 3 版', 'River study · 第 1 版'].sort(), '', '', '这份数据不能直接导入 robvis：robvis 要一项研究一行，这里同一项研究不止一行', 'assessment_record', chartScope + ' · ' + chartTool + ' · 共识'],
+        'a row per record with its revision (the River study has one record), and why robvis would not take it');
       for (const row of shown.rows) for (const cell of row.cells) assert.match(cell.tone, /^t-(low|mid|high|mute)$/);
       assert.deepEqual(await focusOn(chartPage), { id: 'anTeamRobChartGo', field: '' }, 'the button that offered one row per assessment is gone with the body: the button of the chart has the focus');
       await shot(chartPage, 'team-rob-58-chart-one-row-per-assessment', { whole: true });
+      /* The analysis of the consensus now meets two assessments for one study: refused, and the page says which study. */
+      await toSensitivity(chartPage);
+      await chartPage.locator('[data-an-team-exclude="some concerns"]').check();
+      const askedAgain = watchSensitivity(chartPage);
+      await chartPage.locator('#anTeamRobSenRun').click();
+      await waitFor(chartPage, () => (document.getElementById('anTeamRobSensitivityStudies')?.textContent || '').includes('Mountain study'), 'the page says which study has more than one assessment', { timeout: 15000 });
+      const refused = await sensitivityShown(chartPage);
+      /* What the server says of the same body: the studies it names are the studies the page names. */
+      const serverSaid = await http(team.base + RECORDS + '/sensitivity', { method: 'POST', token: adjudicator.token, body: askedAgain.find(item => item.method === 'POST').body });
+      const params = serverSaid.data?.params || serverSaid.data?.detail?.params || serverSaid.data?.details?.params || {};
+      const catalogNow = await must(team.base + RECORDS + '/catalog', { token: adjudicator.token });
+      const studyOfRef = ref => (catalogNow.strata || []).flatMap(stratum => stratum.results || []).find(item => item.result_id === ref?.result_id)?.study_id;
+      const label = id => (catalogNow.studies.find(study => study.study_id === id) || {}).label || id;
+      const named = [...new Set([...(params.pending || []).map(item => item.study_id), ...(params.missing_result_refs || []).map(studyOfRef), ...(params.ambiguous || []).map(item => studyOfRef(item.result_ref))].map(label))];
+      note('what the page says of the analysis of two assessments for one study', { status: refused.status, studies: refused.studies, server: serverSaid.data });
+      assert.deepEqual([askedAgain.filter(item => item.method === 'POST').length, askedAgain.find(item => item.method === 'POST').body.selector.kind, refused.rows, serverSaid.status, (params.ambiguous || []).length > 0],
+        [1, 'consensus', [], 400, true], 'one request, refused by the server because a study has two assessments');
+      assert.equal(refused.studies, '涉及的研究：' + named.join(' · '), 'the page names the studies the server named');
+      assert.ok(refused.status.length > 4, 'the reason is said');
+      await shot(chartPage, 'team-rob-67-sensitivity-refused', { whole: true });
     });
 
     await check('after all of this the page of a coder asked nothing of the consensus and has no way to it; the note of the consensus is nowhere on it', async () => {
@@ -2167,13 +2481,14 @@ async function main() {
       recordA = recordA || await listedTo(coder.token, 'TR-S2', coder.username);
       const network = watchAnswers(pageB);
       const asked = watchChart(pageB);
+      const analysisAsked = watchSensitivity(pageB);
       await comeBack(pageB, 'coder');
       await waitFor(pageB, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the second coder');
       assert.deepEqual((await pageB.locator(TABS).allTextContents()).map(text => text.trim()), [SENTENCES.zh.mine],
         'no tab of the progress or of the comparison');
-      assert.equal(await pageB.locator(OVERVIEW + ', ' + COMPARE + ', #anTeamRobTab-overview, #anTeamRobTab-compare').count(), 0);
-      /* The chart: no tab and nothing of it on the page, and while the page was asked again not one request to the chart route. */
-      assert.deepEqual([await pageB.locator('#anTeamRobTab-chart, #anTeamRobChart').count(), asked], [0, []], 'no chart, and nothing asked of it');
+      assert.equal(await pageB.locator(OVERVIEW + ', ' + COMPARE + ', #anTeamRobTab-overview, #anTeamRobTab-compare, #anTeamRobTab-sensitivity, #anTeamRobTab-export').count(), 0);
+      /* The chart, the analysis and the export: no tab and nothing of them on the page, and while the page was asked again not one request to their routes. */
+      assert.deepEqual([await pageB.locator('#anTeamRobTab-chart, #anTeamRobChart, #anTeamRobSensitivity, #anTeamRobExport').count(), asked, analysisAsked], [0, [], []], 'no chart, no analysis, no export, and nothing asked of them');
       await network.settle();
       const routes = [...new Set(network.answers.map(answer => answer.method + ' ' + sharedRoute(answer.route)))].sort();
       note('the routes of the review the second coder\'s page was answered by', routes);

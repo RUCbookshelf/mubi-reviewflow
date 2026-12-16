@@ -30,6 +30,9 @@ const between = (start, end, source) => {
 };
 /* What the page scripts build comes from another realm: compare it as plain data. */
 const plain = value => JSON.parse(JSON.stringify(value));
+/* The time of a saved analysis as the page shows it: in the machine's own time zone (the server writes UTC). An oracle of its own: the zone offset added by hand and formatted with the UTC getters. */
+const WHEN_OF = text => { const date = new Date(text); const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000); const two = value => String(value).padStart(2, '0');
+  return two(local.getUTCMonth() + 1) + '-' + two(local.getUTCDate()) + ' ' + two(local.getUTCHours()) + ':' + two(local.getUTCMinutes()); };
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const flush = async () => { for (let i = 0; i < 12; i += 1) await settle(); };
 /* Every test ends in time or is red: one that never settles is marked failed, it does not hold the suite. */
@@ -276,6 +279,81 @@ function chartAnswer({url, body, catalog, records, legacy, writes, onWrite}) {
       ...(applicabilityKeys.length ? {applicability: {...matrix(applicabilityKeys, 'A', false), judgement_labels: ['Low', 'Unclear', 'High']}} : {})}};
 }
 const scopeKeyParts = stratum => ({comparison: stratum.comparison, outcome: stratum.outcome, timepoint: stratum.timepoint});
+/* The sensitivity route, as the server answers it (custom_backend.rob_shared_api.shared_sensitivity,
+ * coscreen.rob_v2_sensitivity.analyze): the body is exactly what the page asks with; every reference
+ * must be a current result of one result scope, one result per study, two studies at least; the
+ * fixed effect model has no modified HKSJ interval; every reference must have exactly one record of
+ * the one asked for at that version, with nothing pending; two studies must remain after the
+ * exclusion. Every run is kept and answered with its number. The pooled numbers are those of a
+ * fixed effect by inverse variance on estimates made of the result ids (each with a standard error of
+ * 0.2), so that they can be checked by hand. */
+function sensitivityAnswer({url, body, catalog, records, legacy, writes, onWrite, runs}) {
+  writes.push({method: 'POST', url, body});
+  const answer = onWrite?.({method: 'POST', url, body});
+  if (answer) throw answer;
+  const keys = ['ci_method', 'exclude_judgements', 'framework', 'judgement_target', 'model', 'result_refs', 'selector', 'tool_version', 'variant'];
+  if (!body || Object.keys(body).sort().join() !== keys.join()) throw refusal(400, 'invalid_sensitivity_request', 'Invalid sensitivity request.');
+  if (!['fixed', 'random', 'random_pm', 'random_reml'].includes(body.model) || !['normal', 'hksj'].includes(body.ci_method) || (body.model === 'fixed' && body.ci_method === 'hksj')) {
+    throw refusal(400, 'unsupported_synthesis_options', 'Unsupported model or interval method', {model: body.model, ci_method: body.ci_method});
+  }
+  const current = (catalog?.strata || []).flatMap(stratum => stratum.results.filter(item => item.is_current).map(item => ({...plain(stratum), ...plain(item)})));
+  const refs = body.result_refs, effects = refs.map(ref => current.find(item => item.result_id === ref.result_id && item.effect_version_id === ref.effect_version_id) || null);
+  if (!refs.length || effects.some(item => !item)) throw refusal(400, 'effect_version_unavailable', 'A selected result version is unavailable', {missing_result_refs: refs.filter((ref, at) => !effects[at])});
+  if (new Set(effects.map(item => scopeKeyOf(item))).size !== 1) throw refusal(400, 'mixed_result_strata', 'Selected result versions must share comparison, outcome, and time point');
+  const byStudy = {};
+  for (const item of effects) (byStudy[item.study_id] ||= []).push(item);
+  const many = Object.keys(byStudy).filter(id => byStudy[id].length > 1);
+  if (many.length) throw refusal(400, 'multiple_effects_per_study', 'The legacy pooling kernel requires one selected effect per study', {study_ids: many});
+  if (effects.length < 2) throw refusal(400, 'too_few_studies', 'At least two independent studies are required', {n_studies: effects.length});
+  const mapping = (catalog?.mappings || []).find(item => toolKey(item) === toolKey(body));
+  const allowed = body.judgement_target === 'overall' ? mapping?.judgements?.overall : mapping?.judgements?.domain;
+  if (!mapping || !Array.isArray(allowed)) throw refusal(400, 'invalid_judgement_target', 'Choose overall or a registered domain');
+  if (!Array.isArray(body.exclude_judgements) || !body.exclude_judgements.length || body.exclude_judgements.some(word => !allowed.includes(word))) {
+    throw refusal(400, 'invalid_excluded_judgement', 'Choose one or more labels from the selected judgement target');
+  }
+  const selected = new Set(refs.map(ref => ref.result_id + ':' + ref.effect_version_id));
+  const ofWhom = record => body.selector?.kind === 'reviewer'
+    ? record.record_kind === 'independent' && record.reviewer_id === body.selector.reviewer_id
+    : record.record_kind === 'consensus' && record.consensus_set_id === body.selector?.consensus_set_id;
+  const rows = {}, pending = [];
+  for (const record of [...records, ...legacy]) {
+    if (!ofWhom(record) || toolKey(record) !== toolKey(body)) continue;
+    const linked = [...selected].filter(key => (record.result_links || []).some(link => link.result_id + ':' + link.effect_version_id === key));
+    if (!linked.length) {
+      if ((record.result_links || []).some(link => refs.some(ref => ref.result_id === link.result_id))) pending.push({record_id: record.record_id, study_id: record.study_id, reason: 'result_version_mismatch'});
+      continue;
+    }
+    for (const key of linked) (rows[key] ||= []).push(record);
+  }
+  const missing = refs.filter(ref => !rows[ref.result_id + ':' + ref.effect_version_id]);
+  const ambiguous = refs.filter(ref => (rows[ref.result_id + ':' + ref.effect_version_id] || []).length > 1)
+    .map(ref => ({result_ref: ref, record_ids: rows[ref.result_id + ':' + ref.effect_version_id].map(record => record.record_id)}));
+  if (pending.length || missing.length || ambiguous.length) {
+    throw refusal(400, pending.length ? 'pending_reconciliation' : ambiguous.length ? 'assessment_ambiguous' : 'assessment_missing',
+      'RoB records need reconciliation before this sensitivity analysis can run', {pending, missing_result_refs: missing, ambiguous});
+  }
+  const judgementOf = {};
+  for (const effect of effects) {
+    const record = rows[effect.result_id + ':' + effect.effect_version_id][0];
+    const cell = body.judgement_target === 'overall' ? record.overall : record.domains?.[body.judgement_target];
+    if (cell?.status !== 'recorded' || !cell.judgement) throw refusal(400, 'judgement_not_recorded', 'Target judgement is not recorded for an exact result version',
+      {result_ref: {result_id: effect.result_id, effect_version_id: effect.effect_version_id}, judgement_target: body.judgement_target});
+    judgementOf[effect.study_id] = cell.judgement;
+  }
+  const excluded = effects.filter(item => body.exclude_judgements.includes(judgementOf[item.study_id])), kept = effects.filter(item => !excluded.includes(item));
+  if (kept.length < 2) throw refusal(400, 'too_few_studies_after_exclusion', 'At least two studies must remain after excluding the selected judgements',
+    {included_study_ids: kept.map(item => item.study_id), excluded_study_ids: excluded.map(item => item.study_id)});
+  const pool = (items, out) => {
+    const weights = items.map(() => 25), whole = weights.reduce((sum, value) => sum + value, 0);
+    const pooled = items.reduce((sum, item, at) => sum + item.result_id / 10 * weights[at], 0) / whole, se = Math.sqrt(1 / whole);
+    return {n_studies: items.length, study_ids: items.map(item => item.study_id), pooled, ci_low: pooled - 1.96 * se, ci_high: pooled + 1.96 * se, excluded_study_ids: out};
+  };
+  const run_id = runs.length + 1, {result_refs, ...specification} = plain(body);
+  const result = {all_studies: pool(effects, []), exclusion_sensitivity: pool(kept, excluded.map(item => item.study_id))};
+  const listed = {run_id, created_at: '2026-12-16T0' + run_id + ':0' + run_id + ':00+00:00', analysis_type: 'rob_v2_exclusion_sensitivity', ...specification, n_studies: refs.length};
+  runs.push({...listed, answer: {run_id, specification: {analysis_type: 'rob_v2_exclusion_sensitivity', ...specification, result_refs}, result}});
+  return plain(runs.at(-1).answer);
+}
 function serverFor({team = true, teamFails = false, me = null, ownerRole = null, refused = false, hold = () => null,
   catalog = null, records = [], legacy = [], onWrite = null, listFails = null} = {}) {
   const calls = [], writes = [];
@@ -304,6 +382,15 @@ function serverFor({team = true, teamFails = false, me = null, ownerRole = null,
       return {me, required_assessors: 2, assessor_count: me?.can_reconcile ? 2 : 0, assessors: [], mappings: [], studies: [], strata: [], ...catalog};
     }
     if (url.endsWith(RECORDS + '/chart')) return chartAnswer({url, body: plain(opts.body), catalog, records: state.records, legacy, writes, onWrite});
+    /* The sensitivity route saves every run; the runs route lists them (newest first) and answers one by its number. */
+    if (url.endsWith(RECORDS + '/sensitivity')) return sensitivityAnswer({url, body: plain(opts.body), catalog, records: state.records, legacy, writes, onWrite, runs: state.runs || (state.runs = [])});
+    if (/\/shared\/runs\?limit=\d+$/.test(url)) return plain({runs: (state.runs || []).slice().reverse().map(({answer, ...listed}) => listed), next_before: null});
+    const oneRun = /\/shared\/runs\/([^/?]+)$/.exec(url);
+    if (oneRun) {
+      const run = (state.runs || []).find(item => String(item.run_id) === decodeURIComponent(oneRun[1]));
+      if (!run) throw refusal(404, 'analysis_run_not_found', 'Shared RoB sensitivity run not found.');
+      return plain(run.answer);
+    }
     if (!url.includes(RECORDS)) throw new Error('unexpected request ' + url);
     const method = (opts.method || 'GET').toUpperCase();
     if (method === 'GET') {
@@ -395,7 +482,7 @@ function makeEl(make) {
     return item;
   };
 }
-async function harness({nameIn = 'tag', runtime = 'on', language = 'zh', me = null, ownerRole = null, storage = new Map(), answer = true, ...server} = {}) {
+async function harness({nameIn = 'tag', runtime = 'on', language = 'zh', me = null, ownerRole = null, storage = new Map(), answer = true, globals = {}, ...server} = {}) {
   const make = tag => node(nameIn, tag);
   const elements = {};
   const document = {
@@ -440,6 +527,8 @@ async function harness({nameIn = 'tag', runtime = 'on', language = 'zh', me = nu
     window: null,
   };
   sandbox.window = sandbox;
+  /* What a test gives the page of the browser it has not: fetch with the token, Blob, URL for the files it downloads. */
+  Object.assign(sandbox, globals);
   sandbox.window.AnalysisRobShared = undefined;
   sandbox.window.RFNavigation = registry.window.RFNavigation;
   sandbox.window.RFAnalysisWorkspace = {
@@ -1049,7 +1138,7 @@ function purePage() {
   vm.createContext(context);
   vm.runInContext(between("  /* ---------- the tab of one's own assessments: what follows from the data alone ----------\n",
     '  /* ---------- end of the block the page script tests cut out ---------- */', read('analysis_rob_shared.js')), context, {filename: 'rob-shared-functions.js'});
-  return vm.runInContext('({rowsOf, linkState, formOf, blankForm, linkOptions, missingOf, complaintOf, bodyOf, changesOf, fieldOfFailure, toolLabel, resultLabel, ownOf, toolOfKey, judgementLabel, progressOf, comparisonOf, changedSince, linksOf, toneOf, recordableOf, recordBlockOf, consensusFormOf, useSource, consensusMissingOf, consensusComplaintOf, consensusBodyOf, consensusesOf, chartScopes, chartTools, chartWhos, chartBodyOf, chartOf, pendingLabel, robvisCsvOf, robvisLimitsOf, robvisFileNameOf, chartFileNameOf, consensusSetId})', context);
+  return vm.runInContext('({rowsOf, linkState, formOf, blankForm, linkOptions, missingOf, complaintOf, bodyOf, changesOf, fieldOfFailure, toolLabel, resultLabel, ownOf, toolOfKey, judgementLabel, progressOf, comparisonOf, changedSince, linksOf, toneOf, recordableOf, recordBlockOf, consensusFormOf, useSource, consensusMissingOf, consensusComplaintOf, consensusBodyOf, consensusesOf, chartScopes, chartTools, chartWhos, chartBodyOf, chartOf, pendingLabel, robvisCsvOf, robvisLimitsOf, robvisFileNameOf, chartFileNameOf, consensusSetId, modelLabel, intervalLabel, sensitivityTargets, judgementsOfTarget, sensitivityBodyOf, sensitivityWhy, resultLines, runWhen, runRows, runTitle, refusalOf, exportUrlOf, exportNameOf, recordsFileNameOf})', context);
 }
 /* A new assessment of the study of a row, filled in as the one who assesses would (RoB 2, the
    assignment effect; the one report of the study is cited by the form itself). */
@@ -1720,8 +1809,8 @@ test('the card asks the catalog and the list of the records and nothing of the r
   await adjudicator.show(TOOL);
   assert.deepEqual(adjudicator.tabKeys(), VIEW);
   assert.deepEqual(adjudicator.calls.filter(url => url.includes(RECORDS)).map(url => url.slice(url.indexOf(RECORDS) + RECORDS.length)),
-    ['/catalog', '', '/catalog', ''],
-    'the adjudicator\'s card is asked the catalog and the list of the records, which the progress and the comparison are made of');
+    ['/catalog', '', '/runs?limit=20', '/catalog', '', '/runs?limit=20'],
+    'the adjudicator\'s card is asked the catalog and the list of the records, which the progress and the comparison are made of, and the saved analyses when the tab of the sensitivity analysis (here: of the export, after coming back) is drawn; the chart, the consensus and the analysis itself are asked only when asked for');
 });
 
 test('a draft is kept for its own account: on the same browser storage, another account is shown nothing of it', async () => {
@@ -2726,5 +2815,297 @@ test('on an English interface the chart tab speaks English', async () => {
     ['2 studies have no consensus yet; record one before they can be charted.', '3 records cannot be charted',
       [['Late study', 'No consensus yet'], ['Old study', 'No consensus yet'], ['Old study', 'Result version does not match']]]);
   assert.deepEqual([shown.limit, shown.csv, shown.json], [null, ['Download robvis import table (CSV)', false], ['Download chart data (JSON)', false]]);
+});
+
+/* ---------- the sensitivity analysis, the saved analyses and the export ---------- */
+/* What the tab of the analysis shows: the controls, the result, the saved analyses. */
+const sensitivityShown = page => {
+  const box = page.host.querySelector('#anTeamRobSensitivity');
+  const table = box.querySelector('table');
+  const node = id => box.querySelector('#' + id);
+  const text = id => node(id)?.textContent ?? null;
+  const pick = id => { const select = node(id); return select ? {value: select.value, options: [...select.querySelectorAll('option')].map(option => [option.value, option.textContent])} : null; };
+  const run = node('anTeamRobSenRun');
+  return {status: text('anTeamRobSensitivityStatus'), studies: text('anTeamRobSensitivityStudies'), caption: text('anTeamRobSensitivityCaption'), viewing: text('anTeamRobSensitivityViewing'),
+    head: table ? [...table.querySelector('thead').querySelectorAll('th')].map(th => th.textContent) : null,
+    rows: table ? [...table.querySelector('tbody').querySelectorAll('tr')].map(row => [...row.children].map(cell => cell.textContent)) : null,
+    scroll: table ? [table.parentElement.className, String(table.parentElement.tabIndex), table.parentElement.getAttribute('aria-label')] : null,
+    limit: text('anTeamRobSensitivityLimit'),
+    runs: [...(node('anTeamRobRuns')?.querySelector('ul')?.children || [])].map(item => [...item.children].filter(child => typeof child.className === 'string').slice(0, 2).map(child => child.textContent).join(' · ')),
+    runButtons: [...(node('anTeamRobRuns')?.querySelectorAll('button') || [])].map(button => [button.id, button.textContent]),
+    noRuns: text('anTeamRobNoRuns'),
+    why: node('anTeamRobSenWhy')?.textContent ?? null, whyHidden: node('anTeamRobSenWhy')?.hidden ?? null, run: [run?.textContent, run?.disabled, run?.title],
+    target: pick('anTeamRobSenTarget'), model: pick('anTeamRobSenModel'), interval: pick('anTeamRobSenInterval'), whose: pick('anTeamRobSenWhose'), tool: pick('anTeamRobSenTool'),
+    boxes: [...box.querySelectorAll('[data-an-team-exclude]')].map(input => [input.getAttribute('data-an-team-exclude'), input.checked, input.parentElement.textContent])};
+};
+/* What the tab of the export shows. */
+const exportShown = page => {
+  const box = page.host.querySelector('#anTeamRobExport'), select = box.querySelector('#anTeamRobExportRun');
+  return {note: box.querySelector('#anTeamRobSofNote')?.textContent ?? null, status: box.querySelector('#anTeamRobExportStatus')?.textContent ?? null,
+    run: select ? [select.value, [...select.querySelectorAll('option')].map(option => option.textContent)] : null,
+    buttons: [...box.querySelectorAll('button')].map(button => [button.id, button.textContent]), noRuns: box.querySelector('#anTeamRobNoRuns')?.textContent ?? null};
+};
+/* Tick (or clear) a judgement to exclude, as the one who fills the form would. */
+const tick = async (page, word, on = true) => {
+  const box = page.host.querySelector('[data-an-team-exclude="' + word + '"]');
+  assert.ok(box, 'the box of ' + word);
+  box.checked = on;
+  await box.dispatchEvent({type: 'change'});
+  await flush();
+};
+/* A result scope with three studies, one result each, each with a consensus in the set and one
+   assessment each of zhang's and li's; the second study is judged high (one domain and overall). */
+const BETA_AT = 1;
+const SENS_SCOPE = {comparison: 'A vs B', outcome: 'Pain', timepoint: '6 months',
+  results: [version(61, 'Alpha 2020', 1, 'MD', true), version(62, 'Beta 2021', 1, 'MD', true), version(63, 'Gamma 2022', 1, 'MD', true)]};
+const SENS_DATA = {...PROGRESS_DATA, mappings: [MAPPINGS[2]], strata: [SENS_SCOPE], studies: [
+  {study_id: 'Alpha 2020', label: 'Alpha study', reports: []}, {study_id: 'Beta 2021', label: 'Beta study', reports: []}, {study_id: 'Gamma 2022', label: 'Gamma study', reports: []}]};
+const saidCell = (judgement, rationale) => ({type: 'risk_of_bias', status: 'recorded', judgement, rationale});
+const sensAssessed = (record_id, study_id, result_id, who, high) => record({record_id, study_id, ...inStratum(SENS_SCOPE), reviewer_id: who, created_by: who, updated_by: who,
+  result_links: [{result_id, effect_version_id: '1'}],
+  domains: Object.fromEntries(ROB2_KEYS.map(key => [key, saidCell(high && key === 'missing outcome data' ? 'high' : 'low', 'plausible')])),
+  overall: saidCell(high ? 'high' : 'low', 'as the domains')});
+const [ALPHA, BETA, GAMMA] = [0, 1, 2].map(at => [
+  sensAssessed('z-' + SENS_SCOPE.results[at].study_id.split(' ')[0].toLowerCase(), SENS_SCOPE.results[at].study_id, SENS_SCOPE.results[at].result_id, 'zhang', at === BETA_AT),
+  sensAssessed('li-' + SENS_SCOPE.results[at].study_id.split(' ')[0].toLowerCase(), SENS_SCOPE.results[at].study_id, SENS_SCOPE.results[at].result_id, 'li', at === BETA_AT)]);
+const SENS_RECORDS = [ALPHA, BETA, GAMMA].flatMap(([zhangs, lis]) => [zhangs, lis]).concat(
+  [ALPHA, BETA, GAMMA].map(([zhangs, lis], at) => consensusOf('c-' + ['alpha', 'beta', 'gamma'][at], SENS_SCOPE.results[at].study_id, [zhangs, lis], {consensus_set_id: SET})));
+const sensAsk = (over = {}) => ({scope: {comparison: 'A vs B', outcome: 'Pain', timepoint: '6 months', refs: SENS_SCOPE.results.map(item => ({result_id: item.result_id, effect_version_id: 1}))},
+  tool: ROB2_TOOL, whose: {kind: 'consensus', value: SET}, target: 'overall', exclude: ['high'], model: 'random', interval: 'normal', ...over});
+const RUN_LINES = [['全部研究', '3', '6.2', '[5.974, 6.426]', '—'], ['排除后', '2', '6.2', '[5.923, 6.477]', 'Beta study']];
+const RUN_TITLE = '排除「高」· 3 项研究 · 总体 · 随机效应（DerSimonian–Laird） · 正态 95%';
+
+test('the sensitivity analysis is asked for with an exact body; what cannot run is said; a result is two lines; a saved analysis is a row with a line of its own; a refusal is a sentence and the studies concerned; the files have names', () => {
+  const f = purePage();
+  assert.deepEqual(plain(f.sensitivityTargets(MAPPINGS[2])).map(item => item.key), ['overall', ...ROB2_KEYS], 'the overall judgement first, then every domain of the tool');
+  assert.equal(plain(f.sensitivityTargets(MAPPINGS[2]))[0].label, '总体');
+  assert.deepEqual(plain(f.sensitivityTargets(MAPPINGS[0])).map(item => item.key), QUADAS_KEYS, 'a tool without an overall judgement: the domains only');
+  assert.deepEqual([f.judgementsOfTarget(MAPPINGS[2], 'overall'), f.judgementsOfTarget(MAPPINGS[2], ROB2_KEYS[0]), f.judgementsOfTarget(MAPPINGS[0], 'overall'), f.judgementsOfTarget(MAPPINGS[0], QUADAS_KEYS[0])],
+    [ROB2, ROB2, [], ['low', 'high', 'unclear']], 'the judgements the target takes; a tool without an overall judgement has none for it');
+  assert.deepEqual(plain(f.sensitivityBodyOf(sensAsk())), {result_refs: [{result_id: 61, effect_version_id: 1}, {result_id: 62, effect_version_id: 1}, {result_id: 63, effect_version_id: 1}],
+    framework: 'RoB 2', tool_version: '2019-08-22', variant: ASSIGN, selector: {kind: 'consensus', consensus_set_id: SET},
+    judgement_target: 'overall', exclude_judgements: ['high'], model: 'random', ci_method: 'normal'}, 'exactly nine keys');
+  assert.deepEqual(plain(f.sensitivityBodyOf(sensAsk({whose: {kind: 'reviewer', value: 'zhang'}, exclude: ['some concerns', 'high']})).selector), {kind: 'reviewer', reviewer_id: 'zhang'});
+  assert.equal(f.sensitivityBodyOf(sensAsk({exclude: ['some concerns', 'high']})).exclude_judgements.join(), 'high,some concerns', 'the judgements sorted');
+  assert.deepEqual([sensAsk({exclude: []}), sensAsk({model: 'fixed', interval: 'hksj'}), sensAsk({model: 'fixed', interval: 'normal'}), sensAsk({model: 'random_reml', interval: 'hksj'})]
+    .map(ask => f.sensitivityWhy(ask)), ['robTeam.no_exclusion', 'robTeam.no_hksj_fixed', '', ''], 'nothing to exclude, or the fixed effect model with the modified HKSJ interval: said; anything else runs');
+  /* Two lines from an answer: counts, pooled estimate, interval, the studies excluded by their labels. */
+  const answer = {result: {all_studies: {n_studies: 3, pooled: 6.2, ci_low: 5.97368, ci_high: 6.42632, excluded_study_ids: []},
+    exclusion_sensitivity: {n_studies: 2, pooled: 6.2, ci_low: 5.92281, ci_high: 6.47719, excluded_study_ids: ['Beta 2021']}}};
+  const catalog = {strata: [{results: [{study_id: 'Beta 2021'}]}], studies: [{study_id: 'Beta 2021', label: 'Beta study'}]};
+  assert.deepEqual(plain(f.resultLines(answer, id => id === 'Beta 2021' ? 'Beta study' : id)).map(line => [line.label, line.studies, line.pooled, line.low, line.high, line.excluded]),
+    [['全部研究', 3, '6.2', '5.974', '6.426', '—'], ['排除后', 2, '6.2', '5.923', '6.477', 'Beta study']]);
+  assert.deepEqual(plain(f.resultLines({}, id => id))[0], {label: '全部研究', studies: 0, pooled: '—', low: '—', high: '—', excluded: '—'}, 'no answer: dashes');
+  /* The rows of the saved analyses and what one says. */
+  const listed = {runs: [{run_id: 7, created_at: '2026-12-16T14:02:11+00:00', analysis_type: 'rob_v2_exclusion_sensitivity', framework: 'RoB 2', tool_version: '2019-08-22', variant: ASSIGN,
+    selector: {kind: 'consensus', consensus_set_id: SET}, judgement_target: 'overall', exclude_judgements: ['high'], model: 'random', ci_method: 'normal', n_studies: 11},
+    {run_id: 6, created_at: 'not a date', framework: 'RoB 2', tool_version: '2019-08-22', variant: ASSIGN, judgement_target: ROB2_KEYS[2], exclude_judgements: ['low', 'high'], model: 'fixed', ci_method: 'normal', n_studies: 4}]};
+  const rows = plain(f.runRows(listed));
+  assert.deepEqual(rows[0], {id: '7', at: WHEN_OF('2026-12-16T14:02:11+00:00'), n: 11, target: 'overall', exclude: ['high'], model: 'random', interval: 'normal'});
+  assert.deepEqual([rows[1].at, rows[1].n, rows[1].target], ['not a date', 4, ROB2_KEYS[2]]);
+  assert.equal(f.runTitle(rows[0]), '排除「高」· 11 项研究 · 总体 · 随机效应（DerSimonian–Laird） · 正态 95%');
+  assert.equal(f.runTitle(rows[1]), '排除「低 / 高」· 4 项研究 · ' + zhOf(ROB2_KEYS[2]) + ' · 固定效应（逆方差） · 正态 95%');
+  assert.deepEqual([f.modelLabel('random_pm'), f.modelLabel('random_reml'), f.intervalLabel('hksj')], ['随机效应（Paule–Mandel）', '随机效应（REML）', '改进的 HKSJ 95%']);
+  /* A refusal: the sentence of the server's key through the page, or the page's own for the two that carry no key; the studies concerned by their labels. */
+  const sentences = {'analysis.rob.pending_reconciliation': '需要先核对。', 'analysis.rob.assessment_missing': '有结果还没有这个视角下的评估。', 'analysis.rob.synthesis_failed': '合并计算失败。'};
+  const say = key => sentences[key] || zhOf(key);
+  const pending = refusal(400, 'pending_reconciliation', 'RoB records need reconciliation', {pending: [{record_id: 'c', study_id: 'Beta 2021'}], missing_result_refs: [], ambiguous: []});
+  assert.deepEqual(plain(f.refusalOf(pending, say, catalog)), {key: 'analysis.rob.pending_reconciliation', text: '需要先核对。', studies: ['Beta study']});
+  const missing = refusal(400, 'assessment_missing', 'RoB records need reconciliation', {missing_result_refs: [{result_id: 9, effect_version_id: 2}]});
+  assert.deepEqual(plain(f.refusalOf(missing, say, {strata: [{results: [{result_id: 9, study_id: 'Beta 2021'}]}], studies: catalog.studies})),
+    {key: 'analysis.rob.assessment_missing', text: '有结果还没有这个视角下的评估。', studies: ['Beta study']}, 'a reference without a study in the catalog is said by its number');
+  const ambiguous = refusal(400, 'assessment_ambiguous', 'RoB records need reconciliation', {ambiguous: [{result_ref: {result_id: 9, effect_version_id: 2}, record_ids: ['a', 'b']}]});
+  assert.deepEqual(plain(f.refusalOf(ambiguous, say, {strata: [{results: [{result_id: 9, study_id: 'X'}]}]}).studies), ['X']);
+  assert.deepEqual(plain(f.refusalOf(refusal(400, 'synthesis_failed', 'Pooling failed', {model: 'fixed'}), say, catalog)), {key: 'analysis.rob.synthesis_failed', text: '合并计算失败。', studies: []});
+  assert.equal(f.refusalOf(refusal(409, 'analysis_source_changed', 'stale'), say, catalog).text, '任务的数据在计算时变了，请重新运行。', 'the answer that carries no key: the page\'s own sentence');
+  assert.equal(f.refusalOf(refusal(503, 'analysis_review_state_unavailable', 'unavailable'), say, catalog).text, '暂时读不到任务的状态，请稍后再试。');
+  assert.equal(f.refusalOf(refusal(400, 'unsupported_measure', 'Stored effect measure is unsupported', {measure: 'X'}), say, catalog).text, 'Stored effect measure is unsupported', 'a key nobody speaks: the server\'s words');
+  assert.equal(f.refusalOf(refusal(400, 'unsupported_measure', 'x'), () => '', catalog).text, 'x', 'nothing said: the server\'s words');
+  assert.deepEqual([f.exportUrlOf({id: 'a/1'}, 'docx'), f.exportNameOf({id: 'a/1'}, 'pptx'), f.recordsFileNameOf('t1')],
+    ['/analysis/risk-of-bias/v2/shared/runs/a%2F1/export?format=docx', 'reviewflow_run_a/1.pptx', 'team-rob-records-t1.json']);
+});
+
+test('the adjudicator runs a sensitivity analysis: the controls, what cannot run and why, one request with the exact body, the two lines of the result, the run saved and listed, the list still there after the page is asked again, a saved one viewed, and the files of the export', async () => {
+  const names = [], downloads = [], fetched = [];
+  const storage = new Map([['rf_token', 'tok-of-li']]);
+  const page = await harness({me: ADJUDICATOR, catalog: SENS_DATA, records: SENS_RECORDS, storage, globals: {
+    fetch: async (url, opts = {}) => { fetched.push([url, opts.headers?.Authorization]); return {ok: true, status: 200, blob: async () => ({file: url})}; },
+    Blob: class { constructor(parts, options) { this.parts = parts; this.type = options?.type; } }, TextEncoder: class { encode(text) { return text; } },
+    URL: {createObjectURL: blob => { downloads.push(blob); return 'blob:' + downloads.length; }, revokeObjectURL() {}}, setTimeout: () => 0}});
+  page.document.addEventListener('click', event => { if (event.target?.getAttribute?.('download')) names.push(event.target.getAttribute('download')); });
+  /* The link of a download is put on the page for a moment and clicked: its name is read as it is put (a node of the small page has no click of its own). */
+  const put = page.document.body.append.bind(page.document.body);
+  page.document.body.append = node => {
+    if (!node.getAttribute?.('download')) return put(node);
+    names.push(node.getAttribute('download'));
+    node.click = () => {};
+    node.remove = () => {};
+    return put(node);
+  };
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobTab-sensitivity'));
+  await flush();
+  let shown = sensitivityShown(page);
+  assert.deepEqual([shown.tool.value, shown.whose.value, shown.target.value, shown.target.options.map(option => option[1]), shown.model.options, shown.interval.options],
+    [toolKey(ROB2_TOOL), 'consensus:' + SET, 'overall', ['总体', ...ROB2_KEYS.map(zhOf)],
+      [['fixed', '固定效应（逆方差）'], ['random', '随机效应（DerSimonian–Laird）'], ['random_pm', '随机效应（Paule–Mandel）'], ['random_reml', '随机效应（REML）']],
+      [['normal', '正态 95%'], ['hksj', '改进的 HKSJ 95%']]], 'the first scope, the tool, the consensus, the overall judgement, a random effects model with a normal interval');
+  assert.deepEqual([shown.model.value, shown.interval.value, shown.boxes.map(box => box.slice(0, 2))], ['random', 'normal', [['low', false], ['some concerns', false], ['high', false]]]);
+  assert.deepEqual([shown.run, shown.why, shown.whyHidden, shown.noRuns, shown.limit, shown.rows],
+    [['运行', true, '至少勾一个要排除的判定。'], '至少勾一个要排除的判定。', false, '还没有保存过敏感性分析。', '敏感性分析只适用于有效应量的结果；诊断准确性（2×2 表）的团队，这一版只能用评估和图表。', null],
+    'nothing to exclude: the button cannot run and says why');
+  assert.deepEqual(page.writes, []);
+  /* The pair the server refuses: the fixed effect model with the modified HKSJ interval. */
+  await tick(page, 'high');
+  shown = sensitivityShown(page);
+  assert.deepEqual([shown.run, shown.whyHidden, shown.boxes.map(box => box.slice(0, 2))], [['运行', false, ''], true, [['low', false], ['some concerns', false], ['high', true]]]);
+  await choose(page, 'anTeamRobSenModel', 'fixed');
+  await choose(page, 'anTeamRobSenInterval', 'hksj');
+  shown = sensitivityShown(page);
+  assert.deepEqual([shown.run, shown.why], [['运行', true, '固定效应模型没有改进的 HKSJ 区间：区间方法选「正态 95%」，或者换成随机效应模型。'], '固定效应模型没有改进的 HKSJ 区间：区间方法选「正态 95%」，或者换成随机效应模型。']);
+  await choose(page, 'anTeamRobSenModel', 'random');
+  await choose(page, 'anTeamRobSenInterval', 'normal');
+  shown = sensitivityShown(page);
+  assert.deepEqual(shown.run, ['运行', false, '']);
+  /* Another target: its judgements are the boxes, and what was ticked before is not kept. */
+  await choose(page, 'anTeamRobSenTarget', ROB2_KEYS[2]);
+  shown = sensitivityShown(page);
+  assert.deepEqual([shown.boxes.map(box => box.slice(0, 2)), shown.run[1]], [[['low', false], ['some concerns', false], ['high', false]], true]);
+  await choose(page, 'anTeamRobSenTarget', 'overall');
+  await tick(page, 'high');
+  await page.click(page.byId('anTeamRobSenRun'));
+  assert.deepEqual(page.writes.map(write => [write.method, write.url]), [['POST', LIST + '/sensitivity']]);
+  assert.deepEqual(page.writes[0].body, plain(sensitivityBody(page)), 'one request with the exact body');
+  assert.ok(page.calls.some(url => url.endsWith('/runs?limit=20')), 'the saved analyses are read again');
+  shown = sensitivityShown(page);
+  assert.deepEqual([shown.status, shown.caption, shown.viewing, shown.rows, shown.head, shown.scroll],
+    ['分析已保存，是编号 1。', 'A vs B · Pain · 6 months · ' + TOOL_NAME + ' · 共识', '查看：' + RUN_TITLE, RUN_LINES,
+      ['分析', '研究数', '合并值', '95% 区间', '被排除的研究'], ['an-team-rob-scroll rf-table-scroll', '0', '表格可横向滚动']]);
+  assert.deepEqual([shown.runs, shown.runButtons, shown.noRuns, shown.studies],
+    [[WHEN_OF('2026-12-16T01:01:00+00:00') + ' · ' + RUN_TITLE], [['anTeamRobRun-0-view', '查看'], ['anTeamRobRun-0-docx', 'Word'], ['anTeamRobRun-0-pptx', 'PowerPoint'], ['anTeamRobRun-0-csv', 'CSV'], ['anTeamRobRun-0-tex', 'LaTeX']], null, null],
+    'the run is listed with the way to view it and the four formats');
+  /* The chart's choices are the analysis's: the tool chosen here is the chart's tool there. */
+  await page.click(page.byId('anTeamRobTab-chart'));
+  assert.equal(page.byId('anTeamRobChartWhose').value, 'consensus:' + SET);
+  await page.click(page.byId('anTeamRobTab-sensitivity'));
+  assert.deepEqual(sensitivityShown(page).runs, [WHEN_OF('2026-12-16T01:01:00+00:00') + ' · ' + RUN_TITLE], 'the list is still there when the tab is drawn again');
+  /* The page is asked again from the start: the list is read again and the run is still in it; the result on screen went with the card. */
+  await page.show('studies');
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobTab-sensitivity'));
+  await flush();
+  shown = sensitivityShown(page);
+  assert.deepEqual([shown.rows, shown.status, shown.runs], [null, '', [WHEN_OF('2026-12-16T01:01:00+00:00') + ' · ' + RUN_TITLE]]);
+  /* View the saved one: its result is drawn where a run's is. */
+  await page.click(page.byId('anTeamRobRun-0-view'));
+  shown = sensitivityShown(page);
+  assert.deepEqual([page.calls.filter(url => /\/runs\/1$/.test(url)).length, shown.rows, shown.viewing, shown.caption, shown.status], [1, RUN_LINES, '查看：' + RUN_TITLE, null, '']);
+  /* The files: a saved analysis in the four formats, asked of the export route with the token; the records of the review as JSON. */
+  for (const format of ['docx', 'pptx', 'csv', 'tex']) await page.click(page.byId('anTeamRobRun-0-' + format));
+  assert.deepEqual(fetched.map(([url, token]) => [url.slice(url.indexOf('/analysis/')), token]),
+    ['docx', 'pptx', 'csv', 'tex'].map(format => ['/analysis/risk-of-bias/v2/shared/runs/1/export?format=' + format, 'Bearer tok-of-li']),
+    'the export route, with the token of the session, for each format');
+  assert.deepEqual(names, ['docx', 'pptx', 'csv', 'tex'].map(format => 'reviewflow_run_1.' + format));
+  assert.deepEqual(downloads.map(blob => blob.file.slice(blob.file.indexOf('/export'))), ['docx', 'pptx', 'csv', 'tex'].map(format => '/export?format=' + format));
+  /* The export tab: the sentence of what the consensus is not written into, the saved one to choose, the four formats, the records. */
+  await page.click(page.byId('anTeamRobTab-export'));
+  let exported = exportShown(page);
+  assert.deepEqual([exported.note, exported.run, exported.buttons, exported.noRuns],
+    ['共识不会自动写进 GRADE 评估和 SoF 表的「研究局限性」列；那一列读的是文献评价的记录。', ['1', [WHEN_OF('2026-12-16T01:01:00+00:00') + ' · ' + RUN_TITLE]],
+      [['anTeamRobExport-docx', 'Word'], ['anTeamRobExport-pptx', 'PowerPoint'], ['anTeamRobExport-csv', 'CSV'], ['anTeamRobExport-tex', 'LaTeX'], ['anTeamRobExportRecords', '下载共评记录（JSON）']], null]);
+  await page.click(page.byId('anTeamRobExport-tex'));
+  assert.deepEqual([names.at(-1), fetched.at(-1)[0].slice(fetched.at(-1)[0].indexOf('/analysis'))], ['reviewflow_run_1.tex', '/analysis/risk-of-bias/v2/shared/runs/1/export?format=tex']);
+  const asked = page.calls.length;
+  await page.click(page.byId('anTeamRobExportRecords'));
+  assert.deepEqual([names.at(-1), downloads.at(-1).type, JSON.parse(downloads.at(-1).parts[0]).records.length, page.calls.length > asked],
+    ['team-rob-records-t1.json', 'application/json', SENS_RECORDS.length, true], 'the records of the review, as the list route answers them');
+  assert.equal(exported.status, '');
+});
+const sensitivityBody = page => ({result_refs: SENS_SCOPE.results.map(item => ({result_id: item.result_id, effect_version_id: 1})), framework: 'RoB 2', tool_version: '2019-08-22', variant: ASSIGN,
+  selector: {kind: 'consensus', consensus_set_id: SET}, judgement_target: 'overall', exclude_judgements: ['high'], model: 'random', ci_method: 'normal'});
+
+test('a refusal of the analysis is said with the studies concerned; the owner who is not an adjudicator runs and exports too; the coder has neither tab and asks nothing of these routes', async () => {
+  const sentences = {'analysis.rob.pending_reconciliation': '有评估需要先核对，才能做敏感性分析。', 'analysis.rob.assessment_missing': '有结果还没有这个视角下的评估。',
+    'analysis.rob.assessment_ambiguous': '有结果对应多份评估，请先处理。', 'analysis.rob.synthesis_failed': '合并计算失败，请检查数据和模型设置。'};
+  const say = {RFServerMessage: key => sentences[key] || ''};
+  const open = async (records, catalog = SENS_DATA, extra = {}) => {
+    const page = await harness({me: ADJUDICATOR, catalog, records, globals: say, ...extra});
+    await page.show(TOOL);
+    await page.click(page.byId('anTeamRobTab-sensitivity'));
+    if (catalog === CHART_DATA) await choose(page, 'anTeamRobSenTool', toolKey(ROB2_TOOL));
+    await tick(page, 'high');
+    return page;
+  };
+  /* Records to reconcile: a consensus behind its result version. */
+  let page = await open(CHART_RECORDS, CHART_DATA, {legacy: CHART_LEGACY});
+  await page.click(page.byId('anTeamRobSenRun'));
+  let shown = sensitivityShown(page);
+  assert.deepEqual([shown.status, shown.studies, shown.rows], ['有评估需要先核对，才能做敏感性分析。', '涉及的研究：Old study · Late study', null],
+    'the consensus behind its result version, and the study without one: all of them');
+  /* A result without an assessment in this view. */
+  page = await open(SENS_RECORDS.filter(record => record.record_id !== 'c-gamma'));
+  await page.click(page.byId('anTeamRobSenRun'));
+  shown = sensitivityShown(page);
+  assert.deepEqual([shown.status, shown.studies], ['有结果还没有这个视角下的评估。', '涉及的研究：Gamma study']);
+  /* More than one assessment for a result. */
+  page = await open([...SENS_RECORDS, consensusOf('c-alpha-2', 'Alpha 2020', [ALPHA[0], ALPHA[1]], {consensus_set_id: SET, consensus_rationale: 'a second one'})]);
+  await page.click(page.byId('anTeamRobSenRun'));
+  shown = sensitivityShown(page);
+  assert.deepEqual([shown.status, shown.studies], ['有结果对应多份评估，请先处理。', '涉及的研究：Alpha study']);
+  /* The pooler itself; the task's data changed meanwhile; the state cannot be read. */
+  page = await open(SENS_RECORDS, SENS_DATA, {onWrite: () => refusal(400, 'synthesis_failed', 'Pooling failed', {model: 'random'})});
+  await page.click(page.byId('anTeamRobSenRun'));
+  assert.equal(sensitivityShown(page).status, '合并计算失败，请检查数据和模型设置。');
+  page = await open(SENS_RECORDS, SENS_DATA, {onWrite: () => refusal(409, 'analysis_source_changed', 'stale')});
+  await page.click(page.byId('anTeamRobSenRun'));
+  assert.equal(sensitivityShown(page).status, '任务的数据在计算时变了，请重新运行。');
+  page = await open(SENS_RECORDS, SENS_DATA, {onWrite: () => refusal(503, 'analysis_review_state_unavailable', 'unavailable')});
+  await page.click(page.byId('anTeamRobSenRun'));
+  assert.equal(sensitivityShown(page).status, '暂时读不到任务的状态，请稍后再试。');
+  /* The owner who is an assessor and not an adjudicator: both tabs, and the analysis runs. */
+  const owner = await harness({me: {...OWNER_ASSESSOR, can_reconcile: false}, ownerRole: 'coder', catalog: SENS_DATA, records: SENS_RECORDS});
+  await owner.show(TOOL);
+  assert.deepEqual(owner.tabKeys(), ['mine', ...VIEW]);
+  await owner.click(owner.byId('anTeamRobTab-sensitivity'));
+  await tick(owner, 'high');
+  await owner.click(owner.byId('anTeamRobSenRun'));
+  assert.deepEqual(sensitivityShown(owner).rows, RUN_LINES);
+  await owner.click(owner.byId('anTeamRobTab-export'));
+  assert.deepEqual(exportShown(owner).buttons.map(button => button[1]), ['Word', 'PowerPoint', 'CSV', 'LaTeX', '下载共评记录（JSON）']);
+  /* The coder: no tab of the analysis or of the export, and nothing asked of their routes. */
+  const coder = await harness({me: CODER, catalog: SENS_DATA, records: SENS_RECORDS});
+  await coder.show(TOOL);
+  assert.deepEqual([coder.tabKeys(), coder.byId('anTeamRobTab-sensitivity'), coder.byId('anTeamRobTab-export')], [['mine'], null, null]);
+  assert.deepEqual([...askedOfAdjudicator(coder.calls), ...coder.calls.filter(url => url.includes('/runs'))], []);
+  assert.deepEqual(coder.writes, []);
+});
+
+test('on an English interface the sensitivity analysis and the export speak English', async () => {
+  const page = await harness({me: ADJUDICATOR, catalog: SENS_DATA, records: SENS_RECORDS, language: 'en'});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobTab-sensitivity'));
+  await flush();
+  let shown = sensitivityShown(page);
+  assert.deepEqual([shown.run, shown.why, shown.target.options.map(option => option[1]), shown.model.options.map(option => option[1]), shown.interval.options.map(option => option[1]), shown.boxes.map(box => box[2]), shown.noRuns, shown.limit],
+    [['Run', true, 'Tick at least one judgement to exclude.'], 'Tick at least one judgement to exclude.', ['Overall', ...ROB2_KEYS],
+      ['Fixed effect (inverse variance)', 'Random effects (DerSimonian–Laird)', 'Random effects (Paule–Mandel)', 'Random effects (REML)'], ['Normal 95%', 'Modified HKSJ 95%'],
+      ['Low', 'Some concerns', 'High'], 'No sensitivity analysis has been saved yet.',
+      'Sensitivity analysis applies to results with effect sizes only. Teams with diagnostic accuracy data (2×2 tables) can use only the assessments and the chart in this version.']);
+  await tick(page, 'high');
+  await choose(page, 'anTeamRobSenModel', 'fixed');
+  await choose(page, 'anTeamRobSenInterval', 'hksj');
+  assert.equal(sensitivityShown(page).why, 'The fixed effect model has no modified HKSJ interval: choose the normal 95% interval, or a random effects model.');
+  await choose(page, 'anTeamRobSenModel', 'random');
+  await choose(page, 'anTeamRobSenInterval', 'normal');
+  await page.click(page.byId('anTeamRobSenRun'));
+  shown = sensitivityShown(page);
+  assert.deepEqual([shown.status, shown.caption, shown.viewing, shown.head, shown.rows.map(row => row[0]), shown.runs],
+    ['Saved as run 1.', 'A vs B · Pain · 6 months · RoB 2 · 2019-08-22 · Assignment effect · Consensus', 'Viewing: Excluding High · 3 studies · Overall · Random effects (DerSimonian–Laird) · Normal 95%',
+      ['Analysis', 'Studies', 'Pooled estimate', '95% interval', 'Excluded studies'], ['All studies', 'After exclusion'], [WHEN_OF('2026-12-16T01:01:00+00:00') + ' · Excluding High · 3 studies · Overall · Random effects (DerSimonian–Laird) · Normal 95%']]);
+  assert.deepEqual([shown.runButtons.map(button => button[1]), shown.scroll.slice(0, 2)], [['View', 'Word', 'PowerPoint', 'CSV', 'LaTeX'], ['an-team-rob-scroll rf-table-scroll', '0']]);
+  await page.click(page.byId('anTeamRobTab-export'));
+  const exported = exportShown(page);
+  assert.deepEqual([exported.note, exported.buttons.map(button => button[1])],
+    ['The consensus is not written into the Risk of bias column of GRADE and SoF tables; that column reads the critical appraisal records.', ['Word', 'PowerPoint', 'CSV', 'LaTeX', 'Download consensus records (JSON)']]);
 });
 

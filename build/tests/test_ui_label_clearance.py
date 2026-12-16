@@ -74,7 +74,7 @@ class TermListTitleTests(unittest.TestCase):
     def test_cache_tokens_follow_the_touched_files(self) -> None:
         html = read("index.html")
         for token in ("workspace_shell.css?v=20261206-who-name-wrap",
-                      "analysis_workbench.css?v=20261216-team-rob-chart-css",
+                      "analysis_workbench.css?v=20261216-team-rob-sensitivity-css",
                       "mobile_concept.css?v=20261206-task-context-tap",
                       "mobile_motion.css?v=20261206-task-context-tap",
                       "import_export_workspace.js?v=20261214-library-compaction-import-hold",
