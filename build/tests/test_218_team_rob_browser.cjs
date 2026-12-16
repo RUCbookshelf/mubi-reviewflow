@@ -166,15 +166,74 @@ function untranslated(language, speech) {
 }
 
 const results = [];
+/* Every page the gate opened, in order. A check that went red reads the scene of each, and a confirm
+   dialog left open by the check before is closed before the next one begins. */
+const openedPages = [];
+
+/* The scene of a page when a check went red. It tells apart the ways of "the save was clicked and
+   the form did not close": the click never reached the button (no write, no status, the focus
+   elsewhere), the request is on its way (a write with no answer yet, the button disabled), the
+   server refused (the status line, the answer's status), a field was read as empty (the marks), and
+   the test reading too early (everything as it should be, only later). */
+async function sceneOf(page, writesSince, errorsSince) {
+  const scene = {
+    writes: (page.writes || []).slice(writesSince).slice(-12),
+    errors: (page.pageErrors || []).slice(errorsSince).map(text => text.split('\n').slice(0, 2).join(' | ')).slice(-4),
+  };
+  try {
+    Object.assign(scene, await page.evaluate(() => {
+      const text = id => (document.getElementById(id)?.textContent || '').trim();
+      const active = document.activeElement;
+      const form = document.getElementById('anTeamRobForm');
+      const save = document.getElementById('anTeamRobSave');
+      const dialog = document.querySelector('#rf-confirm-dialog[open]');
+      return {
+        form: !form ? 'none' : form.hidden ? 'closed' : 'open',
+        formStatus: text('anTeamRobFormStatus'), cardStatus: text('anTeamRobStatus'), consensusStatus: text('anTeamRobConsensusStatus'),
+        save: !save ? 'none' : save.disabled ? 'disabled' : 'enabled',
+        focus: { id: active?.id || '', field: active?.getAttribute?.('data-an-team-field') || '', tag: active?.tagName || '' },
+        invalid: [...document.querySelectorAll('#anTeamRobForm [aria-invalid="true"], #anTeamRobConsensus [aria-invalid="true"]')]
+          .map(node => node.getAttribute('data-an-team-field')).filter(Boolean),
+        tab: document.querySelector('#anTeamRobTabs [aria-selected="true"]')?.dataset.anTeamTab || '',
+        dialog: dialog ? { title: dialog.querySelector('#rf-confirm-title')?.textContent || '', message: dialog.querySelector('#rf-confirm-message')?.textContent || '' } : null,
+      };
+    }));
+  } catch (error) { scene.unreachable = String(error.message || error).split('\n')[0]; }
+  return scene;
+}
+/* A confirm dialog a red check left open is said and closed with its cancel (the answer that
+   gives nothing up), so that it blocks no click of the next check. */
+async function closeLeftoverDialogs() {
+  for (const [at, page] of openedPages.entries()) {
+    if (page.isClosed()) continue;
+    const dialog = page.locator('#rf-confirm-dialog[open]');
+    if (!(await dialog.count().catch(() => 0))) continue;
+    const said = await dialog.evaluate(node => ({ title: node.querySelector('#rf-confirm-title')?.textContent || '',
+      message: node.querySelector('#rf-confirm-message')?.textContent || '' })).catch(error => ({ unreadable: String(error.message || error).split('\n')[0] }));
+    note('a confirm dialog was left open by the check before (page ' + at + '); it is closed with its cancel', said);
+    await dialog.locator('.rf-confirm-actions .btn').first().click({ timeout: 5000 })
+      .catch(error => note('the dialog left open could not be closed', String(error.message || error).split('\n')[0]));
+  }
+}
 
 async function check(name, fn) {
+  await closeLeftoverDialogs();
+  const before = openedPages.map(page => (page.writes || []).length), errorsBefore = openedPages.map(page => (page.pageErrors || []).length);
   try {
     await fn();
     results.push({ name, ok: true });
     console.log('PASS', name);
   } catch (error) {
-    results.push({ name, ok: false, message: String((error && error.stack) || error) });
+    /* The scene of every page first, then the stack: the scene is what cannot be found again later. */
+    const scenes = [];
+    for (const [at, page] of openedPages.entries()) {
+      if (page.isClosed()) continue;
+      scenes.push([at, await sceneOf(page, before[at], errorsBefore[at])]);
+    }
+    const scene = scenes.map(([at, value]) => 'SCENE page ' + at + ' ' + JSON.stringify(value)).join('\n');
+    results.push({ name, ok: false, scene: scenes, message: scene + '\n' + String((error && error.stack) || error) });
     console.log('FAIL', name);
+    console.log(scene);
     console.log(String((error && error.stack) || error).split('\n').slice(0, 14).join('\n'));
   }
 }
@@ -296,6 +355,16 @@ async function open(browser, token, { language = null, width = 1440, height = 10
    * cannot be found again from its message alone. */
   page.on('pageerror', error => page.pageErrors.push(String(error.stack || error.message).trim()));
   page.on('request', request => page.requests.push(new URL(request.url()).pathname));
+  /* Every write the page sends (anything but a GET) with what came back: the scene of a red check
+     tells a request still on its way (status null) from one the server refused (its status). */
+  page.writes = [];
+  page.on('request', request => {
+    if (request.method() === 'GET') return;
+    const entry = { method: request.method(), path: new URL(request.url()).pathname.replace(/^.*\/api\//, '/api/'), status: null };
+    page.writes.push(entry);
+    request.response().then(response => { entry.status = response.status(); }, () => { entry.status = 'no answer'; });
+  });
+  openedPages.push(page);
   if (language) await page.addInitScript(code => localStorage.setItem('rf_lang', code), language);
   await page.addInitScript(value => sessionStorage.setItem('rf_token', value), token);
   if (beforeGoto) await beforeGoto(context);

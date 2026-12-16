@@ -232,7 +232,14 @@ class TeamRobBrowserTests(unittest.TestCase):
             red = []
             for at, line in enumerate(lines):
                 if line.startswith("FAIL "):
-                    red.extend(lines[at:at + 15])
+                    # The scene of every page follows the name, then the stack: both are kept, up to
+                    # what the next check prints.
+                    kept = [line]
+                    for follow in lines[at + 1:at + 41]:
+                        if follow.startswith(("PASS ", "FAIL ", "NOTE ", "shot ")):
+                            break
+                        kept.append(follow)
+                    red.extend(kept)
             self.assertEqual(result.returncode, 0,
                              "team review browser acceptance failed:\n" + "\n".join(red) + "\n" + output[-8000:])
             self.assertIn(f'"checks":{expected_checks}', output,
