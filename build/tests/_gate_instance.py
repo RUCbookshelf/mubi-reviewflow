@@ -15,6 +15,7 @@ answer for it.
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -56,8 +57,45 @@ def claim_port(start: int, *, count: int = 20) -> "tuple[socket.socket, int]":
     raise OSError(f"no port of {start}-{start + count - 1} could be claimed for this gate alone")
 
 
+def start_logged(data_dir: Path, command, **options) -> subprocess.Popen:
+    """Give the child a real file, even before it answers its first health check.
+
+    No reader runs while the browser waits for the server. A full pipe can
+    therefore stop the server mid-request. The child inherits its own handle.
+    Append so a restart of an instance does not erase the earlier diagnostics.
+    """
+    with (data_dir / "server-stderr.log").open("ab") as log:
+        return subprocess.Popen(command, stderr=log, **options)
+
+
+def collect_stderr(data_dir: Path, keep: str | None = None) -> None:
+    """Run in the gate's finally block after shutdown and before removing its data."""
+    log = data_dir / "server-stderr.log"
+    failure = sys.exception()
+    destination = os.environ.get("REVIEWFLOW_GATE_LOG_DIR") or keep
+    if failure is None and not destination:
+        return
+    try:
+        with log.open("rb") as source:
+            if failure is not None:
+                source.seek(max(0, log.stat().st_size - 6000))
+                tail = source.read().decode("utf-8", "replace")
+                failure.add_note(f"--- server-stderr.log ({data_dir.name}) ---\n{tail}")
+            if destination:
+                target = Path(destination) / log.name
+                if target.resolve() != log.resolve():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    source.seek(0)
+                    with target.open("ab") as output:
+                        shutil.copyfileobj(source, output)
+    except OSError as error:
+        if failure is None:
+            raise
+        failure.add_note(f"could not collect server-stderr.log: {error}")
+
+
 def spawn(repo: Path, sock: socket.socket, data_dir: Path, server_env: "dict | None" = None,
-          stderr=subprocess.PIPE) -> subprocess.Popen:
+          stderr=None) -> subprocess.Popen:
     """Start the product's own server-mode instance on the socket this process bound.
 
     On Windows the socket handle reaches the child by inheritance (its handle stays the
@@ -66,8 +104,11 @@ def spawn(repo: Path, sock: socket.socket, data_dir: Path, server_env: "dict | N
     env = {**os.environ, "COBOOKSHELF_DATA_DIR": str(data_dir),
            "REVIEWFLOW_MODE": "server", "PYTHONDONTWRITEBYTECODE": "1", **(server_env or {})}
     extra = {"close_fds": False} if os.name == "nt" else {"pass_fds": (sock.fileno(),)}
-    return subprocess.Popen([sys.executable, "-c", LAUNCH % (str(repo),), str(sock.fileno())],
-                            cwd=str(repo), env=env, stdout=subprocess.DEVNULL, stderr=stderr, **extra)
+    command = [sys.executable, "-c", LAUNCH % (str(repo),), str(sock.fileno())]
+    options = dict(cwd=str(repo), env=env, stdout=subprocess.DEVNULL, **extra)
+    if stderr is not None:
+        return subprocess.Popen(command, stderr=stderr, **options)
+    return start_logged(data_dir, command, **options)
 
 
 def healthy(port: int) -> bool:

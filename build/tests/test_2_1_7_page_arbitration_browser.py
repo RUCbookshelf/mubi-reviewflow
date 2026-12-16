@@ -50,8 +50,6 @@ def _stop(proc: subprocess.Popen) -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=10)
-    if proc.stderr:
-        proc.stderr.close()
 
 
 class PageArbitrationBrowserTests(unittest.TestCase):
@@ -71,8 +69,7 @@ class PageArbitrationBrowserTests(unittest.TestCase):
         server = _gate_instance.spawn(REPO, sock, data_dir)
         try:
             try:
-                _gate_instance.wait_healthy(server, port, READY_TIMEOUT,
-                                            read_error=lambda: server.stderr.read().decode("utf-8", "replace")[-2500:] if server.stderr else "")
+                _gate_instance.wait_healthy(server, port, READY_TIMEOUT)
             except RuntimeError as failure:
                 self.fail(str(failure))
             env = {**os.environ,
@@ -89,6 +86,7 @@ class PageArbitrationBrowserTests(unittest.TestCase):
             self.assertIn('"errors":0', output, "no check may fail:\n" + output[-4000:])
         finally:
             _stop(server)
+            _gate_instance.collect_stderr(data_dir)
             sock.close()
             shutil.rmtree(data_dir, ignore_errors=True)
             shutil.rmtree(artifacts, ignore_errors=True)

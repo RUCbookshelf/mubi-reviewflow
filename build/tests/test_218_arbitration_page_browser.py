@@ -35,6 +35,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import _gate_instance
+
 REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_arbitration_page_browser.cjs"
 SERVER_PORT = 19860
@@ -128,8 +130,8 @@ def _spawn(port: int, data_dir: Path) -> subprocess.Popen:
         "from build.launcher import build_app\n"
         "uvicorn.run(build_app(), host='127.0.0.1', port=%d, log_level='warning')\n"
     ) % (str(REPO), port)
-    return subprocess.Popen([sys.executable, "-c", launch], cwd=str(REPO), env=env,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    return _gate_instance.start_logged(data_dir, [sys.executable, "-c", launch],
+                                       cwd=str(REPO), env=env, stdout=subprocess.DEVNULL)
 
 
 def _stop(proc: subprocess.Popen) -> None:
@@ -140,8 +142,6 @@ def _stop(proc: subprocess.Popen) -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=10)
-    if proc.stderr:
-        proc.stderr.close()
 
 
 class ArbitrationPageBrowserTests(unittest.TestCase):
@@ -163,8 +163,7 @@ class ArbitrationPageBrowserTests(unittest.TestCase):
             deadline = time.monotonic() + READY_TIMEOUT
             while not _healthy(port):
                 if self.server.poll() is not None:
-                    err = self.server.stderr.read().decode("utf-8", "replace")[-2500:] if self.server.stderr else ""
-                    self.fail(f"the isolated instance exited early (port {port}):\n{err}")
+                    self.fail(f"the isolated instance exited early (port {port})")
                 if time.monotonic() > deadline:
                     self.fail(f"the isolated instance was not ready within {READY_TIMEOUT}s (port {port})")
                 time.sleep(0.3)
@@ -193,6 +192,7 @@ class ArbitrationPageBrowserTests(unittest.TestCase):
                 script.kill()
                 script.wait(timeout=10)
             _stop(self.server)
+            _gate_instance.collect_stderr(data_dir, os.environ.get("REVIEWFLOW_ARBPAGE_KEEP"))
             keep = os.environ.get("REVIEWFLOW_ARBPAGE_KEEP")
             if keep:
                 Path(keep).mkdir(parents=True, exist_ok=True)

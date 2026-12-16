@@ -719,23 +719,10 @@ async function analysisEffects(coded, token) {
    view of the synthesis is chosen, the scope is written, the measure, the model and the interval
    are chosen, and the synthesis runs. What the page says when it did not is the error. */
 async function synthesisOn(page, task) {
-  await pickTheTask(page, task);
-  await nav(page, 'analysis');
-  await waitFor(page, () => {
-    const section = document.querySelector('.page[data-p="analysis"]');
-    const measure = document.getElementById('anMeasure');
-    return !!(section && section.classList.contains('on') && !section.inert && measure && !measure.disabled);
-  }, 'the analysis page has loaded and knows its measures');
-  /* The page shows one view at a time: the scope and the synthesis are in the view of the pooled
-     effect, reached the way the page's own navigation reaches it. */
-  await page.evaluate(() => window.RFWorkspaceShell.navigate({ page: 'analysis', group: 'synthesis', tool: 'pooled-effect' }));
+  /* Use the same settled scope as the complex models. Task initialisation can
+     still clear the fields after the analysis page first becomes visible. */
+  await scopeOn(page, task);
   await page.locator('#anSynthesize').waitFor({ state: 'visible', timeout: 8000 });
-  await page.locator('#anComparison').waitFor({ state: 'visible', timeout: 12000 });
-  for (const [id, value] of [['anComparison', 'C'], ['anOutcome', 'O'], ['anTimepoint', 'T']]) {
-    await page.locator('#' + id).fill(value);
-    await page.locator('#' + id).dispatchEvent('change');
-  }
-  await page.locator('#anMeasure').selectOption('MD');
   /* The model and the interval are chosen in the editor of the model settings and applied from
      there, the way the page works. */
   await page.locator('#anEditModel').click();
@@ -746,9 +733,17 @@ async function synthesisOn(page, task) {
   await waitFor(page, () => document.getElementById('anModel').value === 'fixed' && document.getElementById('anCiMethod').value === 'normal',
     'the model and the interval are applied');
   await quiet(page);
+  assert.deepEqual(await page.evaluate(() => [S.task?.task_id, ...['anComparison', 'anOutcome', 'anTimepoint',
+    'anMeasure', 'anModel', 'anCiMethod'].map(anValue)]), [task.taskId, 'C', 'O', 'T', 'MD', 'fixed', 'normal'],
+    'the current task and all six fields match before the single synthesis request');
   /* What the server answered to the synthesis, and what the page says if it did not run. */
   let answered = null;
-  const onResponse = response => { if (new URL(response.url()).pathname.endsWith('/analysis/synthesis')) answered = response.status(); };
+  const onResponse = response => {
+    const url = new URL(response.url());
+    if (!url.pathname.endsWith('/analysis/synthesis')) return;
+    answered = response.status();
+    note('the scope actually sent for the synthesis', { status: answered, query: Object.fromEntries(url.searchParams) });
+  };
   page.on('response', onResponse);
   await page.locator('#anSynthesize').click();
   let ran = null;
@@ -764,6 +759,7 @@ async function synthesisOn(page, task) {
   page.off('response', onResponse);
   if (ran !== 'ran') {
     const seen = await page.evaluate(() => ({ result: document.getElementById('anSynthesisResult').textContent.slice(0, 300),
+      effects: anEffects.map(row => [row.study_id, row.comparison, row.outcome, row.timepoint, row.measure]),
       toasts: [...document.querySelectorAll('#toasts .toast')].map(node => node.textContent) }));
     throw new Error('the synthesis did not run on the analysis page: ' + ran + '; the server answered ' + answered + '; ' + JSON.stringify(seen));
   }
@@ -971,7 +967,10 @@ async function scopeOn(page, coded) {
     await quiet(page);
     await page.waitForTimeout(1000);
     /* The scope is the page's own when it stayed. */
-    if (await page.evaluate(() => anValue('anComparison') === 'C' && anValue('anMeasure') === 'MD')) return;
+    const actual = await page.evaluate(() => [S.task?.task_id, ...['anComparison', 'anOutcome', 'anTimepoint', 'anMeasure'].map(anValue)]);
+    assert.equal(actual[0], coded.taskId, 'the scope belongs to the intended task');
+    if (actual[1] === 'C' && actual[2] === 'O' && actual[3] === 'T' && actual[4] === 'MD') return;
+    note('the scope changed before the model was chosen', { attempt, actual });
   }
   throw new Error('the scope did not stay on the analysis page: ' + JSON.stringify(await page.evaluate(() => [anValue('anComparison'), anValue('anOutcome'), anValue('anTimepoint'), anValue('anMeasure')])));
 }
@@ -1161,6 +1160,13 @@ async function onRun(browser) {
   note('the first page of the desk as the server answers it', { total: cells.total, coders: cells.coders, items: cells.items.length });
   const pages = [];
   let page;
+
+  /* Finished pages still receive task events. Close their contexts between independent
+   * groups, before the next role change or the batch of writes. Keep the page error
+   * arrays for the final assertion, including errors from the earliest groups. */
+  async function closeFinishedPages() {
+    for (const context of browser.contexts()) await context.close();
+  }
 
   try {
     await check('the adjudicator sees the entry button after the personal worklist button; the desk opens, says what is empty and closes', async () => {
@@ -1360,6 +1366,7 @@ async function onRun(browser) {
       assert.deepEqual(older.pageErrors, [], older.pageErrors.join('\n'));
     });
 
+    await closeFinishedPages();
     /* ---------- the whole path on the task with coding ---------- */
     await check('the desk says the fetch is missing; "Fetch latest coding" brings the values of the coders and tells the result', async () => {
       page = await open(browser, owner.token);
@@ -1681,6 +1688,7 @@ async function onRun(browser) {
       assert.deepEqual(french.pageErrors, [], french.pageErrors.join('\n'));
     });
 
+    await closeFinishedPages();
     /* ---------- the whole queue, every agreed cell, the keys, a version ---------- */
     await check('with a filter on the list, "Fetch latest coding" still takes the whole queue: the keys are read without the filter', async () => {
       page = await open(browser, owner.token);
@@ -2041,6 +2049,7 @@ function keysLine(selector) {
     deskLeft: Math.round(desk.left), deskRight: Math.round(desk.right), width: Math.round(rect.width), text: node.textContent };
 }
 
+    await closeFinishedPages();
     /* ---------- the fourth part, first half: the search of the titles, the two dialogs in Arabic and in French ---------- */
     await check('the search of the titles: it waits for a pause in the typing and asks once, counts what it found, goes with the state, says so when nothing is found, and stays through a fetch', async () => {
       page = await open(browser, owner.token);
@@ -2194,6 +2203,7 @@ function keysLine(selector) {
       assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
     });
 
+    await closeFinishedPages();
     /* The cell whose review result was changed between the second and the third version, and the
        report it belongs to: the other languages compare the same two versions. */
     let comparedCell = null;
@@ -2454,6 +2464,7 @@ function keysLine(selector) {
       assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
     });
 
+    await closeFinishedPages();
     /* ---------- the extraction panel of the coding page ---------- */
 
     await check('on the coding page the four inputs of the diagnostic template are on screen under that template only: what the panel hides is out of sight', async () => {
@@ -2499,6 +2510,7 @@ function keysLine(selector) {
       await page.context().close();
     });
 
+    await closeFinishedPages();
     /* ---------- the fifth part ---------- */
 
     await check('the analysis page in Chinese: saving the synthesis offers the frozen versions above the save button, a version that is not the newest of its name says so, and the saved run cites the version chosen', async () => {
@@ -2653,6 +2665,7 @@ function keysLine(selector) {
       assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
     });
 
+    await closeFinishedPages();
     await check('the coding worklist: the adjudicator is offered the shared mode with the button of the desk, a record of its second page opens the desk on that record, and the button opens the desk', async () => {
       page = await benchOf(browser, coded, owner.token);
       pages.push(page);
@@ -2735,6 +2748,7 @@ function keysLine(selector) {
       }
     });
 
+    await closeFinishedPages();
     /* ---------- the sixth part ---------- */
 
     await check('in Chinese: the panel that saves the dependent GLS offers the frozen versions right above the row of its save button, the version frozen last of all is chosen to begin with, and the run it saves cites that version', async () => {
@@ -2857,6 +2871,7 @@ function keysLine(selector) {
       assert.deepEqual(phone.pageErrors, [], phone.pageErrors.join('\n'));
     });
 
+    await closeFinishedPages();
     await check('a member who was given the role of the reviewer loses it: the save from the panel that still offers the choice is refused with 403 and the choice goes from the panel; the entry button, the desk, the shared mode of the worklist and the choice on the analysis page are not visible any more', async () => {
       await must(coded.base + '/collaboration/business-role/' + second.userId, { method: 'PUT', token: owner.token, body: { business_role: 'reconciler' } });
       await designedEffects(coded, second);
@@ -2913,6 +2928,7 @@ function keysLine(selector) {
       assert.deepEqual(theirs.pageErrors, [], theirs.pageErrors.join('\n'));
     });
 
+    await closeFinishedPages();
     await check('the owner loses the role of the reviewer: the save that cites a version is refused with 403 and the choice goes; the owner keeps the entry button marked read-only, a desk with nothing to write, the shared mode of the worklist, and gets no choice on the analysis page', async () => {
       await designedEffects(coded, owner);
       const listed = await versionsOf(coded, owner);
@@ -2976,7 +2992,9 @@ function keysLine(selector) {
       assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
     });
 
+    await closeFinishedPages();
     await check('when more versions exist than one page of their list holds and the answer of the freeze is lost after the server wrote the version, the desk still says which version it is', async () => {
+      assert.equal(browser.contexts().length, 0, 'finished pages must not reload the task during the batch of freezes');
       /* The check before this one took the role of the reviewer away from the owner, and the ones before
          it chose the version frozen last of all out of the versions there were: a hundred new versions
          belong after them. The owner gets the role back to freeze. */
@@ -3038,7 +3056,7 @@ function keysLine(selector) {
       assert.deepEqual(errors, [], errors.join('\n'));
     });
   } finally {
-    for (const opened of pages) await opened.context().close().catch(() => {});
+    for (const context of browser.contexts()) await context.close().catch(() => {});
   }
 }
 

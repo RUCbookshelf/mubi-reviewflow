@@ -40,6 +40,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import _gate_instance
+
 REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_218_library_reregister_browser.cjs"
 SERVER_PORT = 19725
@@ -80,8 +82,8 @@ def _spawn(port: int, data_dir: Path) -> subprocess.Popen:
         "from build.launcher import build_app\n"
         "uvicorn.run(build_app(), host='127.0.0.1', port=%d, log_level='warning')\n"
     ) % (str(REPO), port)
-    return subprocess.Popen([sys.executable, "-c", launch], cwd=str(REPO), env=env,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    return _gate_instance.start_logged(data_dir, [sys.executable, "-c", launch],
+                                       cwd=str(REPO), env=env, stdout=subprocess.DEVNULL)
 
 
 def _stop(proc: subprocess.Popen) -> None:
@@ -92,8 +94,6 @@ def _stop(proc: subprocess.Popen) -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=10)
-    if proc.stderr:
-        proc.stderr.close()
 
 
 class LibraryReregisterBrowserTests(unittest.TestCase):
@@ -113,8 +113,7 @@ class LibraryReregisterBrowserTests(unittest.TestCase):
             deadline = time.monotonic() + READY_TIMEOUT
             while not _healthy(port):
                 if server.poll() is not None:
-                    err = server.stderr.read().decode("utf-8", "replace")[-2500:] if server.stderr else ""
-                    self.fail(f"the isolated instance exited early (port {port}):\n{err}")
+                    self.fail(f"the isolated instance exited early (port {port})")
                 if time.monotonic() > deadline:
                     self.fail(f"the isolated instance was not ready within {READY_TIMEOUT}s (port {port})")
                 time.sleep(0.3)
@@ -132,6 +131,7 @@ class LibraryReregisterBrowserTests(unittest.TestCase):
                           f"all {EXPECTED_CHECKS} browser checks must run:\n" + output[-4000:])
         finally:
             _stop(server)
+            _gate_instance.collect_stderr(data_dir)
             shutil.rmtree(data_dir, ignore_errors=True)
             shutil.rmtree(artifacts, ignore_errors=True)
 

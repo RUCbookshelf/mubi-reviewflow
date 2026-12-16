@@ -38,6 +38,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import _gate_instance
+
 REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "test_r12_arbitration_browser.cjs"
 NODE_CANDIDATES = (r"C:\Users\example\AppData\Local\hermes\node\node.exe",)
@@ -85,8 +87,8 @@ def _spawn(port: int, data_dir: Path, mode: str | None):
         "from build.launcher import build_app\n"
         "uvicorn.run(build_app(), host='127.0.0.1', port=%d, log_level='warning')\n"
     ) % (str(REPO), port)
-    return subprocess.Popen([sys.executable, "-c", launch], cwd=str(REPO), env=env,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    return _gate_instance.start_logged(data_dir, [sys.executable, "-c", launch],
+                                       cwd=str(REPO), env=env, stdout=subprocess.DEVNULL)
 
 
 def _stop(proc: subprocess.Popen) -> None:
@@ -97,8 +99,6 @@ def _stop(proc: subprocess.Popen) -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=10)
-    if proc.stderr:
-        proc.stderr.close()
 
 
 class ArbitrationBrowserAcceptanceTests(unittest.TestCase):
@@ -123,8 +123,7 @@ class ArbitrationBrowserAcceptanceTests(unittest.TestCase):
                 deadline = time.monotonic() + READY_TIMEOUT
                 while not _healthy(port):
                     if proc.poll() is not None:
-                        err = proc.stderr.read().decode("utf-8", "replace")[-2500:] if proc.stderr else ""
-                        self.fail(f"{label} 隔离实例提前退出（端口 {port}）：\n{err}")
+                        self.fail(f"{label} 隔离实例提前退出（端口 {port}）")
                     if time.monotonic() > deadline:
                         self.fail(f"{label} 隔离实例 {READY_TIMEOUT}s 内未就绪（端口 {port}）")
                     time.sleep(0.3)
@@ -150,6 +149,8 @@ class ArbitrationBrowserAcceptanceTests(unittest.TestCase):
         finally:
             _stop(server)
             _stop(desktop)
+            _gate_instance.collect_stderr(server_dir)
+            _gate_instance.collect_stderr(desktop_dir)
             shutil.rmtree(server_dir, ignore_errors=True)
             shutil.rmtree(desktop_dir, ignore_errors=True)
 

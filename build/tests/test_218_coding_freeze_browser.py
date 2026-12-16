@@ -128,8 +128,6 @@ def _stop(proc: subprocess.Popen) -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=10)
-    if proc.stderr:
-        proc.stderr.close()
 
 
 class CodingReviewBrowserTests(unittest.TestCase):
@@ -151,8 +149,7 @@ class CodingReviewBrowserTests(unittest.TestCase):
         server = _gate_instance.spawn(REPO, sock, data_dir, server_env)
         try:
             try:
-                _gate_instance.wait_healthy(server, port, READY_TIMEOUT,
-                                            read_error=lambda: server.stderr.read().decode("utf-8", "replace")[-2500:] if server.stderr else "")
+                _gate_instance.wait_healthy(server, port, READY_TIMEOUT)
             except RuntimeError as failure:
                 self.fail(str(failure))
             env = {**os.environ,
@@ -172,6 +169,7 @@ class CodingReviewBrowserTests(unittest.TestCase):
                           f"all {expected_checks} browser checks must run:\n" + output[-4000:])
         finally:
             _stop(server)
+            _gate_instance.collect_stderr(data_dir, os.environ.get("RF_CODING_REVIEW_KEEP"))
             sock.close()
             shutil.rmtree(data_dir, ignore_errors=True)
             shutil.rmtree(artifacts, ignore_errors=True)

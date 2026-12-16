@@ -33,6 +33,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import _gate_instance
+
 REPO = Path(__file__).resolve().parents[2]
 PREP = REPO / "build" / "tests" / "test_r15_round_maybe_prep.py"
 CJS = REPO / "build" / "tests" / "test_r15_round_maybe_browser.cjs"
@@ -87,14 +89,13 @@ class RoundMaybeBrowserTests(unittest.TestCase):
             "from build.launcher import build_app\n"
             "uvicorn.run(build_app(), host='127.0.0.1', port=%d, log_level='warning')\n"
         ) % (str(REPO), port)
-        proc = subprocess.Popen([sys.executable, "-c", launch], cwd=str(REPO), env=env,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        proc = _gate_instance.start_logged(data_dir, [sys.executable, "-c", launch],
+                                           cwd=str(REPO), env=env, stdout=subprocess.DEVNULL)
         try:
             deadline = time.monotonic() + READY_TIMEOUT
             while not _healthy(port):
                 if proc.poll() is not None:
-                    err = proc.stderr.read().decode("utf-8", "replace")[-2500:] if proc.stderr else ""
-                    self.fail(f"隔离实例提前退出（端口 {port}）：\n{err}")
+                    self.fail(f"隔离实例提前退出（端口 {port}）")
                 if time.monotonic() > deadline:
                     self.fail(f"隔离实例 {READY_TIMEOUT}s 内未就绪（端口 {port}）")
                 time.sleep(0.3)
@@ -122,8 +123,7 @@ class RoundMaybeBrowserTests(unittest.TestCase):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=10)
-            if proc.stderr:
-                proc.stderr.close()
+            _gate_instance.collect_stderr(data_dir)
             shutil.rmtree(data_dir, ignore_errors=True)
 
 

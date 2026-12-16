@@ -83,7 +83,11 @@ fs.mkdirSync(artifacts, { recursive: true });
     await page.waitForFunction(() => {
       return Array.isArray(S.articles) && S.articles.length > 0
         && S.articles[S.scrIdx]?.zotero_key === 'K1'
-        && WorkflowControls.activeItem('screen')?.key === 'K1';
+        && WorkflowControls.activeItem('screen')?.key === 'K1'
+        && S.screenLoadedTask === S.task.task_id && document.getElementById('btnSkip')?.disabled === false
+        && !screenSaving && !WorkspaceUndo.isBusy() && !WorkflowControls.refreshing()
+        && document.getElementById('scrBody').getAttribute('aria-busy') !== 'true'
+        && !document.getElementById('scrCard').classList.contains('out');
     }, null, { timeout: 15000 });
   };
 
@@ -113,7 +117,16 @@ fs.mkdirSync(artifacts, { recursive: true });
     await page.waitForFunction(() => WorkflowControls.activeItem('screen')?.key === 'K2' && !WorkspaceUndo.isBusy());
     assert.equal(decisionPosts, 0, '按 2 不得发出 POST /decisions');
     assert.deepEqual(await page.evaluate(() => S.articles.map(article => article.zotero_key)), ['K2','K1']);
-    assert.equal(await page.locator('[data-p="screen"] .wf-skip-pending').isVisible(), true);
+    // In the desktop layout the counts are in the Decision History disclosure.
+    const history = page.locator('[data-p="screen"] details.rfl-history');
+    const pending = page.locator('[data-p="screen"] .wf-skip-pending');
+    const expand = await history.count() && !await history.evaluate(node => node.open);
+    if (expand) await history.locator('summary').click();
+    await pending.waitFor({ state: 'visible' });
+    assert.equal(await pending.isVisible(), true);
+    assert.match(await pending.innerText(), /还有 2 篇未筛选（其中 1 篇为跳过）/);
+    await page.screenshot({ path: artifacts + '/skip-count.png' });
+    if (expand) await history.locator('summary').click();
   });
 
   await check('reason slide updates the select and Escape restores its original value', async () => {
