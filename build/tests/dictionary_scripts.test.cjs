@@ -33,6 +33,9 @@ const ALLOWED = {
 const BRANDS = [/木笔 ?ReviewFlow/g, /木笔WriteLab/g];
 /* URLs, backtick commands and {placeholders} are not prose. */
 const NOT_PROSE = /https?:\/\/\S+|`[^`]*`|\{[a-z0-9_.]+\}/gi;
+/* A row of a pipe table names its ten languages, so it has at least ten fields; a
+ * sentence of one cell may hold a bar as well and is not a row by itself. */
+const isPipeRow = item => typeof item === 'string' && item.split('|').length >= 10;
 
 function collect(file, rows) {
   const collected = [];
@@ -46,15 +49,14 @@ function collect(file, rows) {
     querySelector() { return null; } };
   runInNewContext(readFileSync(path.join(frontend, file), 'utf8'),
     { window, RFLang, document }, { filename: file });
-  const isRow = item => typeof item === 'string' && item.includes('|');
   for (const entry of collected) {
     /* A pipe table registers either every row as one string or all its rows as
      * one array: a row's cells are its fields. A dictionary that registers one
      * plain array of strings per row needs no splitting. */
-    if (Array.isArray(entry) && entry.length && entry.every(isRow)) {
+    if (Array.isArray(entry) && entry.length && entry.every(isPipeRow)) {
       for (const row of entry) rows.push({ file, slots: row.split('|') });
     } else if (Array.isArray(entry)) rows.push({ file, slots: entry });
-    else if (isRow(entry)) rows.push({ file, slots: entry.split('|') });
+    else if (isPipeRow(entry)) rows.push({ file, slots: entry.split('|') });
   }
 }
 
@@ -183,7 +185,7 @@ function staticRows(file, source) {
     }
     const value = runInNewContext('(' + argument + ')', {}, { timeout: 20000, filename: file });
     for (const entry of Array.isArray(value) ? value : [value]) {
-      if (typeof entry === 'string' && entry.includes('|')) rows.push(entry.split('|'));
+      if (isPipeRow(entry)) rows.push(entry.split('|'));
       else if (Array.isArray(entry)) rows.push(entry);
     }
   }
@@ -254,7 +256,7 @@ test('every dictionary cell stays in the script of its own language', () => {
         `zh="${String(slots[best.index]).slice(0, 20)}" cell="${item.cell.slice(0, 70)}"`);
     }
   }
-  assert.ok(checked > 7500, `parsed only ${checked} dictionary rows`);
+  assert.ok(checked > 7900, `parsed only ${checked} dictionary rows`);
   assert.deepEqual(problems, [], `\n${problems.join('\n')}`);
 });
 
