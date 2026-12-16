@@ -3512,6 +3512,43 @@ async function main() {
 
 
     if (flowStopped) note('the flow stopped at', flowStopped);
+    await check('a reload of the review that lands while the mouse is pressed on the save of a form: the save is made all the same, for the controls of the form are not replaced under the mouse', async () => {
+      const page = await open(browser, coder.token);
+      pages.push(page);
+      await pickTheTask(page, team);
+      await learned(page);
+      await review(page);
+      await settled(page, 'coder');
+      await waitFor(page, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the coder');
+      const revision = async () => (await must(team.base + RECORDS, { token: coder.token })).records
+        .filter(row => row.study_id === 'TR-S1' && row.framework === 'RoB 2').map(row => row.revision).sort((a, b) => a - b).at(-1);
+      const before = await revision();
+      assert.ok(before, 'the coder has an assessment of the River study with RoB 2');
+      await openFormOfRow(page, 'edit');
+      await page.locator(field('rationale:randomization process')).fill('Pressed while the review was asked again.');
+      const sent = sentWrites(page);
+      /* The review is asked again with its answer held; the mouse goes down on the save; the answers
+         come in (the tab is drawn again); the mouse goes up. A browser gives the click to the node the
+         press and the release both ended on, and to nothing when they ended on two nodes: when the
+         whole block was built again, the save was asked for by nobody. */
+      const answered = Promise.all([
+        page.waitForResponse(response => response.url().includes('/analysis/risk-of-bias/v2/shared/catalog')),
+        page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/analysis/risk-of-bias/v2/shared'))]);
+      await page.route(CATALOG_ROUTE, async route => { await new Promise(resolve => setTimeout(resolve, 1200)); await route.continue(); });
+      await page.evaluate(() => document.dispatchEvent(new CustomEvent('reviewflow:analysis-core-loaded')));
+      await page.locator('#anTeamRobSave').scrollIntoViewIfNeeded();
+      const box = await page.locator('#anTeamRobSave').boundingBox();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await answered;
+      await page.waitForTimeout(400);
+      await page.mouse.up();
+      await page.unroute(CATALOG_ROUTE);
+      await waitFor(page, () => document.getElementById('anTeamRobForm').hidden, 'the form closes after the release', { timeout: 8000 });
+      note('the press, the redraw and the release', { sent: sent.map(entry => [entry.method, entry.path, entry.state, entry.status]), revision: [before, await revision()] });
+      assert.deepEqual(sent.map(entry => entry.method), ['PATCH'], 'the save was asked for by the click that began before the redraw');
+      assert.equal(await revision(), before + 1, 'and the revision is on the server');
+    });
     await check('no script error on the way either', async () => {
       for (const opened of pages) assert.deepEqual(opened.pageErrors, [], opened.pageErrors.join('\n'));
     });
