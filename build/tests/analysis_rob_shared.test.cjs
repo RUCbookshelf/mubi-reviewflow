@@ -11,7 +11,8 @@
  * with what the routes in custom_backend answer. The rest is read from the files as they are.
  *
  * Run the same file against the code before the change with RF_CORE_REPO=<that tree>: the tool,
- * the card and the script are missing there, so every test is red.
+ * the card and the script are missing there, so every test is red. The tests of the translations
+ * are red as well against a tree whose other languages still hold the English sentence.
  */
 const suite = require('node:test');
 const assert = require('node:assert/strict');
@@ -899,6 +900,113 @@ test('every sentence of the review is in the dictionary with ten languages, and 
     'robTeam.discard_draft_ask': ['放弃这份还没保存的内容？已经保存的评估不受影响。', 'Give up what was typed and not saved? Saved assessments are not affected.'],
   };
   for (const [key, [zh, en]] of Object.entries(pinned)) assert.deepEqual(plain(rows.get(key).slice(0, 2)), [zh, en], key);
+});
+
+/* ---------- the translations of the review ----------
+ * The eight other languages and the Arabic table carry translations of their own. Where a language
+ * spells a sentence exactly as the English does, that sentence is named here with its reason;
+ * nowhere else may a language repeat the English cell. The names of the tools and of the formats
+ * (RoB 2, robvis, CSV …) and the placeholders are kept by every language as they are. */
+const OTHER_LANGUAGES = LANGUAGES.slice(2);
+const KEPT_NAMES = /RoB 2|ROBINS-I|QUADAS-2|robvis|CSV|JSON|GRADE|SoF/g;
+const placeholders = text => (text.match(/\{[^}]*\}/g) || []).sort();
+const keptNames = text => (text.match(KEPT_NAMES) || []).sort();
+const SAME_AS_ENGLISH = {
+  'fr robTeam.view_consensus': 'the French word for a consensus is spelled as the English one',
+  'de robTeam.tab_export': 'the German word for an export is spelled as the English one',
+  'de robTeam.status_col': 'the German word for a status is spelled as the English one'
+};
+/* One row of the public dictionary (interface_locale.js), found by its Chinese and English cells. */
+function publicRow(chinese, english) {
+  const text = read('interface_locale.js');
+  const start = text.indexOf('"' + chinese + '", "' + english + '"');
+  assert.ok(start >= 0, 'the public dictionary has the row ' + chinese);
+  const cells = text.slice(text.lastIndexOf('[', start), text.indexOf(']', start));
+  return [...cells.matchAll(/"([^"]*)"/g)].map(match => match[1]);
+}
+/* The lines of the Arabic table that belong to the review: the key of a sentence and its Arabic. */
+function arabicOfReview() {
+  const text = read('arabic_locale.js');
+  const lines = new Map();
+  for (const match of text.matchAll(/^    '(robTeam\.[a-z_]+)': '([^'\n]+)',?$/gm)) lines.set(match[1], match[2]);
+  return {text, lines};
+}
+
+test('the eight other languages of every sentence say something of their own: only a sentence named here, with its reason, may read as the English', () => {
+  const rows = dictionary(['analysis_rob_shared_locale.js']);
+  const readingAsEnglish = [];
+  for (const [key, row] of rows) OTHER_LANGUAGES.forEach((language, at) => {
+    const cell = row[at + 2];
+    if (cell === row[1]) readingAsEnglish.push(language + ' ' + key);
+    else assert.equal(SAME_AS_ENGLISH[language + ' ' + key], undefined, language + ' ' + key + ' is translated: take it off the list');
+  });
+  assert.deepEqual(readingAsEnglish.sort(), Object.keys(SAME_AS_ENGLISH).sort(), 'the sentences that read as the English, and no others');
+  for (const reason of Object.values(SAME_AS_ENGLISH)) assert.ok(reason.length >= 20, 'every exception says why');
+});
+
+test('two sentences of the review never read the same in a language', () => {
+  const rows = dictionary(['analysis_rob_shared_locale.js']);
+  for (const [at, language] of LANGUAGES.entries()) {
+    const reading = new Map();
+    for (const [key, row] of rows) {
+      assert.equal(reading.has(row[at]), false, language + ': ' + key + ' and ' + reading.get(row[at]) + ' read the same');
+      reading.set(row[at], key);
+    }
+  }
+});
+
+test('the placeholders of a sentence are the same in every language, and the names of the tools and the formats stay as they are', () => {
+  const rows = dictionary(['analysis_rob_shared_locale.js']);
+  for (const [key, row] of rows) for (const language of LANGUAGES.slice(1)) {
+    const cell = row[LANGUAGES.indexOf(language)];
+    assert.deepEqual(placeholders(cell), placeholders(row[0]), key + ' ' + language + ': the placeholders of the Chinese');
+    for (const name of cell.match(/\{[^}]*\}/g) || []) assert.match(name, /^\{\d+\}$/, key + ' ' + language + ': a placeholder is ' + '{0}');
+    assert.deepEqual(keptNames(cell), keptNames(row[1]), key + ' ' + language + ': the names of the tools and the formats of the English');
+  }
+});
+
+test('the names of the judgements are the words the public dictionary already uses for them, language by language', () => {
+  const rows = dictionary(['analysis_rob_shared_locale.js']);
+  const words = {
+    low: ['低', 'Low'], some_concerns: ['存在一定疑虑', 'some concerns'], high: ['高', 'High'],
+    moderate: ['中等', 'moderate'], serious: ['严重', 'serious'], critical: ['极严重', 'critical'],
+    no_information: ['无信息', 'no information'], unclear: ['不明确', 'Unclear']
+  };
+  for (const [name, [chinese, english]] of Object.entries(words)) {
+    const cells = publicRow(chinese, english);
+    assert.equal(cells.length, 10, 'the public row ' + chinese + ' has its ten languages');
+    assert.deepEqual(plain(rows.get('robTeam.judgement_' + name).slice(2)), cells.slice(2), 'robTeam.judgement_' + name);
+  }
+});
+
+test('Serbian is written in Cyrillic letters: besides the placeholders and the names kept by every language no Latin letter is left', () => {
+  const rows = dictionary(['analysis_rob_shared_locale.js']);
+  const latin = [];
+  for (const [key, row] of rows) {
+    const rest = row[LANGUAGES.indexOf('sr')].replace(/\{[^}]*\}/g, '').replace(KEPT_NAMES, '');
+    if (/[A-Za-z]/.test(rest)) latin.push(key + ': ' + rest);
+  }
+  assert.deepEqual(latin, []);
+});
+
+test('every sentence of the review has its line in the Arabic table, in Arabic, with the placeholders of the Chinese, ahead of the line that closes the table', () => {
+  const rows = dictionary(['analysis_rob_shared_locale.js']);
+  const {text, lines} = arabicOfReview();
+  assert.deepEqual([...lines.keys()].sort(), [...rows.keys()].sort(), 'a line of Arabic for every sentence of the review, and for nothing else');
+  const closing = text.lastIndexOf("window.RFLang.set?.('ar')");
+  assert.ok(closing >= 0, 'the line that closes the Arabic table is there');
+  for (const [key, cell] of lines) {
+    assert.deepEqual(placeholders(cell), placeholders(rows.get(key)[0]), key + ': the placeholders of the Chinese');
+    assert.match(cell, /[\u0600-\u06FF]/, key + ': written in Arabic');
+    assert.doesNotMatch(cell, /[\u4E00-\u9FFF]/, key + ': no Chinese');
+    assert.ok(text.lastIndexOf("'" + key + "':") < closing, key + ': ahead of the closing line');
+  }
+});
+
+test('every line of the dictionary of the review has its key and its ten languages, no more and no fewer', () => {
+  const lines = between('const rows=`', '`.split(\'\\n\')', read('analysis_rob_shared_locale.js')).split('\n').filter(line => line.trim());
+  assert.ok(lines.length >= 120, 'the sentences of the review: ' + lines.length);
+  for (const line of lines) assert.equal(line.split('|').length, 11, line.slice(0, 40) + ': the key and ten languages');
 });
 
 /* ---------- the analysis page: where the address of the review leads ---------- */

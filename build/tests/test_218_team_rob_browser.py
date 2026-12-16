@@ -27,7 +27,9 @@ adjudicator once the owner takes that role); the personal tool says on top
 that its records are personal and its button opens the review; the appraisal
 workspace has the button next to the way to the personal tool; no script
 error; the same on an English interface; the name of the review in Arabic; an
-older server whose /api/runtime has no item for the switch shows the review.
+older server whose /api/runtime has no item for the switch shows the review;
+the card of the adjudicator and of the coder in French, Russian, Spanish,
+Japanese, Portuguese, German, Serbian, Korean and Arabic.
 
 The coder's assessments (the second segment of the page): the coder sees the
 list of the coder's own assessments (the result scope on screen, every study
@@ -93,6 +95,15 @@ holds nothing of the note. A revision that met a consensus changed in another wi
 with the way to read again; what was typed stays, and is given up for the consensus as it is
 now only on the owner's word. Seven checks.
 
+The other languages (the translations of the sentences of the review): in French, Russian,
+Spanish, Japanese, Portuguese, German, Serbian, Korean and Arabic the card of the adjudicator (the
+progress with its summary line, the comparison, the list of the consensus records, the chart of one
+coder) and the card of the coder (the list and the form of an assessment) say what the dictionary
+says for that language (the banner, the tabs, the heads, the buttons, the options, the states);
+nothing on either card is an English sentence of the review, a key of the review or Chinese, and
+the Arabic page is laid out from right to left. One check for a language, nine checks; the pages
+of a language are closed with its check.
+
 The second test starts the instance with the switch really off
 (REVIEWFLOW_TEAM_ROB_PAGE=off) and runs the two checks the .cjs has for that:
 nothing of the review is offered on a team task and its address leads to the
@@ -122,7 +133,7 @@ READY_TIMEOUT = 90.0
 # minutes later; the limit of five a minute is waited out when it is met: the gate is given twenty
 # minutes before it counts as hung.
 GATE_TIMEOUT = 1200
-EXPECTED_CHECKS = 58
+EXPECTED_CHECKS = 67
 EXPECTED_CHECKS_SWITCH_OFF = 2
 
 
