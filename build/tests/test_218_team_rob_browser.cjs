@@ -3120,6 +3120,44 @@ async function main() {
       await closePages([page]);
     });
 
+    /* ---- A run of the analysis, then a control changed: the result gives way. ---- */
+    await check('after a run of the analysis a control changed gives the result up: the table, the caption and the status line go, and the focus stays on the control', async () => {
+      const page = await open(browser, adjudicator.token);
+      pages.push(page);
+      await pickTheTask(page, team);
+      await learned(page);
+      await review(page);
+      await settled(page, 'reconciler');
+      await toSensitivity(page);
+      /* The judgement only the study of the flow carries: excluding it leaves two studies. */
+      const carried = (await must(team.base + RECORDS, { token: adjudicator.token })).records
+        .filter(row => row.record_kind === 'consensus' && ['TR-S1', 'TR-S2'].includes(row.study_id) && row.framework === 'RoB 2').map(row => row.overall?.judgement);
+      const word = ['low', 'some concerns', 'high'].find(judgement => !carried.includes(judgement));
+      await page.locator('#anTeamRobSenModel').selectOption('fixed');
+      await page.locator('[data-an-team-exclude="' + word + '"]').check();
+      const runOnce = async () => {
+        await page.locator('#anTeamRobSenRun').click();
+        await resultDrawn(page, 2);
+      };
+      const given = async id => {
+        assert.equal(await page.locator('#anTeamRobSensitivityBody table').count(), 0, id + ': the table of the result is gone');
+        assert.equal(await page.locator('#anTeamRobSensitivityCaption, #anTeamRobSensitivityViewing').count(), 0, id + ': the caption is gone');
+        assert.equal((await page.locator('#anTeamRobSensitivityStatus').textContent()).trim(), '', id + ': the status line is empty');
+        assert.deepEqual(await focusOn(page), { id, field: '' }, id + ': the focus stays on the control');
+      };
+      const scopes = await page.locator('#anTeamRobSenScope option').evaluateAll(nodes => nodes.map(node => node.value));
+      assert.ok(scopes.length >= 2, 'more than one result scope to change to');
+      await runOnce();
+      await page.locator('#anTeamRobSenModel').focus();
+      await page.locator('#anTeamRobSenModel').selectOption('random');
+      await given('anTeamRobSenModel');
+      await runOnce();
+      await page.locator('#anTeamRobSenScope').selectOption(scopes[1]);
+      await given('anTeamRobSenScope');
+      await shot(page, 'team-rob-83-result-gave-way');
+      await closePages([page]);
+    });
+
 
     /* ---- The old personal records of the owner: a folded read-only box under the progress, and the
      * sentence on the chart of the owner personally. And the three ways: the appraisal workspace, the

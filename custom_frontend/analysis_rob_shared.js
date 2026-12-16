@@ -2145,10 +2145,13 @@
   }
   /* Run the analysis with what the controls say. The answer is drawn and the list of the saved ones
      read again; a refusal is said with the studies concerned. */
+  /* The result on screen gives way, with its caption and its status line: a control of the analysis
+     was changed (as with the chart), so what was asked for before is no longer what is on screen. */
+  const giveWay = () => { senResult = null; senView = null; senNote = {text: '', studies: [], error: false}; };
   async function runSensitivity() {
     const ask = sensitivityAsk();
     if (!ask || senBusy || sensitivityWhy(ask)) return false;
-    const id = taskId(), focused = document.activeElement?.id || '';
+    const id = taskId(), focused = document.activeElement?.id || '', asked = JSON.stringify(sensitivityBodyOf(ask));
     senBusy = true; senNote = {text: T('robTeam.running'), studies: [], error: false}; senResult = null; senView = null;
     paintSensitivity();
     let answer = null, wrong = null;
@@ -2157,6 +2160,9 @@
     } catch (error) { wrong = error; }
     senBusy = false;
     if (id !== taskId()) return false;
+    /* A control changed while the analysis was on its way: what came back is of what was asked before, and is not shown (it would be under the name of what is chosen now). */
+    const now = sensitivityAsk();
+    if (!now || asked !== JSON.stringify(sensitivityBodyOf(now))) { renderSensitivity(); return false; }
     if (wrong) senNote = {...refusalOf(wrong, sayKey, catalog), error: true};
     else {
       senResult = answer?.result || null; senView = runOf(answer);
@@ -2302,7 +2308,7 @@
       const scopePick = el('select', {class: 'input', id: 'anTeamRobSenScope'});
       for (const item of scopes) scopePick.append(el('option', {value: item.key, text: scopeLabel(item.scope)}));
       scopePick.value = chartPick.scope;
-      scopePick.addEventListener('change', () => { chartPick.scope = scopePick.value; chartData = null; renderSensitivity(); });
+      scopePick.addEventListener('change', () => { chartPick.scope = scopePick.value; chartData = null; giveWay(); renderSensitivity(); });
       const toolPick = el('select', {class: 'input', id: 'anTeamRobSenTool'});
       for (const item of tools) toolPick.append(el('option', {value: toolKey(item), text: toolLabel(item)}));
       toolPick.value = chartPick.tool;
@@ -2320,20 +2326,20 @@
         chartPick.tool = toolPick.value;
         whos = whosFor(toolOfKey(chartPick.tool));
         chartPick.whose = whos[0].kind + ':' + whos[0].value;
-        chartData = null; fillWhos(); renderSensitivity();
+        chartData = null; giveWay(); fillWhos(); renderSensitivity();
       });
-      whosePick.addEventListener('change', () => { chartPick.whose = whosePick.value; chartData = null; renderSensitivity(); });
+      whosePick.addEventListener('change', () => { chartPick.whose = whosePick.value; chartData = null; giveWay(); renderSensitivity(); });
       const targetPick = el('select', {class: 'input', id: 'anTeamRobSenTarget'});
-      targetPick.addEventListener('change', () => { senPick.target = targetPick.value; senPick.exclude = []; renderSensitivity(); });
+      targetPick.addEventListener('change', () => { senPick.target = targetPick.value; senPick.exclude = []; giveWay(); renderSensitivity(); });
       const checks = el('div', {class: 'an-team-rob-checks', id: 'anTeamRobSenExclude', role: 'group', 'aria-label': T('robTeam.exclude')});
       const modelPick = el('select', {class: 'input', id: 'anTeamRobSenModel'});
       for (const model of MODELS) modelPick.append(el('option', {value: model, text: modelLabel(model)}));
       modelPick.value = senPick.model;
-      modelPick.addEventListener('change', () => { senPick.model = modelPick.value; paintSensitivity(); });
+      modelPick.addEventListener('change', () => { senPick.model = modelPick.value; giveWay(); renderSensitivity(); });
       const intervalPick = el('select', {class: 'input', id: 'anTeamRobSenInterval'});
       for (const interval of INTERVALS) intervalPick.append(el('option', {value: interval, text: intervalLabel(interval)}));
       intervalPick.value = senPick.interval;
-      intervalPick.addEventListener('change', () => { senPick.interval = intervalPick.value; paintSensitivity(); });
+      intervalPick.addEventListener('change', () => { senPick.interval = intervalPick.value; giveWay(); renderSensitivity(); });
       const run = el('button', {class: 'btn b-inc sm', type: 'button', id: 'anTeamRobSenRun', text: T('robTeam.run')});
       run.addEventListener('click', runSensitivity);
       const why = el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobSenWhy'});

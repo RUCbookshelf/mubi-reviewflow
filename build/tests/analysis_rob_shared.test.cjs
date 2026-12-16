@@ -3586,3 +3586,55 @@ test('a drawing that throws while the review is asked again does not leave the c
   assert.equal(page.status(), '');
   assert.ok(page.byId('anTeamRobSummary'), 'and the progress is drawn again');
 });
+
+/* ---------- A run of the analysis, then a control changed: the result gives way. ---------- */
+test('after a run, each of the six controls of the analysis, changed, gives the result up: the table, the caption, the status line and a saved analysis being viewed go, and the control keeps its place (so the focus stays on it)', async () => {
+  const other = {...SENS_SCOPE, comparison: 'A vs C', results: [version(64, 'Delta 2023', 1, 'MD', true)]};
+  const quadas = record({record_id: 'q-alpha', study_id: 'Alpha 2020', ...inStratum(SENS_SCOPE), framework: 'QUADAS-2', tool_version: '2011', variant: 'standard',
+    result_links: [{result_id: 61, effect_version_id: '1'}], domains: Object.fromEntries(QUADAS_KEYS.map(key => [key, saidCell('low', 'plausible')])), overall: null});
+  /* A request of the analysis, held when a test arms it, until the test lets it go. */
+  let armed = null;
+  const page = await harness({me: ADJUDICATOR, catalog: {...SENS_DATA, strata: [SENS_SCOPE, other], studies: [...SENS_DATA.studies, {study_id: 'Delta 2023', label: 'Delta study', reports: []}]},
+    records: [...SENS_RECORDS, quadas, consensusOf('c-q', 'Alpha 2020', [quadas], {consensus_set_id: 'consensus-QUADAS-2.2011.standard', framework: 'QUADAS-2', tool_version: '2011', variant: 'standard', overall: null})],
+    hold: url => armed && url.endsWith('/sensitivity') ? armed : null});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobTab-sensitivity'));
+  /* Nothing of a result on screen: read as five empty things. */
+  const gone = () => { const shown = sensitivityShown(page); return [shown.rows, shown.caption, shown.viewing, shown.status, shown.studies]; };
+  const EMPTY = [null, null, null, '', null];
+  const run = async word => { await tick(page, word); await page.click(page.byId('anTeamRobSenRun')); assert.notDeepEqual(gone(), EMPTY, 'a result is on screen'); };
+  await run('high');
+  /* A saved analysis being viewed is a result on screen too. */
+  await page.click(page.byId('anTeamRobRun-0-view'));
+  assert.match(sensitivityShown(page).viewing, /^查看：/, 'the saved analysis is being viewed');
+  /* Each control, changed: the result goes; the control is the same node as before. */
+  const changes = [['anTeamRobSenModel', 'fixed'], ['anTeamRobSenInterval', 'hksj'], ['anTeamRobSenTarget', ROB2_KEYS[2]], ['anTeamRobSenWhose', 'reviewer:zhang'],
+    ['anTeamRobSenScope', scopeKeyOf(other)], ['anTeamRobSenScope', scopeKeyOf(SENS_SCOPE)], ['anTeamRobSenTool', toolKey(QUADAS_TOOL)]];
+  for (const [id, value] of changes) {
+    const node = page.byId(id);
+    await choose(page, id, value);
+    assert.deepEqual(gone(), EMPTY, id + ' changed: the result, the caption, the status line and the analysis being viewed are gone');
+    assert.equal(page.byId(id), node, 'the control is the same node: whatever had the focus on it keeps it');
+    if (id === 'anTeamRobSenTool') break;
+    /* The pair the page refuses is left before the next run. */
+    if (id === 'anTeamRobSenModel') await choose(page, id, 'random');
+    if (id === 'anTeamRobSenInterval') await choose(page, id, 'normal');
+    await run(id === 'anTeamRobSenTarget' ? 'low' : 'high');
+  }
+  /* A control changed while the analysis was on its way: what comes back is of what was asked before, and is not shown. */
+  await choose(page, 'anTeamRobSenTool', toolKey(ROB2_TOOL));
+  await tick(page, 'high');
+  let release;
+  armed = {promise: new Promise(resolve => { release = resolve; })};
+  page.byId('anTeamRobSenRun').dispatchEvent({type: 'click'});
+  await flush();
+  assert.notEqual(sensitivityShown(page).status, '', 'the analysis is on its way, and says so');
+  await choose(page, 'anTeamRobSenModel', 'fixed');
+  /* The analysis is still on its way (said so); nothing of a result is on screen. */
+  assert.deepEqual(gone().slice(0, 3), [null, null, null], 'the control changed: nothing of a result is on screen');
+  assert.equal(sensitivityShown(page).status, '正在计算…', 'and the analysis on its way is still said to be');
+  armed = null;
+  release();
+  await flush();
+  assert.deepEqual(gone(), EMPTY, 'and the answer of what was asked before is not shown');
+});
