@@ -10,15 +10,15 @@ touches nothing (the frozen path does not rewrite the session row, which is
 what team progress displays), so the fix marks that span untouched; the
 switch ``ARBITRATION_FROZEN_OPEN_UNTOUCHED`` (default on) guards it,
 ``REVIEWFLOW_ARBITRATION_FROZEN_OPEN_UNTOUCHED=off`` (or
-``REVIEWFLOW_FAST_PATHS=off``) restores the old counted-open behavior. Opens
-of a session still in progress keep counting as a write on purpose: the open
-itself refreshes the session row (status, queue size, ``updated_at``) that
-team progress shows.
+``REVIEWFLOW_FAST_PATHS=off``) restores the old counted-open behavior. For an open
+session, only a real change to the queue or summary refreshes the row
+when ARBITRATION_OPEN_UNCHANGED is enabled.
 
 These tests pin, over the real routes (TestClient, real roster + P18
 protocol registration, zero mocks), in one shared team task whose state
 moves forward from test to test:
-- an in-progress idle open still counts as a write (kept deliberately);
+- unchanged in-progress opens preserve both rows and the write ledger,
+  unless the switch is off;
 - a real seal (decide all + finish) counts as a write and completes the
   session;
 - a frozen reopen no longer advances the write ledger;
@@ -280,8 +280,9 @@ class ArbitrationSessionOpenSpeedTests(unittest.TestCase):
 
     # ------------------------------------------------------------------
     def test_a_in_progress_idle_open_still_counts_as_a_write(self):
-        """An open session is refreshed by the open (row shown in progress):
-        counting it as a write is deliberate, the switch must not hide it."""
+        """The legacy path still refreshes the session even if nothing changed."""
+        from coscreen import runtime_switches
+
         with self._paused():
             body = self._open_ok()
         report = body["workflow"]
@@ -291,9 +292,99 @@ class ArbitrationSessionOpenSpeedTests(unittest.TestCase):
         self.assertIsNone(report["unavailable"])
         self.assertEqual(body["status"], "open")
         before = self._done()
-        with self._paused():
+        with self._paused(), mock.patch.object(
+                runtime_switches, "ARBITRATION_OPEN_UNCHANGED", False, create=True):
             self._open_ok()
         self.assertEqual(self._done(), before + 1)
+
+    def test_aa_reopening_the_same_queue_changes_neither_rows_nor_ledger(self):
+        with self._paused(), closing(sqlite3.connect(self.collab_path)) as conn:
+            self._open_ok()
+            with conn:
+                conn.execute("UPDATE arbitration_session SET updated_at='2001-01-01T00:00:00Z'")
+            before = self._done()
+            stamp = conn.execute("PRAGMA data_version").fetchone()
+            first = self._open()
+            self.assertEqual(first.status_code, 200, first.text)
+            self.assertEqual(first.json()["updated_at"], "2001-01-01T00:00:00Z")
+            self.assertEqual(self._open().content, first.content)
+            self.assertEqual(conn.execute("PRAGMA data_version").fetchone(), stamp)
+            self.assertEqual(self._done(), before)
+            self.assertNotIn("unchanged", first.json())
+
+    def test_ab_replacing_different_queue_data_counts_as_a_write(self):
+        with self._paused(), closing(sqlite3.connect(self.collab_path)) as conn:
+            self._open_ok()
+            def snapshot():
+                return conn.execute(
+                    "SELECT summary_json, zotero_key, metadata_json, votes_json "
+                    "FROM arbitration_session JOIN arbitration_decision "
+                    "USING (task_id, stage, arbitrator_id) ORDER BY zotero_key"
+                ).fetchall()
+
+            for name, change in (
+                ("summary", lambda: conn.execute("UPDATE arbitration_session SET summary_json='{}'")),
+                ("metadata", lambda: conn.execute(
+                    "UPDATE arbitration_decision SET metadata_json='{}' WHERE zotero_key='OSPD1'")),
+                ("votes", lambda: conn.execute(
+                    "UPDATE arbitration_decision SET votes_json='[]' WHERE zotero_key='OSPD2'")),
+                ("replaced", lambda: conn.execute(
+                    "UPDATE arbitration_decision SET zotero_key='obsolete' WHERE zotero_key='OSPD3'")),
+                ("missing", lambda: conn.execute(
+                    "DELETE FROM arbitration_decision WHERE zotero_key='OSPD4'")),
+            ):
+                with self.subTest(change=name):
+                    expected = snapshot()
+                    with conn:
+                        self.assertEqual(change().rowcount, 1)
+                    before = self._done()
+                    self._open_ok()
+                    self.assertEqual(snapshot(), expected)
+                    self.assertEqual(self._done(), before + 1)
+                    self._open_ok()
+                    self.assertEqual(self._done(), before + 1)
+
+    def test_ac_personal_session_returns_the_same_bytes_without_writing(self):
+        from coscreen import db, review_workflow, runtime_switches, task_collaboration, tasks
+
+        auth = self._auth("ospdowner")
+        task = self.client.post("/api/tasks", json={"name": "personal-" + uuid.uuid4().hex[:8]},
+                                headers=auth).json()["task_id"]
+        info = tasks.find_task(task, self.main_mod.DATA_DIR)
+        for name, choice in (("ospdowner", "include"), ("reader", "exclude")):
+            path = info.dir / (name + ".db")
+            db.init_db(path)
+            review_workflow.migrate(path)
+            with closing(sqlite3.connect(path)) as conn, conn:
+                conn.execute(_INSERT_ARTICLE, (KEY_A, "Conflict", 0))
+            db.save_decision(path, KEY_A, choice, exclusion_reason="Scope" if choice == "exclude" else "",
+                             notes="")
+            set_stage_modes(path, "paused")
+
+        def read():
+            response = self.client.get(f"/api/tasks/{task}/screening-arbitrations/session", headers=auth)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertNotIn("workflow", response.json())
+            self.assertEqual(response.json()["summary"]["total"], 1)
+            return response.content
+
+        with mock.patch.object(runtime_switches, "ARBITRATION_OPEN_UNCHANGED", False, create=True):
+            expected = read()
+        with closing(sqlite3.connect(task_collaboration.shared_store_path(info.dir))) as conn:
+            stamp = conn.execute("PRAGMA data_version").fetchone()
+            self.assertEqual(read(), expected)
+            self.assertEqual(read(), expected)
+            self.assertEqual(conn.execute("PRAGMA data_version").fetchone(), stamp)
+
+    def test_ad_unchanged_open_switch_follows_the_master(self):
+        import runpy
+        from coscreen import runtime_switches
+
+        name = "ARBITRATION_OPEN_UNCHANGED"
+        for master, individual, expected in [("", "", True), ("off", "on", False), ("", "off", False)]:
+            with self.subTest(master=master, individual=individual), mock.patch.dict(
+                    os.environ, {"REVIEWFLOW_FAST_PATHS": master, "REVIEWFLOW_" + name: individual}):
+                self.assertEqual(runpy.run_path(runtime_switches.__file__)[name], expected)
 
     def test_b_session_finish_seals_and_counts_as_a_write(self):
         """A real seal (decide all + finish) advances the ledger as before."""

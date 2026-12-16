@@ -1171,6 +1171,7 @@ def open_session(
     catalog_db: StrPath | None = None,
     fulltext_db: StrPath | None = None,
     sealed_items: Mapping[str, Mapping[str, Any]] | None = None,
+    open_result: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
     """建立（或恢复）逐条裁决会话并返回队列；重复调用不丢已裁决进度。
 
@@ -1190,7 +1191,11 @@ def open_session(
     票面核对：已裁决条目当前的票与它上次打开时看到的不同
     （:func:`votes_changed`），该条回到待裁决并刷新票面。已归档的会话
     因此也会重新打开。
+
+    ``open_result`` 只给调用方标记原样返回的进行中会话，不进入响应。
     """
+    if open_result is not None:
+        open_result["unchanged"] = False
     task = _task_id(task_id)
     stage = _stage(stage)
     actor = _actor(arbitrator_id)
@@ -1252,6 +1257,31 @@ def open_session(
                       for row in _decision_rows(conn, task, stage, actor)}
             current_keys = set(keys)
             requeued = set(_requeued_keys(keys, stored, live_votes, sealed))
+            summary_json = _canonical_json(summary)
+
+            # 比对和落库用同一套编码。票面、题录或顺序变了，哪怕队列长度不变也要写。
+            def queue_values(key, votes):
+                meta = dict(metadata.get(key) or {})
+                meta["fulltext_available"] = key in fulltext
+                if list_data:
+                    # 目录里找不到的文献也记下这两列（留空）：目录是读全了的。
+                    meta.setdefault("authors", "")
+                    meta.setdefault("item_type", "")
+                    meta[LIST_DATA_KEY] = LIST_DATA_VERSION
+                return _canonical_json(meta), _canonical_json(votes)
+
+            if (runtime_switches.ARBITRATION_OPEN_UNCHANGED
+                    and current is not None and current["status"] == SESSION_OPEN
+                    and current["summary_json"] == summary_json and not requeued
+                    and current_keys == stored.keys()
+                    and all((stored[key]["metadata_json"], stored[key]["votes_json"])
+                            == queue_values(key, live_votes[key]) for key in keys)):
+                payload = _session_payload(conn, current)
+                conn.rollback()
+                if open_result is not None:
+                    open_result["unchanged"] = True
+                return payload
+
             for key, row in stored.items():
                 if key not in current_keys:
                     conn.execute(
@@ -1261,7 +1291,6 @@ def open_session(
                     )
             decided_keys = {key for key, row in stored.items()
                             if row["decision"] and key in current_keys}
-            summary_json = _canonical_json(summary)
             if current is None:
                 conn.execute(
                     "INSERT INTO arbitration_session "
@@ -1293,21 +1322,14 @@ def open_session(
             for key, votes in entries:
                 if key not in current_keys:
                     continue
-                meta = dict(metadata.get(key) or {})
-                meta["fulltext_available"] = key in fulltext
-                if list_data:
-                    # 目录里找不到的文献也记下这两列（留空）：目录是读全了的。
-                    meta.setdefault("authors", "")
-                    meta.setdefault("item_type", "")
-                    meta[LIST_DATA_KEY] = LIST_DATA_VERSION
+                metadata_json, votes_json = queue_values(key, votes)
                 conn.execute(
                     "INSERT INTO arbitration_decision "
                     "(task_id,stage,arbitrator_id,zotero_key,metadata_json,votes_json) "
                     "VALUES(?,?,?,?,?,?) "
                     "ON CONFLICT(task_id,stage,arbitrator_id,zotero_key) DO UPDATE SET "
                     "metadata_json=excluded.metadata_json, votes_json=excluded.votes_json",
-                    (task, stage, actor, key, _canonical_json(meta),
-                     _canonical_json(votes)),
+                    (task, stage, actor, key, metadata_json, votes_json),
                 )
                 if key in requeued:
                     conn.execute(

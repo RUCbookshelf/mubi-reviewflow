@@ -180,11 +180,12 @@ COMPACT_LIBRARY_ON_OPEN = _switch("COMPACT_LIBRARY_ON_OPEN")
 #: 完全为空：没有刚生效的、没有待处理的，也没出错），就是一次纯读，不算写入：
 #: 冻结的路不碰会话行，按写入失效的记住结果（全队工作域，
 #: custom_backend.team_progress）不必为这次打开重算，团队进度的下一次读取也就
-#: 不必握着任务的锁整个重算（custom_backend.arbitration_session_api）。还在
-#: 进行中的会话照旧算一次写入——打开本身会刷新会话行（团队进度显示它的
-#: 状态和 updated_at），那样的写入不能不记。关掉：冻结的重开照旧算一次写入，
-#: 进度在下次读取时整个重算。
+#: 不必整个重算（custom_backend.arbitration_session_api）。关掉：冻结的重开照旧
+#: 算一次写入，进度在下次读取时整个重算。
 ARBITRATION_FROZEN_OPEN_UNTOUCHED = _switch("ARBITRATION_FROZEN_OPEN_UNTOUCHED")
+#: 打开进行中的裁决会话时，队列、票面、题录和摘要都没变就不写库，更新时间
+#: 只反映实际变化。如果也无需补签，团队进度不必重算。关掉：每次都刷新、记账。
+ARBITRATION_OPEN_UNCHANGED = _switch("ARBITRATION_OPEN_UNCHANGED")
 #: 往已有大量文献的库里再导入一小批时，「准备」（coscreen.review_imports.prepare）
 #: 不再把整个库从头读一遍：来源记录清单只读参与判定的几列（DOI 由 SQLite 的
 #: json_extract 从工作副本里取，列空时按文献行取），要全文比对的少数几条才回读；

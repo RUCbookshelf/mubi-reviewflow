@@ -221,6 +221,7 @@ def register_arbitration_session_routes(
         try:
             team = _page_team(app, info)
             sealed = _sealed_items_ro(store, stage) if team else None
+            open_result: dict[str, bool] = {}
             payload = session_mod.open_session(
                 store,
                 task_id=info.task_id,
@@ -231,7 +232,7 @@ def register_arbitration_session_routes(
                 # stage2「连全文」只看当前裁决者自己的库——与既有 fulltext
                 # 端点（默认 screener=当前用户）可见范围一致，标记不会骗人。
                 fulltext_db=info.dir / f"{tasks_mod.slugify_screener(user['username'])}.db",
-                sealed_items=sealed)
+                sealed_items=sealed, open_result=open_result)
             if team is not None:
                 # 补签会往团队流程里写封存记录：这是一次写入。声明出来，记住的
                 # 全队工作域（custom_backend.team_progress）才知道该重算。
@@ -243,17 +244,14 @@ def register_arbitration_session_routes(
                             store, task_id=info.task_id, stage=stage,
                             arbitrator_id=user["user_id"]))
                     report = payload["workflow"]
-                    if (runtime_switches.ARBITRATION_FROZEN_OPEN_UNTOUCHED
-                            and payload.get("status") == "completed"
+                    frozen = (runtime_switches.ARBITRATION_FROZEN_OPEN_UNTOUCHED
+                              and payload.get("status") == "completed")
+                    if ((frozen or open_result.get("unchanged"))
                             and not report["sealed"] and not report["pending"]
                             and report["error"] is None
                             and report["unavailable"] is None):
-                        # 冻结返回的已完成会话，补签又一条也没签（连待处理的
-                        # 都没有，也没出错）：这次打开什么都没碰（会话行没动，
-                        # 团队进度能看见的状态、条数、updated_at 都没变），
-                        # 是一次纯读，不算写入，记住的全队工作域不必为它重算。
-                        # 还在进行中的会话照旧算写入：打开本身会刷新会话行，
-                        # 那是团队进度要显示的东西。
+                        # 原样返回且无需补签。队列、进度和更新时间都没变。
+                        task_writes.note_untouched()
                         task_writes.note_untouched()
                 _mark_finalized(payload,
                                 set(sealed) | set(payload["workflow"]["sealed"]))
