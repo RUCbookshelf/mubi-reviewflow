@@ -1077,8 +1077,14 @@
     if (!kept?.form || typeof kept.form.study_id !== 'string' || !kept.baseline) return false;
     if (kept.form.editing && !recordOf(kept.form.editing)) return false;
     if (!kept.form.editing) {
-      if (!stratumOf(catalog, kept.form.scope)) kept.form.scope = chosenScope() ? scopeKey(chosenScope()) : kept.form.scope;
-      if (!mappingOf(catalog, toolOfKey(kept.form.tool))) { kept.form.tool = ''; kept.form.domains = {}; }
+      if (!stratumOf(catalog, kept.form.scope)) {
+        if (kept.form.fromLegacy) { kept.form.scope = ''; kept.form.links = []; kept.form.versions = {}; }
+        else if (chosenScope()) kept.form.scope = scopeKey(chosenScope());
+      }
+      if (!mappingOf(catalog, toolOfKey(kept.form.tool))) {
+        kept.form.tool = '';
+        if (!kept.form.fromLegacy) kept.form.domains = {};
+      }
     }
     form = kept.form; baseline = kept.baseline; openerId = 'anTeamRobNew';
     note = {text: T('robEditor.restored'), reload: false};
@@ -1100,21 +1106,57 @@
   const unmark = name => { invalid.delete(name); controlOf(name)?.removeAttribute('aria-invalid'); };
   const focusControl = name => controlOf(name)?.focus();
   const discardAsk = () => RFConfirm({title: 'robTeam.discard_draft', message: T('robTeam.discard_draft_ask'), danger: true});
+  /* A legacy row is only a source for a new assessment. The old tool did not distinguish all
+     variants. Leave the choice to the assessor if the catalog allows more than one reading. */
+  const mayCopyLegacy = () => me?.is_owner === true && me.can_submit === true && tabKeys().includes('mine');
+  function alignLegacyTool(open, mapping) {
+    if (!mapping) return;
+    for (const domain of mapping.domains) {
+      const entry = open.domains[domain.key];
+      if (entry && !domain.judgements.includes(entry.judgement)) entry.judgement = '';
+    }
+    if (mapping.overall_supported && !mapping.judgements.overall.includes(open.overall.judgement)) open.overall.judgement = '';
+  }
+  function fromLegacy(row) {
+    const scope = (catalog.strata || []).find(item => inScope(row, item));
+    const tools = (catalog.mappings || []).filter(item => row.framework === item.framework &&
+      ['tool_version', 'variant'].every(key => !row[key] || row[key] === 'unknown' || row[key] === item[key]));
+    const mapping = tools.length === 1 ? tools[0] : null;
+    const study = studyOf(catalog, row.study_id);
+    const open = settle(blankForm(study?.study_id, scope));
+    open.fromLegacy = true;
+    open.tool = mapping ? toolKey(mapping) : '';
+    if (study?.reports?.some(report => report.report_id === row.source?.report_id)) {
+      open.report_id = row.source.report_id;
+      open.locator = row.source.locator || '';
+    }
+    const copy = value => ({judgement: value?.judgement || '', rationale: value?.rationale || ''});
+    open.domains = Object.fromEntries(Object.entries(row.domains || {}).map(([key, value]) => [key, copy(value)]));
+    open.overall = copy(row.overall);
+    alignLegacyTool(open, mapping);
+    return open;
+  }
   /* Open the form on a record (to revise it), or empty for a study of the result scope on screen (or
      for none, when the list's own button is used). opener: the id of the button to come back to. */
-  async function openForm(record, studyId, opener = '') {
+  async function openForm(record, studyId, opener = '', legacyId = null) {
     if (!catalog || saving) return false;
     /* A form with unsaved changes is on screen: it is given up only on the owner's word. */
     if (form && dirty() && !(await discardAsk())) return false;
     if (!onScreen()) return false;
     const fresh = record ? recordOf(record.record_id) : null;
     if (record && !fresh) return false;
+    const old = legacyId && legacy.find(item => item.record_id === legacyId && item.record_kind === 'legacy');
+    if (legacyId !== null && (!old || !mayCopyLegacy())) return false;
     invalid = new Set(); formNote = {text: '', reload: false};
     /* What was said of an earlier save does not belong to the form that opens now. */
     note = {text: '', reload: false};
-    form = fresh ? formOf(fresh) : settle(blankForm(studyId, chosenScope()));
-    baseline = JSON.parse(JSON.stringify(form)); openerId = opener; draftRead = true; persist();
-    drawMine();
+    form = old ? fromLegacy(old) : fresh ? formOf(fresh) : settle(blankForm(studyId, chosenScope()));
+    baseline = old ? blankForm('', null) : JSON.parse(JSON.stringify(form));
+    openerId = opener; draftRead = true; persist();
+    if (old) {
+      if (form.scope) scopeChoice = form.scope;
+      selectTab('mine');
+    } else drawMine();
     focusControl(fresh ? 'links' : 'study');
     return true;
   }
@@ -1295,18 +1337,25 @@
     /* In a revision the study, the tool and the result scope cannot change: a different one is another assessment. */
     if (form.editing) host.append(fixed(T('robEditor.study_id'), study?.label || form.study_id));
     else host.append(field('study', T('robEditor.study_id'), pick(form.study_id,
-      [...new Set((scope?.results || []).map(item => String(item.study_id)))].map(id => [id, studyOf(catalog, id)?.label || id]),
+      [...new Set([...(form.fromLegacy && form.study_id ? [form.study_id] : []),
+        ...(scope.results || []).map(item => String(item.study_id))])].map(id => [id, studyOf(catalog, id)?.label || id]),
       'study', value => { form.study_id = value; settle(form); })));
     if (form.editing) host.append(fixed(T('robTeam.tool_version'), toolLabel(toolOf(form))));
     else host.append(field('tool', T('robTeam.tool_version'), pick(form.tool, (catalog?.mappings || []).map(item => [toolKey(item), toolLabel(item)]),
       'tool', value => {
         const chosen = mappingOf(catalog, toolOfKey(value));
         form.tool = chosen ? value : '';
-        form.domains = Object.fromEntries(Object.entries(form.domains).filter(([key]) => chosen?.domains.some(domain => domain.key === key)));
+        if (form.fromLegacy) alignLegacyTool(form, chosen);
+        else form.domains = Object.fromEntries(Object.entries(form.domains).filter(([key]) => chosen?.domains.some(domain => domain.key === key)));
       })));
     if (form.editing) host.append(fixed(T('robTeam.result_scope'), scopeLabel(scope)));
     else host.append(field('scope', T('robTeam.result_scope'), pick(form.scope, scopeOptions().map(item => [scopeKey(item), scopeLabel(item)]),
-      'scope', value => { form.scope = value; form.study_id = ''; settle(form); })));
+      'scope', value => {
+        form.scope = value;
+        if (form.fromLegacy) scopeChoice = value;
+        if (!form.fromLegacy || !currentResults(catalog, form.study_id, stratumOf(catalog, value)).length) form.study_id = '';
+        settle(form);
+      })));
     const links = el('div', {class: 'an-team-rob-links', role: 'group', tabindex: '-1', 'data-an-team-field': 'links',
       'aria-label': T('robTeam.link_results'), 'aria-required': 'true'});
     links.append(el('span', {class: 'an-team-rob-label', text: T('robTeam.link_results') + ' *'}));
@@ -1498,14 +1547,18 @@
       node.append(scrollOf(el('table', {class: 'an-team-rob-list an-team-rob-progress'}, el('thead', {}, head), body)));
       /* The owner who is not an adjudicator is told why the way to a consensus is grey. */
       if (!mayRecord() && roleOf(me) === 'owner') node.append(el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobRecordWhy', text: T('robTeam.owner_cannot_record')}));
-      /* The owner's records of the old personal tool: folded, read-only, no way to edit. The sentence
-         that says what they are sits above a plain table of five columns. */
+      /* Personal records stay read-only. The owner may use one to start an independent assessment. */
       if (legacy.length) {
         const box = el('details', {class: 'an-team-rob-legacy', id: 'anTeamRobLegacy'});
         const head = el('tr');
         for (const key of ['robEditor.study_id', 'robTeam.result_scope', 'robTeam.tool_version', 'robEditor.overall', 'robTeam.recorder_col']) head.append(el('th', {scope: 'col', text: T(key)}));
-        const simple = el('tbody');
-        for (const row of legacyRows(legacy, catalog)) simple.append(el('tr', {}, ...[row.study, row.scope, row.tool, row.overall, row.by].map(text => el('td', {text}))));
+        const simple = el('tbody'), canCopy = mayCopyLegacy();
+        if (canCopy) head.append(el('th', {scope: 'col', text: T('robTeam.actions_col')}));
+        for (const [index, row] of legacyRows(legacy, catalog).entries()) {
+          const line = el('tr', {}, ...[row.study, row.scope, row.tool, row.overall, row.by].map(text => el('td', {text})));
+          if (canCopy) line.append(el('td', {}, act(index, 'copy', 'robTeam.copy_legacy', () => openForm(null, '', 'anTeamRobNew', row.id))));
+          simple.append(line);
+        }
         box.append(el('summary', {text: T('robTeam.legacy_title', legacy.length)}), el('p', {class: 'hint', id: 'anTeamRobLegacyNote', text: T('robTeam.legacy_note')}),
           scrollOf(el('table', {class: 'an-team-rob-list an-team-rob-legacy-list'}, el('thead', {}, head), simple)));
         node.append(box);

@@ -3453,7 +3453,7 @@ async function main() {
     /* ---- The old personal records of the owner: a folded read-only box under the progress, and the
      * sentence on the chart of the owner personally. And the three ways: the appraisal workspace, the
      * review, the complete appraisal of the source report of an assessment, and back. ---- */
-    await check('the legacy personal records of the owner are a folded read-only box under the progress of the review: opened, the sentence that says what they are sits above a plain table of five columns without a button; on the chart of the owner personally a sentence says why rows are left out', async () => {
+    await check('the legacy personal records of the owner are a folded read-only box under the progress of the review: opened, the sentence that says what they are sits above the five read-only values and an action to start a separate assessment; on the chart of the owner personally a sentence says why rows are left out', async () => {
       const page = await open(browser, owner.token, { language: 'zh' });
       pages.push(page);
       await pickTheTask(page, team);
@@ -3475,11 +3475,12 @@ async function main() {
       assert.equal(await page.locator('#anTeamRobLegacyNote').isVisible(), true);
       assert.equal(await page.locator('#anTeamRobLegacyNote').textContent(),
         '这些是以前在「偏倚风险评价」个人工具里记的，只读，不能在共评里修改，也不会自动变成团队评估。要纳入共识，需要评估者在共评里重新评一次。');
-      assert.deepEqual((await page.locator('#anTeamRobLegacy th').allTextContents()).map(text => text.trim()), ['研究', '结果范围（比较 × 结局 × 时间点）', '评估工具和版本', '总体判定', '记录人']);
-      assert.equal(await page.locator('#anTeamRobLegacy button, #anTeamRobLegacy a, #anTeamRobLegacy input, #anTeamRobLegacy select').count(), 0, 'no way to edit');
+      assert.deepEqual((await page.locator('#anTeamRobLegacy th').allTextContents()).map(text => text.trim()), ['研究', '结果范围（比较 × 结局 × 时间点）', '评估工具和版本', '总体判定', '记录人', '操作']);
+      assert.equal(await page.locator('#anTeamRobLegacy a, #anTeamRobLegacy input, #anTeamRobLegacy select').count(), 0, 'no way to edit the original');
+      assert.deepEqual(await page.locator('#anTeamRobLegacy button').allTextContents(), listed.legacy_pending.map(() => '照着这条新建我的评估'));
       const rows = await page.locator('#anTeamRobLegacy tbody tr').evaluateAll(lines => lines.map(line => [...line.children].map(cell => cell.textContent.trim())));
       note('the legacy rows', rows);
-      assert.deepEqual(rows.map(row => [row.length, row[4]]), listed.legacy_pending.map(() => [5, owner.username]), 'five columns, recorded by the owner');
+      assert.deepEqual(rows.map(row => [row.length, row[4]]), listed.legacy_pending.map(() => [6, owner.username]), 'the recorder still precedes the action');
       assert.ok(rows.every(row => row.every(cell => cell !== '')), 'every column says something');
       assert.deepEqual(await page.locator('#anTeamRobLegacy .an-team-rob-scroll').evaluate(node => [node.getAttribute('tabindex'), node.getAttribute('aria-label')]), ['0', '表格可横向滚动']);
       await shot(page, 'team-rob-79-legacy-box');
@@ -3681,6 +3682,68 @@ async function main() {
       assert.deepEqual(sent, ['PATCH'], 'the save was asked for by the click that began before the redraw');
       assert.equal(await revision(), before + 1, 'and the revision is on the server');
     });
+    await check('only the assessing owner can use the read-only legacy row to create a separate first revision', async () => {
+      const before = await must(team.base + RECORDS, { token: owner.token });
+      const old = before.legacy_pending[0];
+      assert.equal(old.study_id, 'TR-S2');
+      const page = await open(browser, owner.token);
+      pages.push(page);
+      await pickTheTask(page, team);
+      await learned(page);
+      await review(page);
+      await settled(page, 'owner');
+      await chooseTab(page, 'overview');
+      await page.locator('#anTeamRobLegacy > summary').click();
+      const writes = sentWrites(page);
+      await page.locator('#anTeamRobAct-0-copy').click();
+      await page.locator('#anTeamRobForm').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#anTeamRobForm > b').first().textContent(), '新建评估');
+      assert.equal(await page.locator(field('study')).inputValue(), old.study_id);
+      assert.equal(await page.locator(field('scope')).inputValue(), JSON.stringify([old.comparison, old.outcome, old.timepoint]));
+      assert.equal(await page.locator(field('tool')).inputValue(), '', 'the variant of the personal record is unknown');
+      await page.locator(field('tool')).selectOption({ label: 'RoB 2 · 2019-08-22 · 分配效应' });
+      for (const key of DOMAINS) {
+        assert.equal(await page.locator(field('domain:' + key)).inputValue(), old.domains[key].judgement);
+        assert.equal(await page.locator(field('rationale:' + key)).inputValue(), old.domains[key].rationale);
+      }
+      assert.equal(await page.locator(field('overall')).inputValue(), old.overall.judgement);
+      assert.equal(await page.locator(field('overall_rationale')).inputValue(), old.overall.rationale);
+      assert.deepEqual(writes, [], 'nothing sent until save');
+      await shot(page, 'team-rob-85-legacy-new');
+      await page.locator('#anTeamRobSave').click();
+      await page.locator('#anTeamRobForm').waitFor({ state: 'hidden' });
+      assert.ok((await listRows(page)).some(([study, , state]) => study === 'Mountain study' && state === '第 1 版'));
+      assert.deepEqual(writes, ['POST']);
+      const after = await must(team.base + RECORDS, { token: owner.token });
+      assert.deepEqual(after.legacy_pending, before.legacy_pending);
+      assert.equal(after.records.length, before.records.length + 1);
+      const saved = after.records.find(row => !before.records.some(item => row.record_id === item.record_id));
+      assert.deepEqual([saved.record_kind, saved.reviewer_id, saved.study_id, saved.revision], ['independent', owner.username, old.study_id, 1]);
+      assert.notEqual(saved.record_id, old.record_id);
+      const catalog = await must(team.base + RECORDS + '/catalog', { token: owner.token });
+      const scope = catalog.strata.find(item => item.comparison === old.comparison && item.outcome === old.outcome && item.timepoint === old.timepoint);
+      const current = scope.results.filter(item => item.study_id === old.study_id && item.is_current);
+      assert.ok(current.length);
+      assert.deepEqual(saved.result_links.map(link => [link.result_id, link.effect_version_id]).sort(),
+        current.map(item => [item.result_id, String(item.effect_version_id)]).sort());
+      await shot(page, 'team-rob-86-legacy-saved');
+      await page.evaluate(() => window.RFWorkspaceShell.navigate({ page: 'home' }));
+      await waitFor(page, () => S.page === 'home', 'left the review after saving');
+      await closePages([page]);
+
+      const otherPage = await open(browser, coder.token);
+      pages.push(otherPage);
+      await pickTheTask(otherPage, team);
+      await learned(otherPage);
+      await review(otherPage);
+      await settled(otherPage, 'coder');
+      await otherPage.locator('#anTeamRobMine tbody tr').first().waitFor({ state: 'visible' });
+      assert.equal(await otherPage.locator('#anTeamRobLegacy, [id$="-copy"][id^="anTeamRobAct-"]').count(), 0);
+      assert.equal(await otherPage.getByText('照着这条新建我的评估', { exact: true }).count(), 0);
+      await shot(otherPage, 'team-rob-87-coder-no-legacy');
+      await closePages([otherPage]);
+    });
+
     await check('no script error on the way either', async () => {
       for (const opened of pages) assert.deepEqual(opened.pageErrors, [], opened.pageErrors.join('\n'));
     });

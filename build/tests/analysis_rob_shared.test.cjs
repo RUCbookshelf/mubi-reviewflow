@@ -3462,6 +3462,119 @@ test('for a narrow screen and the keyboard: the tabs have a select that says and
   assert.deepEqual([coderPage.byId('anTeamRobTabPick').children.length, coderPage.byId('anTeamRobTabPick').value], [1, 'mine']);
 });
 
+/* Personal records have a framework but no known variant, and no status on each domain. */
+const legacyFixture = (over = {}) => ({
+  record_id: 'legacy:1', record_kind: 'legacy', revision: null, reviewer_id: 'owner', study_id: 'Wang 2019',
+  ...scopeOf(SCOPE), framework: 'RoB 2', tool_version: 'unknown', variant: 'unknown', result_links: [],
+  domains: Object.fromEntries(ROB2_KEYS.map(key => [key, {judgement: 'low', rationale: 'Read ' + key}])),
+  overall: {status: 'recorded', judgement: 'low', rationale: 'No concerns'},
+  source: {report_id: 'PMC3', locator: 'p. 20'}, ...over
+});
+
+test('Only an owner who can assess can use a legacy row to start a new assessment', async () => {
+  const legacy = [legacyFixture()];
+  for (const me of [CODER, ADJUDICATOR, {...OWNER_ASSESSOR, can_submit: false}]) {
+    const page = await harness({me, catalog: DATA, legacy});
+    await page.show(TOOL);
+    if (page.tabKeys().includes('overview')) await page.click(page.byId('anTeamRobTab-overview'));
+    assert.equal(page.byId('anTeamRobAct-0-copy'), null);
+    assert.deepEqual(page.writes, []);
+  }
+  const page = await harness({me: OWNER_ASSESSOR, ownerRole: 'coder', catalog: DATA, legacy});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobTab-overview'));
+  assert.equal(page.byId('anTeamRobAct-0-copy')?.textContent, '照着这条新建我的评估');
+});
+
+test('A legacy copy keeps the reasons and current results and only an explicit save creates revision one', async () => {
+  const legacy = [legacyFixture(), legacyFixture({record_id: 'legacy:2', study_id: 'Li 2020'})];
+  const old = plain(legacy), storage = new Map();
+  const options = {me: OWNER_ASSESSOR, ownerRole: 'coder', catalog: DATA, legacy, storage};
+  const page = await harness(options);
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobTab-overview'));
+  assert.equal(page.byId('anTeamRobLegacy').querySelectorAll('button').length, 2);
+  await page.click(page.byId('anTeamRobAct-0-copy'));
+  assert.deepEqual(selectedTab(page), ['mine']);
+  assert.equal(page.byId('anTeamRobForm').children[0].textContent, '新建评估');
+  assert.deepEqual(['study', 'scope', 'tool', 'source', 'locator'].map(key => page.control(key).value),
+    ['Wang 2019', scopeKeyOf(SCOPE), '', 'PMC3', 'p. 20'], 'the two variants cannot be told apart');
+  assert.deepEqual(page.control('links').querySelectorAll('input').map(box => [box.value, box.checked]), [['25', true]]);
+  assert.deepEqual(page.writes, [], 'no conversion when the form opens');
+  const again = await harness(options);
+  await again.show(TOOL);
+  assert.equal(again.control('tool').value, '', 'still no guess after reload');
+  await again.fill('tool', toolKey(MAPPINGS[2]));
+  for (const key of ROB2_KEYS) {
+    assert.equal(again.control('domain:' + key).value, 'low');
+    assert.equal(again.control('rationale:' + key).value, 'Read ' + key);
+  }
+  assert.equal(again.control('overall').value, 'low');
+  assert.equal(again.control('overall_rationale').value, 'No concerns');
+  await again.fill('rationale:' + ROB2_KEYS[0], 'Checked by hand');
+  assert.deepEqual(again.writes, []);
+  await again.click(again.byId('anTeamRobSave'));
+  assert.deepEqual(again.writes.map(w => [w.method, w.url]), [['POST', LIST]]);
+  const request = again.writes[0].body;
+  assert.deepEqual(request.result_links, [{result_id: 25, effect_version_id: '2'}]);
+  assert.equal(request.domains[ROB2_KEYS[0]].rationale, 'Checked by hand');
+  assert.ok(!('record_id' in request || 'revision' in request || 'reviewer_id' in request));
+  assert.equal(again.rows()[1].state, '第 1 版');
+  assert.deepEqual(legacy, old);
+});
+
+test('A legacy copy selects only matching scopes and tools and never submits unsupported judgements', async () => {
+  const legacy = [legacyFixture({...ROB2_TOOL, ...scopeOf(OTHER_SCOPE), study_id: 'Zhao 2018'}),
+    legacyFixture({record_id: 'legacy:2', framework: 'ROBINS-I', outcome: 'Unlisted', domains: {
+      confounding: {judgement: 'unclear', rationale: 'Read again'}}}),
+    legacyFixture({record_id: 'legacy:3', framework: 'Not offered', tool_version: 'unlisted'})];
+  const page = await harness({me: OWNER_ASSESSOR, ownerRole: 'coder', catalog: DATA, legacy});
+  await page.show(TOOL);
+  for (const [index, expected] of [
+    ['0', ['Zhao 2018', scopeKeyOf(OTHER_SCOPE), toolKey(ROB2_TOOL)]],
+    ['1', ['Wang 2019', '', toolKey(MAPPINGS[1])]],
+    ['2', ['Wang 2019', scopeKeyOf(SCOPE), '']]
+  ]) {
+    await page.click(page.byId('anTeamRobTab-overview'));
+    const copy = page.byId('anTeamRobAct-' + index + '-copy');
+    assert.ok(copy, 'a separate action for each row');
+    await page.click(copy);
+    assert.deepEqual(['study', 'scope', 'tool'].map(key => page.control(key).value), expected);
+    if (index === '1') {
+      assert.equal(page.control('domain:confounding').value, '');
+      assert.equal(page.control('rationale:confounding').value, 'Read again');
+      assert.equal(page.control('links').querySelectorAll('input').length, 0);
+      await page.fill('scope', scopeKeyOf(SCOPE));
+      assert.equal(page.control('study').value, 'Wang 2019');
+      assert.equal(page.control('links').querySelector('input').checked, true);
+    }
+    await page.click(page.byId('anTeamRobCancel'));
+  }
+  assert.deepEqual(page.writes, []);
+});
+
+test('A legacy row never replaces an assessment draft without consent', async () => {
+  const page = await harness({me: OWNER_ASSESSOR, ownerRole: 'coder', catalog: DATA, legacy: [legacyFixture()], answer: false});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobAct-0-start'));
+  await page.fill('locator', 'Not ready to give this up');
+  await page.click(page.byId('anTeamRobTab-overview'));
+  const copy = page.byId('anTeamRobAct-0-copy');
+  assert.ok(copy);
+  await page.click(copy);
+  assert.equal(page.effects.confirms.length, 1);
+  await page.click(page.byId('anTeamRobTab-mine'));
+  assert.equal(page.control('locator').value, 'Not ready to give this up');
+  assert.deepEqual(page.writes, []);
+});
+
+test('The legacy action has a label in every language of the review', () => {
+  const row = dictionary().get('robTeam.copy_legacy');
+  assert.equal(row?.length, LANGUAGES.length);
+  for (const label of row) assert.ok(label.trim());
+  assert.match(arabicOfReview().lines.get('robTeam.copy_legacy') || '', /[\u0600-\u06ff]/);
+});
+
 test('the legacy personal records are a folded read-only box under the progress: the sentence that says what they are, a plain table of five columns in a wrapper that can be focused, no button; a study left out of a chart for two reasons is one line with both; the view of the owner personally says when a legacy record covers the scope', async () => {
   const legacy = [
     {record_id: 'legacy:9d1f', revision: null, record_kind: 'legacy', reviewer_id: 'owner', study_id: 'Chen 2021', comparison: 'A vs B', outcome: 'Death', timepoint: '12 months',
