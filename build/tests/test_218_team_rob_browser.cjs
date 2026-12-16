@@ -479,12 +479,29 @@ async function catalog(page) {
  * arrive the card is drawn once more, so what was read before may be on its way out). */
 /* Waits until the card says the role the server gave to the one who asks. */
 const roleIs = (page, role) => waitFor(page, role => window.AnalysisRobShared.role() === role, 'the role the server gave', { arg: role });
+/* Waits until no request of the card is on its way and none went out in the last 300 ms: the answer
+ * of a request on its way draws the card again, and what a click aims at just then is replaced under
+ * it (the first action on a card that was just opened met that once). It waits as long as it is told
+ * to and returns without a word if the requests keep coming: a card that does not settle is caught
+ * by the check that follows, with its scene. */
+async function quiet(page, limit = 15000) {
+  const routes = /\/(risk-of-bias\/v2\/shared|team-progress|collaboration\/business-role)/;
+  const deadline = Date.now() + limit;
+  while (Date.now() < deadline) {
+    const mine = (page.net || []).filter(item => routes.test(item.path));
+    const pending = mine.some(item => item.state === 'pending');
+    const last = mine.reduce((at, item) => Math.max(at, item.at), 0);
+    if (!pending && Date.now() - last >= 300) return;
+    await page.waitForTimeout(100);
+  }
+}
 async function settled(page, role) {
   await roleIs(page, role);
   await waitFor(page, () => document.getElementById('anLoadStatus')?.hidden === true
     && document.querySelector('.page[data-p="analysis"]')?.getAttribute('aria-busy') !== 'true',
     'the analysis page finished loading its core data');
   await roleIs(page, role);
+  await quiet(page);
 }
 async function closePages(pages) {
   for (const opened of pages) await opened.context().close().catch(() => {});
