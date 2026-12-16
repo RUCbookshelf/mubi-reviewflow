@@ -132,6 +132,7 @@ async function mount(apiImpl) {
   await new Promise(resolve => setImmediate(resolve));
   return {
     calls, toasts, sandbox, rows,
+    fireContextChange() { for (const fn of listeners['reviewflow:task-context-changed'] || []) fn(); },
     dialogs: () => body.collect(node => node.tagName === 'dialog'),
     openChoices: () => sandbox.document.getElementById('mp-dependent-choice').onclick(),
     openAdjudication: () => sandbox.document.getElementById('mp-arbitration-link').onclick(),
@@ -346,4 +347,25 @@ test('E-DYN-31 reopening after a changed-pair conflict restores the draft and ke
   await relationButton(env,'Cancel').onclick();await env.openAdjudication();await relationButton(env,'Edit').onclick();
   assert.equal(env.dialogs()[0].find(node=>node.tagName==='textarea').value,'preserved local edit');
   assert.equal(relationButton(env,'Save my proposal').disabled,true);
+});
+
+test('Signing out closes evidence editors without writing their old draft back', {timeout: 5000}, async () => {
+  const original = {...proposal, actor_id: owner, evidence: 'saved'};
+  const env = await mount(() => ({...snapshot([original]), revision: 1, state: {links: [original]}}));
+  await env.openAdjudication();
+  await relationButton(env, 'Edit').onclick();
+  const dialog = env.dialogs()[0];
+  const editor = dialog.find(node => node.tagName === 'textarea');
+  editor.value = 'unsaved evidence';
+  editor.oninput();
+  const slot = dialog.mpDraftSlot;
+  assert.ok(env.sandbox.sessionStorage.getItem(slot).includes('unsaved evidence'));
+  env.sandbox.S.user = null;
+  env.sandbox.S.task = null;
+  env.sandbox.sessionStorage.removeItem(slot);
+  env.fireContextChange();
+  assert.equal(env.sandbox.sessionStorage.getItem(slot), undefined);
+  assert.equal(env.dialogs().length, 0);
+  editor.oninput();
+  assert.equal(env.sandbox.sessionStorage.getItem(slot), undefined);
 });

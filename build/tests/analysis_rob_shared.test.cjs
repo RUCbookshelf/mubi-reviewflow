@@ -3952,3 +3952,73 @@ test('the adjudicator does not keep one of three sources: its column goes from t
   assert.deepEqual([select.value, reason.value], ['some concerns', 'wang was unsure'], 'taken for the first domain from the column that came back');
   assert.equal(page.control('cdomain:randomization process'), select, 'the control is the same node still');
 });
+
+function draftHooks() {
+  const hooks = new Map();
+  const WorkflowControls = {registerDraft: (name, draft) => hooks.set(name, draft)};
+  return {hooks, globals: {WorkflowControls}};
+}
+
+test('The team assessment guard follows changes, recovery, save and discard', async () => {
+  const {hooks, globals} = draftHooks();
+  const storage = new Map();
+  const page = await harness({me: CODER, catalog: DATA, records: [record()], storage, globals});
+  await page.show(TOOL);
+  const edit = hooks.get('team-rob-assessment');
+  assert.ok(edit, 'the assessment registers with the shared guard');
+  await page.click(page.byId('anTeamRobAct-0-edit'));
+  assert.equal(edit.dirty(), false);
+  const name = 'rationale:randomization process';
+  const initial = page.control(name).value;
+  await page.fill(name, 'first line\nsecond line');
+  assert.equal(edit.dirty(), true);
+  assert.equal(page.control(name).value, 'first line\nsecond line');
+  await page.fill(name, initial);
+  assert.equal(edit.dirty(), false);
+  await page.fill(name, 'kept across a page reload');
+  const next = draftHooks();
+  const restored = await harness({me: CODER, catalog: DATA, records: [record()], storage, globals: next.globals});
+  await restored.show(TOOL);
+  const loaded = next.hooks.get('team-rob-assessment');
+  assert.equal(loaded.dirty(), true);
+  assert.equal(restored.control(name).value, 'kept across a page reload');
+  assert.equal(await loaded.save(), true);
+  assert.equal(loaded.dirty(), false);
+  assert.equal(restored.writes.length, 1);
+  await restored.click(restored.byId('anTeamRobAct-0-edit'));
+  await restored.fill(name, 'unwanted change');
+  loaded.discard();
+  assert.equal(loaded.dirty(), false);
+  assert.deepEqual(restored.drafts(), []);
+  assert.equal(restored.writes.length, 1);
+  assert.equal(restored.effects.confirms.length, 0);
+});
+
+test('The consensus revision guard keeps edits on a refused save and drops them only when asked', async () => {
+  const {hooks, globals} = draftHooks();
+  const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS, globals});
+  await page.show(TOOL);
+  const edit = hooks.get('team-rob-consensus');
+  assert.ok(edit, 'the consensus registers with the shared guard');
+  await page.click(page.byId('anTeamRobRecord-4'));
+  assert.equal(edit.dirty(), false);
+  await page.fill('consensus_rationale', '');
+  assert.equal(edit.dirty(), true);
+  assert.equal(await edit.save(), false);
+  assert.equal(edit.dirty(), true);
+  assert.equal(page.writes.length, 0);
+  await page.fill('consensus_rationale', 'agreed');
+  assert.equal(edit.dirty(), false);
+  await page.fill('consensus_rationale', 'agreed again');
+  assert.equal(edit.dirty(), true);
+  assert.equal(page.control('consensus_rationale').value, 'agreed again');
+  assert.equal(await edit.save(), true);
+  assert.equal(edit.dirty(), false);
+  assert.equal(page.writes.length, 1);
+  await page.click(page.byId('anTeamRobConsensus-0-revise'));
+  await page.fill('consensus_rationale', 'unwanted change');
+  edit.discard();
+  assert.equal(edit.dirty(), false);
+  assert.equal(page.writes.length, 1);
+  assert.equal(page.effects.confirms.length, 0);
+});

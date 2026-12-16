@@ -5545,8 +5545,7 @@ async function apiRequest(path, opts = {}) {
     /* MM5-02（r7-frontsec）：写请求 401 强制登出（force 跳过草稿守卫）。401 分支
        触发时失败的这次写仍被 api() 计入 apiPendingWrites（finally 尚未执行），
        guard() 的 pendingWork() 因此恒真——旧行为把写 401 的登出无条件拦死在
-       “等待保存完成”，登录页永不出现，用户只能硬刷新。force 登出不触碰任何草稿
-       状态，未保存内容仍留在既有暂存层（守卫对话框本来的保存/放弃路径不再触达）。
+       “等待保存完成”，登录页永不出现，用户只能硬刷新。实际退出后统一清除暂存草稿。
        GET 401 没有在途写计数，保持原守卫路径（有草稿时仍弹“未保存的改动”
        对话框，行为不变）。 */
     // 会话恢复时 /auth/me 先于工作区加载，失效令牌直接清除。
@@ -5726,6 +5725,17 @@ async function logout(msg, { token = AUTH_TOKEN, force = false } = {}) {
   document.dispatchEvent(new Event('reviewflow:analysis-task-changed'));
   document.dispatchEvent(new Event('reviewflow:analysis-core-loaded'));
   document.dispatchEvent(new Event('reviewflow:task-context-changed'));
+  /* Clear every task's drafts only after this session's logout was accepted. Check the
+     key prefix, not user names or titles in the scope of a saved note or preference. */
+  for (const area of ['sessionStorage', 'localStorage']) {
+    try {
+      const store = window[area];
+      for (let index = store.length - 1; index >= 0; index--) {
+        const key = store.key(index);
+        if (/^rf[._-][^:|]*draft/i.test(key)) store.removeItem(key);
+      }
+    } catch (_) { /* One storage area may be unavailable independently of the other. */ }
+  }
   for (const id of ['taskSel','screenerSel','anStudies','anRobList','anDtaResult','anQualResult','anReportMatches','hubGrid']) $('#'+id).replaceChildren();
   const analysisPage = document.querySelector('.page[data-p="analysis"]');
   analysisPage.inert = false; analysisPage.removeAttribute('aria-busy');
@@ -12424,7 +12434,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor_locale.js?v=20261121-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor.js?v=20261216-source-appraisal"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_shared_locale.js?v=20261216-dsc1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_shared.js?v=20261216-team-rob-fix2-owner-role"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_shared.js?v=20261217-guard-team-forms"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./assessment_tables_locale.js?v=20261215-srfix29"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_grade.js?v=20261128-merge"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./appraisal_workspace.js?v=20261215-team-rob-button"></script>
@@ -12459,7 +12469,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="import_export_workspace.css?v=20261206-checklist-inline-end">
 <link rel="stylesheet" href="import_review_refined.css?v=20261129-task-duplicates">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence_locale.js?v=20261215-srfix31"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence.js?v=20261128-merge"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence.js?v=20261217-evidence-signout"></script>
 <!-- AI 抽取建议（BYOK）：建议卡+逐条确认流+设置页（任务 B7；追加式接入，自带十语言词条，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./ai_suggest.js?v=20261121-dictionary"></script>
 <!-- W1 Zotero 直连（2.1.4-r8）：导入页「从本机 Zotero 导入」入口+集合选择对话框（回环 127.0.0.1:23119，仅显式点击触发；自带十语言词条，textContent 渲染，独立容错） -->

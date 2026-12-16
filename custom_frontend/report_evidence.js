@@ -307,5 +307,17 @@
   draw();m.foot.append(btn('取消',()=>m.d.close()),btn('保存评价草稿',async()=>{await change('保存定性方法学评价草稿',()=>{model.appraisalTool=tool;const k=tool+'|'+source;if(entryDiff(k)){model.appraisals={...(model.appraisals||{})};if(draftFilled(drafts[k]))model.appraisals[k]=structuredClone(drafts[k]);else delete model.appraisals[k];}},m);savedClose(m);msg('评价草稿已保存。');},'b-inc'));m.show();
  }
  function start(){document.addEventListener('reviewflow:language-changed',()=>{for(const e of document.querySelectorAll('[data-mp-text]')){const node=[...e.childNodes].find(x=>x.nodeType===Node.TEXT_NODE);if(node)node.textContent=T(e.dataset.mpText);}/* review67 L-21 */for(const close of document.querySelectorAll('.mp-dialog[open] [data-mp-close]'))close.setAttribute('aria-label',T('关闭'));});let pending=false;new MutationObserver(()=>{if(pending)return;pending=true;requestAnimationFrame(()=>{pending=false;mount();addMethodEntries();});}).observe($('#appMain'),{childList:true,subtree:true});function update(){const scope=[context()?.task?.task_id,context()?.user?.user_id].join('|');if(scope!==task){persist();if(!discardPrompt){const dialogs=[...document.querySelectorAll('.mp-dialog')],dirtyList=dialogs.filter(d=>d.mpDraftDirty?.());let prompt=false;for(const d of dialogs){if(d.mpDraftDirty?.()){if(!d.dataset.mpDraftPrompt){d.dataset.mpDraftPrompt='1';prompt=true;}}else d.close();}if(prompt)confirmDiscard(dirtyList);}task='';model=null;server=null;fixtures=[];active='';last=null;mount();void load();}else{mount();addMethodEntries();if(catalogueDirty&&context().page!=='import'&&!saving)void load();}syncStaleDialogs();}document.addEventListener('reviewflow:workspace-changed',update);document.addEventListener('reviewflow:task-context-changed',update);document.addEventListener('reviewflow:import-completed',()=>{catalogueDirty=true;if(context()?.page!=='import'&&!saving)void load();});document.addEventListener('reviewflow:workflow-changed',()=>{if(!saving)void load();});if(context()?.task)void load();}
+ /* Logout is final. Stop the context change and the later close event from
+    storing the previous account's edits again. A task switch still keeps them. */
+ document.addEventListener('reviewflow:task-context-changed', () => {
+   if (context()?.user) return;
+   tracked.clear();
+   discardPrompt = null;
+   for (const editor of document.querySelectorAll('.mp-dialog')) {
+     editor.mpDraftDrop = true;
+     editor.close();
+     editor.remove();
+   }
+ });
  start();
 })();

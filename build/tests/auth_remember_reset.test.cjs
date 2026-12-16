@@ -78,3 +78,77 @@ test('remembered tokens take precedence and switching storage clears stale token
   clearStoredToken();
   assert.equal(restoreToken(), null);
 });
+
+function logoutPage() {
+  const drafts = [
+    'rf_team_rob_draft:t1|7|actor', 'rf_mp_evidence_draft:t1|7::links',
+    'rf_analysis_rob_draft:t2|7', 'rf-arbitration-kept-draft',
+    'rf_grade_draft_v1:older', 'rf_appraisal_draft_v1:other',
+  ];
+  const keep = ['rf_lang', 'rfpb_theme', 'rf.reading-note.v1:["draft"]', 'another_app_draft'];
+  const makeStore = () => {
+    const items = new Map([...keep, ...drafts].map(key => [key, 'content']));
+    return {
+      get length() { return items.size; },
+      key: i => [...items.keys()][i],
+      getItem: key => items.get(key) ?? null,
+      removeItem: key => items.delete(key),
+    };
+  };
+  const box = {
+    sessionStorage: makeStore(), localStorage: makeStore(),
+    S: {user: {user_id: 7}, taskVersion: 1}, AUTH_TOKEN: 'current', TOKEN_KEY: 'rf_token',
+    authExpiryNoticeToken: null, screenRequestVersion: 0, alRankVersion: 0, progressVersion: 0,
+    analysisLoadGeneration: 0, analysisLoadTimer: 0, API_BASE: '', apiPendingWrites: 0,
+    Event, clearInterval, crypto: require('node:crypto').webcrypto,
+    T: message => message, toast() {}, closeTeamMemberMenus() {}, closeEvents() {},
+    syncScreeningNotices() {}, setMobileNav() {}, FtPdf: {close() {}}, CbPdf: {close() {}},
+    $: () => ({style: {}, replaceChildren() {}}),
+    document: {dispatchEvent() {}, querySelector: () => ({removeAttribute() {}})},
+    RFPendingScreening: {read: async () => null, compareAndSwap: async () => true},
+    WorkflowControls: {guard: async () => true}, fetch: async () => ({status: 401}),
+  };
+  box.window = box;
+  const source = html.slice(html.indexOf('class ApiError extends Error'), html.indexOf('/* ---------- 全局状态'));
+  const {api, logout} = runInNewContext(source + '\n({api, logout})', box);
+  function check(cleared, stores = [box.sessionStorage, box.localStorage]) {
+    for (const store of stores) {
+      for (const key of drafts) assert.equal(store.getItem(key), cleared ? null : 'content', key);
+      for (const key of keep) assert.equal(store.getItem(key), 'content', key);
+    }
+  }
+  return {box, logout, api, check};
+}
+
+test('Signing out clears application drafts across both stores only after logout is accepted', {timeout: 5000}, async () => {
+  const {box, logout, check} = logoutPage();
+  box.WorkflowControls.guard = async () => false;
+  await logout();
+  check(false);
+  await logout(null, {token: 'earlier', force: true});
+  check(false);
+  box.WorkflowControls.guard = async () => true;
+  box.RFPendingScreening.read = async () => ({pending: true});
+  box.confirm = () => false;
+  await logout();
+  check(false);
+  box.confirm = () => true;
+  await logout();
+  assert.equal(box.AUTH_TOKEN, null);
+  check(true);
+});
+
+test('An expired session removes the same drafts even on a rejected write', {timeout: 5000}, async () => {
+  for (const method of ['GET', 'POST']) {
+    const {box, api, check} = logoutPage();
+    box.WorkflowControls.guard = async () => method !== 'POST';
+    await assert.rejects(api('/api/tasks', {method}), error => error.status === 401);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(box.AUTH_TOKEN, null);
+    check(true);
+  }
+  const other = logoutPage();
+  Object.defineProperty(other.box, 'sessionStorage', {get() { throw new Error('denied'); }});
+  await other.logout(null, {force: true});
+  other.check(true, [other.box.localStorage]);
+});

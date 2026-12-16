@@ -210,7 +210,7 @@ async function sceneOf(page, writesSince, errorsSince) {
           .map(node => ({ class: node.className || '', label: node.getAttribute('aria-label') || '', said: (node.textContent || '').replace(/\s+/g, ' ').slice(0, 160) })),
         unsaved: (() => {
           try {
-            return { any: !!window.WorkflowControls?.anyDirty?.(), settings: !!window.WorkflowControls?.settingsDirty?.(), decisions: !!window.WorkflowControls?.decisionDirty?.(),
+            return { ...window.readTeamReviewDrafts?.(), any: !!window.WorkflowControls?.anyDirty?.(), settings: !!window.WorkflowControls?.settingsDirty?.(), decisions: !!window.WorkflowControls?.decisionDirty?.(),
               evidence: !!window.WorkflowEvidence?.dirty?.(), extraction: !!window.WorkflowExtraction?.dirty?.() };
           } catch (error) { return { unreadable: String(error.message || error).slice(0, 80) }; }
         })(),
@@ -374,6 +374,40 @@ async function shot(page, name, { whole = false } = {}) {
   }
   console.log('shot', name);
 }
+/* Observe each registered editor from the start, including the instant the guard
+ * opens. A later server response may have made an editor clean by the time a
+ * failed click is reported. Do not read field contents or answer the dialog. */
+function recordDraftState() {
+  const drafts = new Map();
+  const states = () => Object.fromEntries([...drafts].map(([name, handlers]) => {
+    try { return [name, !!handlers.dirty?.()]; } catch (_) { return [name, 'unavailable']; }
+  }));
+  let lastGuard = null;
+  window.readTeamReviewDrafts = () => ({registered: states(), lastGuard});
+  Object.defineProperty(window, 'WorkflowControls', { configurable: true, set(controls) {
+    Object.defineProperty(window, 'WorkflowControls', {configurable: true, enumerable: true, writable: true, value: controls});
+    Object.defineProperty(controls, 'registerDraft', {configurable: true, set(register) {
+      Object.defineProperty(controls, 'registerDraft', {configurable: true, enumerable: true, writable: true,
+        value(name, handlers) {
+          const remove = register.call(this, name, handlers);
+          drafts.set(name, handlers);
+          return () => {
+            if (drafts.get(name) === handlers) drafts.delete(name);
+            return remove();
+          };
+        }});
+    }});
+  }});
+  const show = HTMLDialogElement.prototype.showModal;
+  HTMLDialogElement.prototype.showModal = function (...args) {
+    const result = show.apply(this, args);
+    if (this.classList.contains('wf-dirty-dialog')) {
+      lastGuard = {registered: states(), stack: new Error().stack?.split('\n').slice(1, 10)};
+    }
+    return result;
+  };
+}
+
 /* ``beforeGoto`` gets the context before the page is opened: the test can change what a route
  * answers on the way. */
 async function open(browser, token, { language = null, width = 1440, height = 1000, beforeGoto = null } = {}) {
@@ -417,6 +451,7 @@ async function open(browser, token, { language = null, width = 1440, height = 10
   });
   page.on('response', response => { const entry = page.netOf.get(response.request()); if (entry) entry.status = response.status(); });
   openedPages.push(page);
+  await page.addInitScript(recordDraftState);
   if (language) await page.addInitScript(code => localStorage.setItem('rf_lang', code), language);
   await page.addInitScript(value => sessionStorage.setItem('rf_token', value), token);
   if (beforeGoto) await beforeGoto(context);
@@ -843,6 +878,27 @@ async function main() {
       await page.locator('#anTeamRobAct-0-' + action).click();
       await waitFor(page, () => !document.getElementById('anTeamRobForm').hidden, 'the form of the assessment');
     };
+    /* A real attempt to leave, with the user's answer. The guard controls navigation.
+       A clean form must not put up this dialog at other steps of the gate. */
+    const checkLeaveGuard = async (page, name, shotName, discard = false) => {
+      const input = page.locator(field(name));
+      const text = await input.inputValue();
+      const dialog = page.locator('dialog.wf-dirty-dialog[open]');
+      assert.equal(await dialog.count(), 0, 'there was no dialog before the navigation');
+      const leaving = page.evaluate(() => window.RFWorkspaceShell.navigate({ page: 'home' }));
+      await dialog.waitFor({ state: 'visible', timeout: 8000 });
+      await shot(page, shotName);
+      await dialog.locator('button').nth(discard ? 1 : 2).click();
+      await leaving;
+      assert.equal(await dialog.count(), 0);
+      if (discard) {
+        assert.equal(await page.evaluate(() => S.page), 'home');
+        assert.equal(await page.evaluate(() => Object.keys(sessionStorage).some(key => key.startsWith('rf_team_rob_draft:'))), false);
+      } else {
+        assert.equal(await hashIs(page, 'team-rob'), true);
+        assert.equal(await input.inputValue(), text, 'staying gives up nothing');
+      }
+    };
     /* The page is reloaded and the review opened again, as the coder would after a while. */
     const openAgain = async (page, task) => {
       await page.reload();
@@ -850,7 +906,9 @@ async function main() {
       await waitFor(page, () => !!S.user && Array.isArray(S.tasks), 'the session is loaded');
       await pickTheTask(page, task);
       await learned(page);
-      await review(page);
+      /* A reload can restore the deep link and the draft itself. Do not ask to leave it
+         for the very same tool. If the page did not restore the route, open it once. */
+      if (!await page.evaluate(() => S.page === 'analysis' && window.RFAnalysisWorkspace?.currentRoute()?.tool === 'team-rob')) await review(page);
     };
     /* Two studies with one result each in one result scope, made through the API as the owner: the
      * catalog of the review reads the owner's library, so these are what a coder may assess. */
@@ -995,6 +1053,7 @@ async function main() {
       assert.equal(await mine.locator('#anTeamRobMineStatus').textContent(), '已恢复当前任务和账号的未保存评估。');
       assert.equal(await mine.locator('#anTeamRobDiscard').isVisible(), true);
       await shot(mine, 'team-rob-20-mine-draft-restored');
+      await checkLeaveGuard(mine, 'rationale:missing outcome data', 'team-rob-assessment-stay');
       await mine.locator('#anTeamRobDiscard').click();
       await confirmDialog(mine);
       await waitFor(mine, () => document.querySelector('[data-an-team-field="rationale:missing outcome data"]').value === 'Allocation was concealed and matched between the arms.',
@@ -1003,6 +1062,10 @@ async function main() {
       assert.equal(await mine.evaluate(() => Object.keys(sessionStorage).filter(key => key.startsWith('rf_team_rob_draft:')).length), 0, 'no draft is left');
       await mine.locator('#anTeamRobCancel').click();
       await waitFor(mine, () => document.getElementById('anTeamRobForm').hidden, 'the form folds without a question');
+      await openFormOfRow(mine, 'edit');
+      assert.equal(await mine.evaluate(() => WorkflowControls.anyDirty()), false, 'a clean form can be left');
+      await mine.locator(field('rationale:missing outcome data')).fill('Given up when leaving the review.');
+      await checkLeaveGuard(mine, 'rationale:missing outcome data', 'team-rob-assessment-discard', true);
     });
 
     await check('the same on an English interface: the list and the form of a revision speak English', async () => {
@@ -2044,6 +2107,7 @@ async function main() {
       await consensusPage.locator(field('crationale:measurement of outcome')).fill('Agreed after the second coder read the report again (' + wordB + ').');
       const again = 'Revised after the third revision of the second coder\'s assessment.';
       await consensusPage.locator(field('consensus_rationale')).fill(again);
+      await checkLeaveGuard(consensusPage, 'consensus_rationale', 'team-rob-consensus-stay');
       await consensusPage.locator('#anTeamRobConsensusSave').click();
       await waitFor(consensusPage, () => document.getElementById('anTeamRobConsensusStatus').textContent === '共识已保存，是第 2 版。', 'the revision is saved');
       await listOnScreen(consensusPage);

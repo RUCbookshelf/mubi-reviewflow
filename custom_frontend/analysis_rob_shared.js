@@ -1123,6 +1123,7 @@
     const back = openerId;
     form = null; baseline = null; openerId = ''; invalid = new Set(); formNote = {text: '', reload: false};
     persist();
+    if (active !== 'mine') return;
     drawMine();
     (byId(back) || byId('anTeamRobNew'))?.focus();
   }
@@ -2502,6 +2503,26 @@
     if (shown) shown.replaceWith(node); else panel.append(node);
     if (runs === null) loadRuns().then(renderExport); else renderExport();
   }
+
+  /* Register both editors with the same guard as task changes and application navigation.
+     The guard already obtained consent when it asks to discard a draft. */
+  window.WorkflowControls?.registerDraft?.('team-rob-assessment', {
+    dirty, saving: () => saving,
+    save: async () => {
+      if (!tabKeys().includes('mine')) return false;
+      if (active !== 'mine') selectTab('mine');
+      return await saveForm() && !dirty();
+    },
+    discard: fold,
+  });
+  window.WorkflowControls?.registerDraft?.('team-rob-consensus', {
+    dirty: cdirty, saving: () => saving,
+    save: async () => mayRecord() && await saveConsensus() && !cdirty(),
+    discard: () => {
+      cform = null; cbase = null; copener = ''; cinvalid = new Set(); cnote = {text: '', reload: false};
+      if (active === 'consensus') drawConsensus();
+    },
+  });
 
   /* ---------- what the page tells ---------- */
   document.addEventListener('reviewflow:task-context-changed', () => { forget(); learnTeam(); });
