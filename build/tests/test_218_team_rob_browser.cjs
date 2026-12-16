@@ -306,7 +306,7 @@ async function open(browser, token, { language = null, width = 1440, height = 10
 }
 async function pickTheTask(page, task) {
   /* After a reload of the page the session may not be in yet (the page's own pick reads the account). */
-  await waitFor(page, () => !!window.S?.user, 'the session is loaded');
+  await waitFor(page, () => typeof S !== 'undefined' && !!S.user, 'the session is loaded');
   await page.evaluate(async id => {
     for (let attempt = 0; attempt < 3 && !(S.tasks || []).some(item => item.task_id === id); attempt += 1) await loadTasks();
     await pickTask(id, { silent: true });
