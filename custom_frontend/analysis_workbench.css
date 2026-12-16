@@ -372,6 +372,14 @@ body[data-workspace="analysis"] #whoName {min-width:0;overflow-wrap:anywhere}
 .page[data-p="analysis"] .an-team-rob-judgement.t-none {color:var(--muted);font-weight:400}
 .page[data-p="analysis"] .an-team-rob-reason {color:var(--muted);font-size:12px;margin-top:3px;min-width:220px;white-space:pre-wrap}
 .page[data-p="analysis"] .an-team-rob-explain {margin:8px 0}
+/* The old personal records of the owner: folded until opened, read-only, a plain table of five columns. */
+.page[data-p="analysis"] .an-team-rob-legacy {margin:12px 0}
+.page[data-p="analysis"] .an-team-rob-legacy > summary {cursor:pointer;font-weight:600}
+.page[data-p="analysis"] .an-team-rob-legacy-list th,
+.page[data-p="analysis"] .an-team-rob-legacy-list td {white-space:nowrap}
+/* The ways to the complete appraisal of the source report of each assessment, one per assessor under the comparison. */
+.page[data-p="analysis"] .an-team-rob-ways {display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.page[data-p="analysis"] .an-team-rob-ways .btn > span + span {margin-inline-start:6px}
 @media (forced-colors:active) {
   .page[data-p="analysis"] .an-team-rob-compare tr.an-team-rob-diff > * {background:Canvas}
   .page[data-p="analysis"] .an-team-rob-compare tr.an-team-rob-diff,
@@ -399,7 +407,8 @@ body[data-workspace="analysis"] #whoName {min-width:0;overflow-wrap:anywhere}
    in every cell: the colour is a second signal only, the word says the judgement), the bars of the
    judgements per domain, the list of what could not be charted, and the two downloads. */
 .page[data-p="analysis"] .an-team-rob-controls {display:flex;flex-wrap:wrap;gap:10px 16px;align-items:flex-end;margin-bottom:12px}
-.page[data-p="analysis"] .an-team-rob-controls .an-team-rob-field {margin:0;max-width:none;min-width:190px;flex:1 1 auto}
+/* A control takes the width of its widest option, no more: in English too the button that asks stays on the row of the controls. */
+.page[data-p="analysis"] .an-team-rob-controls .an-team-rob-field {margin:0;max-width:none;min-width:190px;flex:0 1 auto}
 .page[data-p="analysis"] .an-team-rob-caption {margin:0 0 8px}
 .page[data-p="analysis"] .an-team-rob-traffic {width:100%;border-collapse:collapse;font-size:13px}
 .page[data-p="analysis"] .an-team-rob-traffic th,
@@ -455,4 +464,51 @@ body[data-workspace="analysis"] #whoName {min-width:0;overflow-wrap:anywhere}
 .page[data-p="analysis"] .an-team-rob-actions {display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 @media (max-width:720px) {
   .page[data-p="analysis"] .an-team-rob-run {flex-direction:column;align-items:flex-start}
+}
+/* ---- Narrower than 720 pixels, and the keyboard. The tabs are one select there (the strip is
+   hidden); what sits side by side on a wide screen is stacked, and nothing is lost: the head of a
+   table does not shrink to a strip (the table scrolls sideways in its wrapper, which can be focused),
+   the first column of the progress stays put while it scrolls, and the comparison is one card per
+   domain with every assessor's judgement under the other, each captioned by an attribute of its cell.
+   The controls of the chart and of the analysis never squeeze their captions. ---- */
+.page[data-p="analysis"] .an-team-rob-tab-pick {display:none;max-width:100%;margin:10px 0}
+@media (max-width:720px) {
+  .page[data-p="analysis"] .an-team-rob-tabs {display:none}
+  .page[data-p="analysis"] .an-team-rob-tab-pick {display:block;width:100%}
+  .page[data-p="analysis"] .an-team-rob-progress th {white-space:nowrap}
+  .page[data-p="analysis"] .an-team-rob-progress td.an-team-rob-study,
+  .page[data-p="analysis"] .an-team-rob-progress td:nth-child(2),
+  .page[data-p="analysis"] .an-team-rob-progress td:nth-child(3),
+  .page[data-p="analysis"] .an-team-rob-progress .an-team-rob-state,
+  .page[data-p="analysis"] .an-team-rob-progress .an-team-rob-act {white-space:nowrap}
+  .page[data-p="analysis"] .an-team-rob-progress th:first-child,
+  .page[data-p="analysis"] .an-team-rob-progress td.an-team-rob-study {position:sticky;inset-inline-start:0;z-index:1;background:var(--surface)}
+  .page[data-p="analysis"] .an-team-rob-compare,
+  .page[data-p="analysis"] .an-team-rob-compare tbody {display:block}
+  .page[data-p="analysis"] .an-team-rob-compare thead {display:none}
+  .page[data-p="analysis"] .an-team-rob-compare tr {display:block;border:1px solid var(--border);border-radius:10px;padding:4px 10px;margin:8px 0}
+  .page[data-p="analysis"] .an-team-rob-compare tr.an-team-rob-diff {border-color:var(--danger)}
+  .page[data-p="analysis"] .an-team-rob-compare th,
+  .page[data-p="analysis"] .an-team-rob-compare td {display:block;border:0;padding:6px 0}
+  .page[data-p="analysis"] .an-team-rob-compare tbody th {font-weight:600}
+  .page[data-p="analysis"] .an-team-rob-compare td.an-team-rob-given::before,
+  .page[data-p="analysis"] .an-team-rob-compare td[data-an-team-label]::before {display:block;color:var(--muted);font-size:12px}
+  .page[data-p="analysis"] .an-team-rob-compare td.an-team-rob-given::before {content:attr(data-an-team-who)}
+  .page[data-p="analysis"] .an-team-rob-compare td[data-an-team-label]::before {content:attr(data-an-team-label)}
+  .page[data-p="analysis"] .an-team-rob-compare .an-team-rob-reason {min-width:0}
+  /* The form of a consensus is such a table too: its controls take the width of their card. */
+  .page[data-p="analysis"] .an-team-rob-consensus td > .input,
+  .page[data-p="analysis"] .an-team-rob-consensus td > .ta {display:block;width:100%;min-width:0;max-width:none;margin:0 0 6px}
+  .page[data-p="analysis"] .an-team-rob-controls {flex-direction:column;align-items:stretch}
+  .page[data-p="analysis"] .an-team-rob-controls .an-team-rob-field,
+  .page[data-p="analysis"] .an-team-rob-overview .an-team-rob-field,
+  .page[data-p="analysis"] .an-team-rob-side .an-team-rob-field {min-width:0;max-width:none}
+  .page[data-p="analysis"] .an-team-rob-domain {grid-template-columns:minmax(0,1fr)}
+  .page[data-p="analysis"] .an-team-rob-note {flex-direction:column;align-items:flex-start}
+  .page[data-p="analysis"] .an-team-rob-consensus .an-team-rob-reason {min-width:0}
+}
+@media (forced-colors:active) and (max-width:720px) {
+  /* The caption of a cell keeps its own colour, and the stuck first column gets the page's background back. */
+  .page[data-p="analysis"] .an-team-rob-progress th:first-child,
+  .page[data-p="analysis"] .an-team-rob-progress td.an-team-rob-study {background:Canvas}
 }

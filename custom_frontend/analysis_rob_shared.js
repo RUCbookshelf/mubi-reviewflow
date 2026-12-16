@@ -127,9 +127,13 @@
   const showAll = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobShowAll', hidden: true, text: T('robTeam.show_all')});
   showAll.addEventListener('click', () => { showEveryone = true; draw(); });
   const tabs = el('div', {class: 'an-team-rob-tabs', id: 'anTeamRobTabs', role: 'tablist', 'aria-labelledby': 'anTeamRobLede'});
+  /* Narrower than 720 pixels the tabs are one select (the style sheet hides the strip there): it
+     says the same as the tabs and chooses the same. */
+  const tabPick = el('select', {class: 'input an-team-rob-tab-pick', id: 'anTeamRobTabPick', 'aria-label': T('robTeam.tab_pick')});
+  tabPick.addEventListener('change', () => tabTo(tabPick.value));
   const status = el('p', {class: 'hint', id: 'anTeamRobStatus', role: 'status', 'aria-live': 'polite'});
   const panel = el('div', {class: 'an-team-rob-panel', id: 'anTeamRobPanel', role: 'tabpanel', tabindex: '-1'});
-  (headingOf(host) || host).after(lede, banner, ownerHint, showAll, tabs, status, panel);
+  (headingOf(host) || host).after(lede, banner, ownerHint, showAll, tabs, tabPick, status, panel);
   let me = null, known = false, failure = '', loading = false, loadTicket = 0, active = '';
   const onScreen = () => S?.page === 'analysis' && window.RFAnalysisWorkspace?.currentRoute?.().tool === TOOL;
   async function load() {
@@ -151,6 +155,7 @@
           if (mine !== loadTicket || id !== taskId()) return;
           everyone = Array.isArray(listed?.records) ? listed.records : [];
           records = ownOf(listed, me.username);
+          legacy = Array.isArray(listed?.legacy_pending) ? listed.legacy_pending : [];
         } catch (error) {
           if (mine !== loadTicket || id !== taskId()) return;
           /* The list of the records cannot be read: said as it came, and the tabs wait. */
@@ -175,12 +180,13 @@
     const listed = await api(url);
     if (mine !== loadTicket || id !== taskId()) return false;
     everyone = Array.isArray(listed?.records) ? listed.records : [];
-    records = ownOf(listed, me?.username);
+    records = ownOf(listed, me.username);
+    legacy = Array.isArray(listed?.legacy_pending) ? listed.legacy_pending : [];
     return true;
   }
   function forget() {
     loadTicket++; me = null; known = false; failure = ''; loading = false;
-    catalog = null; records = []; everyone = [];
+    catalog = null; records = []; everyone = []; legacy = [];
     form = null; baseline = null; scopeChoice = null; draftRead = false; invalid = new Set();
     note = {text: '', reload: false}; formNote = {text: '', reload: false};
     /* The owner who is an assessor sees the others' assessments folded again; the row on screen in the comparison is not kept. */
@@ -202,6 +208,8 @@
         tab.setAttribute('aria-selected', String(chosen)); tab.tabIndex = chosen ? 0 : -1;
       }
       panel.setAttribute('aria-labelledby', 'anTeamRobTab-' + key);
+      /* The select says the tab on screen (while there are no tabs it keeps what it had). */
+      if (tabPick.querySelector('option[value="' + key + '"]')) tabPick.value = key;
       if (focus) tabs.querySelector('#anTeamRobTab-' + key)?.focus();
     }
     drawPanel();
@@ -270,12 +278,14 @@
     const changedTabs = tabs.dataset.keys !== keys.join(' ');
     if (changedTabs) {
       tabs.replaceChildren(); tabs.dataset.keys = keys.join(' ');
+      tabPick.replaceChildren();
       keys.forEach(key => {
         const tab = el('button', {class: 'an-team-rob-tab', type: 'button', id: 'anTeamRobTab-' + key, role: 'tab',
           'data-an-team-tab': key, 'aria-controls': 'anTeamRobPanel', text: T(TABS[key])});
         /* A consensus form with what was not saved on screen gives it up only on the owner's word. */
         tab.addEventListener('click', () => tabTo(key));
         tabs.append(tab);
+        tabPick.append(el('option', {value: key, text: T(TABS[key])}));
       });
     }
     /* The tab on screen stays when it is still there; one that is gone gives way to the first. */
@@ -881,10 +891,25 @@
   const exportUrlOf = (run, format) => RUNS + '/' + encodeURIComponent(run.id) + '/export?format=' + format;
   const exportNameOf = (run, format) => 'reviewflow_run_' + run.id + '.' + format;
   const recordsFileNameOf = taskId => 'team-rob-records-' + String(taskId) + '.json';
+  /* ---------- the legacy personal records of the owner: what follows from the data alone ---------- */
+  /* The legacy personal records of the owner as the list route answers them (read-only, no version, no
+     result they are linked to): one row each for the folded box under the progress. */
+  const legacyRows = (legacy, catalog) => (Array.isArray(legacy) ? legacy : []).map(record => ({id: String(record.record_id || ''),
+    study: studyOf(catalog, record.study_id)?.label || record.study_id || '—',
+    scope: [record.comparison, record.outcome, record.timepoint].filter(Boolean).join(' · ') || '—',
+    tool: [record.framework, record.tool_version && record.tool_version !== 'unknown' ? record.tool_version : ''].filter(Boolean).join(' · ') || '—',
+    overall: record.overall?.status === 'recorded' && record.overall.judgement ? judgementLabel(record.overall.judgement) : '—',
+    by: record.reviewer_id || '—'}));
+  /* Whether the chart or the analysis looks at the owner personally while the owner recorded this very
+     scope in the personal tool: said on the page, because such records leave rows out of the chart and
+     make the server refuse the analysis. A legacy record is of the scope when its comparison, outcome
+     and time point are the scope's or empty. */
+  const legacyViewBlocked = (ask, legacy) => !!ask && ask.whose?.kind === 'reviewer' && (Array.isArray(legacy) ? legacy : []).some(record =>
+    record.reviewer_id === ask.whose.value && ['comparison', 'outcome', 'timepoint'].every(key => !record[key] || record[key] === ask.scope.scope?.[key]));
   /* ---------- end of the block the page script tests cut out ---------- */
 
   /* ---------- the tab of one's own assessments ---------- */
-  let catalog = null, records = [], everyone = [], scopeChoice = null, form = null, baseline = null, openerId = '', saving = false, draftRead = false;
+  let catalog = null, records = [], everyone = [], legacy = [], scopeChoice = null, form = null, baseline = null, openerId = '', saving = false, draftRead = false;
   /* The owner who is an assessor sees everyone's assessments only after asking for them; which row
      the comparison shows and whether it shows only the lines that differ. */
   let showEveryone = false, compareKey = null, onlyDiff = false;
@@ -1340,12 +1365,24 @@
           el('td', {class: 'an-team-rob-state', text: stateText(row)}), el('td', {class: 'an-team-rob-act'}, button, record));
         body.append(el('tr', {class: 'an-team-rob-row', 'data-an-team-state': row.state, 'data-an-team-row': row.key}, ...cells));
       });
-      /* The table sits in the page's own scroll wrapper (rf-table-scroll): the analysis interface
-         wraps every other table once it is on screen, and moving it would drop the focus of a
-         control inside it. */
-      node.append(el('div', {class: 'an-team-rob-scroll rf-table-scroll'}, el('table', {class: 'an-team-rob-list an-team-rob-progress'}, el('thead', {}, head), body)));
+      /* The table sits in a scroll wrapper that can be focused and says it scrolls (the analysis
+         interface wraps every other table itself; this one is wrapped here, so that the focus of a
+         control inside it is kept when the tab is drawn again). */
+      node.append(scrollOf(el('table', {class: 'an-team-rob-list an-team-rob-progress'}, el('thead', {}, head), body)));
       /* The owner who is not an adjudicator is told why the way to a consensus is grey. */
       if (!mayRecord() && roleOf(me) === 'owner') node.append(el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobRecordWhy', text: T('robTeam.owner_cannot_record')}));
+      /* The owner's records of the old personal tool: folded, read-only, no way to edit. The sentence
+         that says what they are sits above a plain table of five columns. */
+      if (legacy.length) {
+        const box = el('details', {class: 'an-team-rob-legacy', id: 'anTeamRobLegacy'});
+        const head = el('tr');
+        for (const key of ['robEditor.study_id', 'robTeam.result_scope', 'robTeam.tool_version', 'robEditor.overall', 'robTeam.recorder_col']) head.append(el('th', {scope: 'col', text: T(key)}));
+        const simple = el('tbody');
+        for (const row of legacyRows(legacy, catalog)) simple.append(el('tr', {}, ...[row.study, row.scope, row.tool, row.overall, row.by].map(text => el('td', {text}))));
+        box.append(el('summary', {text: T('robTeam.legacy_title', legacy.length)}), el('p', {class: 'hint', id: 'anTeamRobLegacyNote', text: T('robTeam.legacy_note')}),
+          scrollOf(el('table', {class: 'an-team-rob-list an-team-rob-legacy-list'}, el('thead', {}, head), simple)));
+        node.append(box);
+      }
     }
     /* The tab is drawn again in place: whatever it showed before goes. */
     const shown = byId('anTeamRobOverview');
@@ -1404,18 +1441,34 @@
           if (side.columns.length > 1) head.append(el('th', {scope: 'col', text: T('robTeam.agreement_col')}));
           const listed = el('tbody');
           for (const line of lines) {
+            /* The row names the domain. Every cell says whose judgement it holds, and the agreement
+               cell what it is, in an attribute: on a narrow screen each line is a card and the head
+               of the table is gone, and the style sheet shows that as a small caption above the cell. */
             const cells = [el('th', {scope: 'row', text: line.label})];
-            for (const cell of line.cells) {
+            line.cells.forEach((cell, at) => {
               /* No entry for this domain: an empty cell. */
-              cells.push(!cell ? el('td') : el('td', {class: 'an-team-rob-given'}, [
+              cells.push(!cell ? el('td') : el('td', {class: 'an-team-rob-given', 'data-an-team-who': side.columns[at].reviewer_id}, [
                 cell.judgement ? el('span', {class: 'an-team-rob-judgement t-' + toneOf(cell.judgement), text: judgementLabel(cell.judgement)})
                   : el('span', {class: 'an-team-rob-judgement t-none', text: T('robTeam.not_assessed')}),
                 cell.rationale ? el('div', {class: 'an-team-rob-reason', text: cell.rationale}) : null].filter(Boolean)));
-            }
-            if (side.columns.length > 1) cells.push(el('td', {class: line.differs ? 'an-team-rob-differs' : 'an-team-rob-same', text: T(line.differs ? 'robTeam.disagree' : 'robTeam.agree')}));
+            });
+            if (side.columns.length > 1) cells.push(el('td', {class: line.differs ? 'an-team-rob-differs' : 'an-team-rob-same', 'data-an-team-label': T('robTeam.agreement_col'),
+              text: T(line.differs ? 'robTeam.disagree' : 'robTeam.agree')}));
             listed.append(el('tr', {class: line.differs ? 'an-team-rob-line an-team-rob-diff' : 'an-team-rob-line'}, ...cells));
           }
-          body.append(el('div', {class: 'an-team-rob-scroll rf-table-scroll'}, el('table', {class: 'an-team-rob-compare'}, el('thead', {}, head), listed)));
+          body.append(scrollOf(el('table', {class: 'an-team-rob-compare'}, el('thead', {}, head), listed)));
+          /* The complete appraisal of the source report of each assessment, opened where it is recorded:
+             one way per assessor under the table, so that it is there on a narrow screen too. */
+          const ways = el('p', {class: 'an-team-rob-ways', id: 'anTeamRobCompareAppraise'});
+          for (const column of side.columns) {
+            if (!column.source?.report_id) continue;
+            const way = el('button', {class: 'btn b-out sm', type: 'button', 'data-an-team-appraise': column.record_id,
+              'aria-label': column.reviewer_id + ': ' + T('robEditor.open_appraisal')});
+            way.append(el('span', {translate: 'no', text: column.reviewer_id}), el('span', {text: T('robEditor.open_appraisal')}));
+            way.addEventListener('click', () => window.AnalysisRobEditor?.openCompleteAppraisal(column.source.report_id));
+            ways.append(way);
+          }
+          if (ways.children.length) body.append(ways);
         }
         /* What is said under the table: too few assessments to compare, assessments that cannot be
            compared, a consensus that is behind its sources. */
@@ -1577,11 +1630,12 @@
     if (wrong) focusC(wrong);
     return false;
   }
-  /* A table of this tab in the scroll container of the card's own: the container is not moved by
-     the analysis page's script (the tables of the card are born inside it), so it carries what that
-     script gives the ones it wraps itself: it can be focused, and it is named, so a wide table can
-     be scrolled sideways from the keyboard and a screen reader says what it is. */
-  const scrollOf = table => el('div', {class: 'an-team-rob-scroll rf-table-scroll', tabindex: '0', 'aria-label': T('表格可横向滚动')}, table);
+  /* A table of the card in the scroll container of the card's own (the progress, the comparison and
+     the list of the consensus): the container is not moved by the analysis page's script (the tables
+     of the card are born inside it), so it carries what that script gives the ones it wraps itself:
+     it can be focused, and it is named, so a wide table can be scrolled sideways from the keyboard
+     and a screen reader says what it is. */
+  function scrollOf(table) { return el('div', {class: 'an-team-rob-scroll rf-table-scroll', tabindex: '0', 'aria-label': T('表格可横向滚动')}, table); }
   /* The consensus records, one per row of the progress that has one: whose assessments it was made
      of, its revision and its note, who recorded it and when, whether an assessment changed since. */
   function drawConsensus() {
@@ -1695,7 +1749,8 @@
       tr.append(el('th', {scope: 'row', text: line.label}));
       kept().forEach((item, source) => {
         const value = line.key === 'overall' ? item.overall : item.domains?.[line.key];
-        const cell = el('td', {class: 'an-team-rob-given'});
+        /* The cell says whose judgement it holds: on a narrow screen the line is a card and the head of the table is gone. */
+        const cell = el('td', {class: 'an-team-rob-given', 'data-an-team-who': item.reviewer_id});
         cell.append(value?.status === 'recorded' ? el('span', {class: 'an-team-rob-judgement t-' + toneOf(value.judgement), text: judgementLabel(value.judgement)})
           : el('span', {class: 'an-team-rob-judgement t-none', text: T('robTeam.not_assessed')}));
         if (value?.rationale) cell.append(el('div', {class: 'an-team-rob-reason', text: value.rationale}));
@@ -1715,7 +1770,7 @@
       box.addEventListener('input', () => { put(line, {rationale: box.value}); unmarkC(line.rname); });
       painters.push({key: line.key, run: () => { select.value = valueOf(line).judgement || ''; box.value = valueOf(line).rationale || ''; }});
       painters.at(-1).run();
-      tr.append(el('td', {}, select, box));
+      tr.append(el('td', {'data-an-team-label': T('robTeam.view_consensus')}, select, box));
       body.append(tr);
     });
     node.append(scrollOf(el('table', {class: 'an-team-rob-compare'}, el('thead', {}, head), body)));
@@ -1840,6 +1895,9 @@
       const view = chartOf(chartData, mappingOf(catalog, ask.tool));
       body.append(el('p', {class: 'hint an-team-rob-caption', id: 'anTeamRobChartCaption', text: scopeLabel(ask.scope.scope) + ' · ' + toolLabel(ask.tool) + ' · '
         + (ask.whose.kind === 'consensus' ? T('robTeam.view_consensus') : ask.whose.value)}));
+      /* The owner recorded this result scope in the old personal tool: said why their personal chart
+         and sensitivity analysis are hit. */
+      if (legacyViewBlocked(ask, legacy)) body.append(el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobLegacyView', text: T('robTeam.legacy_view_blocked')}));
       /* The traffic-light table: a row per study judged (per assessment when asked so), a column per
          domain of the tool, the overall judgement last. */
       if (view.judged.length) {
@@ -1885,8 +1943,12 @@
       if (out.length) {
         body.append(el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobChartPendingTitle', text: T('robTeam.pending_title', out.length)}));
         const items = el('ul', {class: 'an-team-rob-pending', id: 'anTeamRobChartPending'});
-        for (const item of out) items.append(el('li', {}, el('span', {translate: 'no', text: chartStudyLabel(item.study_id)}),
-          el('span', {class: 'an-team-rob-reason', text: pendingLabel(item, ask.whose.kind)})));
+        /* A study left out for two reasons (its legacy record without a result and its consensus made with
+           another tool, say) is one line that says both. */
+        const lines = new Map();
+        for (const item of out) { const same = lines.get(String(item.study_id)); if (same) same.push(item); else lines.set(String(item.study_id), [item]); }
+        for (const [study, group] of lines) items.append(el('li', {}, el('span', {translate: 'no', text: chartStudyLabel(study)}),
+          ...group.map(item => el('span', {class: 'an-team-rob-reason', text: pendingLabel(item, ask.whose.kind)}))));
         body.append(items);
       }
       /* The two downloads. The robvis import table is made on the page from the exchange format of
@@ -2177,6 +2239,7 @@
       /* The scope, the tool and whose judgements are said of a run just made; a saved one being viewed says what it is instead. */
       if (senNote.text) body.append(el('p', {class: 'hint an-team-rob-caption', id: 'anTeamRobSensitivityCaption',
         text: scopeLabel(ask.scope.scope) + ' · ' + toolLabel(ask.tool) + ' · ' + (ask.whose.kind === 'consensus' ? T('robTeam.view_consensus') : ask.whose.value)}));
+      if (legacyViewBlocked(ask, legacy)) body.append(el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobLegacyView', text: T('robTeam.legacy_view_blocked')}));
       if (senView) body.append(el('p', {class: 'hint an-team-rob-caption', id: 'anTeamRobSensitivityViewing', text: T('robTeam.viewing_run', runTitle(senView))}));
       body.append(resultTable(senResult));
     }

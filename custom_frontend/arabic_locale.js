@@ -2198,5 +2198,47 @@
     '没有符合筛选条件的已决文献。': 'لا توجد مراجع محسومة تطابق هذه التصفية.',
     '只读列表；撤销请用「撤销上次保存」。': 'القائمة للقراءة فقط؛ للتراجع استخدم «التراجع عن آخر حفظ».'
   })) window.RFArabic.set(k, v);
+  /* The sensitivity analysis, the saved analyses, the export and what robvis does not take: the
+     sentences of the team review, by their key. */
+  for (const [k, v] of Object.entries({
+    'robTeam.tab_pick': 'علامات تبويب مراجعة توافق الفريق',
+    'robTeam.fmt_docx': 'Word',
+    'robTeam.fmt_pptx': 'PowerPoint',
+    'robTeam.fmt_csv': 'CSV',
+    'robTeam.fmt_tex': 'LaTeX',
+    'robTeam.robvis_no_overall': 'قالب robvis يتطلب عمودًا باسم Overall؛ وتقييمات هذه الأداة لا تسجّل حكمًا إجماليًا',
+    'robTeam.robvis_no_applicability': 'لا يحتوي قالب robvis على أعمدة للقابلية للتطبيق؛ ولا يمكن استيراد هذه الأعمدة',
+    'robTeam.robvis_wording': 'Unclear ليست كلمة يقبلها robvis؛ وعند الاستيراد تتحول إلى قيمة فارغة',
+    'robTeam.run': 'تشغيل',
+    'robTeam.target': 'الحكم الذي يُستثنى بناءً عليه',
+    'robTeam.target_overall': 'إجمالي',
+    'robTeam.exclude': 'الأحكام المطلوب استثناؤها',
+    'robTeam.no_exclusion': 'حدّد حكمًا واحدًا على الأقل لاستثنائه.',
+    'robTeam.model': 'نموذج التجميع',
+    'robTeam.model_fixed': 'أثر ثابت (التباين العكسي)',
+    'robTeam.model_random': 'آثار عشوائية (DerSimonian–Laird)',
+    'robTeam.model_random_pm': 'آثار عشوائية (Paule–Mandel)',
+    'robTeam.model_random_reml': 'آثار عشوائية (REML)',
+    'robTeam.interval': 'طريقة الفاصل',
+    'robTeam.ci_normal': 'طبيعي 95٪',
+    'robTeam.ci_hksj': 'HKSJ المعدّل 95٪',
+    'robTeam.no_hksj_fixed': 'لا يوجد لنموذج الأثر الثابت فاصل HKSJ معدّل: اختر الفاصل الطبيعي 95٪ أو نموذج آثار عشوائية.',
+    'robTeam.running': 'جارٍ الحساب…',
+    'robTeam.run_saved': 'تم الحفظ كتحليل رقم {0}.',
+    'robTeam.col_analysis': 'التحليل',
+    'robTeam.col_studies': 'الدراسات',
+    'robTeam.col_pooled': 'التقدير المجمّع',
+    'robTeam.col_ci': 'فاصل 95٪',
+    'robTeam.col_excluded': 'الدراسات المستثناة',
+    'robTeam.all_studies': 'جميع الدراسات',
+    'robTeam.after_exclusion': 'بعد الاستثناء',
+    'robTeam.viewing_run': 'يعرض: {0}',
+    'robTeam.sensitivity_limit': 'ينطبق تحليل الحساسية فقط على النتائج ذات أحجام الأثر. ولا يمكن للفرق ذات بيانات الدقة التشخيصية (جداول 2 × 2) استخدام سوى التقييمات والرسم البياني في هذا الإصدار.',
+    'robTeam.audit_report': 'تقرير التدقيق',
+    'robTeam.pick_run': 'اختر تحليلًا محفوظًا',
+    'robTeam.source_changed': 'تغيّرت بيانات المهمة أثناء الحساب. أعد تشغيله.',
+    'robTeam.state_unavailable': 'يتعذّر حاليًا قراءة حالة المهمة. حاول مرة أخرى لاحقًا.',
+    'robTeam.recorder_col': 'سجّله',
+  })) window.RFArabic.set(k, v);
   if (window.RFLang?.get?.() === 'ar') window.RFLang.set?.('ar');
 })();

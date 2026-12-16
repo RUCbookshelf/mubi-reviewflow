@@ -16,11 +16,12 @@
   // E-04：结果级人工 RoB 与逐文献完整评价分开存储，入口互链不复制或合并判断。
   const provenance=el('p',{class:'hint',text:T('robEditor.provenance')});
   const appraisalButton=el('button',{id:'anRobOpenAppraisal',class:'btn b-out',type:'button',text:T('robEditor.open_appraisal')});
-  appraisalButton.addEventListener('click',openCompleteAppraisal);
+  appraisalButton.addEventListener('click',()=>openCompleteAppraisal());
   host.querySelector('b').after(provenance,appraisalButton,controls,status,records);
-  async function openCompleteAppraisal(){
+  // 来源编号可以由调用方给出（团队共评的卡片直接打开某份评估的来源报告）；不给就是当前选中的那条。
+  async function openCompleteAppraisal(source){
     if(appraisalButton.disabled)return false;
-    const identity=scope(),source=field('anRobSource').value;
+    const identity=scope();source=source||field('anRobSource').value;
     appraisalButton.disabled=true;
     try {
       // go 的现有守卫处理当前未保存评估；只有导航完成后才切换到逐文献个人评价。
@@ -165,7 +166,7 @@
     pick.value=editing||'';renderDta(dta);
   }
   function register(){if(registered||!window.WorkflowControls?.registerDraft)return;registered=true;WorkflowControls.registerDraft('analysis-rob',{dirty,save,discard:()=>{fill(baseline||{});remembered=baseline;persist();},saving:()=>busy});}
-  window.AnalysisRobEditor={save,loaded};
+  window.AnalysisRobEditor={save,loaded,openCompleteAppraisal};
   document.addEventListener('reviewflow:task-context-changed',bind);
   document.addEventListener('reviewflow:workspace-changed',()=>{bind();register();});
   document.addEventListener('reviewflow:language-changed',()=>{loaded(items);newButton.textContent=T('robEditor.new');provenance.textContent=T('robEditor.provenance');appraisalButton.textContent=T('robEditor.open_appraisal');controls.querySelector('label').textContent=T('robEditor.saved');pick.setAttribute('aria-label',T('robEditor.saved'));});

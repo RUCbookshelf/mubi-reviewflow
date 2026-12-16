@@ -878,7 +878,9 @@ test('every sentence of the review is in the dictionary with ten languages, and 
     assert.match(key, /^robTeam\.[a-z_]+$/, key);
     assert.equal(row.length, 10, key + ': ten languages');
     assert.ok(row.every(part => typeof part === 'string' && part.trim()), key + ': no empty language');
-    assert.equal(row[2], row[1], key + ': the other languages hold the English sentence until the translations are written');
+    /* Until a translation is written its language holds the English sentence; once it is written, it keeps every placeholder of the English. */
+    const placeholders = text => (text.match(/\{\d+\}/g) || []).sort().join();
+    for (let at = 2; at < row.length; at++) assert.equal(placeholders(row[at]), placeholders(row[1]), key + ': language ' + at + ' keeps the placeholders of the English sentence');
     assert.equal(row.aliasOnly, true, key + ': registered under its key only');
     assert.deepEqual(plain(row.aliases), [key]);
   }
@@ -1138,7 +1140,7 @@ function purePage() {
   vm.createContext(context);
   vm.runInContext(between("  /* ---------- the tab of one's own assessments: what follows from the data alone ----------\n",
     '  /* ---------- end of the block the page script tests cut out ---------- */', read('analysis_rob_shared.js')), context, {filename: 'rob-shared-functions.js'});
-  return vm.runInContext('({rowsOf, linkState, formOf, blankForm, linkOptions, missingOf, complaintOf, bodyOf, changesOf, fieldOfFailure, toolLabel, resultLabel, ownOf, toolOfKey, judgementLabel, progressOf, comparisonOf, changedSince, linksOf, toneOf, recordableOf, recordBlockOf, consensusFormOf, useSource, consensusMissingOf, consensusComplaintOf, consensusBodyOf, consensusesOf, chartScopes, chartTools, chartWhos, chartBodyOf, chartOf, pendingLabel, robvisCsvOf, robvisLimitsOf, robvisFileNameOf, chartFileNameOf, consensusSetId, modelLabel, intervalLabel, sensitivityTargets, judgementsOfTarget, sensitivityBodyOf, sensitivityWhy, resultLines, runWhen, runRows, runTitle, refusalOf, exportUrlOf, exportNameOf, recordsFileNameOf})', context);
+  return vm.runInContext('({rowsOf, linkState, formOf, blankForm, linkOptions, missingOf, complaintOf, bodyOf, changesOf, fieldOfFailure, toolLabel, resultLabel, ownOf, toolOfKey, judgementLabel, progressOf, comparisonOf, changedSince, linksOf, toneOf, recordableOf, recordBlockOf, consensusFormOf, useSource, consensusMissingOf, consensusComplaintOf, consensusBodyOf, consensusesOf, chartScopes, chartTools, chartWhos, chartBodyOf, chartOf, pendingLabel, robvisCsvOf, robvisLimitsOf, robvisFileNameOf, chartFileNameOf, consensusSetId, modelLabel, intervalLabel, sensitivityTargets, judgementsOfTarget, sensitivityBodyOf, sensitivityWhy, resultLines, runWhen, runRows, runTitle, refusalOf, exportUrlOf, exportNameOf, recordsFileNameOf, legacyRows, legacyViewBlocked})', context);
 }
 /* A new assessment of the study of a row, filled in as the one who assesses would (RoB 2, the
    assignment effect; the one report of the study is cited by the form itself). */
@@ -2664,7 +2666,7 @@ const chartShown = page => {
     scroll: table ? [table.parentElement.className, String(table.parentElement.tabIndex), table.parentElement.getAttribute('aria-label')] : null,
     bars: bars ? [...bars.children].map(bar => ({label: bar.children[0].textContent, words: bar.children[2].textContent,
       segments: [...bar.children[1].children].map(segment => [segment.getAttribute('data-an-team-judgement'), segment.getAttribute('data-an-team-count'), segment.className])})) : null,
-    pendingTitle: text('anTeamRobChartPendingTitle'), pending: [...(box.querySelector('#anTeamRobChartPending')?.children || [])].map(item => [item.children[0].textContent, item.children[1].textContent]),
+    pendingTitle: text('anTeamRobChartPendingTitle'), pending: [...(box.querySelector('#anTeamRobChartPending')?.children || [])].map(item => [item.children[0].textContent, [...item.children].slice(1).map(node => node.textContent).join(' · ')]),
     left: text('anTeamRobChartLeft'), limit: text('anTeamRobRobvisLimit'), ambiguous: text('anTeamRobChartAmbiguous'),
     csv: [option('anTeamRobRobvisCsv')?.textContent ?? null, option('anTeamRobRobvisCsv')?.disabled ?? null],
     json: [option('anTeamRobChartJson')?.textContent ?? null, option('anTeamRobChartJson')?.disabled ?? null],
@@ -2715,7 +2717,7 @@ test('the adjudicator draws the chart of the consensus and of one assessor: one 
   /* What could not be charted, each with why: the study without a consensus; the study whose only
      consensus is behind its result version, said both ways. */
   assert.deepEqual([shown.left, shown.pendingTitle, shown.pending],
-    ['有 2 项研究还没有共识，先录共识才会进图。', '有 3 条记录没法进图', [['Late study', '还没有共识'], ['Old study', '还没有共识'], ['Old study', '结果版本对不上']]]);
+    ['有 2 项研究还没有共识，先录共识才会进图。', '有 3 条记录没法进图', [['Late study', '还没有共识'], ['Old study', '还没有共识 · 结果版本对不上']]]);
   assert.deepEqual([shown.limit, shown.csv, shown.json], [null, CSV_BUTTON, JSON_BUTTON], 'robvis takes the table as it is; both downloads are offered');
   /* Another view: the chart gives way to the hint until it is asked for again. */
   await choose(page, 'anTeamRobChartWhose', 'reviewer:owner');
@@ -2727,8 +2729,7 @@ test('the adjudicator draws the chart of the consensus and of one assessor: one 
   assert.deepEqual([shown.rows, shown.caption, shown.bars.length], [null, 'A vs B · Pain · 3 months · ' + TOOL_NAME + ' · owner', 6]);
   assert.deepEqual([shown.left, shown.pendingTitle, shown.pending],
     ['有 4 项研究在这个视角下还没有评估，先把评估补齐。', '有 6 条记录没法进图',
-      [['Done study', '还没有这位评估者的评估'], ['Late study', '还没有这位评估者的评估'], ['Old study', '还没有这位评估者的评估'], ['Stale study', '还没有这位评估者的评估'],
-        ['Old study', '结果版本对不上'], ['Done study', '旧版记录没有关联结果']]]);
+      [['Done study', '还没有这位评估者的评估 · 旧版记录没有关联结果'], ['Late study', '还没有这位评估者的评估'], ['Old study', '还没有这位评估者的评估 · 结果版本对不上'], ['Stale study', '还没有这位评估者的评估']]]);
   assert.deepEqual([shown.limit, shown.csv], ['这份数据不能直接导入 robvis：还没有能进图的行', ['下载 robvis 导入表（CSV）', true]], 'nothing to import: said, and the robvis table is not offered');
   assert.equal(shown.bars[0].words, '低 0 · 有一些问题 0 · 高 0 · 未评 4');
   assert.equal(shown.bars[5].words, '低 0 · 有一些问题 0 · 高 0 · 未评 4', 'the overall judgement is counted as the server counted it: every row without one');
@@ -2738,7 +2739,7 @@ test('the adjudicator draws the chart of the consensus and of one assessor: one 
   shown = chartShown(page);
   assert.deepEqual([shown.rows.map(row => row[0]), shown.pending, shown.pendingTitle, shown.left],
     [['Done study', 'Stale study'],
-      [['Late study', '还没有这位评估者的评估'], ['Old study', '还没有这位评估者的评估'], ['Old study', '结果版本对不上'], ['Stale study', '工具版本不认识']],
+      [['Late study', '还没有这位评估者的评估'], ['Old study', '还没有这位评估者的评估 · 结果版本对不上'], ['Stale study', '工具版本不认识']],
       '有 4 条记录没法进图', '有 2 项研究在这个视角下还没有评估，先把评估补齐。']);
   assert.deepEqual([shown.bars[0].words, shown.bars[5].words], ['低 2 · 有一些问题 0 · 高 0 · 未评 2', '低 2 · 有一些问题 0 · 高 0 · 未评 2']);
   /* The core data of the analysis page arrive: the chart stays, and the chart itself is not asked again. */
@@ -2813,7 +2814,7 @@ test('on an English interface the chart tab speaks English', async () => {
   assert.deepEqual([shown.bars[2].words, shown.bars[5].label], ['Low 1 · Some concerns 0 · High 1 · Not assessed 2', 'Overall judgment']);
   assert.deepEqual([shown.left, shown.pendingTitle, shown.pending],
     ['2 studies have no consensus yet; record one before they can be charted.', '3 records cannot be charted',
-      [['Late study', 'No consensus yet'], ['Old study', 'No consensus yet'], ['Old study', 'Result version does not match']]]);
+      [['Late study', 'No consensus yet'], ['Old study', 'No consensus yet · Result version does not match']]]);
   assert.deepEqual([shown.limit, shown.csv, shown.json], [null, ['Download robvis import table (CSV)', false], ['Download chart data (JSON)', false]]);
 });
 
@@ -3142,4 +3143,117 @@ test('QUADAS-2 does not fit the template of robvis, and the sentence says all of
   assert.deepEqual(plain(f.robvisLimitsOf(fits)), [], 'robvis takes it as it is');
   /* The download stays: the table is written as it was, with the applicability columns and without an Overall column. */
   assert.deepEqual(f.robvisCsvOf(fixed).split('\r\n').slice(0, 2), ['Study,D1,D2,D3,D4,A1,A2,A3', 'Q-S1,Low,Low,Unclear,Low,Low,Low,Low']);
+});
+
+/* ---------- Narrower than 720 pixels and the keyboard: what the page carries for the style sheet
+   and for a screen reader (how it looks is seen in the real browser). ---------- */
+
+test('for a narrow screen and the keyboard: the tabs have a select that says and chooses the same; the progress and the comparison sit in a scroll wrapper that can be focused and is named; every cell of the comparison says whose it is', async () => {
+  const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS});
+  await page.show(TOOL);
+  const pick = page.byId('anTeamRobTabPick');
+  const tabs = page.byId('anTeamRobTabs').children.map(tab => [tab.getAttribute('data-an-team-tab'), tab.textContent]);
+  assert.deepEqual([pick.getAttribute('aria-label'), pick.children.map(option => [option.value, option.textContent]), pick.value, pick.className.includes('an-team-rob-tab-pick')],
+    ['团队共评的标签页', tabs, 'overview', true], 'the select names the tabs as the strip does and says the tab on screen');
+  /* Choosing from the select is choosing the tab: the strip says so, the panel shows it. */
+  await choose(page, 'anTeamRobTabPick', 'compare');
+  assert.deepEqual([page.byId('anTeamRobTab-compare').getAttribute('aria-selected'), !!page.byId('anTeamRobCompare'), pick.value], ['true', true, 'compare']);
+  await page.click(page.byId('anTeamRobTab-overview'));
+  assert.equal(pick.value, 'overview', 'a tab chosen on the strip is said by the select');
+  /* The table of the progress and the table of the comparison: in a wrapper that can be focused (the
+     keyboard scrolls it) and is named (a screen reader says what it is). */
+  const wrapperOf = id => { const wrap = page.host.querySelector(id).querySelector('div'); return [wrap.className, wrap.tabIndex, wrap.getAttribute('aria-label'), wrap.children[0].className]; };
+  assert.deepEqual(wrapperOf('#anTeamRobOverview'), ['an-team-rob-scroll rf-table-scroll', '0', '表格可横向滚动', 'an-team-rob-list an-team-rob-progress']);
+  await page.click(page.byId('anTeamRobCompare-0'));
+  assert.deepEqual(wrapperOf('#anTeamRobCompareBody'), ['an-team-rob-scroll rf-table-scroll', '0', '表格可横向滚动', 'an-team-rob-compare']);
+  /* Every cell of a line says whose judgement it holds, and the last cell what it is: the style
+     sheet shows them as captions when a line is a card. The text of the cell is as it was. */
+  const row = page.host.querySelector('#anTeamRobCompareBody').querySelector('tbody').querySelectorAll('tr')[0];
+  const cells = row.children.filter(child => child.tag === 'td');
+  assert.deepEqual(cells.map(cell => [cell.getAttribute('data-an-team-who'), cell.getAttribute('data-an-team-label')]), [['li', null], ['zhang', null], [null, '是否一致']]);
+  assert.deepEqual(cells.map(cell => cell.textContent), ['低because', '低because', '一致']);
+  /* The coder has the one tab: no select with one choice to make. */
+  const coderPage = await harness({me: CODER, catalog: DATA, records: [record()]});
+  await coderPage.show(TOOL);
+  assert.deepEqual([coderPage.byId('anTeamRobTabPick').children.length, coderPage.byId('anTeamRobTabPick').value], [1, 'mine']);
+});
+
+test('the legacy personal records are a folded read-only box under the progress: the sentence that says what they are, a plain table of five columns in a wrapper that can be focused, no button; a study left out of a chart for two reasons is one line with both; the view of the owner personally says when a legacy record covers the scope', async () => {
+  const legacy = [
+    {record_id: 'legacy:9d1f', revision: null, record_kind: 'legacy', reviewer_id: 'owner', study_id: 'Chen 2021', comparison: 'A vs B', outcome: 'Death', timepoint: '12 months',
+      framework: 'RoB 2', tool_version: 'unknown', overall: {status: 'recorded', judgement: 'low', rationale: 'the old reason'}},
+    {record_id: 'legacy:9d2f', record_kind: 'legacy', reviewer_id: 'owner', study_id: 'Li 2020', comparison: '', outcome: '', timepoint: '',
+      framework: 'RoB 2', tool_version: '2019-08-22', overall: null}];
+  const page = await harness({me: ADJUDICATOR, catalog: DATA, records: [record()], legacy});
+  await page.show(TOOL);
+  const box = page.byId('anTeamRobLegacy');
+  assert.deepEqual([box.tag, box.children[0].tag, box.children[0].textContent], ['details', 'summary', '旧版个人记录（只读，2 条）']);
+  assert.equal(page.byId('anTeamRobLegacyNote').textContent, '这些是以前在「偏倚风险评价」个人工具里记的，只读，不能在共评里修改，也不会自动变成团队评估。要纳入共识，需要评估者在共评里重新评一次。');
+  assert.equal(heldOn(box).includes('the old reason'), false, 'the reason of the old tool is not shown');
+  assert.equal(box.querySelectorAll('button, a, input, select, textarea').length, 0, 'no way to edit, nothing to fill');
+  const table = box.querySelector('table');
+  assert.deepEqual([...table.querySelector('thead').querySelectorAll('th')].map(th => th.textContent), ['研究', '结果范围（比较 × 结局 × 时间点）', '评估工具和版本', '总体判定', '记录人']);
+  assert.deepEqual([...table.querySelector('tbody').children].map(tr => [...tr.children].map(td => td.textContent)),
+    [['Chen 2021', 'A vs B · Death · 12 months', 'RoB 2', '低', 'owner'], ['Li 2020', '—', 'RoB 2 · 2019-08-22', '—', 'owner']]);
+  assert.deepEqual([table.parentElement.className, String(table.parentElement.tabIndex), table.parentElement.getAttribute('aria-label')], ['an-team-rob-scroll rf-table-scroll', '0', '表格可横向滚动']);
+  /* The box is gone with the records, and never there without them. */
+  const bare = await harness({me: ADJUDICATOR, catalog: DATA, records: [record()]});
+  await bare.show(TOOL);
+  assert.equal(bare.byId('anTeamRobLegacy'), null);
+  /* The chart of the owner personally: the sentence says their old record covers the scope; the consensus view has no such sentence. */
+  const chart = await harness({me: ADJUDICATOR, catalog: CHART_DATA, records: CHART_RECORDS, legacy: CHART_LEGACY});
+  await chart.show(TOOL);
+  await chart.click(chart.byId('anTeamRobTab-chart'));
+  await pickRob2(chart);
+  assert.equal(chart.byId('anTeamRobLegacyView'), null, 'the consensus view');
+  await choose(chart, 'anTeamRobChartWhose', 'reviewer:owner');
+  await chart.click(chart.byId('anTeamRobChartGo'));
+  await flush();
+  assert.equal(chart.byId('anTeamRobLegacyView').textContent, '负责人本人在个人工具里记过这个范围，所以「看负责人个人」的图和敏感性分析会受影响；看共识不受影响。');
+  /* One study left out for two reasons is one line that says both. */
+  assert.deepEqual(chartShown(chart).pending.filter(line => line[0] === 'Done study'), [['Done study', '还没有这位评估者的评估 · 旧版记录没有关联结果']]);
+  await choose(chart, 'anTeamRobChartWhose', 'reviewer:zhang');
+  await chart.click(chart.byId('anTeamRobChartGo'));
+  await flush();
+  assert.deepEqual([chart.byId('anTeamRobLegacyView'), !!chart.byId('anTeamRobChartCaption')], [null, true], 'another assessor: the chart is there, the sentence is not');
+  /* What makes the sentence: the person asked for is the one who recorded, and the old record is either for this result scope or for all of them. */
+  const f = purePage();
+  const ask = {whose: {kind: 'reviewer', value: 'owner'}, scope: {scope: {comparison: 'A vs B', outcome: 'Death', timepoint: '12 months'}}};
+  assert.deepEqual([
+    f.legacyViewBlocked(ask, legacy), f.legacyViewBlocked({...ask, whose: {kind: 'consensus', value: 'c'}}, legacy),
+    f.legacyViewBlocked({...ask, whose: {kind: 'reviewer', value: 'zhang'}}, legacy),
+    f.legacyViewBlocked({...ask, scope: {scope: {comparison: 'A vs B', outcome: 'Pain', timepoint: ''}}}, [legacy[0]]),
+    f.legacyViewBlocked({...ask, scope: {scope: {comparison: 'A vs B', outcome: 'Pain', timepoint: ''}}}, [legacy[1]]),
+    f.legacyViewBlocked(null, legacy), f.legacyViewBlocked(ask, null)], [true, false, false, false, true, false, false]);
+  assert.deepEqual(plain(f.legacyRows(null, DATA)), []);
+});
+
+test('under the comparison there is one way per assessor to the complete appraisal of the source report of the assessment: it hands the report of that assessment to the old editor; without the old editor on the page the way is there and does nothing', async () => {
+  const opened = [];
+  const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS,
+    globals: {AnalysisRobEditor: {openCompleteAppraisal: async key => { opened.push(key); return true; }}}});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobCompare-0'));
+  const ways = page.byId('anTeamRobCompareAppraise');
+  /* The assessor columns of the table and the ways under it are the same people, in the same order. */
+  const first = page.host.querySelector('#anTeamRobCompareBody').querySelector('tbody').querySelectorAll('tr')[0];
+  const who = [...first.children].filter(cell => cell.tag === 'td' && cell.getAttribute('data-an-team-who')).map(cell => cell.getAttribute('data-an-team-who'));
+  const buttons = [...ways.children];
+  assert.deepEqual(buttons.map(way => way.children[0].textContent), who);
+  for (const way of buttons) {
+    const record = PROGRESS_RECORDS.find(item => item.record_id === way.getAttribute('data-an-team-appraise'));
+    assert.deepEqual([record.reviewer_id, way.children[1].textContent, way.getAttribute('aria-label')],
+      [way.children[0].textContent, '打开来源报告的完整评价', way.children[0].textContent + ': 打开来源报告的完整评价']);
+    await page.click(way);
+    assert.equal(opened.at(-1), record.source.report_id, 'the source report of that assessment');
+  }
+  assert.equal(opened.length, buttons.length);
+  /* The old editor hands that function on by name (it takes the source as its word): pinned on its
+     text here; what it does with the source is seen in the real browser. */
+  assert.match(read('analysis_rob_editor.js'), /window\.AnalysisRobEditor=\{save,loaded,openCompleteAppraisal\};\n/);
+  assert.match(read('analysis_rob_editor.js'), /appraisalButton\.addEventListener\('click',\(\)=>openCompleteAppraisal\(\)\);/);
+  const bare = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS});
+  await bare.show(TOOL);
+  await bare.click(bare.byId('anTeamRobCompare-0'));
+  await bare.click(bare.byId('anTeamRobCompareAppraise').children[0]);
 });
