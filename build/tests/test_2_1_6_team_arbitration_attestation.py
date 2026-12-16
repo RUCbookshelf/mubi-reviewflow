@@ -1129,6 +1129,22 @@ class T7_MetaShapeTests(_FrozenApiBox):
 
 class T8_ProofShapeTests(_FrozenApiBox):
 
+    def test_empty_input_proof_explains_the_missing_information(self):
+        store = self._prepared("empty_proof.db")
+        conn = self._caller_conn(store)
+        try:
+            with self.assertRaises(sarb.ArbitrationAttestationProofInvalid) as caught:
+                sarb.append_decision_arbitration_attested(
+                    conn, stage="stage1", merged=_merged_two_reviewers(),
+                    resolutions=_base_resolutions(), arbitrator_id="alice",
+                    attestation_meta=_base_meta(input_proof={}))
+            self.assertEqual(caught.exception.field, "input_proof")
+            self.assertEqual(str(caught.exception), "缺少裁决依据。请为每篇文献的每位筛选员提供文献库编号和修订号。")
+        finally:
+            conn.rollback()
+            conn.close()
+        self.assertEqual(_raw_counts(store), (0, 0))
+
     def _proof_bads(self):
         base = _proof(("K2",))
         bads = []

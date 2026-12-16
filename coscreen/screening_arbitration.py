@@ -811,7 +811,7 @@ def _validate_attestation_meta(attestation_meta: Any) -> dict[str, Any]:
     proof = attestation_meta["input_proof"]
     if not isinstance(proof, dict) or not proof:
         raise ArbitrationAttestationProofInvalid(
-            "input_proof 必须为非空对象（item_key → user_id → {library_id, revision}）。",
+            "缺少裁决依据。请为每篇文献的每位筛选员提供文献库编号和修订号。",
             field="input_proof")
     normalized_proof: dict[str, dict[str, dict[str, Any]]] = {}
     for item_key, per_user in proof.items():

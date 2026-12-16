@@ -14,9 +14,6 @@ const frontend = path.join(__dirname, '../../custom_frontend');
 const CJK = /[\u3400-\u9fff]/;
 const PLACEHOLDER = /\{[^{}]*\}/g;
 const NAME_OK = /^\d+$|^[A-Za-z_][A-Za-z0-9_]*$/;
-/* One server-message row spells its placeholder "{library_id, revision}" and
- * the page shows that text verbatim in every language; the comma is content. */
-const NAMES_ALLOWED = new Set(['library_id, revision']);
 
 function entriesOf(file) {
   const collected = [];
@@ -128,7 +125,7 @@ test('english cells, brand names and the endpoint url stay latin in the serbian 
     sr => sr.includes('Rscript run_analysis.R')).length, 1);
 });
 
-test('placeholder names stay interpolatable and match the Chinese slot in every language', () => {
+test('placeholder names stay interpolatable and match the Chinese slot in every language', {timeout: 5000}, () => {
   const problems = [];
   let checked = 0;
   for (const row of allRows()) {
@@ -142,7 +139,7 @@ test('placeholder names stay interpolatable and match the Chinese slot in every 
     for (const value of slots) {
       for (const token of placeholdersOf(value)) {
         const name = token.slice(1, -1);
-        if (!NAME_OK.test(name) && !NAMES_ALLOWED.has(name)) {
+        if (!NAME_OK.test(name)) {
           problems.push(`${row.file} zh="${String(zh).slice(0, 40)}" slot="${value.slice(0, 60)}" ` +
             `placeholder {${name}} is not interpolatable`);
           continue;

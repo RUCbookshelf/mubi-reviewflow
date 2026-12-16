@@ -481,3 +481,18 @@ test('analysis.rob.legacy_save.* 按后端契约保持未注册', () => {
     assert.equal(harness.dict.has(key), false, `${key} 不应在词典中`);
   }
 });
+
+test('The missing arbitration proof is translated without field names or braces', {timeout: 5000}, () => {
+  const sentence = '缺少裁决依据。请为每篇文献的每位筛选员提供文献库编号和修订号。';
+  const harness = loadNewCorpus(loadBaseline(makeHarness()));
+  const entries = harness.registered.filter(row => row[0] === sentence);
+  assert.equal(entries.length, 1);
+  const row = entries[0];
+  assert.equal(row.length, 10);
+  const messages = [...row, harness.window.RFArabic.get(sentence)];
+  for (const [i, message] of messages.entries()) {
+    assert.ok(message?.trim(), LANG_CODES[i]);
+    assert.doesNotMatch(message, /[{}]|input_proof|item_key|user_id|library_id/);
+  }
+  assert.equal(new Set(messages).size, LANG_CODES.length);
+});
