@@ -375,7 +375,7 @@ function sensitivityAnswer({url, body, catalog, records, legacy, writes, onWrite
 function serverFor({team = true, teamFails = false, me = null, ownerRole = null, refused = false, hold = () => null,
   catalog = null, records = [], legacy = [], onWrite = null, listFails = null} = {}) {
   const calls = [], writes = [];
-  const state = {ownerRole, records: plain(records), ids: records.length};
+  const state = {ownerRole, records: plain(records), ids: records.length, me};
   const kept = body => ({
     record_id: 'r' + (++state.ids), revision: 1, record_kind: 'independent', reviewer_id: me.username,
     created_by: me.username, updated_by: me.username, assessed_at: '2026-12-16T00:00:00+00:00', created_at: '2026-12-16T00:00:00+00:00',
@@ -388,6 +388,8 @@ function serverFor({team = true, teamFails = false, me = null, ownerRole = null,
     /* The list of the records is read as it is when the request comes, as a server reads it: what is
        saved while the answer is on its way is not in it. */
     const asked = (opts.method || 'GET').toUpperCase() === 'GET' && url.includes(RECORDS) ? state.records.map(row => plain(row)) : null;
+    /* Who asks is read as it is when the request comes as well: a test may change the role between two askings. */
+    const askedMe = state.me;
     const gate = hold(url, opts);
     if (gate) await gate.promise;
     if (url.endsWith('/team-progress')) {
@@ -400,7 +402,7 @@ function serverFor({team = true, teamFails = false, me = null, ownerRole = null,
     }
     if (url.endsWith(CATALOG)) {
       if (refused) throw refusal(403, 'rob_access_denied', 'Task RoB access denied.');
-      return {me, required_assessors: 2, assessor_count: me?.can_reconcile ? 2 : 0, assessors: [], mappings: [], studies: [], strata: [], ...catalog};
+      return {me: askedMe, required_assessors: 2, assessor_count: askedMe?.can_reconcile ? 2 : 0, assessors: [], mappings: [], studies: [], strata: [], ...catalog};
     }
     if (url.endsWith(RECORDS + '/chart')) return chartAnswer({url, body: plain(opts.body), catalog, records: state.records, legacy, writes, onWrite});
     /* The sensitivity route saves every run; the runs route lists them (newest first) and answers one by its number. */
@@ -3732,3 +3734,70 @@ test('the list of one\'s own assessments sits in the scroll container of the car
   assert.deepEqual(wrapperOf().slice(0, 3), ['an-team-rob-scroll rf-table-scroll', '0', '表格可横向滚动'], 'and the table drawn again is inside one too');
 });
 
+/* ---------- A role changed while the card is on screen ---------- */
+test('a role changed while the card is on screen: the card asks the team and the review again by itself and the banner and the tabs follow the new role; a form being filled is not taken off the screen while the answers are on their way', async () => {
+  const {hold: catalogHeld, held} = heldCatalog();
+  /* The team is asked again first: from the second time on, that answer is held too. */
+  let releaseTeam = () => {}, teamAsks = 0;
+  const teamHeld = {promise: new Promise(resolve => { releaseTeam = resolve; }), release: () => releaseTeam()};
+  const hold = url => url.endsWith('/team-progress') && ++teamAsks > 1 ? teamHeld : catalogHeld(url);
+  const page = await harness({me: CODER, catalog: DATA, records: [record()], hold});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobAct-1-start'));
+  await page.fill('tool', toolKey(MAPPINGS[2]));
+  const field = await page.fill('rationale:randomization process', 'typed before');
+  field.focus();
+  /* The coder is made the adjudicator (the catalog says so from now on). */
+  page.served.me = {...CODER, can_reconcile: true};
+  const asked = page.calls.filter(url => url.endsWith(CATALOG)).length;
+  page.fire('reviewflow:team-role-changed', {task_id: 't1'});
+  await flush();
+  /* While the team is asked again nothing of the card is emptied: the tabs, the banner, the form and what was typed. */
+  const asItWas = () => [page.tabKeys(), page.banner().textContent.startsWith('你是编码者'), !!page.byId('anTeamRobForm'), page.status()];
+  assert.deepEqual(asItWas(), [['mine'], true, true, ''], 'while the team is asked again');
+  /* The page draws its workspace again meanwhile: the card is as it was (the team of the task on screen is still known). */
+  page.fire('reviewflow:workspace-changed', {});
+  await flush();
+  assert.deepEqual(asItWas(), [['mine'], true, true, ''], 'and while the page draws its workspace again meanwhile');
+  teamHeld.release();
+  await flush();
+  assert.equal(page.calls.filter(url => url.endsWith(CATALOG)).length, asked + 1, 'the review is asked again by itself');
+  assert.equal(page.control('rationale:randomization process').focused, true, 'the focus is still in the field that had it');
+  /* While the answer is on its way the card stays as it was. */
+  await page.fill('rationale:missing outcome data', 'typed while the answer was on its way');
+  assert.ok(page.byId('anTeamRobForm'), 'the form is not taken off the screen while the answer is on its way');
+  assert.deepEqual(page.tabKeys(), ['mine'], 'the tabs stay meanwhile');
+  assert.equal(page.status(), '');
+  held.release();
+  await flush();
+  assert.deepEqual(page.tabKeys(), VIEW, 'the tabs are the adjudicator\'s now');
+  assert.equal(page.shared.role(), 'reconciler');
+  assert.equal(page.banner().textContent.startsWith('你是核对员'), true, 'the banner follows the role');
+  /* And back: the adjudicator\'s role is taken away; the coder\'s tab is back with the form and what was typed. */
+  page.served.me = {...CODER};
+  page.fire('reviewflow:team-role-changed', {task_id: 't1'});
+  await flush();
+  assert.deepEqual([page.tabKeys(), page.shared.role()], [['mine'], 'coder']);
+  assert.equal(page.banner().textContent.startsWith('你是编码者'), true, 'the banner is the coder\'s again');
+  assert.ok(page.byId('anTeamRobForm'), 'the form of the coder\'s own is on screen again');
+  assert.equal(page.control('rationale:missing outcome data').value, 'typed while the answer was on its way', 'with what was typed meanwhile');
+  assert.equal(page.control('rationale:randomization process').value, 'typed before');
+});
+
+test('a role changed again while the review was being asked again: the answer on its way was read before the change, so the review is asked once more when it is in, and the card follows the latest role', async () => {
+  const {hold, held} = heldCatalog();
+  const page = await harness({me: CODER, catalog: DATA, records: [record()], hold});
+  await page.show(TOOL);
+  const asked = page.calls.filter(url => url.endsWith(CATALOG)).length;
+  page.fire('reviewflow:analysis-core-loaded', {});
+  await flush();
+  /* The coder is made the adjudicator while the catalog asked for is still on its way. */
+  page.served.me = {...CODER, can_reconcile: true};
+  page.fire('reviewflow:team-role-changed', {task_id: 't1'});
+  await flush();
+  assert.deepEqual([page.shared.role(), page.tabKeys()], ['coder', ['mine']], 'while the answer is on its way the card is as it was');
+  held.release();
+  await flush();
+  assert.equal(page.calls.filter(url => url.endsWith(CATALOG)).length, asked + 2, 'asked once more when that answer is in');
+  assert.deepEqual([page.shared.role(), page.tabKeys()], ['reconciler', VIEW], 'the card follows the latest role');
+});

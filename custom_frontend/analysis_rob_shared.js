@@ -56,7 +56,10 @@
   const base = id => '/api/tasks/' + encodeURIComponent(id);
   async function learnTeam() {
     const id = taskId(), mine = ++teamTicket;
-    teamTaskId = id; team = null; ownerRole = null;
+    /* Asked again for the task on screen (a role in the team changed): what the server said of it
+       stays until the answer comes, and nothing of the card is emptied meanwhile. Another task
+       starts with nothing. */
+    if (teamTaskId !== id) { teamTaskId = id; team = null; ownerRole = null; }
     /* Offline there is no team progress to ask; the home page keeps its team panel away as well. */
     if (!id || runtimeMode !== 'server') team = false;
     else {
@@ -78,7 +81,14 @@
       }
     }
     syncPersonal(); changed();
-    if (onScreen()) { draw(); load(); }
+    if (onScreen()) { draw(); askAgain(); }
+  }
+  /* The review is asked again. Asked again while an answer is still on its way, it is asked once
+     more when that one is in: the role may have changed meanwhile, and what that answer says of it
+     would be old. What was to be done when the answer is in (the focus after a save) is done first. */
+  function askAgain() {
+    if (loading) { const done = afterLoad; afterLoad = () => { done?.(); load(); }; return; }
+    load();
   }
   /* The word changed (the task, its being a team task, or the switch): the navigation lists the
      review again and leaves it when it may no longer be shown; the appraisal workspace draws its
@@ -253,10 +263,10 @@
      being filled on it, stays on screen while the review is asked again, as the others do. */
   const TABLE_TABS = {mine: 'anTeamRobMine', overview: 'anTeamRobOverview', compare: 'anTeamRobCompare', consensus: 'anTeamRobConsensus', chart: 'anTeamRobChart',
     sensitivity: 'anTeamRobSensitivity', export: 'anTeamRobExport'};
-  /* The control inside the panel that has the focus: its id; the name it gives its field (with or
-     without a colon: an assessment domain's "rationale:…" or a consensus note's "consensus_rationale");
-     or (a box of what to exclude on) "exclude:" and its judgement ("" when the focus is elsewhere).
-     An id never holds a colon. */
+  /* The control inside the panel that has the focus: its id; "field:" and the name it gives its
+     field (with or without a colon: an assessment domain's "rationale:…" or a consensus note's
+     "consensus_rationale"); or "exclude:" and the judgement of a box of what to exclude on (""
+     when the focus is elsewhere). An id never holds a colon. */
   const heldInPanel = () => {
     const node = document.activeElement;
     if (!node || node === document.body) return '';
@@ -264,11 +274,14 @@
     const box = node.getAttribute?.('data-an-team-exclude');
     if (box && panel.querySelector('[data-an-team-exclude="' + box + '"]')) return 'exclude:' + box;
     const name = node.getAttribute?.('data-an-team-field');
-    return name && panel.querySelector('[data-an-team-field="' + name + '"]') ? name : '';
+    return name && panel.querySelector('[data-an-team-field="' + name + '"]') ? 'field:' + name : '';
   };
-  /* The control a token names: a box of what to exclude on, a field by its name, or an element by its id. */
+  /* The control a token names: a box of what to exclude on, a field by its name, or an element by
+     its id. A control that is gone gets nothing: a field's name is never looked up as an id (as a
+     selector it would not even be valid, and the card would fail on the spot). */
   const controlOfToken = token => token.startsWith('exclude:') ? panel.querySelector('[data-an-team-exclude="' + token.slice(8) + '"]')
-    : panel.querySelector('[data-an-team-field="' + token + '"]') || byId(token);
+    : token.startsWith('field:') ? panel.querySelector('[data-an-team-field="' + token.slice(6) + '"]')
+    : byId(token);
   /* The control of the progress, the comparison or the consensus that had the focus when the review
      was asked again, or when the panel was emptied on the way: the focus goes back to it once the
      panel is drawn, unless somebody else took the focus meanwhile. Found again by its id or its
@@ -2417,8 +2430,14 @@
   /* ---------- what the page tells ---------- */
   document.addEventListener('reviewflow:task-context-changed', () => { forget(); learnTeam(); });
   document.addEventListener('reviewflow:analysis-task-changed', () => { forget(); draw(); });
-  /* The role of someone in the team was changed: the banner follows the role. */
-  document.addEventListener('reviewflow:team-role-changed', () => { forget(); learnTeam(); });
+  /* A role in the team was changed (the owner's own page says so; the page of every other member is
+     told of it by the server): the card asks the team and the review again by itself, and the banner
+     and the tabs follow the role of the one who asks. What is on screen stays while the answers are
+     on their way (a form being filled is not taken off); a card that is not on screen forgets the task. */
+  document.addEventListener('reviewflow:team-role-changed', () => {
+    if (!onScreen()) { forget(); learnTeam(); return; }
+    learnTeam();
+  });
   document.addEventListener('reviewflow:analysis-view-changed', () => {
     if (!onScreen()) { forget(); return; }
     draw(); load();

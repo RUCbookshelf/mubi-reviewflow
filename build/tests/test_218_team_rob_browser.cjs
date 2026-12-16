@@ -1078,20 +1078,17 @@ async function main() {
       recordA = await listedTo(coder.token, 'TR-S2', coder.username);
       assert.ok(JSON.stringify(recordA).includes(later), 'the second word is in the revision');
       /* Something the server does push to the team: a role is given to the member who had none. The
-       * page of the second coder is told of it (the card does not ask the review again for that: it
-       * listens for another word, which only the owner's own page says). Then, as the one who asks
-       * would after a while, the card is left and come back to: the review is asked again, and what
-       * is looked at below is read once the list of the records was answered once more. */
+       * page of the second coder is told of it, and the card asks the team and the review again by
+       * itself (nobody leaves the card and comes back to it): the list of the records is answered
+       * once more, and what is looked at below is read once that was answered. */
       const lists = () => everything.answers.filter(answer => answer.method === 'GET' && answer.route.endsWith(RECORDS)).length;
       const listsBefore = lists(), answeredBefore = everything.answers.length;
       await must(team.base + '/collaboration/business-role/' + norole.userId, { method: 'PUT', token: owner.token, body: { business_role: 'coder' } });
       await waitFor(pageB, () => (window.__pushes || []).some(push => push.data.includes('team-role-changed')),
         'the page of the second coder is told of the team', { timeout: 15000 });
-      await go(pageB, { page: 'analysis', group: 'data', tool: 'risk-of-bias' });
-      await go(pageB, { page: 'analysis', group: 'data', tool: 'team-rob' });
       let again = { lists: lists() };
       for (let attempt = 0; attempt < 100 && again.lists <= listsBefore; attempt++) { await sleep(150); again.lists = lists(); }
-      assert.ok(again.lists > listsBefore, `the page asked the list of the records again (${JSON.stringify(again)})`);
+      assert.ok(again.lists > listsBefore, `the card asked the list of the records again by itself (${JSON.stringify(again)})`);
       await everything.settle();
       await waitFor(pageB, () => window.AnalysisRobShared.role() === 'coder'
         && document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the card of the second coder is back with its list');
