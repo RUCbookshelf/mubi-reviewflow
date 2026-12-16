@@ -48,10 +48,17 @@ const VIEW = ['overview', 'compare', 'consensus', 'chart', 'sensitivity', 'expor
 /* ---------- a small page ----------
  * nameIn: the property an element names its tag in. A real page has localName (and tagName) and no
  * "tag"; the page built by hand here names it in tag unless a test asks for localName only. */
-function node(nameIn, tag) {
+function node(nameIn, tag, root = null) {
   const item = {
     children: [], attrs: {}, dataset: {}, listeners: {}, style: {}, open: false,
-    id: '', value: '', title: '', hidden: false, disabled: false, tabIndex: 0,
+    id: '', value: '', title: '', hidden: false, disabled: false, tabIndex: 0, root,
+    /* As on a page: the control that has the focus, taken off the document with what it was in, gives the focus up to the body. */
+    givesUpFocus() {
+      const page = this.root?.();
+      for (let at = page?.activeElement; at && at !== page.body; at = at.parentElement) {
+        if (at === this) { at.focused = false; page.activeElement = page.body; return; }
+      }
+    },
     get textContent() { return this._text + this.children.map(child => typeof child === 'string' ? child : child.textContent).join(''); },
     set textContent(value) { this._text = String(value); this.children = []; },
     _text: '',
@@ -85,13 +92,20 @@ function node(nameIn, tag) {
       at.children.splice(at.children.indexOf(this) + 1, 0, ...added.filter(child => child != null));
       for (const child of added) if (child && typeof child !== 'string') child.parentElement = at;
     },
-    replaceChildren(...added) { this.children = []; this._text = ''; this.append(...added); },
+    replaceChildren(...added) { this.givesUpFocus(); this.children = []; this._text = ''; this.append(...added); },
     replaceWith(next) {
+      this.givesUpFocus();
       const at = this.parentElement;
       at.children[at.children.indexOf(this)] = next;
       next.parentElement = at;
     },
-    focus() { this.focused = true; },
+    /* One control has the focus at a time, as on a page: the one that had it gives it up. */
+    focus() {
+      const page = this.root?.();
+      if (page?.activeElement && page.activeElement !== this) page.activeElement.focused = false;
+      if (page) page.activeElement = this;
+      this.focused = true;
+    },
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
     /* The word of an element reaches the element and then those around it, as on a page. */
     dispatchEvent(event) {
@@ -490,10 +504,10 @@ function makeEl(make) {
   };
 }
 async function harness({nameIn = 'tag', runtime = 'on', language = 'zh', me = null, ownerRole = null, storage = new Map(), answer = true, globals = {}, ...server} = {}) {
-  const make = tag => node(nameIn, tag);
+  const make = tag => node(nameIn, tag, () => document);
   const elements = {};
   const document = {
-    body: make('body'), listeners: {},
+    body: make('body'), listeners: {}, activeElement: null,
     getElementById: id => elements[id] || null,
     addEventListener(type, handler) { (this.listeners[type] ||= []).push(handler); },
     dispatchEvent(event) { for (const handler of (this.listeners[event.type] || []).slice()) handler(event); return true; },
@@ -3551,8 +3565,7 @@ test('asked again while the tab of the consensus records is on screen: the list 
   assert.equal(page.byId('anTeamRobConsensus-0-revise').focused, true);
   const before = consensusRows(page).map(row => row.cells.join('|'));
   const banner = page.banner().textContent, tabs = page.tabKeys();
-  /* Where the browser keeps the focused control, mirrored by hand. */
-  page.document.activeElement = page.byId('anTeamRobConsensus-0-revise');
+  page.byId('anTeamRobConsensus-0-revise').focus();
   const faults = await listening(async () => {
     page.fire('reviewflow:analysis-core-loaded', {});
     await flush();
@@ -3653,4 +3666,33 @@ test('the list of the consensus records says when each was recorded in the machi
   assert.equal(f.recordWhen('2026-12-16T16:05:00.123'), FULL_WHEN_OF('2026-12-16T16:05:00Z'), 'with fractions as well');
   assert.deepEqual([f.recordWhen(''), f.recordWhen(null), f.recordWhen('not a time')], ['', '', 'not a time'], 'nothing or nonsense: as it came');
   assert.equal(f.runWhen('2026-12-16T16:05:00'), WHEN_OF('2026-12-16T16:05:00Z'), 'the saved analyses say the same time without the year');
+});
+
+/* ---------- A role changed while the card is on screen; the review asked again while a form is
+   being filled; the focus after a save and after a redraw. ---------- */
+/* The catalog held from the second time it is asked for. */
+const heldCatalog = () => {
+  let release, asks = 0;
+  const held = {promise: new Promise(resolve => { release = resolve; }), release: () => release()};
+  return {hold: url => url.endsWith(CATALOG) && ++asks > 1 ? held : null, held};
+};
+
+test('the focus comes back, after the review was asked again, to a control of the consensus form whose field name has no colon, and to a box of what to exclude on', async () => {
+  const {hold, held} = heldCatalog();
+  const page = await harness({me: ADJUDICATOR, catalog: SENS_DATA, records: SENS_RECORDS, hold});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobRecord-0'));
+  page.control('consensus_rationale').focus();
+  page.fire('reviewflow:analysis-core-loaded', {});
+  await flush();
+  held.release();
+  await flush();
+  assert.equal(page.control('consensus_rationale').focused, true, 'the note of the consensus has the focus again');
+  await page.click(page.byId('anTeamRobTab-sensitivity'));
+  page.host.querySelector('[data-an-team-exclude="high"]').focus();
+  page.fire('reviewflow:analysis-core-loaded', {});
+  await flush();
+  held.release();
+  await flush();
+  assert.equal(page.host.querySelector('[data-an-team-exclude="high"]').focused, true, 'and the box of what to exclude on');
 });

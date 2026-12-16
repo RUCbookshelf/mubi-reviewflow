@@ -251,17 +251,22 @@
   /* The tabs whose content is drawn again in place. */
   const TABLE_TABS = {overview: 'anTeamRobOverview', compare: 'anTeamRobCompare', consensus: 'anTeamRobConsensus', chart: 'anTeamRobChart',
     sensitivity: 'anTeamRobSensitivity', export: 'anTeamRobExport'};
-  /* The control inside the panel that has the focus: its id, or (a control of the consensus form,
-     which is named and not numbered) the name it gives its field ("" when the focus is elsewhere).
-     A field name always holds a colon; an id never does. */
+  /* The control inside the panel that has the focus: its id; the name it gives its field (with or
+     without a colon: an assessment domain's "rationale:…" or a consensus note's "consensus_rationale");
+     or (a box of what to exclude on) "exclude:" and its judgement ("" when the focus is elsewhere).
+     An id never holds a colon. */
   const heldInPanel = () => {
     const node = document.activeElement;
     if (!node || node === document.body) return '';
     if (node.id && panel.querySelector('#' + node.id)) return node.id;
+    const box = node.getAttribute?.('data-an-team-exclude');
+    if (box && panel.querySelector('[data-an-team-exclude="' + box + '"]')) return 'exclude:' + box;
     const name = node.getAttribute?.('data-an-team-field');
     return name && panel.querySelector('[data-an-team-field="' + name + '"]') ? name : '';
   };
-  const controlOfToken = token => token.includes(':') ? panel.querySelector('[data-an-team-field="' + token + '"]') : byId(token);
+  /* The control a token names: a box of what to exclude on, a field by its name, or an element by its id. */
+  const controlOfToken = token => token.startsWith('exclude:') ? panel.querySelector('[data-an-team-exclude="' + token.slice(8) + '"]')
+    : panel.querySelector('[data-an-team-field="' + token + '"]') || byId(token);
   /* The control of the progress, the comparison or the consensus that had the focus when the review
      was asked again, or when the panel was emptied on the way: the focus goes back to it once the
      panel is drawn, unless somebody else took the focus meanwhile. Found again by its id or its
