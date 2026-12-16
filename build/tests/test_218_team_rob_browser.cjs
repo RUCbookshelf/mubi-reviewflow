@@ -2500,6 +2500,44 @@ async function main() {
         assert.equal(answer.text.includes(recordA.record_id), false, 'nor the first coder\'s record');
       }
     });
+
+    /* ---- QUADAS-2 against the template of robvis: said by the one who checked robvis. The template
+     * takes Study, D1-D4 and Overall; the table this page writes for QUADAS-2 has A1-A3 and no
+     * Overall (the tool records no overall judgement), and Unclear is turned blank on import. ---- */
+    await check('QUADAS-2 does not fit the template of robvis: under the chart of the first coder the page says all of it, and the downloads stay', async () => {
+      /* The first coder assesses the Mountain study once more, with QUADAS-2: every domain judged, the reference standard Unclear. */
+      const QUADAS = ['patient selection', 'index test', 'reference standard', 'flow and timing',
+        'applicability: patient selection', 'applicability: index test', 'applicability: reference standard'];
+      await comeBack(mine, 'coder');
+      await waitFor(mine, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the first coder');
+      await mine.locator('#anTeamRobNew').click();
+      await waitFor(mine, () => !document.getElementById('anTeamRobForm').hidden, 'the form of a new assessment');
+      await mine.locator(field('study')).selectOption({ label: 'Mountain study' });
+      await mine.locator(field('tool')).selectOption({ label: 'QUADAS-2 · 2011' });
+      for (const key of QUADAS) {
+        await mine.locator(field('domain:' + key)).selectOption(key === 'reference standard' ? 'unclear' : 'low');
+        await mine.locator(field('rationale:' + key)).fill('Judged on the coder\'s own reading of the report.');
+      }
+      await mine.locator(field('locator')).fill('Table 2, page 5');
+      await mine.locator('#anTeamRobSave').click();
+      await waitFor(mine, () => document.getElementById('anTeamRobForm').hidden, 'the QUADAS-2 assessment is saved', { timeout: 15000 });
+      assert.ok((await listRows(mine)).some(row => row[1] === 'QUADAS-2 · 2011'), 'listed with its tool');
+      /* The adjudicator charts the first coder with QUADAS-2: one row, and under it all of what robvis would not take. */
+      await comeBack(chartPage, 'reconciler');
+      await toChart(chartPage);
+      await chartPage.locator('#anTeamRobChartTool').selectOption({ label: 'QUADAS-2 · 2011' });
+      await chartPage.locator('#anTeamRobChartWhose').selectOption({ label: coder.username });
+      const asked = watchChart(chartPage);
+      await chartPage.locator('#anTeamRobChartGo').click();
+      await chartDrawn(chartPage, 1);
+      const shown = await chartShown(chartPage);
+      const LIMIT_QUADAS = '这份数据不能直接导入 robvis：robvis 的模板要一列「总体」，这个工具的评估不记总体判定 / robvis 的模板没有适用性的列，这几列导不进去 / 「不确定」不是 robvis 认的词，导进去会变空';
+      note('what the chart of QUADAS-2 says of robvis', { limit: shown.limit, rows: shown.rows.map(row => row.study), pending: shown.pending, caption: shown.caption });
+      assert.deepEqual([asked.length, asked[0].body.selector.kind, asked[0].body.framework, shown.rows.map(row => row.study), shown.limit],
+        [1, 'reviewer', 'QUADAS-2', ['Mountain study'], LIMIT_QUADAS], 'the three reasons, in one sentence');
+      assert.deepEqual(shown.buttons.slice(1).map(button => button[1]), ['下载 robvis 导入表（CSV）', '下载图表数据（JSON）'], 'the downloads stay');
+      await shot(chartPage, 'team-rob-69-chart-quadas-robvis-limit', { whole: true });
+    });
     await check('no script error on the way either', async () => {
       for (const opened of pages) assert.deepEqual(opened.pageErrors, [], opened.pageErrors.join('\n'));
     });
