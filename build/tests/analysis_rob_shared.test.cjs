@@ -34,6 +34,9 @@ const plain = value => JSON.parse(JSON.stringify(value));
 /* The time of a saved analysis as the page shows it: in the machine's own time zone (the server writes UTC). An oracle of its own: the zone offset added by hand and formatted with the UTC getters. */
 const WHEN_OF = text => { const date = new Date(text); const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000); const two = value => String(value).padStart(2, '0');
   return two(local.getUTCMonth() + 1) + '-' + two(local.getUTCDate()) + ' ' + two(local.getUTCHours()) + ':' + two(local.getUTCMinutes()); };
+/* The same with the year: how a record says when it was recorded. */
+const FULL_WHEN_OF = text => { const local = new Date(new Date(text).getTime() - new Date(text).getTimezoneOffset() * 60000); const two = value => String(value).padStart(2, '0');
+  return local.getUTCFullYear() + '-' + two(local.getUTCMonth() + 1) + '-' + two(local.getUTCDate()) + ' ' + two(local.getUTCHours()) + ':' + two(local.getUTCMinutes()); };
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const flush = async () => { for (let i = 0; i < 12; i += 1) await settle(); };
 /* Every test ends in time or is red: one that never settles is marked failed, it does not hold the suite. */
@@ -1356,7 +1359,7 @@ function purePage() {
   vm.createContext(context);
   vm.runInContext(between("  /* ---------- the tab of one's own assessments: what follows from the data alone ----------\n",
     '  /* ---------- end of the block the page script tests cut out ---------- */', read('analysis_rob_shared.js')), context, {filename: 'rob-shared-functions.js'});
-  return vm.runInContext('({rowsOf, linkState, formOf, blankForm, linkOptions, missingOf, complaintOf, bodyOf, changesOf, fieldOfFailure, toolLabel, resultLabel, ownOf, toolOfKey, judgementLabel, progressOf, comparisonOf, changedSince, linksOf, toneOf, recordableOf, recordBlockOf, consensusFormOf, useSource, consensusMissingOf, consensusComplaintOf, consensusBodyOf, consensusesOf, chartScopes, chartTools, chartWhos, chartBodyOf, chartOf, pendingLabel, robvisCsvOf, robvisLimitsOf, robvisFileNameOf, chartFileNameOf, consensusSetId, modelLabel, intervalLabel, sensitivityTargets, judgementsOfTarget, sensitivityBodyOf, sensitivityWhy, resultLines, runWhen, runRows, runTitle, refusalOf, exportUrlOf, exportNameOf, recordsFileNameOf, legacyRows, legacyViewBlocked})', context);
+  return vm.runInContext('({rowsOf, linkState, formOf, blankForm, linkOptions, missingOf, complaintOf, bodyOf, changesOf, fieldOfFailure, toolLabel, resultLabel, ownOf, toolOfKey, judgementLabel, progressOf, comparisonOf, changedSince, linksOf, toneOf, recordableOf, recordBlockOf, consensusFormOf, useSource, consensusMissingOf, consensusComplaintOf, consensusBodyOf, consensusesOf, chartScopes, chartTools, chartWhos, chartBodyOf, chartOf, pendingLabel, robvisCsvOf, robvisLimitsOf, robvisFileNameOf, chartFileNameOf, consensusSetId, modelLabel, intervalLabel, sensitivityTargets, judgementsOfTarget, sensitivityBodyOf, sensitivityWhy, resultLines, runWhen, runRows, runTitle, refusalOf, exportUrlOf, exportNameOf, recordsFileNameOf, legacyRows, legacyViewBlocked, recordWhen, runWhen})', context);
 }
 /* A new assessment of the study of a row, filled in as the one who assesses would (RoB 2, the
    assignment effect; the one report of the study is cited by the form itself). */
@@ -2595,7 +2598,8 @@ test('the adjudicator records a consensus: the form opens from the way to it, a 
   assert.deepEqual(listed.map(row => row.state), ['done', 'done', 'stale']);
   assert.deepEqual([listed[0].cells[0].replace(/li · .*$/, ''), listed[0].cells[3], listed[0].cells[4], listed[0].cells[5]],
     ['Chen 2021', 'li（第 2 版）、zhang（第 2 版）', '第 1 版Agreed on a call.', '已共识'], 'who assessed, the revision, the note, the state');
-  assert.match(listed[0].cells[0], /^Chen 2021li · 2026-12-16 01:0/, 'who reconciled and when');
+  const saved = page.served.records.find(row => row.record_kind === 'consensus' && row.study_id === 'Chen 2021');
+  assert.ok(listed[0].cells[0].startsWith('Chen 2021li · ' + FULL_WHEN_OF(saved.updated_at)), 'who reconciled and when, in the machine\'s own time zone: ' + listed[0].cells[0]);
   assert.equal(listed[2].cells[5], '评估改过，共识要更新这份评估在共识录好之后又改过（现在第 3 版，共识引用的是第 2 版）。请重新核对并修改共识。', 'a consensus behind its assessments is said, with the revision');
   await page.click(page.byId('anTeamRobTab-overview'));
   assert.deepEqual(progressRows(page).map(row => [row.state, row.cells[5], row.cells.at(-1)]).slice(0, 1), [['done', '第 1 版', '并排核对修改共识']]);
@@ -3638,4 +3642,15 @@ test('after a run, each of the six controls of the analysis, changed, gives the 
   release();
   await flush();
   assert.deepEqual(gone(), EMPTY, 'and the answer of what was asked before is not shown');
+});
+
+/* ---------- When a record was recorded, in the machine's own time zone. ---------- */
+test('the list of the consensus records says when each was recorded in the machine\'s own time zone: the server\'s time (UTC with its offset) as the machine reads it, and a time without an offset is the server\'s too', () => {
+  const f = purePage();
+  assert.equal(f.recordWhen('2026-12-16T16:05:00+00:00'), FULL_WHEN_OF('2026-12-16T16:05:00+00:00'), 'the server\'s time in the machine\'s own zone');
+  assert.equal(f.recordWhen('2026-12-16T16:05:00Z'), FULL_WHEN_OF('2026-12-16T16:05:00Z'), 'with a Z as well');
+  assert.equal(f.recordWhen('2026-12-16T16:05:00'), FULL_WHEN_OF('2026-12-16T16:05:00Z'), 'without an offset: the server\'s (UTC), not read as the machine\'s');
+  assert.equal(f.recordWhen('2026-12-16T16:05:00.123'), FULL_WHEN_OF('2026-12-16T16:05:00Z'), 'with fractions as well');
+  assert.deepEqual([f.recordWhen(''), f.recordWhen(null), f.recordWhen('not a time')], ['', '', 'not a time'], 'nothing or nonsense: as it came');
+  assert.equal(f.runWhen('2026-12-16T16:05:00'), WHEN_OF('2026-12-16T16:05:00Z'), 'the saved analyses say the same time without the year');
 });

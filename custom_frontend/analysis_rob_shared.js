@@ -900,10 +900,23 @@
     return {label, studies: line?.n_studies ?? 0, pooled: shownNumber(line?.pooled), low: shownNumber(line?.ci_low), high: shownNumber(line?.ci_high),
       excluded: (line?.excluded_study_ids || []).map(labelOf).join(' · ') || '—'};
   });
+  /* A time the server wrote, as a date in the machine's own time zone (null when it is not a time).
+     The server writes UTC with its offset; a time that came without offset or Z is the server's all
+     the same, so it is read as UTC and not as the machine's. */
+  const localDate = text => {
+    let value = String(text || '');
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(value)) value += 'Z';
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+  };
+  const twoOf = value => String(value).padStart(2, '0');
+  /* A record (a consensus in the list of the consensus records): year, month, day, hour and minute. */
+  const recordWhen = text => { const date = localDate(text); if (!date) return String(text || '');
+    return date.getFullYear() + '-' + twoOf(date.getMonth() + 1) + '-' + twoOf(date.getDate()) + ' ' + twoOf(date.getHours()) + ':' + twoOf(date.getMinutes()); };
   /* The saved analyses as the list route answers them, one row each, with the line that says what one
      is. The time is shown in the machine's own time zone: the server writes UTC. */
-  const runWhen = text => { const date = new Date(String(text || '')); if (Number.isNaN(date.getTime())) return String(text || ''); const two = value => String(value).padStart(2, '0');
-    return two(date.getMonth() + 1) + '-' + two(date.getDate()) + ' ' + two(date.getHours()) + ':' + two(date.getMinutes()); };
+  const runWhen = text => { const date = localDate(text); if (!date) return String(text || '');
+    return twoOf(date.getMonth() + 1) + '-' + twoOf(date.getDate()) + ' ' + twoOf(date.getHours()) + ':' + twoOf(date.getMinutes()); };
   const runRows = answer => (Array.isArray(answer?.runs) ? answer.runs : []).map(run => ({id: String(run.run_id), at: runWhen(run.created_at), n: run.n_studies ?? null,
     target: run.judgement_target, exclude: run.exclude_judgements || [], model: run.model, interval: run.ci_method}));
   const runTitle = run => [T('robTeam.run_row', (run.exclude || []).map(judgementLabel).join(' / ') || '—', run.n ?? 0),
@@ -1692,7 +1705,7 @@
         const consensus = row.consensus, gone = sourcesNow(consensus.source_record_ids || []).some(item => !item);
         const study = el('td', {class: 'an-team-rob-study', translate: 'no', text: row.label});
         study.append(el('div', {class: 'an-team-rob-reason', translate: 'no',
-          text: (consensus.reconciled_by || '') + ' · ' + String(consensus.updated_at || '').slice(0, 16).replace('T', ' ')}));
+          text: (consensus.reconciled_by || '') + ' · ' + recordWhen(consensus.updated_at)}));
         const made = el('td', {translate: 'no', text: (consensus.source_assessments || []).map(item => item.reviewer_id + '（' + T('robTeam.revision', item.revision) + '）').join('、')});
         const kept = el('td', {class: 'an-team-rob-consensus', text: T('robTeam.revision', consensus.revision)});
         if (consensus.consensus_rationale) kept.append(el('div', {class: 'an-team-rob-reason', text: consensus.consensus_rationale}));

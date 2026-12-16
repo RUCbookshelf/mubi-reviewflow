@@ -1720,7 +1720,11 @@ async function main() {
       const [row] = list.rows;
       assert.equal(row.state, 'done');
       assert.match(row.cells[0], /^Mountain study/);
-      assert.match(row.cells[0], new RegExp('^Mountain study' + adjudicator.username + ' · \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}$'), 'who recorded it and when');
+      /* When: the server's time (UTC with its offset) in the machine's own time zone. */
+      const ofMountain = (await must(team.base + RECORDS, { token: adjudicator.token })).records.find(item => item.record_kind === 'consensus' && item.study_id === 'TR-S2');
+      const local = new Date(new Date(ofMountain.updated_at).getTime() - new Date(ofMountain.updated_at).getTimezoneOffset() * 60000), two = value => String(value).padStart(2, '0');
+      assert.equal(row.cells[0], 'Mountain study' + adjudicator.username + ' · ' + [local.getUTCFullYear(), two(local.getUTCMonth() + 1), two(local.getUTCDate())].join('-') + ' ' + two(local.getUTCHours()) + ':' + two(local.getUTCMinutes()),
+        'who recorded it and when, in the machine\'s own time zone (the server wrote ' + ofMountain.updated_at + ')');
       assert.deepEqual(row.cells.slice(1, 3), ['Treatment vs control · Mortality · 12 months', 'RoB 2 · 2019-08-22 · 分配效应']);
       const named = record => record.source_assessments.map(item => item.reviewer_id + '（第 ' + item.revision + ' 版）').join('、');
       assert.equal(row.cells[3], named(first), 'the sources as the server kept them');
