@@ -385,10 +385,10 @@ function sensitivityAnswer({url, body, catalog, records, legacy, writes, onWrite
   runs.push({...listed, answer: {run_id, specification: {analysis_type: 'rob_v2_exclusion_sensitivity', ...specification, result_refs}, result}});
   return plain(runs.at(-1).answer);
 }
-function serverFor({team = true, teamFails = false, me = null, ownerRole = null, refused = false, hold = () => null,
+function serverFor({team = true, teamFails = false, roleFails = false, me = null, ownerRole = null, refused = false, hold = () => null,
   catalog = null, records = [], legacy = [], onWrite = null, listFails = null} = {}) {
   const calls = [], writes = [];
-  const state = {ownerRole, records: plain(records), ids: records.length, me};
+  const state = {ownerRole, roleFails, records: plain(records), ids: records.length, me};
   const kept = body => ({
     record_id: 'r' + (++state.ids), revision: 1, record_kind: 'independent', reviewer_id: me.username,
     created_by: me.username, updated_by: me.username, assessed_at: '2026-12-16T00:00:00+00:00', created_at: '2026-12-16T00:00:00+00:00',
@@ -410,6 +410,7 @@ function serverFor({team = true, teamFails = false, me = null, ownerRole = null,
       return {members: [], team, legacy_registration: null, can_manage: true, owner_user_id: 1, grants: []};
     }
     if (url.endsWith('/collaboration/business-role')) {
+      if (state.roleFails) throw Object.assign(new Error('Task collaboration state is unavailable.'), {status: 503});
       return {roles: [{user_id: 1, username: 'owner', participant: true, role: state.ownerRole,
         config: state.ownerRole ? 'ok' : 'unconfigured', conflict: false, grants: []}]};
     }
@@ -714,6 +715,31 @@ test('the owner sees everything but records no consensus; an owner who is an ass
   assert.equal(adjudicator.banner().textContent, '你是核对员：可以看所有人的评估，并排比较后录一份共识。');
   assert.deepEqual(adjudicator.tabKeys(), VIEW);
   assert.equal(adjudicator.shared.role(), 'reconciler');
+});
+
+test('the owner\'s own role cannot be read (the server answers 503): the task is a team task all the same and the owner has the review with the banner of an owner; a role read before stays; the role is asked for again when a role in the team changes', async () => {
+  const catalog = {user_id: 1, username: 'owner', is_owner: true, can_submit: false, can_reconcile: true};
+  const page = await harness({roleFails: true, me: {...catalog}});
+  await page.show(TOOL);
+  assert.equal(page.shared.teamTask(), true, 'still a team task');
+  assert.deepEqual(page.calls, ['/api/tasks/t1/team-progress', '/api/tasks/t1/collaboration/business-role', '/api/tasks/t1' + CATALOG, LIST],
+    'the catalog and the list were asked for all the same');
+  assert.equal(page.banner().textContent, '你是负责人，可以查看全部进展、出图、做敏感性分析和导出。要录共识或写评估，请先在成员管理里给自己选对应角色。');
+  assert.deepEqual(page.tabKeys(), VIEW, 'the tabs of an owner who is not the adjudicator');
+  assert.equal(page.status(), '', 'the card does not say the role could not be read');
+  assert.equal(page.notice().hidden, false, 'the way to the review is on the personal tool, as on a team task');
+  /* Asked again (a role in the team changed) and answered this time: the role is the adjudicator's. */
+  page.served.roleFails = false; page.served.ownerRole = 'reconciler';
+  page.fire('reviewflow:team-role-changed', {task_id: 't1'});
+  await flush();
+  assert.equal(page.banner().textContent, '你是核对员：可以看所有人的评估，并排比较后录一份共识。');
+  assert.equal(page.shared.role(), 'reconciler');
+  /* Asked again and not answered: what the server said of the role for this task stays. */
+  page.served.roleFails = true;
+  page.fire('reviewflow:team-role-changed', {task_id: 't1'});
+  await flush();
+  assert.equal(page.shared.role(), 'reconciler', 'the role read before stays');
+  assert.equal(page.shared.teamTask(), true, 'and it is a team task still');
 });
 
 test('a member with no role is told so and gets no tab', async () => {

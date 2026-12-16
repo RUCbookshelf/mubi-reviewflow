@@ -64,20 +64,31 @@
     if (!id || runtimeMode !== 'server') team = false;
     else {
       const url = base(id) + '/team-progress', roles = base(id) + '/collaboration/business-role';
+      let data = null;
       try {
-        const data = await api(url);
-        if (mine !== teamTicket) return;
-        team = data?.team === true;
-        if (team && data?.owner_user_id !== undefined && String(data.owner_user_id) === String(S?.user?.user_id)) {
-          const listed = await api(roles);
-          if (mine !== teamTicket) return;
-          const own = (listed?.roles || []).find(row => String(row.user_id) === String(S?.user?.user_id));
-          ownerRole = own?.role || null;
-        }
+        data = await api(url);
       } catch (_) {
         /* Not a member, or the team state cannot be confirmed now: nothing of the review is offered. */
         if (mine !== teamTicket) return;
         team = false;
+      }
+      if (mine !== teamTicket) return;
+      if (data) {
+        team = data?.team === true;
+        if (team && data?.owner_user_id !== undefined && String(data.owner_user_id) === String(S?.user?.user_id)) {
+          /* The owner's own role is a question of its own: an answer that does not come does not make
+             the task a solo task. What was said of the role for this task stays (nothing, and so the
+             banner of an owner, when nothing was); it is asked for again whenever a role in the team
+             changes. */
+          try {
+            const listed = await api(roles);
+            if (mine !== teamTicket) return;
+            const own = (listed?.roles || []).find(row => String(row.user_id) === String(S?.user?.user_id));
+            ownerRole = own?.role || null;
+          } catch (_) {
+            if (mine !== teamTicket) return;
+          }
+        }
       }
     }
     syncPersonal(); changed();
