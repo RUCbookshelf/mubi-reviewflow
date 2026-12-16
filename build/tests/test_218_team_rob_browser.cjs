@@ -15,7 +15,7 @@
  *  - the card of the adjudicator and of the coder in French, Russian, Spanish, Japanese,
  *    Portuguese, German, Serbian, Korean and Arabic: the words of the dictionary, no English
  *    sentence of the review, no key of the review, no Chinese, the Arabic page from right to left
- *    (one check for a language, after the chart);
+ *    (one check for a language, after the chart, before the whole way of three people);
  *  - an older server whose /api/runtime has no item for the switch shows the review;
  *  - the coder's assessments: the list of the coder's own, the form of a new assessment (what is
  *    left empty is marked red, nothing is sent), saving (revision 1), revising from the list
@@ -2464,6 +2464,144 @@ async function main() {
       await shot(narrow, 'team-rob-65-sensitivity-forced-colours', { whole: true });
     });
 
+    /* ---- The other languages. In French, Russian, Spanish, Japanese, Portuguese, German, Serbian
+     * (Cyrillic), Korean and Arabic the card of the adjudicator (the progress, the comparison, the
+     * list of the consensus records, the chart of one coder) and the card of the coder (the list and
+     * the form of an assessment) say what the dictionary says for that language: the banner, the
+     * tabs, the summary line with its numbers, the heads of the tables, the buttons, the options;
+     * nothing on either card is an English sentence of the review, a key of the review or Chinese
+     * (Japanese writes the characters it shares with Chinese); the Arabic page is laid out from
+     * right to left. One check for a language; the pages of a language are closed with its check.
+     * It comes before the whole way of three people: the chart of the first coder is read with the
+     * two studies it has assessed until then. ---- */
+    /* Reads what a part of the card shows until it is what the dictionary says (the card is drawn
+     * again when its data is asked afresh, and for a moment it shows less); red, with what the card
+     * shows, when it never is. */
+    const shows = async (read, expected, label) => {
+      const deadline = Date.now() + 15000;
+      let actual;
+      while (Date.now() < deadline) {
+        actual = await read();
+        if (JSON.stringify(actual) === JSON.stringify(expected)) return actual;
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+      assert.deepEqual(actual, expected, label);
+      return actual;
+    };
+    /* Opens the card of the review as the role asked and waits until its banner, its tabs and its
+     * first line are the words of the dictionary for the language. */
+    const translatedCard = async (page, language, role, prefix) => {
+      await pickTheTask(page, team);
+      await learned(page);
+      await review(page);
+      await settled(page, role);
+      assert.deepEqual([await page.evaluate(() => window.AnalysisRobShared.role()), await hashIs(page, 'team-rob')], [role, true], 'the card of the review is on screen');
+      const tabs = role === 'reconciler' ? ['tab_overview', 'tab_compare', 'tab_consensus', 'tab_chart', 'tab_sensitivity', 'tab_export'] : ['tab_mine'];
+      const read = () => page.evaluate(([banner, tabs, lede]) => ({
+        banner: document.querySelector(banner).textContent.trim(),
+        tabs: [...document.querySelectorAll(tabs)].map(tab => tab.textContent.trim()),
+        lede: document.querySelector(lede).textContent.trim(),
+      }), [BANNER, TABS, '#anTeamRobLede']);
+      await shows(read, {banner: said(language, role === 'reconciler' ? 'reconciler_banner' : 'coder_banner'), lede: said(language, 'lede'),
+        tabs: tabs.map(key => said(language, key))}, prefix + ': the banner, the tabs and the first line in the words of the dictionary');
+      assert.deepEqual(untranslated(language, await cardSpeech(page)), [], prefix + ': nothing of the card is an English sentence, a key or Chinese');
+    };
+    /* What the progress shows: the summary line, the heads, and every row with its state and its cells. */
+    const progressRead = page => page.evaluate(selector => {
+      const table = document.querySelector(selector)?.querySelector('table');
+      return { summary: document.getElementById('anTeamRobSummary')?.textContent.trim() || '',
+        head: table ? [...table.querySelectorAll('thead th')].map(cell => cell.textContent.trim()) : [],
+        rows: table ? [...table.querySelectorAll('tbody tr')].map(row => ({state: row.getAttribute('data-an-team-state'),
+          cells: [...row.querySelectorAll('td')].map(cell => cell.textContent.trim())})) : [] };
+    }, OVERVIEW);
+    /* What the form of an assessment shows: its two buttons, the names of its fields, the options of its selects. */
+    const formRead = page => page.evaluate(() => ({
+      buttons: ['anTeamRobSave', 'anTeamRobCancel'].map(id => document.getElementById(id).textContent.trim()),
+      labels: [...document.querySelectorAll('#anTeamRobForm [data-an-team-field]')]
+        .flatMap(node => [node.getAttribute('aria-label'), node.labels?.[0]?.textContent].filter(Boolean).map(text => text.trim())),
+      picks: [...document.querySelectorAll('#anTeamRobForm select')].flatMap(node => [...node.querySelectorAll('option')].map(option => option.textContent.trim())) }));
+    for (const language of OTHER_LANGUAGES) await check(`the card of the adjudicator and the card of the coder speak ${LANGUAGE_NAMES[language]}: what the dictionary says, and no English sentence, no key and no Chinese on either`, async () => {
+      const prefix = LANGUAGE_NAMES[language];
+      const opened = [];
+      try {
+        const page = await open(browser, adjudicator.token, {language});
+        opened.push(page);
+        await translatedCard(page, language, 'reconciler', prefix);
+        assert.equal(await page.evaluate(() => document.documentElement.dir), language === 'ar' ? 'rtl' : 'ltr', 'the page is laid out in the direction of the language');
+        assert.equal(await page.locator(CARD).evaluate(node => getComputedStyle(node).direction), language === 'ar' ? 'rtl' : 'ltr', 'and the card with it');
+        await progressDrawn(page);
+        let progress = await progressRead(page);
+        const count = state => progress.rows.filter(row => row.state === state).length;
+        /* The summary line says its numbers, counted from the rows, in the words of the dictionary; the
+         * heads say the result scope and the tool after the study, and the consensus, the state and
+         * the actions at the end (the other heads are the names of the assessors). */
+        progress = await shows(() => progressRead(page), {...progress,
+          summary: said(language, 'summary', progress.rows.length, count('done'), count('ready'), count('waiting')),
+          head: [progress.head[0], said(language, 'result_scope'), said(language, 'tool_version'), ...progress.head.slice(3, -3),
+            said(language, 'view_consensus'), said(language, 'status_col'), said(language, 'actions_col')]},
+        prefix + ': the summary line with its numbers counted from the rows, and the heads of the progress');
+        /* The state of a row in the words of the dictionary: the four fixed states, or the one that waits with its two numbers. */
+        const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const waiting = new RegExp('^' + said(language, 'st_waiting', '(\\d+)', '(\\d+)').split('(\\d+)').map(escape).join('(\\d+)') + '$');
+        const states = [said(language, 'st_ready'), said(language, 'st_done'), said(language, 'st_blocked'), said(language, 'st_stale')];
+        for (const row of progress.rows) assert.ok(row.cells.some(cell => states.includes(cell) || waiting.test(cell)),
+          prefix + ': the state of a row in the words of the dictionary: ' + row.cells.join(' | '));
+        await shot(page, 'team-rob-70-' + language + '-adjudicator-progress', {whole: true});
+        await page.locator('#anTeamRobCompare-1').click();
+        await waitFor(page, selector => document.querySelectorAll(selector + ' tbody tr').length === 6, 'the comparison is drawn', {arg: COMPARE});
+        const sideRead = async () => {
+          const side = await comparisonShown(page);
+          return {head: [side.head[0], side.head.at(-1)], label: (await page.locator('label.an-team-rob-check').textContent()).trim(),
+            chips: side.lines.flatMap(line => line.chips).filter(Boolean)};
+        };
+        const side = await shows(sideRead, {...(await sideRead()), head: [said(language, 'domain_col'), said(language, 'agreement_col')], label: said(language, 'only_diff')},
+          prefix + ': the heads of the comparison and the box that asks for the differing domains only');
+        const words = [...JUDGEMENTS(language), said(language, 'not_assessed'), said(language, 'agree'), said(language, 'disagree')];
+        for (const chip of side.chips) assert.ok(words.includes(chip), prefix + ': a judgement in the words of the dictionary: ' + chip);
+        await shot(page, 'team-rob-71-' + language + '-adjudicator-comparison', {whole: true});
+        await page.locator('#anTeamRobTab-consensus').click();
+        await waitFor(page, () => !!document.querySelector('#anTeamRobConsensus table') && !document.querySelector('#anTeamRobConsensus [data-an-team-field]'), 'the list of the consensus records');
+        await waitFor(page, ([selector, word]) => [...document.querySelectorAll(selector + ' button')].some(button => button.textContent.trim() === word),
+          'the way to revise a consensus in the words of the dictionary', {arg: ['#anTeamRobConsensus', said(language, 'revise_consensus')]});
+        await shot(page, 'team-rob-72-' + language + '-adjudicator-consensus-list', {whole: true});
+        await toChart(page);
+        await waitFor(page, ([id, words]) => {
+          const node = document.getElementById(id);
+          return !!node && JSON.stringify([...node.querySelectorAll('option')].map(option => option.textContent.trim())) === JSON.stringify(words);
+        }, 'the options of the unit of a row in the words of the dictionary', {arg: ['anTeamRobChartUnit', [said(language, 'unit_study'), said(language, 'unit_record')]]});
+        await page.locator('#anTeamRobChartWhose').selectOption({label: coder.username});
+        await page.locator('#anTeamRobChartGo').click();
+        await chartDrawn(page, 2);
+        await shows(() => chartShown(page).then(chart => ({studies: chart.rows.map(row => row.study).sort(), buttons: chart.buttons.map(button => button[1])})),
+          {studies: ['Mountain study', 'River study'], buttons: [said(language, 'chart_go'), said(language, 'robvis_csv'), said(language, 'chart_json')]},
+          prefix + ': the chart of the coder with its buttons in the words of the dictionary');
+        assert.deepEqual(untranslated(language, await cardSpeech(page)), [], prefix + ': nothing on the chart is an English sentence, a key or Chinese');
+        await shot(page, 'team-rob-73-' + language + '-adjudicator-chart', {whole: true});
+        const mine = await open(browser, coder.token, {language});
+        opened.push(mine);
+        await translatedCard(mine, language, 'coder', prefix);
+        await waitFor(mine, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the coder\'s own assessments');
+        const headsRead = () => mine.locator('#anTeamRobMine th').evaluateAll(nodes => nodes.map(node => node.textContent.trim()));
+        const heads = await headsRead();
+        await shows(headsRead, [heads[0], heads[1], said(language, 'status_col'), said(language, 'actions_col')], prefix + ': the heads of the list');
+        await shot(mine, 'team-rob-74-' + language + '-coder-list', {whole: true});
+        await mine.locator('#anTeamRobAct-1-edit').click();
+        await waitFor(mine, () => !document.getElementById('anTeamRobForm').hidden, 'the form of the coder\'s assessment');
+        const form = await shows(() => formRead(mine), {...(await formRead(mine)), buttons: [said(language, 'save'), said(language, 'cancel')]},
+          prefix + ': the buttons of the form in the words of the dictionary');
+        for (const key of ['rationale', 'source_report', 'locator']) assert.ok(form.labels.some(text => text.includes(said(language, key))), prefix + ': the form names the field ' + key + ': ' + form.labels.join(' | '));
+        for (const name of ['low', 'some_concerns', 'high']) assert.ok(form.picks.includes(said(language, 'judgement_' + name)), prefix + ': a judgement of RoB 2 among the options of the form: ' + said(language, 'judgement_' + name));
+        assert.ok(form.picks.includes(said(language, 'choose')), prefix + ': the empty choice of a select in the words of the dictionary');
+        assert.deepEqual(untranslated(language, await cardSpeech(mine)), [], prefix + ': nothing on the form is an English sentence, a key or Chinese');
+        await shot(mine, 'team-rob-75-' + language + '-coder-form', {whole: true});
+        for (const page of opened) assert.deepEqual(page.pageErrors, [], prefix + ': no script error: ' + page.pageErrors.join('\n'));
+      } finally {
+        /* The pages of a language are closed with its check: the next language does not need them,
+         * and the browser need not hold them. */
+        for (const page of opened) await page.context().close().catch(() => {});
+      }
+    });
+
     /* ---- The whole way of three people in one sitting (the brief's item 11): a third study gets a
      * result; the two coders assess it each on their own; the adjudicator compares them side by side,
      * records a consensus and revises it, charts, runs a sensitivity analysis that really leaves one
@@ -2692,142 +2830,6 @@ async function main() {
         assert.equal(answer.text.includes(recordA.record_id), false, 'nor the first coder\'s record');
       }
     });
-    /* ---- The other languages. In French, Russian, Spanish, Japanese, Portuguese, German, Serbian
-     * (Cyrillic), Korean and Arabic the card of the adjudicator (the progress, the comparison, the
-     * list of the consensus records, the chart of one coder) and the card of the coder (the list and
-     * the form of an assessment) say what the dictionary says for that language: the banner, the
-     * tabs, the summary line with its numbers, the heads of the tables, the buttons, the options;
-     * nothing on either card is an English sentence of the review, a key of the review or Chinese
-     * (Japanese writes the characters it shares with Chinese); the Arabic page is laid out from
-     * right to left. One check for a language; the pages of a language are closed with its check. ---- */
-    /* Reads what a part of the card shows until it is what the dictionary says (the card is drawn
-     * again when its data is asked afresh, and for a moment it shows less); red, with what the card
-     * shows, when it never is. */
-    const shows = async (read, expected, label) => {
-      const deadline = Date.now() + 15000;
-      let actual;
-      while (Date.now() < deadline) {
-        actual = await read();
-        if (JSON.stringify(actual) === JSON.stringify(expected)) return actual;
-        await new Promise(resolve => setTimeout(resolve, 150));
-      }
-      assert.deepEqual(actual, expected, label);
-      return actual;
-    };
-    /* Opens the card of the review as the role asked and waits until its banner, its tabs and its
-     * first line are the words of the dictionary for the language. */
-    const translatedCard = async (page, language, role, prefix) => {
-      await pickTheTask(page, team);
-      await learned(page);
-      await review(page);
-      await settled(page, role);
-      assert.deepEqual([await page.evaluate(() => window.AnalysisRobShared.role()), await hashIs(page, 'team-rob')], [role, true], 'the card of the review is on screen');
-      const tabs = role === 'reconciler' ? ['tab_overview', 'tab_compare', 'tab_consensus', 'tab_chart', 'tab_sensitivity', 'tab_export'] : ['tab_mine'];
-      const read = () => page.evaluate(([banner, tabs, lede]) => ({
-        banner: document.querySelector(banner).textContent.trim(),
-        tabs: [...document.querySelectorAll(tabs)].map(tab => tab.textContent.trim()),
-        lede: document.querySelector(lede).textContent.trim(),
-      }), [BANNER, TABS, '#anTeamRobLede']);
-      await shows(read, {banner: said(language, role === 'reconciler' ? 'reconciler_banner' : 'coder_banner'), lede: said(language, 'lede'),
-        tabs: tabs.map(key => said(language, key))}, prefix + ': the banner, the tabs and the first line in the words of the dictionary');
-      assert.deepEqual(untranslated(language, await cardSpeech(page)), [], prefix + ': nothing of the card is an English sentence, a key or Chinese');
-    };
-    /* What the progress shows: the summary line, the heads, and every row with its state and its cells. */
-    const progressRead = page => page.evaluate(selector => {
-      const table = document.querySelector(selector)?.querySelector('table');
-      return { summary: document.getElementById('anTeamRobSummary')?.textContent.trim() || '',
-        head: table ? [...table.querySelectorAll('thead th')].map(cell => cell.textContent.trim()) : [],
-        rows: table ? [...table.querySelectorAll('tbody tr')].map(row => ({state: row.getAttribute('data-an-team-state'),
-          cells: [...row.querySelectorAll('td')].map(cell => cell.textContent.trim())})) : [] };
-    }, OVERVIEW);
-    /* What the form of an assessment shows: its two buttons, the names of its fields, the options of its selects. */
-    const formRead = page => page.evaluate(() => ({
-      buttons: ['anTeamRobSave', 'anTeamRobCancel'].map(id => document.getElementById(id).textContent.trim()),
-      labels: [...document.querySelectorAll('#anTeamRobForm [data-an-team-field]')]
-        .flatMap(node => [node.getAttribute('aria-label'), node.labels?.[0]?.textContent].filter(Boolean).map(text => text.trim())),
-      picks: [...document.querySelectorAll('#anTeamRobForm select')].flatMap(node => [...node.querySelectorAll('option')].map(option => option.textContent.trim())) }));
-    for (const language of OTHER_LANGUAGES) await check(`the card of the adjudicator and the card of the coder speak ${LANGUAGE_NAMES[language]}: what the dictionary says, and no English sentence, no key and no Chinese on either`, async () => {
-      const prefix = LANGUAGE_NAMES[language];
-      const opened = [];
-      try {
-        const page = await open(browser, adjudicator.token, {language});
-        opened.push(page);
-        await translatedCard(page, language, 'reconciler', prefix);
-        assert.equal(await page.evaluate(() => document.documentElement.dir), language === 'ar' ? 'rtl' : 'ltr', 'the page is laid out in the direction of the language');
-        assert.equal(await page.locator(CARD).evaluate(node => getComputedStyle(node).direction), language === 'ar' ? 'rtl' : 'ltr', 'and the card with it');
-        await progressDrawn(page);
-        let progress = await progressRead(page);
-        const count = state => progress.rows.filter(row => row.state === state).length;
-        /* The summary line says its numbers, counted from the rows, in the words of the dictionary; the
-         * heads say the result scope and the tool after the study, and the consensus, the state and
-         * the actions at the end (the other heads are the names of the assessors). */
-        progress = await shows(() => progressRead(page), {...progress,
-          summary: said(language, 'summary', progress.rows.length, count('done'), count('ready'), count('waiting')),
-          head: [progress.head[0], said(language, 'result_scope'), said(language, 'tool_version'), ...progress.head.slice(3, -3),
-            said(language, 'view_consensus'), said(language, 'status_col'), said(language, 'actions_col')]},
-        prefix + ': the summary line with its numbers counted from the rows, and the heads of the progress');
-        /* The state of a row in the words of the dictionary: the four fixed states, or the one that waits with its two numbers. */
-        const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const waiting = new RegExp('^' + said(language, 'st_waiting', '(\\d+)', '(\\d+)').split('(\\d+)').map(escape).join('(\\d+)') + '$');
-        const states = [said(language, 'st_ready'), said(language, 'st_done'), said(language, 'st_blocked'), said(language, 'st_stale')];
-        for (const row of progress.rows) assert.ok(row.cells.some(cell => states.includes(cell) || waiting.test(cell)),
-          prefix + ': the state of a row in the words of the dictionary: ' + row.cells.join(' | '));
-        await shot(page, 'team-rob-70-' + language + '-adjudicator-progress', {whole: true});
-        await page.locator('#anTeamRobCompare-1').click();
-        await waitFor(page, selector => document.querySelectorAll(selector + ' tbody tr').length === 6, 'the comparison is drawn', {arg: COMPARE});
-        const sideRead = async () => {
-          const side = await comparisonShown(page);
-          return {head: [side.head[0], side.head.at(-1)], label: (await page.locator('label.an-team-rob-check').textContent()).trim(),
-            chips: side.lines.flatMap(line => line.chips).filter(Boolean)};
-        };
-        const side = await shows(sideRead, {...(await sideRead()), head: [said(language, 'domain_col'), said(language, 'agreement_col')], label: said(language, 'only_diff')},
-          prefix + ': the heads of the comparison and the box that asks for the differing domains only');
-        const words = [...JUDGEMENTS(language), said(language, 'not_assessed'), said(language, 'agree'), said(language, 'disagree')];
-        for (const chip of side.chips) assert.ok(words.includes(chip), prefix + ': a judgement in the words of the dictionary: ' + chip);
-        await shot(page, 'team-rob-71-' + language + '-adjudicator-comparison', {whole: true});
-        await page.locator('#anTeamRobTab-consensus').click();
-        await waitFor(page, () => !!document.querySelector('#anTeamRobConsensus table') && !document.querySelector('#anTeamRobConsensus [data-an-team-field]'), 'the list of the consensus records');
-        await waitFor(page, ([selector, word]) => [...document.querySelectorAll(selector + ' button')].some(button => button.textContent.trim() === word),
-          'the way to revise a consensus in the words of the dictionary', {arg: ['#anTeamRobConsensus', said(language, 'revise_consensus')]});
-        await shot(page, 'team-rob-72-' + language + '-adjudicator-consensus-list', {whole: true});
-        await toChart(page);
-        await waitFor(page, ([id, words]) => {
-          const node = document.getElementById(id);
-          return !!node && JSON.stringify([...node.querySelectorAll('option')].map(option => option.textContent.trim())) === JSON.stringify(words);
-        }, 'the options of the unit of a row in the words of the dictionary', {arg: ['anTeamRobChartUnit', [said(language, 'unit_study'), said(language, 'unit_record')]]});
-        await page.locator('#anTeamRobChartWhose').selectOption({label: coder.username});
-        await page.locator('#anTeamRobChartGo').click();
-        await chartDrawn(page, 2);
-        await shows(() => chartShown(page).then(chart => ({studies: chart.rows.map(row => row.study).sort(), buttons: chart.buttons.map(button => button[1])})),
-          {studies: ['Mountain study', 'River study'], buttons: [said(language, 'chart_go'), said(language, 'robvis_csv'), said(language, 'chart_json')]},
-          prefix + ': the chart of the coder with its buttons in the words of the dictionary');
-        assert.deepEqual(untranslated(language, await cardSpeech(page)), [], prefix + ': nothing on the chart is an English sentence, a key or Chinese');
-        await shot(page, 'team-rob-73-' + language + '-adjudicator-chart', {whole: true});
-        const mine = await open(browser, coder.token, {language});
-        opened.push(mine);
-        await translatedCard(mine, language, 'coder', prefix);
-        await waitFor(mine, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the coder\'s own assessments');
-        const headsRead = () => mine.locator('#anTeamRobMine th').evaluateAll(nodes => nodes.map(node => node.textContent.trim()));
-        const heads = await headsRead();
-        await shows(headsRead, [heads[0], heads[1], said(language, 'status_col'), said(language, 'actions_col')], prefix + ': the heads of the list');
-        await shot(mine, 'team-rob-74-' + language + '-coder-list', {whole: true});
-        await mine.locator('#anTeamRobAct-1-edit').click();
-        await waitFor(mine, () => !document.getElementById('anTeamRobForm').hidden, 'the form of the coder\'s assessment');
-        const form = await shows(() => formRead(mine), {...(await formRead(mine)), buttons: [said(language, 'save'), said(language, 'cancel')]},
-          prefix + ': the buttons of the form in the words of the dictionary');
-        for (const key of ['rationale', 'source_report', 'locator']) assert.ok(form.labels.some(text => text.includes(said(language, key))), prefix + ': the form names the field ' + key + ': ' + form.labels.join(' | '));
-        for (const name of ['low', 'some_concerns', 'high']) assert.ok(form.picks.includes(said(language, 'judgement_' + name)), prefix + ': a judgement of RoB 2 among the options of the form: ' + said(language, 'judgement_' + name));
-        assert.ok(form.picks.includes(said(language, 'choose')), prefix + ': the empty choice of a select in the words of the dictionary');
-        assert.deepEqual(untranslated(language, await cardSpeech(mine)), [], prefix + ': nothing on the form is an English sentence, a key or Chinese');
-        await shot(mine, 'team-rob-75-' + language + '-coder-form', {whole: true});
-        for (const page of opened) assert.deepEqual(page.pageErrors, [], prefix + ': no script error: ' + page.pageErrors.join('\n'));
-      } finally {
-        /* The pages of a language are closed with its check: the next language does not need them,
-         * and the browser need not hold them. */
-        for (const page of opened) await page.context().close().catch(() => {});
-      }
-    });
-
 
     /* ---- QUADAS-2 against the template of robvis: said by the one who checked robvis. The template
      * takes Study, D1-D4 and Overall; the table this page writes for QUADAS-2 has A1-A3 and no
