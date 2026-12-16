@@ -1009,6 +1009,101 @@ test('every line of the dictionary of the review has its key and its ten languag
   for (const line of lines) assert.equal(line.split('|').length, 11, line.slice(0, 40) + ': the key and ten languages');
 });
 
+/* ---------- the wording of the review, as the independent review settled it ---------- */
+/* Serbian has two words for an assessment. The review settled on процена, the word the navigation
+ * dictionary uses in the name of the tool; the family of оцена (the noun and its verb) is out.
+ * оцењено (assessed, not assessed) is another word and stays. (The look-behind is written with
+ * \p{L} because \b knows ASCII letters only.) */
+const OTHER_WORD_FOR_ASSESSMENT = /(?<![\p{L}])[Оо]цен/u;
+test('Serbian says процена for an assessment in every sentence, the word the navigation uses in the name of the tool, never оцена', () => {
+  const rows = dictionary(['analysis_rob_shared_locale.js']);
+  const at = LANGUAGES.indexOf('sr');
+  const otherWord = [];
+  let sentences = 0;
+  for (const [key, row] of rows) {
+    if (OTHER_WORD_FOR_ASSESSMENT.test(row[at])) otherWord.push(key);
+    if (/[Пп]роцен/.test(row[at])) sentences += 1;
+  }
+  assert.deepEqual(otherWord, [], 'the family of оцена is not used any more');
+  assert.ok(sentences >= 30, 'процена is the word of the review in many sentences: ' + sentences);
+  assert.match(read('navigation_locale.js'), /Заједничка процена у тиму/, 'the navigation dictionary names the tool with the same word');
+  assert.match(rows.get('robTeam.go_team')[at], /заједничку процену у тиму/, 'the sentence that opens the tool names it as the navigation does');
+  assert.match(rows.get('robTeam.not_assessed')[at], /оцењено/, 'not assessed keeps its own word');
+});
+
+/* The sentence that says the consensus does not reach the tables of GRADE and SoF names the column
+ * as the table of the SoF does (assessment_tables_locale.js); it is the column of the limitations
+ * of the studies, not a column of the risk of bias. Four languages said "automatically" where the
+ * English does not; they do not any more. */
+const SOF_COLUMN = {
+  fr: 'limites des études', ru: 'ограничения исследований', es: 'limitaciones de los estudios',
+  pt: 'limitações dos estudos', de: 'Studienlimitationen', sr: 'ограничења студија'
+};
+const AUTOMATICALLY = {fr: 'automatiqu', de: 'automatisch', sr: 'аутоматск'};
+test('the sentence about the column of the tables of GRADE and SoF names the column as the SoF table does, and does not say "automatically" where the English does not', () => {
+  const row = dictionary(['analysis_rob_shared_locale.js']).get('robTeam.sof_note');
+  const table = read('assessment_tables_locale.js').split('\n').find(line => line.startsWith('sof.judgment.component_rob|')).split('|');
+  assert.equal(table.length, 11, 'the public row of the column of the SoF');
+  const {text, lines} = arabicOfReview();
+  assert.match(text, /'GRADE 研究局限性输入': '[^']*محدوديات الدراسة/, 'the Arabic table names the column of GRADE with this word');
+  for (const [language, name] of Object.entries(SOF_COLUMN)) {
+    const at = LANGUAGES.indexOf(language);
+    assert.ok(table[at + 1].toLowerCase().includes(name.toLowerCase()), language + ': the SoF table calls the column ' + name + ': ' + table[at + 1]);
+    assert.ok(row[at].toLowerCase().includes(name.toLowerCase()), language + ': the sentence names the column ' + name + ': ' + row[at]);
+  }
+  assert.ok(lines.get('robTeam.sof_note').includes('محدوديات الدراسة'), 'Arabic: the sentence names the column');
+  for (const [language, word] of Object.entries(AUTOMATICALLY)) {
+    assert.equal(row[LANGUAGES.indexOf(language)].includes(word), false, language + ': no ' + word);
+  }
+  assert.equal(lines.get('robTeam.sof_note').includes('تلقائي'), false, 'Arabic: no تلقائي');
+});
+
+/* The buttons of the review in Arabic start with a verb in the imperative, as the other buttons of
+ * the card do; two lines of Arabic never read the same. */
+const ARABIC_BUTTONS = {
+  use_as_base: 'ابدأ', use_this: 'استخدم', chart_by_record: 'أنشئ', record_consensus: 'سجّل', revise_consensus: 'عدّل'
+};
+test('five buttons of the review in Arabic start with a verb in the imperative, and no two lines of Arabic read the same', () => {
+  const {lines} = arabicOfReview();
+  for (const [key, verb] of Object.entries(ARABIC_BUTTONS)) {
+    const line = lines.get('robTeam.' + key);
+    assert.ok(line, 'robTeam.' + key + ' has its line of Arabic');
+    assert.equal(line.split(' ')[0], verb, 'robTeam.' + key + ' starts with the imperative ' + verb);
+  }
+  const seen = new Map();
+  for (const [key, line] of lines) {
+    assert.equal(seen.has(line), false, key + ' and ' + seen.get(line) + ' read the same in Arabic');
+    seen.set(line, key);
+  }
+});
+
+/* The hint over the button of the chart says "choose" once: what to choose, then the button to press. */
+test('the Japanese hint of the chart says 選び once and ends with the button to press', () => {
+  const cell = dictionary(['analysis_rob_shared_locale.js']).get('robTeam.chart_hint')[LANGUAGES.indexOf('ja')];
+  assert.equal((cell.match(/選[びん]/g) || []).length, 1, cell);
+  assert.match(cell, /「グラフを描画」を押してください。$/, cell);
+});
+
+/* The label over the unit of a row asks what a row represents. "Unit of a row" read as a question
+ * in no language; each language now speaks of a row and asks what it is. */
+const SPEAKS_OF_A_ROW = {
+  fr: /\bligne\b/, ru: /строк/, es: /\bfila\b/, ja: /行/, pt: /\blinha\b/, de: /\bZeile\b/, sr: /\sред(\s|$)/, ko: /행/, ar: /صف/
+};
+const WORD_FOR_UNIT = {
+  fr: /Unité/, ru: /Единица/, es: /Unidad/, ja: /単位/, pt: /Unidade/, de: /Einheit/, sr: /Јединица/, ko: /단위/, ar: /وحدة/
+};
+test('the label of the unit of a row asks what a row represents in every language', () => {
+  const row = dictionary(['analysis_rob_shared_locale.js']).get('robTeam.chart_unit');
+  assert.equal(row[LANGUAGES.indexOf('en')], 'What a row represents');
+  assert.equal(row[0], '按什么出图', 'the Chinese is the sentence it always was');
+  const arabic = arabicOfReview().lines.get('robTeam.chart_unit');
+  const cells = [...OTHER_LANGUAGES.map((language, at) => [language, row[at + 2]]), ['ar', arabic]];
+  for (const [language, cell] of cells) {
+    assert.match(cell, SPEAKS_OF_A_ROW[language], language + ': the label speaks of a row: ' + cell);
+    assert.doesNotMatch(cell, WORD_FOR_UNIT[language], language + ': the label is not the unit of a row: ' + cell);
+  }
+});
+
 /* ---------- the analysis page: where the address of the review leads ---------- */
 function navigationPage() {
   const registry = registryPage();
