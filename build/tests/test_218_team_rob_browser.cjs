@@ -1931,7 +1931,15 @@ async function main() {
       return sent;
     }
     const chartDrawn = (page, rows) => waitFor(page, count => document.querySelectorAll('#anTeamRobChart tbody tr').length === count, 'the traffic-light table with ' + rows + ' row(s)', { arg: rows });
-    const toChart = async page => { await page.locator('#anTeamRobTab-chart').click(); await waitFor(page, () => !!document.getElementById('anTeamRobChartGo'), 'the controls of the chart'); };
+    /* Chooses a tab: on the strip where the strip is shown; where it is not (narrower than 720
+       pixels) from the select that stands in for it and says the same. */
+    const chooseTab = async (page, key) => {
+      /* The tab is waited for: a page just opened may not have drawn the tabs yet. */
+      await waitFor(page, key => [...document.querySelectorAll('#anTeamRobTabs [data-an-team-tab], #anTeamRobTabPick option')].some(node => (node.dataset.anTeamTab || node.value) === key), 'the tab is offered', { arg: key });
+      if (await page.locator('#anTeamRobTabPick').isVisible()) await page.locator('#anTeamRobTabPick').selectOption(key);
+      else await page.locator('#anTeamRobTab-' + key).click();
+    };
+    const toChart = async page => { await chooseTab(page, 'chart'); await waitFor(page, () => !!document.getElementById('anTeamRobChartGo'), 'the controls of the chart'); };
     /* The part of a file name a label gives: what the page is expected to make of the scope and the tool. */
     const fileNamePart = text => String(text).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
     const HINT_ZH = '选好范围、工具和看谁，点「出图」。', HINT_EN = 'Choose the result scope, the tool and whose judgements, then draw the chart.';
@@ -2149,8 +2157,8 @@ async function main() {
     /* The saved analyses are read after the tab is drawn: wait for the list to have the expected number of lines (or to say there is none). */
     const runsListed = (page, count) => waitFor(page, count => document.querySelectorAll('#anTeamRobRuns li').length === count, 'the saved analyses are listed', { arg: count });
     const resultDrawn = (page, lines) => waitFor(page, count => document.querySelectorAll('#anTeamRobSensitivity tbody tr').length === count, 'the result of the analysis with ' + lines + ' line(s)', { arg: lines });
-    const toSensitivity = async page => { await page.locator('#anTeamRobTab-sensitivity').click(); await sensitivityDrawn(page); };
-    const toExport = async page => { await page.locator('#anTeamRobTab-export').click(); await waitFor(page, () => !!document.getElementById('anTeamRobExportBody'), 'the export tab is drawn'); };
+    const toSensitivity = async page => { await chooseTab(page, 'sensitivity'); await sensitivityDrawn(page); };
+    const toExport = async page => { await chooseTab(page, 'export'); await waitFor(page, () => !!document.getElementById('anTeamRobExportBody'), 'the export tab is drawn'); };
     const three = value => Number.isFinite(value) ? String(Number(value.toFixed(3))) : '—';
     /* A file the page downloads: its name, its size, its first bytes (a Word or PowerPoint file is a zip and starts with PK), its text when it has one. When a place for the shots is given, the file itself is kept beside them (under downloads/), to be opened by hand. */
     const downloaded = async (page, click, text) => {
@@ -2395,6 +2403,129 @@ async function main() {
       await shot(narrow, 'team-rob-65-sensitivity-forced-colours', { whole: true });
     });
 
+    /* ---- The whole way of three people in one sitting (the brief's item 11): a third study gets a
+     * result; the two coders assess it each on their own; the adjudicator compares them side by side,
+     * records a consensus and revises it, charts, runs a sensitivity analysis that really leaves one
+     * study out, and exports; the owner (an assessor, not an adjudicator) sees the same in both views.
+     * Where it stops is kept and said at the very end, where the log keeps it. ---- */
+    const theFlow = async () => {
+      /* A third study of the result scope, with a result of its own (as the owner would enter it). */
+      const keys = (await must(team.base + '/articles', { token: owner.token })).articles.map(article => article.zotero_key);
+      await must(team.base + '/analysis/studies', { method: 'POST', token: owner.token, body: { id: 'TR-S3', label: 'Forest study', reports: [keys[0]] } });
+      await must(team.base + '/analysis/effects', { method: 'POST', token: owner.token, body: { study_id: 'TR-S3', comparison: 'Treatment vs control', outcome: 'Mortality', timepoint: '12 months',
+        measure: 'MD', estimate: 2.0, se: 0.2, source_key: keys[0], effect_direction: 'first_vs_second' } });
+      /* Each coder assesses it on the coder's own page: the form opens from the row of the study. */
+      const assess = async (page, role) => {
+        await comeBack(page, role);
+        await waitFor(page, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 3, 'the new study is in the list of ' + role);
+        await page.locator('#anTeamRobAct-2-start').click();
+        await waitFor(page, () => !document.getElementById('anTeamRobForm').hidden, 'the form of a new assessment');
+        assert.equal(await page.locator(field('study')).inputValue(), 'TR-S3', 'the study of the row is chosen');
+        await page.locator(field('tool')).selectOption({ label: 'RoB 2 · 2019-08-22 · 分配效应' });
+        await fillJudgements(page);
+        await page.locator(field('locator')).fill('Table 3, page 7');
+        await page.locator('#anTeamRobSave').click();
+        await waitFor(page, () => document.getElementById('anTeamRobForm').hidden, 'the assessment is saved', { timeout: 15000 });
+      };
+      await assess(mine, 'coder');
+      await assess(pageB, 'coder');
+      const recordsNow = async () => (await must(team.base + RECORDS, { token: adjudicator.token })).records;
+      const assessed = (await recordsNow()).filter(row => row.study_id === 'TR-S3' && row.record_kind !== 'consensus');
+      assert.deepEqual(assessed.map(row => row.reviewer_id).sort(), [coder.username, other.username].sort(), 'two independent assessments of the new study');
+      note('the flow: the two assessments of the new study', assessed.map(row => [row.reviewer_id, row.framework]));
+      /* The adjudicator: the progress counts it ready to compare; the comparison shows the two side by side; a consensus is recorded from there. Its overall judgement is the one of the three the other two studies do not carry, so that the analysis below leaves exactly this study out. */
+      const carried = (await recordsNow()).filter(row => row.record_kind === 'consensus').map(row => row.overall.judgement);
+      const word = ['low', 'some concerns', 'high'].find(judgement => !carried.includes(judgement));
+      await comeBack(chartPage, 'reconciler');
+      /* The card opens on the tab it left: the progress is chosen. */
+      await chooseTab(chartPage, 'overview');
+      await progressDrawn(chartPage);
+      await waitFor(chartPage, () => document.querySelectorAll('#anTeamRobOverview .an-team-rob-progress tbody tr').length === 3, 'the new study is a row of the progress');
+      assert.deepEqual(await wayShown(chartPage.locator('#anTeamRobRecord-2')), ['录共识', false, ''], 'two people assessed it: a consensus can be recorded');
+      await chartPage.locator('#anTeamRobCompare-2').click();
+      await comparisonDrawn(chartPage);
+      assert.deepEqual(await chartPage.locator('#anTeamRobCompare tbody tr').first().locator('.an-team-rob-judgement').allTextContents(), ['低', '低'], 'the two coders side by side on the first domain');
+      await chartPage.locator('#anTeamRobRecord').click();
+      await formOnScreen(chartPage);
+      await chartPage.locator('#anTeamRobBase-0').click();
+      await chartPage.locator(field('coverall')).selectOption(word);
+      await chartPage.locator(field('consensus_rationale')).fill('Agreed after a call about the new study.');
+      await chartPage.locator('#anTeamRobConsensusSave').click();
+      await listOnScreen(chartPage);
+      const first = (await recordsNow()).find(row => row.record_kind === 'consensus' && row.study_id === 'TR-S3');
+      assert.deepEqual([first.revision, first.overall.judgement], [1, word], 'the consensus is recorded');
+      /* Revised: the way to it is on the row of the list; the change is the next revision. */
+      await chartPage.locator('#anTeamRobConsensus-2-revise').click();
+      await formOnScreen(chartPage);
+      await chartPage.locator(field('consensus_rationale')).fill('Revised the next day: the report of the new study was checked with the authors.');
+      await chartPage.locator('#anTeamRobConsensusSave').click();
+      await listOnScreen(chartPage);
+      const second = (await recordsNow()).find(row => row.record_kind === 'consensus' && row.study_id === 'TR-S3');
+      assert.deepEqual([second.record_id === first.record_id, second.revision], [true, 2], 'the same consensus, one revision further');
+      note('the flow: the consensus of the new study', [word, first.revision, second.revision]);
+      /* The chart of the consensus: three rows now. */
+      await toChart(chartPage);
+      await chartPage.locator('#anTeamRobChartWhose').selectOption({ label: '共识' });
+      const drawn = watchChart(chartPage);
+      await chartPage.locator('#anTeamRobChartGo').click();
+      await chartDrawn(chartPage, 3);
+      assert.deepEqual([(await chartShown(chartPage)).rows.map(row => row.study).sort(), drawn.length], [['River study', 'Mountain study', 'Forest study'].sort(), 1]);
+      /* From here the result scope holds three results: what the later checks hold as its references is read from this request. */
+      chartRefs = drawn[0].body.result_refs;
+      note('the flow: the chart of the three studies', { rows: (await chartShown(chartPage)).rows.map(row => row.study), references: chartRefs.length });
+      /* The analysis excludes the judgement only the new study carries: one study is left out, and the second line says so. */
+      await toSensitivity(chartPage);
+      await chartPage.locator('#anTeamRobSenModel').selectOption('fixed');
+      await chartPage.locator('[data-an-team-exclude="' + word + '"]').check();
+      const asked = watchSensitivity(chartPage);
+      await chartPage.locator('#anTeamRobSenRun').click();
+      await resultDrawn(chartPage, 2);
+      const shown = await sensitivityShown(chartPage);
+      const newest = (await must(team.base + RECORDS + '/runs?limit=20', { token: adjudicator.token })).runs[0];
+      assert.deepEqual([asked.filter(item => item.method === 'POST').length, shown.rows[0].slice(0, 2), shown.rows[1].slice(0, 2), shown.rows[1][4], newest.n_studies],
+        [1, ['全部研究', '3'], ['排除后', '2'], 'Forest study', 3], 'all three studies, then two after the exclusion, the one left out named');
+      await shot(chartPage, 'team-rob-78-flow-analysis-leaves-one-out', { whole: true });
+      /* The export of that analysis, in a file. */
+      await toExport(chartPage);
+      /* The tab of the export keeps the analysis picked before: the one just made is chosen. */
+      await waitFor(chartPage, () => !!document.getElementById('anTeamRobExportRun'), 'the pick of the saved analyses');
+      await chartPage.locator('#anTeamRobExportRun').selectOption(newest.run_id);
+      const file = await downloaded(chartPage, () => chartPage.locator('#anTeamRobExport-csv').click(), true);
+      assert.deepEqual([file.name, file.bytes > 100, /Forest|TR-S3/.test(file.text)], ['reviewflow_run_' + newest.run_id + '.csv', true, true], 'the CSV of the analysis speaks of the study left out');
+      /* The owner, an assessor and not an adjudicator: the new study in the progress in both views (the owner's own only, then everyone's), and the chart. */
+      const own = await open(browser, owner.token);
+      pages.push(own);
+      await pickTheTask(own, team);
+      await learned(own);
+      await review(own);
+      await settled(own, 'owner');
+      /* The owner is an assessor: the review opens on the tab of the owner's own assessments; the progress is chosen. */
+      await chooseTab(own, 'overview');
+      await waitFor(own, () => document.querySelectorAll('#anTeamRobOverview .an-team-rob-progress tbody tr').length === 3, 'the new study is a row of the progress for the owner');
+      const rowOf = async page => page.locator('#anTeamRobOverview .an-team-rob-progress tbody tr').nth(2).evaluate(row => [row.children[0].textContent.trim(), [...row.children].at(-3).textContent.trim(), row.querySelectorAll('.an-team-rob-assessed').length]);
+      const folded = await rowOf(own);
+      await own.locator('#anTeamRobShowAll').waitFor({ state: 'visible', timeout: 15000 });
+      await own.locator('#anTeamRobShowAll').click();
+      await waitFor(own, () => document.querySelectorAll('#anTeamRobOverview .an-team-rob-progress tbody tr')[2].querySelectorAll('.an-team-rob-assessed').length === 2, 'everyone\'s assessments are shown');
+      const everyoneShown = await rowOf(own);
+      note('the new study in the two views of the owner', { folded, everyoneShown });
+      assert.deepEqual([folded[0], folded[2], everyoneShown[0], everyoneShown[2], everyoneShown[1] !== '—'], ['Forest study', 0, 'Forest study', 2, true],
+        'the owner did not assess it: nothing in the owner\'s own view, both coders in the view of everyone, the consensus counted');
+      await toChart(own);
+      /* The tool of the three consensus records: RoB 2, though the first tool offered may be another one. */
+      const rob2 = await own.locator('#anTeamRobChartTool option').evaluateAll(nodes => nodes.map(node => node.value).find(value => value.includes('RoB 2')));
+      if (rob2) await own.locator('#anTeamRobChartTool').selectOption(rob2);
+      await own.locator('#anTeamRobChartWhose').selectOption({ label: '共识' });
+      await own.locator('#anTeamRobChartGo').click();
+      await chartDrawn(own, 3);
+      assert.deepEqual((await chartShown(own)).rows.length, 3, 'the owner draws the chart of the three');
+    };
+    let flowStopped = null;
+    await check('three people in one sitting: the two coders assess a new study each on their own, the adjudicator compares, records and revises a consensus, charts, runs an analysis that leaves one study out and exports it; the owner sees the same', async () => {
+      try { await theFlow(); } catch (error) { flowStopped = [String(error.message || error).split('\n')[0].slice(0, 300), String(error.stack || '').split('\n').slice(1, 3).join(' ').slice(0, 300)]; throw error; }
+    });
+
+
     await check('two consensus records of one study in one set: the server refuses one row per study, the page says why and names the study, and offers one row per assessment, which is drawn with the revision of each record; robvis would not take it', async () => {
       /* A second consensus of the Mountain study, made through the API as the adjudicator, in the set of the first. (The River study has a consensus of its own by now, in the same set: it is one more row where the chart goes one row per record.) */
       const first = (await must(team.base + RECORDS, { token: adjudicator.token })).records.find(row => row.record_kind === 'consensus' && row.study_id === 'TR-S2');
@@ -2417,13 +2548,13 @@ async function main() {
           [['anTeamRobChartGo', '出图', false], ['anTeamRobChartByRecord', '按记录出图', false]]]);
       await shot(chartPage, 'team-rob-57-chart-one-row-per-study-refused', { whole: true });
       await chartPage.locator('#anTeamRobChartByRecord').click();
-      await chartDrawn(chartPage, 3);
+      await chartDrawn(chartPage, 4);
       shown = await chartShown(chartPage);
       assert.deepEqual([asked.length, asked[1].body.statistical_unit, asked[1].body.result_refs, asked[1].body.selector], [2, 'assessment_record', chartRefs, asked[0].body.selector],
         'asked again with the same references, one row per assessment');
       assert.deepEqual([shown.rows.map(row => row.study).sort(), shown.status, shown.ambiguous, shown.limit, shown.picks.anTeamRobChartUnit.value, shown.caption],
-        [['Mountain study · 第 1 版', 'Mountain study · 第 3 版', 'River study · 第 1 版'].sort(), '', '', '这份数据不能直接导入 robvis：robvis 要一项研究一行，这里同一项研究不止一行', 'assessment_record', chartScope + ' · ' + chartTool + ' · 共识'],
-        'a row per record with its revision (the River study has one record), and why robvis would not take it');
+        [['Mountain study · 第 1 版', 'Mountain study · 第 3 版', 'River study · 第 1 版', 'Forest study · 第 2 版'].sort(), '', '', '这份数据不能直接导入 robvis：robvis 要一项研究一行，这里同一项研究不止一行', 'assessment_record', chartScope + ' · ' + chartTool + ' · 共识'],
+        'a row per record with its revision (the River study and the Forest study have one each), and why robvis would not take it');
       for (const row of shown.rows) for (const cell of row.cells) assert.match(cell.tone, /^t-(low|mid|high|mute)$/);
       assert.deepEqual(await focusOn(chartPage), { id: 'anTeamRobChartGo', field: '' }, 'the button that offered one row per assessment is gone with the body: the button of the chart has the focus');
       await shot(chartPage, 'team-rob-58-chart-one-row-per-assessment', { whole: true });
@@ -2494,7 +2625,7 @@ async function main() {
       note('the routes of the review the second coder\'s page was answered by', routes);
       assert.deepEqual(routes, ['GET ', 'GET /catalog'], 'the catalog and the list of the records: the progress and the comparison are made of these two');
       const last = JSON.parse(network.answers.filter(answer => answer.route.endsWith(RECORDS)).at(-1).text);
-      assert.deepEqual(last.records.map(row => row.reviewer_id), [other.username], 'the coder\'s own assessment only, though others assessed too');
+      assert.deepEqual([last.records.length, last.records.every(row => row.reviewer_id === other.username)], [2, true], 'the coder\'s own assessments only, though others assessed too');
       for (const answer of network.answers) {
         assert.equal(answer.text.includes(wordA), false, 'the word of the first coder is in no answer');
         assert.equal(answer.text.includes(recordA.record_id), false, 'nor the first coder\'s record');
@@ -2538,6 +2669,399 @@ async function main() {
       assert.deepEqual(shown.buttons.slice(1).map(button => button[1]), ['下载 robvis 导入表（CSV）', '下载图表数据（JSON）'], 'the downloads stay');
       await shot(chartPage, 'team-rob-69-chart-quadas-robvis-limit', { whole: true });
     });
+    /* ---- Narrower than 720 pixels, the keyboard, and a language written from right to left. ---- */
+    const OPEN_TABS = ['overview', 'compare', 'consensus', 'chart', 'sensitivity', 'export'];
+    const layoutOf = page => page.evaluate(() => {
+      const pick = document.getElementById('anTeamRobTabPick'), strip = document.getElementById('anTeamRobTabs');
+      const wrap = document.querySelector('#anTeamRobPanel .an-team-rob-scroll');
+      return { width: window.innerWidth, page: document.documentElement.scrollWidth, pick: pick && getComputedStyle(pick).display, strip: strip && getComputedStyle(strip).display,
+        same: pick?.selectedOptions?.[0]?.textContent.trim() === document.querySelector('#anTeamRobTabs [aria-selected="true"]')?.textContent.trim(),
+        wrap: wrap ? [wrap.tabIndex, wrap.getAttribute('aria-label'), wrap.scrollWidth > wrap.clientWidth] : null,
+        heads: [...document.querySelectorAll('#anTeamRobPanel .an-team-rob-progress thead th')].map(th => [Math.round(th.getBoundingClientRect().width), Math.round(th.getBoundingClientRect().height)]) };
+    });
+    /* The comparison as cards: the head of the table is gone, a line is a block, the first cell says whose it is and the last what it is. */
+    const cardsOf = page => page.evaluate(() => {
+      const table = document.querySelector('#anTeamRobCompare table');
+      const first = table.querySelector('tbody tr'), cell = first.querySelector('td.an-team-rob-given'), last = first.lastElementChild;
+      return { head: getComputedStyle(table.tHead).display, row: getComputedStyle(first).display, rows: table.tBodies[0].rows.length,
+        who: getComputedStyle(cell, '::before').content, what: getComputedStyle(last, '::before').content, text: last.textContent.trim() };
+    });
+    const openNarrow = async (options, role) => {
+      const page = await open(browser, adjudicator.token, options);
+      pages.push(page);
+      await pickTheTask(page, team);
+      await learned(page);
+      await review(page);
+      await settled(page, role);
+      return page;
+    };
+    await check('at 390 pixels wide the tabs are one select and every tab fits the window; the tables scroll sideways in a wrapper that can be focused; the first column of the progress stays put and no head of the table shrinks to a strip; the comparison is one card per domain', async () => {
+      const narrow = await openNarrow({ width: 390, height: 844 }, 'reconciler');
+      const seen = [];
+      for (const key of OPEN_TABS) {
+        await narrow.locator('#anTeamRobTabPick').selectOption(key);
+        await waitFor(narrow, key => document.getElementById('anTeamRobTabPick').value === key && document.querySelector('#anTeamRobTabs [aria-selected="true"]')?.dataset.anTeamTab === key, 'the tab chosen from the select', { arg: key });
+        await narrow.waitForTimeout(150);
+        seen.push([key, await layoutOf(narrow)]);
+      }
+      note('the team review at 390 pixels wide, tab by tab', seen.map(([key, layout]) => [key, layout.page, layout.strip, layout.pick, layout.wrap, layout.heads]));
+      for (const [key, layout] of seen) {
+        assert.deepEqual([layout.page <= layout.width, layout.strip, layout.pick, layout.same], [true, 'none', 'block', true], key + ': nothing wider than the window, the strip gone, the select there and saying the tab on screen');
+      }
+      assert.deepEqual(seen[0][1].wrap, [0, '表格可横向滚动', true], 'the progress scrolls sideways in a wrapper that can be focused and is named');
+      assert.ok(seen[0][1].heads.every(([width, height]) => width >= 24 && height <= 60), 'no head of the progress shrinks to a strip: ' + JSON.stringify(seen[0][1].heads));
+      assert.equal(seen[1][1].wrap?.[0], 0, 'the comparison sits in one too');
+      await narrow.locator('#anTeamRobTabPick').selectOption('compare');
+      await comparisonDrawn(narrow);
+      const cards = await cardsOf(narrow);
+      assert.deepEqual([cards.head, cards.row, cards.rows > 0, cards.who.startsWith('"team-coder-'), cards.what, ['一致', '不一致'].includes(cards.text)],
+        ['none', 'block', true, true, '"是否一致"', true], 'one card per domain, each cell captioned by its assessor and the last by what it is');
+      await shot(narrow, 'team-rob-70-narrow-390-compare-cards', { whole: true });
+      await narrow.locator('#anTeamRobTabPick').selectOption('overview');
+      await progressDrawn(narrow);
+      const stuck = await narrow.evaluate(() => { const th = document.querySelector('#anTeamRobOverview table thead th'); const style = getComputedStyle(th); return [style.position, style.whiteSpace, th.getBoundingClientRect().width]; });
+      assert.deepEqual(stuck.slice(0, 2), ['sticky', 'nowrap'], 'the first column of the progress stays put while the table scrolls');
+      await shot(narrow, 'team-rob-71-narrow-390-overview', { whole: true });
+      /* The form of a consensus on a narrow screen: one field a line. */
+      await narrow.locator('#anTeamRobRecord-0').click();
+      await formOnScreen(narrow);
+      const form = await narrow.evaluate(() => {
+        const table = document.querySelector('#anTeamRobConsensus table');
+        const widths = [...document.querySelectorAll('#anTeamRobConsensus select[data-an-team-field], #anTeamRobConsensus textarea[data-an-team-field]')].map(node => node.getBoundingClientRect().width);
+        const first = table.tBodies[0].rows[0];
+        return { head: getComputedStyle(table.tHead).display, row: getComputedStyle(first).display,
+          captions: [...first.cells].slice(1).map(cell => cell.getAttribute('data-an-team-who') || cell.getAttribute('data-an-team-label')), widest: Math.max(...widths), narrowest: Math.min(...widths), page: document.documentElement.scrollWidth };
+      });
+      note('the form of a consensus at 390 pixels wide', form);
+      assert.deepEqual([form.head, form.row, form.captions.length, form.captions.every(Boolean), form.page <= 390, form.narrowest >= 250],
+        ['none', 'block', 3, true, true, true], 'one card per domain, every cell captioned, the controls take the width, nothing wider than the window');
+      await shot(narrow, 'team-rob-72-narrow-390-consensus-form', { whole: true });
+      /* English at 390: the long caption of a column stays a line, not thirty. */
+      const english390 = await openNarrow({ language: 'en', width: 390, height: 844 }, 'reconciler');
+      const wide = await layoutOf(english390);
+      note('the team review in English at 390 pixels wide', { page: wide.page, heads: wide.heads });
+      assert.deepEqual([wide.page <= 390, wide.heads.every(([width, height]) => height <= 60)], [true, true], 'the heads of the progress are lines, not strips');
+      await shot(english390, 'team-rob-73-narrow-390-english-overview', { whole: true });
+    });
+
+    await check('at 600 pixels wide and in forced colours the comparison is cards too, the caption of every cell is still said, and a line that differs keeps its outline', async () => {
+      const narrow = await openNarrow({ width: 600, height: 900 }, 'reconciler');
+      await narrow.locator('#anTeamRobCompare-1').click();
+      await comparisonDrawn(narrow);
+      let cards = await cardsOf(narrow);
+      assert.deepEqual([cards.head, cards.row, cards.who.startsWith('"team-coder-'), cards.what], ['none', 'block', true, '"是否一致"']);
+      assert.equal((await layoutOf(narrow)).page <= 600, true, 'nothing wider than the window');
+      await narrow.emulateMedia({ forcedColors: 'active' });
+      await narrow.waitForTimeout(300);
+      cards = await cardsOf(narrow);
+      const lines = await narrow.evaluate(() => {
+        const differing = document.querySelectorAll('#anTeamRobCompare tr.an-team-rob-diff');
+        return { count: differing.length, outline: differing.length ? getComputedStyle(differing[0]).outlineStyle : 'no line differs' };
+      });
+      assert.deepEqual([cards.who.startsWith('"team-coder-'), cards.what, lines.outline === 'solid' || (lines.count === 0 && lines.outline === 'no line differs')],
+        [true, '"是否一致"', true], 'in forced colours the captions stay, and a line that differs (when there is one) has its outline: ' + JSON.stringify(lines));
+      await shot(narrow, 'team-rob-74-narrow-600-forced-colours', { whole: true });
+    });
+
+    /* The focus reaches a control by the Tab key alone, from wherever it is; a form is filled the
+     * same way: Tab to the next control, and for each what it asks. */
+    const tabUntil = async (page, wanted, limit = 500) => {
+      for (let step = 0; step < limit; step++) {
+        const here = await page.evaluate(() => { const node = document.activeElement; return node ? (node.id || node.getAttribute('data-an-team-field') || (node.textContent || '').trim().slice(0, 40)) : ''; });
+        if (here === wanted) return step;
+        await page.keyboard.press('Tab');
+      }
+      return -1;
+    };
+    const byKeyboard = async (page, save, act) => {
+      for (let step = 0; step < 90; step++) {
+        const name = await page.evaluate(() => { const node = document.activeElement; return node ? (node.id || node.getAttribute('data-an-team-field') || node.tagName) : ''; });
+        if (name === save) return name;
+        await act(name);
+        await page.keyboard.press('Tab');
+      }
+      throw new Error('the save button was never reached by the Tab key');
+    };
+    await check('with the keyboard alone: the review is entered, an assessment is filled and saved, and a consensus is revised; the focus falls on the first field of a form that opens and comes back to the button that opened it', async () => {
+      /* The first coder: from the personal tool the entry of the review is reached by Tab and opened by Enter. */
+      await go(mine, { page: 'analysis', group: 'data', tool: 'risk-of-bias' });
+      assert.ok(await tabUntil(mine, '团队共评') >= 0, 'the entry of the review is on the way of the Tab key');
+      await mine.keyboard.press('Enter');
+      await settled(mine, 'coder');
+      await waitFor(mine, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the first coder');
+      assert.ok(await tabUntil(mine, 'anTeamRobNew') >= 0, 'the way to a new assessment is reached');
+      await mine.keyboard.press('Enter');
+      await waitFor(mine, () => !document.getElementById('anTeamRobForm').hidden, 'the form opens from the keyboard');
+      const first = await mine.evaluate(() => { const node = document.activeElement; return node?.getAttribute('data-an-team-field') || node?.id; });
+      assert.equal(first, 'study', 'the focus falls on the first field');
+      const before = (await must(team.base + RECORDS, { token: coder.token })).records.map(row => row.record_id);
+      /* The study and the tool are chosen by their first letter, every judgement by the arrow down (the first judgement of the tool), the reasons typed. */
+      const reached = await byKeyboard(mine, 'anTeamRobSave', async name => {
+        if (name === 'study') await mine.keyboard.press('F');
+        else if (name === 'tool') await mine.keyboard.press('Q');
+        else if (name.startsWith('domain:')) await mine.keyboard.press('ArrowDown');
+        else if (name.startsWith('rationale:') || name === 'locator') await mine.keyboard.type('Judged on the keyboard alone.');
+      });
+      await mine.keyboard.press('Enter');
+      await waitFor(mine, () => document.getElementById('anTeamRobForm').hidden, 'the assessment is saved from the keyboard', { timeout: 15000 });
+      const added = (await must(team.base + RECORDS, { token: coder.token })).records.find(row => !before.includes(row.record_id));
+      note('the assessment saved from the keyboard', added && { framework: added.framework, study: added.study_id, judgements: Object.values(added.domains || {}).map(cell => cell.judgement) });
+      assert.deepEqual([reached, !!added, added?.framework, added?.study_id, Object.values(added?.domains || {}).length, Object.values(added?.domains || {}).every(cell => cell.judgement === 'low')],
+        ['anTeamRobSave', true, 'QUADAS-2', 'TR-S3', 7, true], 'one more assessment, QUADAS-2 on the Forest study, every one of its seven domains low');
+      /* Where the focus is after the save is written down, not asserted: the review of the second segment knows that the block drawn again drops it; it is left as it is until the owner decides. */
+      note('where the focus is after the assessment was saved from the keyboard', await focusOn(mine));
+      /* The form opened again from the keyboard and given up without a change: the focus comes back to the button that opened it. */
+      assert.ok(await tabUntil(mine, 'anTeamRobNew') >= 0, 'the way to a new assessment is reached again');
+      await mine.keyboard.press('Enter');
+      await waitFor(mine, () => !document.getElementById('anTeamRobForm').hidden, 'the form opens again');
+      assert.ok(await tabUntil(mine, 'anTeamRobCancel') >= 0, 'the way to give the form up is reached');
+      await mine.keyboard.press('Enter');
+      await waitFor(mine, () => document.getElementById('anTeamRobForm').hidden, 'the form folds');
+      assert.deepEqual(await focusOn(mine), { id: 'anTeamRobNew', field: '' }, 'the focus came back to the button that opened the form');
+      /* The adjudicator: the way to revise the consensus of the Mountain study is reached by Tab and opened by Enter; the note is added to; saved by Enter. */
+      await go(chartPage, { page: 'analysis', group: 'data', tool: 'risk-of-bias' });
+      assert.ok(await tabUntil(chartPage, '团队共评') >= 0, 'the entry of the review is on the way of the Tab key');
+      await chartPage.keyboard.press('Enter');
+      await settled(chartPage, 'reconciler');
+      /* The card opens on the tab it left. In the strip only the tab on screen is a stop of the Tab key;
+         the Home key chooses the first tab, the progress. */
+      let stops = 0;
+      for (; stops < 400; stops++) { if (await chartPage.evaluate(() => !!document.activeElement?.closest?.('#anTeamRobTabs'))) break; await chartPage.keyboard.press('Tab'); }
+      assert.ok(stops < 400, 'the tab on screen is a stop of the Tab key');
+      await chartPage.keyboard.press('Home');
+      await waitFor(chartPage, () => document.getElementById('anTeamRobTab-overview')?.getAttribute('aria-selected') === 'true', 'the tab of the progress is chosen from the keyboard');
+      await progressDrawn(chartPage);
+      assert.ok(await tabUntil(chartPage, 'anTeamRobRecord-0') >= 0, 'the way to revise the consensus of the River study is reached');
+      await chartPage.keyboard.press('Enter');
+      await formOnScreen(chartPage);
+      const ofRiver = async () => (await must(team.base + RECORDS, { token: adjudicator.token })).records.filter(row => row.record_kind === 'consensus' && row.study_id === 'TR-S1').map(row => row.revision).sort((a, b) => a - b);
+      const revisions = await ofRiver();
+      await byKeyboard(chartPage, 'anTeamRobConsensusSave', async name => {
+        if (name === 'consensus_rationale') await chartPage.keyboard.type(' Agreed on the keyboard alone.');
+      });
+      await chartPage.keyboard.press('Enter');
+      await listOnScreen(chartPage);
+      const after = await ofRiver();
+      assert.deepEqual([after.length, after.at(-1)], [revisions.length, revisions.at(-1) + 1], 'the next revision of the same consensus');
+      /* The focus goes to the row of the saved consensus in the list (the way to revise it), or to the tab. */
+      const landed = await focusOn(chartPage);
+      note('where the focus is after the consensus was saved from the keyboard', landed);
+      assert.ok(landed.id.startsWith('anTeamRobConsensus-') || landed.id === 'anTeamRobTab-consensus' || landed.id === 'anTeamRobRecord-0', 'the focus is on the list of the consensus, not lost: ' + JSON.stringify(landed));
+    });
+
+    await check('in Arabic, written from right to left, the progress, the comparison and the form follow the direction', async () => {
+      const rtl = await openNarrow({ language: 'ar', width: 390, height: 844 }, 'reconciler');
+      const direction = selector => rtl.evaluate(name => { const node = document.querySelector(name); return node ? getComputedStyle(node).direction : null; }, selector);
+      assert.deepEqual([await direction('#anTeamRobOverview table'), await direction('#anTeamRobTabPick'), await direction('#anTeamRobRecord-0'), (await layoutOf(rtl)).page <= 390],
+        ['rtl', 'rtl', 'rtl', true], 'the table, the select and the button of the progress are written from the right');
+      await shot(rtl, 'team-rob-75-arabic-390-overview', { whole: true });
+      await rtl.locator('#anTeamRobCompare-1').click();
+      await comparisonDrawn(rtl);
+      assert.deepEqual([(await cardsOf(rtl)).row, await direction('#anTeamRobCompare table')], ['block', 'rtl']);
+      await shot(rtl, 'team-rob-76-arabic-390-compare', { whole: true });
+      await rtl.locator('#anTeamRobTabPick').selectOption('overview');
+      await progressDrawn(rtl);
+      await rtl.locator('#anTeamRobRecord-0').click();
+      await formOnScreen(rtl);
+      assert.equal(await direction('#anTeamRobConsensus'), 'rtl', 'the form too');
+      await shot(rtl, 'team-rob-77-arabic-390-consensus-form', { whole: true });
+    });
+
+
+    /* ---- The old personal records of the owner: a folded read-only box under the progress, and the
+     * sentence on the chart of the owner personally. And the three ways: the appraisal workspace, the
+     * review, the complete appraisal of the source report of an assessment, and back. ---- */
+    await check('the legacy personal records of the owner are a folded read-only box under the progress of the review: opened, the sentence that says what they are sits above a plain table of five columns without a button; on the chart of the owner personally a sentence says why rows are left out', async () => {
+      const page = await open(browser, owner.token, { language: 'zh' });
+      pages.push(page);
+      await pickTheTask(page, team);
+      await learned(page);
+      await review(page);
+      /* The owner is an assessor at this point of the gate: the review opens on the tab of the owner's own
+         assessments; the progress is chosen. */
+      await settled(page, 'owner');
+      await chooseTab(page, 'overview');
+      const listed = await must(team.base + RECORDS, { token: owner.token });
+      /* The box comes with the list of the records: waited for, not counted too early. */
+      if (listed.legacy_pending.length) await page.locator('#anTeamRobLegacy').waitFor({ state: 'attached', timeout: 15000 });
+      const box = page.locator('#anTeamRobLegacy');
+      assert.equal(await box.count(), listed.legacy_pending.length ? 1 : 0, 'the box is there when the list has old records, and only then');
+      assert.ok(listed.legacy_pending.length > 0, 'the owner\'s legacy record is still there');
+      assert.equal(await box.evaluate(node => node.open), false, 'folded');
+      assert.equal(await page.locator('#anTeamRobLegacy > summary').textContent(), '旧版个人记录（只读，' + listed.legacy_pending.length + ' 条）');
+      await page.locator('#anTeamRobLegacy > summary').click();
+      assert.equal(await page.locator('#anTeamRobLegacyNote').isVisible(), true);
+      assert.equal(await page.locator('#anTeamRobLegacyNote').textContent(),
+        '这些是以前在「偏倚风险评价」个人工具里记的，只读，不能在共评里修改，也不会自动变成团队评估。要纳入共识，需要评估者在共评里重新评一次。');
+      assert.deepEqual((await page.locator('#anTeamRobLegacy th').allTextContents()).map(text => text.trim()), ['研究', '结果范围（比较 × 结局 × 时间点）', '评估工具和版本', '总体判定', '记录人']);
+      assert.equal(await page.locator('#anTeamRobLegacy button, #anTeamRobLegacy a, #anTeamRobLegacy input, #anTeamRobLegacy select').count(), 0, 'no way to edit');
+      const rows = await page.locator('#anTeamRobLegacy tbody tr').evaluateAll(lines => lines.map(line => [...line.children].map(cell => cell.textContent.trim())));
+      note('the legacy rows', rows);
+      assert.deepEqual(rows.map(row => [row.length, row[4]]), listed.legacy_pending.map(() => [5, owner.username]), 'five columns, recorded by the owner');
+      assert.ok(rows.every(row => row.every(cell => cell !== '')), 'every column says something');
+      assert.deepEqual(await page.locator('#anTeamRobLegacy .an-team-rob-scroll').evaluate(node => [node.getAttribute('tabindex'), node.getAttribute('aria-label')]), ['0', '表格可横向滚动']);
+      await shot(page, 'team-rob-79-legacy-box');
+      /* The chart of the owner personally: the sentence says why. It is looked for where the owner is among
+         whose judgements can be charted and the result scope is the one of the old record. */
+      await chooseTab(page, 'chart');
+      assert.equal(await page.locator('#anTeamRobLegacyView').count(), 0, 'nothing of the kind before a chart of the owner personally is asked for');
+      const tools = await page.locator('#anTeamRobChartTool option').evaluateAll(nodes => nodes.map(node => node.value));
+      const scopes = await page.locator('#anTeamRobChartScope option').evaluateAll(nodes => nodes.map(node => node.value));
+      let said = null;
+      for (const tool of tools) {
+        await page.locator('#anTeamRobChartTool').selectOption(tool);
+        const whos = await page.locator('#anTeamRobChartWhose option').evaluateAll(nodes => nodes.map(node => node.value));
+        if (!whos.includes('reviewer:' + owner.username)) continue;
+        for (const scope of scopes) {
+          await page.locator('#anTeamRobChartScope').selectOption(scope);
+          await page.locator('#anTeamRobChartWhose').selectOption('reviewer:' + owner.username);
+          await page.locator('#anTeamRobChartGo').click();
+          await page.locator('#anTeamRobChartCaption').waitFor({ state: 'visible', timeout: 10000 });
+          if (await page.locator('#anTeamRobLegacyView').count()) { said = [tool, scope]; break; }
+        }
+        if (said) break;
+      }
+      note('the chart of the owner personally that says why', said);
+      assert.ok(said, 'the owner is among whose judgements can be charted and the old record covers a result scope');
+      assert.equal(await page.locator('#anTeamRobLegacyView').textContent(), '负责人本人在个人工具里记过这个范围，所以「看负责人个人」的图和敏感性分析会受影响；看共识不受影响。');
+      await shot(page, 'team-rob-80-legacy-view-said');
+      await closePages([page]);
+    });
+
+    await check('three ways round: from the appraisal workspace to the review, from the comparison of the review to the complete appraisal of the source report of an assessment, and back to the review', async () => {
+      /* The owner is an assessor at this point of the gate: the appraisal workspace opens, and the comparison shows everyone's once asked. */
+      const page = await open(browser, owner.token);
+      pages.push(page);
+      await pickTheTask(page, team);
+      await learned(page);
+      await appraisalWorkspace(page, team, owner.token);
+      /* The appraisal workspace → the review. */
+      await page.locator('#rfAppraisal button', { hasText: SENTENCES.zh.go }).first().waitFor({ state: 'visible', timeout: 15000 });
+      await page.locator('#rfAppraisal button', { hasText: SENTENCES.zh.go }).first().click();
+      await waitFor(page, selector => !document.querySelector(selector).classList.contains('an-view-hidden'), 'the review is shown', { arg: CARD });
+      /* Everyone's assessments: the owner is an assessor, so the comparison is folded until asked. */
+      await page.locator('#anTeamRobShowAll').waitFor({ state: 'visible', timeout: 15000 });
+      await page.locator('#anTeamRobShowAll').click();
+      await chooseTab(page, 'compare');
+      /* The tab of the comparison has its own pick of the study: the first one. */
+      await waitFor(page, () => (document.getElementById('anTeamRobComparePick')?.options.length || 0) >= 1, 'studies to compare are offered');
+      await page.locator('#anTeamRobComparePick').selectOption({ index: 0 });
+      await comparisonDrawn(page);
+      const ways = page.locator('#anTeamRobCompareAppraise button');
+      const shown = await ways.evaluateAll(nodes => nodes.map(node => ({ record: node.getAttribute('data-an-team-appraise'), who: node.children[0].textContent,
+        said: node.children[1].textContent, label: node.getAttribute('aria-label') })));
+      note('the ways under the comparison', shown);
+      assert.ok(shown.length >= 2, 'one way per assessor');
+      assert.deepEqual(shown.map(item => [item.said, item.label]), shown.map(item => ['打开来源报告的完整评价', item.who + ': 打开来源报告的完整评价']));
+      /* The first assessor's way: the page hands the source report of that assessment to the old editor,
+         which goes to the coding page and looks the report up in the coding queue. The task of this gate
+         has no article in its coding queue (its reports are named TEAM1 and the like), so what is seen
+         here is the old editor's own word for a report that is not in the queue; the appraisal opening
+         itself is seen only where the queue holds the report. */
+      const records = await must(team.base + RECORDS, { token: owner.token });
+      const record = records.records.find(item => item.record_id === shown[0].record);
+      assert.equal(record.reviewer_id, shown[0].who, 'the way is of the assessment of that assessor');
+      await page.evaluate(() => {
+        window.__handed = [];
+        const real = window.AnalysisRobEditor.openCompleteAppraisal;
+        window.AnalysisRobEditor.openCompleteAppraisal = key => { window.__handed.push(key); return real(key); };
+      });
+      await ways.first().click();
+      const reached = await waitFor(page, key => S.page === 'bench' && window.__handed.length === 1
+        && (S.cbQueue?.[S.cbIdx]?.zotero_key === key || (document.getElementById('cbStatus')?.textContent || '').includes('编码队列')),
+        'the old editor went to the coding page for that report', { timeout: 20000, arg: record.source.report_id }).catch(() => false);
+      const state = await page.evaluate(() => ({ page: S.page, handed: window.__handed.slice(), at: S.cbIdx, queue: (S.cbQueue || []).length,
+        said: (document.getElementById('cbStatus')?.textContent || '').slice(0, 60) }));
+      note('the way to the complete appraisal', state);
+      assert.ok(reached && state.handed[0] === record.source.report_id, 'the page hands the source report of that assessment to the old editor, which goes to the coding page: ' + JSON.stringify(state));
+      await shot(page, 'team-rob-81-complete-appraisal-of-the-source');
+      /* And back to the review: from the appraisal workspace when it is on screen (the report was in
+         the queue and opened); else the way the menus go. The comparison is there again either way. */
+      const wayBack = await page.locator('#rfAppraisal button', { hasText: SENTENCES.zh.go }).first().waitFor({ state: 'visible', timeout: 5000 }).then(() => true).catch(() => false);
+      if (wayBack) await page.locator('#rfAppraisal button', { hasText: SENTENCES.zh.go }).first().click(); else await review(page);
+      note('the way back to the review', wayBack ? 'the button of the appraisal workspace' : 'the address of the review, as the menus go: the workspace is not on screen after the old editor said the report is not in the queue');
+      await waitFor(page, selector => !document.querySelector(selector).classList.contains('an-view-hidden'), 'the review is shown again', { arg: CARD });
+      /* The card was drawn again on the way: everyone's assessments are asked for a second time, when there is a way to. */
+      if (await page.locator('#anTeamRobShowAll').isVisible()) await page.locator('#anTeamRobShowAll').click();
+      await chooseTab(page, 'compare');
+      await waitFor(page, () => (document.getElementById('anTeamRobComparePick')?.options.length || 0) >= 1, 'studies to compare are offered again');
+      await page.locator('#anTeamRobComparePick').selectOption({ index: 0 });
+      await page.locator('#anTeamRobCompareAppraise button').first().waitFor({ state: 'visible', timeout: 10000 });
+      assert.equal(await page.locator('#anTeamRobCompareAppraise button').count(), shown.length, 'the same ways again');
+      await closePages([page]);
+    });
+
+    /* ---- Every language on screen: what still shows an English sentence, a Chinese sentence or a
+     * key. The sentences of the analysis, of the export and the robvis notes were translated in this
+     * segment: none of them may be left in the other eight languages and in Arabic. The rest (the
+     * sentences of the earlier segments) is listed for the translation batch. ---- */
+    const TRANSLATED = ['robvis_no_overall', 'robvis_no_applicability', 'robvis_wording', 'tab_pick', 'run', 'target', 'target_overall', 'exclude', 'no_exclusion', 'model',
+      'model_fixed', 'model_random', 'model_random_pm', 'model_random_reml', 'interval', 'ci_normal', 'ci_hksj', 'no_hksj_fixed', 'running', 'run_saved', 'col_analysis',
+      'col_studies', 'col_pooled', 'col_ci', 'col_excluded', 'all_studies', 'after_exclusion', 'viewing_run', 'sensitivity_limit', 'audit_report', 'fmt_docx', 'fmt_pptx',
+      'fmt_csv', 'fmt_tex', 'pick_run', 'source_changed', 'state_unavailable', 'recorder_col'];
+    await check('in every language the sentences of the analysis and of the export are translated; whatever still shows English, Chinese or a key is listed for the translation batch', async () => {
+      /* The rows of the dictionary, read as the page reads them: the text between the two backticks. */
+      const source = fs.readFileSync(path.join(__dirname, '..', '..', 'custom_frontend', 'analysis_rob_shared_locale.js'), 'utf8');
+      const rows = source.slice(source.indexOf('`') + 1, source.lastIndexOf('`')).split('\n')
+        .map(line => line.split('|')).filter(cells => cells.length === 11);
+      /* The names of the formats, and a word that is the same in Portuguese and in English, are not an
+         English sentence left behind. */
+      const SAME = ['fmt_docx', 'fmt_pptx', 'fmt_csv', 'fmt_tex', 'ci_normal'];
+      const english = new Set(rows.filter(cells => !/^fmt_/.test(cells[0])).map(cells => cells[2])), chinese = new Set(rows.map(cells => cells[1]));
+      const ofMine = (text, at) => rows.some(cells => cells[at] === text && TRANSLATED.includes(cells[0]) && !SAME.includes(cells[0]));
+      /* In the dictionary itself: none of these sentences says what the English says in the other eight
+         languages, every one has as many placeholders as the Chinese, and a line of its own in Arabic. */
+      const arabic = fs.readFileSync(path.join(__dirname, '..', '..', 'custom_frontend', 'arabic_locale.js'), 'utf8');
+      const LANGUAGES = ['fr', 'ru', 'es', 'ja', 'pt', 'de', 'sr', 'ko'];
+      assert.equal(rows.length, 158, 'every row of the dictionary is read');
+      for (const key of TRANSLATED) {
+        const row = rows.find(cells => cells[0] === key);
+        assert.ok(row, key + ' is in the dictionary');
+        const places = (row[1].match(/\{\d+\}/g) || []).length;
+        assert.equal((row[2].match(/\{\d+\}/g) || []).length, places, key + ': the English has as many placeholders as the Chinese');
+        assert.deepEqual(LANGUAGES.flatMap((name, at) => {
+          const cell = row[at + 3], faults = [];
+          if (!SAME.includes(key) && cell === row[2]) faults.push(name + ': English');
+          if ((cell.match(/\{\d+\}/g) || []).length !== places) faults.push(name + ': placeholders');
+          return faults;
+        }), [], key);
+        assert.ok(arabic.includes("'robTeam." + key + "':"), key + ': no line in the Arabic table');
+      }
+      const left = [];
+      for (const language of ['fr', 'ru', 'es', 'ja', 'pt', 'de', 'sr', 'ko', 'ar']) {
+        const page = await open(browser, adjudicator.token, { language });
+        pages.push(page);
+        await pickTheTask(page, team);
+        await learned(page);
+        await review(page);
+        await settled(page, 'reconciler');
+        const seen = [];
+        for (const key of OPEN_TABS) {
+          await chooseTab(page, key);
+          await page.waitForTimeout(120);
+          const texts = await page.evaluate(() => {
+            const out = [];
+            for (const id of ['anTeamRobBanner', 'anTeamRobTabs', 'anTeamRobPanel']) {
+              const root = document.getElementById(id);
+              if (!root) continue;
+              const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+              for (let node = walker.nextNode(); node; node = walker.nextNode()) { const text = node.textContent.trim(); if (text) out.push(text); }
+            }
+            for (const option of document.getElementById('anTeamRobTabPick')?.options || []) out.push(option.textContent.trim());
+            return out;
+          });
+          for (const text of texts) if (/^rob(Team|Editor)\./.test(text) || english.has(text) || chinese.has(text)) seen.push(text);
+        }
+        const unique = [...new Set(seen)];
+        left.push([language, unique.length, unique.filter(text => ofMine(text, 2) || ofMine(text, 1)).length, unique.slice(0, 14)]);
+        await closePages([page]);
+      }
+      note('what still shows English, Chinese or a key, by language', left);
+      for (const [language, , mineLeft] of left) assert.equal(mineLeft, 0, language + ': a sentence of the analysis or of the export is not translated');
+    });
+
+
+    if (flowStopped) note('the flow stopped at', flowStopped);
     await check('no script error on the way either', async () => {
       for (const opened of pages) assert.deepEqual(opened.pageErrors, [], opened.pageErrors.join('\n'));
     });
