@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import threading
 import time
 from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Iterable
+from weakref import WeakValueDictionary
 
 from coscreen import config, db as catalogue, runtime_switches, task_collaboration, tasks
 from custom_backend import library_unreadable
@@ -272,6 +274,55 @@ _DOMAINS_LIMIT = 32
 #: 的属主库：核对里读一行看不出来，那样的目录最迟到时由整个重算报错。
 
 
+# Enter this gate before taking the task lock. Only progress readers queue for
+# a full count. Do not retain a lock for every task ever opened.
+_RECOUNTS = WeakValueDictionary()
+_DOMAINS_GUARD = threading.Lock()
+
+
+def _recount_lock(task_id):
+    with _DOMAINS_GUARD:
+        lock = _RECOUNTS.get(task_id)
+        if lock is None:
+            lock = threading.Lock()
+            _RECOUNTS[task_id] = lock
+        return lock
+
+
+def _count_for_progress(runtime, info, task_id, user):
+    from custom_backend import task_writes
+
+    with _recount_lock(task_id):
+        with runtime.lock(task_id):
+            ctx = runtime.readonly_context(task_id, user)
+            state = None
+            if runtime_switches.TEAM_STATE_REMEMBERED:
+                state = task_writes.state_of(task_id)
+                remembered = _remembered_domains(runtime, info, task_id, user, ctx, state)
+                if remembered is not None:
+                    return remembered
+
+        counted = _count_domains(runtime, info, task_id, user, ctx, state)
+        if state is not None:
+            with runtime.lock(task_id):
+                # The receipt of a completed save can count its own change.
+                # Never publish across a replacement log or an intervening
+                # local or outside write.
+                own = task_writes.current()
+                if own is not None and own.task_id != task_id:
+                    own = None
+                others = state.active - {own.serial} if own else state.active
+                # A save receipt has already applied its own vote. Other
+                # readers cannot reuse it until outstanding writes finish:
+                # _remembered_domains rechecks active writers and the log.
+                receipt = own is not None and own.change and own.change[0]
+                if (not others or receipt) and task_writes.state_of(task_id) == state:
+                    _remember_domains(task_id, counted)
+                    if own is not None and own.change:
+                        task_writes.mark_applied(own)
+        return counted.answer()
+
+
 def _now() -> float:
     return time.monotonic()
 
@@ -302,6 +353,8 @@ def queue_stage_domains(runtime, task_id: str, user: dict) -> dict[str, dict] | 
     try:
         info = runtime.task_lookup(task_id)
         task_id = info.task_id
+        if runtime_switches.TEAM_PROGRESS_UNLOCKED:
+            return _count_for_progress(runtime, info, task_id, user)
         with runtime.lock(task_id):
             ctx = runtime.readonly_context(task_id, user)
             state = None
@@ -389,8 +442,11 @@ def _count_domains(runtime, info, task_id: str, user: dict, ctx, state=None) -> 
     if not domain:
         return counted
     operation = TeamOperation(name="work_items_read", stage="fulltext")
-    with protected_keyed_read_scope(runtime, info, dict(user),
-                                    operation=operation, item_keys=domain) as scope:
+    read_scope = protected_keyed_read_scope
+    if runtime_switches.TEAM_PROGRESS_UNLOCKED:
+        from custom_backend.team_keyed_reads import progress_read_scope
+        read_scope = progress_read_scope
+    with read_scope(runtime, info, dict(user), operation=operation, item_keys=domain) as scope:
         canonical = set(scope.canonical_keys())
         fulltext_chain = team_chain_view(scope, "stage2", item_keys=domain)
         coding_chain = team_chain_view(scope, "coding", item_keys=domain)
@@ -481,9 +537,10 @@ def _task_fingerprint(info, task_id: str, ctx, archived: set[str], unacquired: s
 
 def _remember_domains(task_id: str, counted: _Domains) -> None:
     """把算好的全队工作域连同它带的流水记下来。"""
-    if task_id not in _DOMAINS and len(_DOMAINS) >= _DOMAINS_LIMIT:
-        del _DOMAINS[next(iter(_DOMAINS))]       # 记得最久的先忘，用到时再算一遍
-    _DOMAINS[task_id] = counted
+    with _DOMAINS_GUARD:
+        if task_id not in _DOMAINS and len(_DOMAINS) >= _DOMAINS_LIMIT:
+            del _DOMAINS[next(iter(_DOMAINS))]       # 记得最久的先忘，用到时再算一遍
+        _DOMAINS[task_id] = counted
 
 
 def _remembered_domains(runtime, info, task_id: str, user: dict, ctx, state) -> dict[str, dict] | None:

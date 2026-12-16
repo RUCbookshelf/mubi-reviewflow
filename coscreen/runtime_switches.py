@@ -38,6 +38,8 @@ SEAL_READS_IN_BULK = _switch("SEAL_READS_IN_BULK")
 #: 这一条（custom_backend.team_progress.queue_stage_domains，写入的流水在
 #: custom_backend.task_writes）。
 TEAM_STATE_REMEMBERED = _switch("TEAM_STATE_REMEMBERED")
+#: 全队进度的整轮计数只让同任务的其他进度读取等候，写入期间不记住结果。
+TEAM_PROGRESS_UNLOCKED = _switch("TEAM_PROGRESS_UNLOCKED")
 #: 团队任务按条目读成员的票时，一次调用只用一条语句取回全部要查的条目，不再
 #: 每个条目一条语句（coscreen.team_vote_ledger.vote_snapshot_keys_on）。
 VOTES_IN_ONE_STATEMENT = _switch("VOTES_IN_ONE_STATEMENT")

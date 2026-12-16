@@ -45,7 +45,7 @@ from __future__ import annotations
 
 import sqlite3
 import sys
-from contextlib import contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from typing import Iterator
 
@@ -60,9 +60,10 @@ from custom_backend.team_screening_runtime import (
     TeamFlowUnavailableError,
     TeamReadScope,
     _build_scope,
+    _keyed_roster,
 )
 
-__all__ = ["protected_keyed_read_scope"]
+__all__ = ["protected_keyed_read_scope", "progress_read_scope"]
 
 #: 屏障/保留 reader 的打开超时（秒）；与 team_screening_runtime._RO_TIMEOUT
 #: 同值。
@@ -242,3 +243,58 @@ def protected_keyed_read_scope(
             for reader in list(readers.values()):
                 _release_read_handle(reader, primary=primary)
             _release_read_handle(barrier, primary=primary)
+
+
+@contextmanager
+def progress_read_scope(runtime, info, user, *, operation, item_keys):
+    """Freeze the progress inputs under the normal barriers, then count outside them.
+
+    Keep the very same discovery and identity checks as other keyed readers.
+    This scope is only for aggregate progress, never for a write decision.
+    """
+    with ExitStack() as resources:
+        with protected_keyed_read_scope(runtime, info, user, operation=operation,
+                                        item_keys=item_keys) as prepared:
+            plan = prepared.keyed_plan()
+            # The shared store uses rollback journaling. Even a long *read*
+            # transaction there would block an arbitration commit. Copy only
+            # this store, never the article libraries. SQLite owns the temporary
+            # database and can spill pages to disk until it closes.
+            snapshot = resources.enter_context(closing(sqlite3.connect("")))
+            with closing(_open_readonly_reader(prepared._collab_path)) as source:
+                source.backup(snapshot)
+            snapshot.row_factory = sqlite3.Row
+            snapshot.execute("PRAGMA query_only=ON")
+            snapshot.execute("BEGIN")
+            scope = _build_scope(
+                prepared._info, accounts_db=prepared._accounts_path, collab_path=None,
+                owner_path=None, member_paths={}, connections={},
+                missing_members=frozenset(), fresh=True, collab_conn=snapshot)
+            resources.callback(scope.close_fresh)
+            readers = {}
+            for path in plan.selected_paths:
+                if prepared.witness_connection(path) is None:
+                    continue
+                try:
+                    reader = resources.enter_context(closing(_open_readonly_reader(path)))
+                    reader.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+                    readers[path] = reader
+                except (sqlite3.Error, OSError):
+                    continue
+            scope.attach_keyed_plan(plan, readers, frozenset(set(plan.selected_paths) - readers.keys()))
+            # BEGIN alone is deferred. Pin the current snapshots before the
+            # barrier goes away. The member libraries normally run in WAL mode.
+            scope._owner_conn_or_none().execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+            state = scope.role_state()
+            if state.get("classification") == "owner_match" and plan.live_dependencies:
+                _, names, ids, slugs = _keyed_roster(scope, state)
+                for name in names:
+                    path = prepared._info.dir / f"{slugs[name]}.db"
+                    try:
+                        conn = scope._own_conn(path, reason="member_db_unreadable",
+                                               member=name, claim=("account", ids[name]))
+                        conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+                    except (TeamFlowUnavailableError, sqlite3.Error, OSError):
+                        # Keep the ordinary missing-vote / per-key issue handling.
+                        continue
+        yield scope
