@@ -3148,7 +3148,8 @@ async function main() {
       await toSensitivity(page);
       /* RoB 2 read by the consensus, on its overall judgement: the boxes of what to exclude on are the three judgements then (QUADAS-2 records no overall judgement). */
       await page.locator('#anTeamRobSenTool').selectOption({ label: 'RoB 2 · 2019-08-22 · 分配效应' });
-      await page.locator('#anTeamRobSenWhose').selectOption({ label: /^共识/ });
+      const consensusLabel = (await page.locator('#anTeamRobSenWhose option').evaluateAll(nodes => nodes.map(node => node.textContent))).find(text => text.startsWith('共识'));
+      await page.locator('#anTeamRobSenWhose').selectOption({ label: consensusLabel });
       await page.locator('#anTeamRobSenTarget').selectOption('overall');
       /* The judgement only the study of the flow carries: excluding it leaves two studies. */
       const carried = (await must(team.base + RECORDS, { token: adjudicator.token })).records
