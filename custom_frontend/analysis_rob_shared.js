@@ -1825,6 +1825,7 @@
         box.addEventListener('change', () => {
           cform.picked = all.filter(source => source.record_id === item.record_id ? box.checked : cform.picked.includes(source.record_id)).map(source => source.record_id);
           unmarkC('csources');
+          followBoxes();
         });
         line.append(box);
       }
@@ -1859,28 +1860,30 @@
       drafts.append(button);
     });
     node.append(drafts);
+    /* A column per source kept: in the head whose it is; in every line what that source judged on the
+       domain, its reason, and the way to take it for this line. */
+    const sourceHead = () => kept().map(item => el('th', {scope: 'col', translate: 'no', text: item.reviewer_id}));
+    const sourceCells = (line, at) => kept().map((item, source) => {
+      const value = line.key === 'overall' ? item.overall : item.domains?.[line.key];
+      /* The cell says whose judgement it holds: on a narrow screen the line is a card and the head of the table is gone. */
+      const cell = el('td', {class: 'an-team-rob-given', 'data-an-team-who': item.reviewer_id});
+      cell.append(value?.status === 'recorded' ? el('span', {class: 'an-team-rob-judgement t-' + toneOf(value.judgement), text: judgementLabel(value.judgement)})
+        : el('span', {class: 'an-team-rob-judgement t-none', text: T('robTeam.not_assessed')}));
+      if (value?.rationale) cell.append(el('div', {class: 'an-team-rob-reason', text: value.rationale}));
+      /* "Use this one": the judgement and the reason of this source become the consensus on this
+         domain; the controls are filled where they are, and the focus stays on the button. */
+      const use = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobUse-' + at + '-' + source,
+        'aria-label': T('robTeam.use_this') + ' · ' + line.label + ' · ' + item.reviewer_id, text: T('robTeam.use_this')});
+      use.addEventListener('click', () => { useSource(cform, item, line.key); unmarkC(line.name); unmarkC(line.rname); paintLine(line); });
+      cell.append(use);
+      return cell;
+    });
     const head = el('tr', {}, el('th', {scope: 'col', text: T('robTeam.domain_col')}));
-    for (const item of kept()) head.append(el('th', {scope: 'col', translate: 'no', text: item.reviewer_id}));
-    head.append(el('th', {scope: 'col', text: T('robTeam.view_consensus') + ' *'}));
+    head.append(...sourceHead(), el('th', {scope: 'col', text: T('robTeam.view_consensus') + ' *'}));
     const body = el('tbody');
     lines.forEach((line, at) => {
       const tr = el('tr', {'data-an-team-line': line.key});
-      tr.append(el('th', {scope: 'row', text: line.label}));
-      kept().forEach((item, source) => {
-        const value = line.key === 'overall' ? item.overall : item.domains?.[line.key];
-        /* The cell says whose judgement it holds: on a narrow screen the line is a card and the head of the table is gone. */
-        const cell = el('td', {class: 'an-team-rob-given', 'data-an-team-who': item.reviewer_id});
-        cell.append(value?.status === 'recorded' ? el('span', {class: 'an-team-rob-judgement t-' + toneOf(value.judgement), text: judgementLabel(value.judgement)})
-          : el('span', {class: 'an-team-rob-judgement t-none', text: T('robTeam.not_assessed')}));
-        if (value?.rationale) cell.append(el('div', {class: 'an-team-rob-reason', text: value.rationale}));
-        /* "Use this one": the judgement and the reason of this source become the consensus on this
-           domain; the controls are filled where they are, and the focus stays on the button. */
-        const use = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobUse-' + at + '-' + source,
-          'aria-label': T('robTeam.use_this') + ' · ' + line.label + ' · ' + item.reviewer_id, text: T('robTeam.use_this')});
-        use.addEventListener('click', () => { useSource(cform, item, line.key); unmarkC(line.name); unmarkC(line.rname); paintLine(line); });
-        cell.append(use);
-        tr.append(cell);
-      });
+      tr.append(el('th', {scope: 'row', text: line.label}), ...sourceCells(line, at));
       const select = el('select', {class: 'input', 'data-an-team-field': line.name, 'aria-required': 'true', 'aria-label': line.label});
       select.append(el('option', {value: '', text: T('robTeam.choose')}));
       for (const choice of line.judgements) select.append(el('option', {value: choice, text: judgementLabel(choice)}));
@@ -1893,6 +1896,22 @@
       body.append(tr);
     });
     node.append(scrollOf(el('table', {class: 'an-team-rob-compare'}, el('thead', {}, head), body)));
+    /* The columns follow their boxes without the form being drawn again: the column of a source that
+       is not kept goes from the head and from every line, the columns kept take their place, and on
+       each line the controls of the consensus stay the nodes they were. The way to start from a source
+       that is not kept is not offered meanwhile. (The children of an element are a collection in a
+       browser: they are spread first.) */
+    const followBoxes = () => {
+      const headCells = [...head.children], last = headCells[headCells.length - 1];
+      for (const cell of headCells.slice(1, -1)) cell.remove();
+      last.before(...sourceHead());
+      lines.forEach((line, at) => {
+        const cells = [...body.children[at].children], own = cells[cells.length - 1];
+        for (const cell of cells.slice(1, -1)) cell.remove();
+        own.before(...sourceCells(line, at));
+      });
+      all.forEach((item, at) => { const button = byId('anTeamRobBase-' + at); if (button) button.disabled = !cform.picked.includes(item.record_id); });
+    };
     /* The report the consensus cites (the same as its sources, unless changed) and where. */
     const reports = [...(study?.reports || [])];
     if (cform.report_id && !reports.some(item => sameText(item.report_id, cform.report_id))) reports.push({report_id: cform.report_id, title: ''});

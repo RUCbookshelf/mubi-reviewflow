@@ -1756,6 +1756,29 @@ async function main() {
       assert.deepEqual(await focusOn(consensusPage), { id: 'anTeamRobTab-consensus', field: '' }, 'the focus is on the tab chosen');
       assert.deepEqual(sent, []);
       await shot(consensusPage, 'team-rob-38-record-consensus-form', {whole: true});
+      /* A source not kept: its column goes from the head and from every line, and the way to start from
+         it is not offered, while the controls of the consensus stay the nodes they are and the focus
+         stays on the box; kept again, the column is back. */
+      const control = consensusPage.locator('#anTeamRobConsensus [data-an-team-field="cdomain:randomization process"]');
+      await control.evaluate(node => { node.setAttribute('data-probe-kept', 'yes'); });
+      const boxOf = consensusPage.locator('[data-an-team-field="csources"] input').nth(at(other.username));
+      await boxOf.uncheck();
+      form = await formShown(consensusPage);
+      assert.deepEqual(form.head, ['评估域', coder.username, '共识 *'], 'the column of the source not kept is gone from the head');
+      assert.deepEqual(form.sources.map(source => source.checked), [true, false]);
+      assert.equal(await consensusPage.locator('#anTeamRobConsensus tbody tr').first().locator('td.an-team-rob-given').count(), 1, 'and from every line: the cell of the source kept only');
+      assert.deepEqual(await consensusPage.locator('[id^="anTeamRobBase-"]').evaluateAll(nodes => nodes.map(node => node.disabled)), [false, true],
+        'the way to start from the source not kept is not offered; the other is');
+      assert.equal(await control.getAttribute('data-probe-kept'), 'yes', 'the control of the consensus is the node it was');
+      assert.equal(await boxOf.evaluate(node => document.activeElement === node), true, 'the focus is on the box');
+      await shot(consensusPage, 'team-rob-38b-record-consensus-source-not-kept', {whole: true});
+      await boxOf.check();
+      form = await formShown(consensusPage);
+      assert.deepEqual(form.head, ['评估域', ...order, '共识 *'], 'kept again: the column is back');
+      assert.equal(await consensusPage.locator('#anTeamRobConsensus tbody tr').first().locator('td.an-team-rob-given').count(), 2);
+      assert.deepEqual(await consensusPage.locator('[id^="anTeamRobBase-"]').evaluateAll(nodes => nodes.map(node => node.disabled)), [false, false]);
+      assert.equal(await control.getAttribute('data-probe-kept'), 'yes', 'and the control of the consensus is still the node it was');
+      await control.evaluate(node => { node.removeAttribute('data-probe-kept'); });
       /* Save with everything left empty: every empty control is marked red, the first is said and
          has the focus, and nothing is sent. */
       await consensusPage.locator('#anTeamRobConsensusSave').click();

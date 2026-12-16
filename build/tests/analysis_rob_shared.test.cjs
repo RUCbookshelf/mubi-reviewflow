@@ -3892,3 +3892,37 @@ test('the page calls no method of an array on the children of an element: in a b
   const called = [...read('analysis_rob_shared.js').matchAll(/\.children\.(filter|map|slice|forEach|find|findIndex|some|every|reduce|flat|includes|indexOf|at)\b/g)].map(match => match[0]);
   assert.deepEqual(called, [], 'spread the children first, as the page does where it chooses among them');
 });
+
+test('the adjudicator does not keep one of three sources: its column goes from the table and the way to start from it is not offered, the controls of the consensus stay the nodes they were with what was filled, and the focus stays on the box; kept again, the column is back and works', async () => {
+  const wang = record({record_id: 'wang-Chen 2021', reviewer_id: 'wang', created_by: 'wang', updated_by: 'wang',
+    domains: {...record().domains, 'randomization process': {type: 'risk_of_bias', status: 'recorded', judgement: 'some concerns', rationale: 'wang was unsure'}}});
+  const page = await harness({me: ADJUDICATOR, catalog: {...PROGRESS_DATA, assessors: [...PROGRESS_DATA.assessors, {user_id: 9, username: 'wang'}]},
+    records: [...PROGRESS_RECORDS, wang]});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobRecord-0'));
+  assert.deepEqual(consensusHead(page).slice(0, 5), ['评估域', 'li', 'wang', 'zhang', '共识 *'], 'three sources, three columns');
+  assert.deepEqual(formLines(page).map(line => line.sources.length), [3, 3, 3, 3, 3, 3]);
+  assert.ok(formLines(page)[0].sources[1].endsWith('wang was unsure用这一份'), 'the column of the third source says its reason');
+  /* A judgement and a reason of the consensus are put first: they must come through the columns being drawn again. */
+  const select = page.control('cdomain:randomization process'), reason = page.control('crationale:randomization process');
+  await page.fill('cdomain:randomization process', 'low');
+  await page.fill('crationale:randomization process', 'agreed on the process');
+  const box = page.control('csources').querySelectorAll('input')[1];
+  box.focus(); box.checked = false; await box.dispatchEvent({type: 'change'}); await flush();
+  assert.deepEqual(consensusHead(page).slice(0, 4), ['评估域', 'li', 'zhang', '共识 *'], 'the column of the source not kept is gone from the head');
+  assert.deepEqual(formLines(page).map(line => line.sources.length), [2, 2, 2, 2, 2, 2], 'and from every line');
+  assert.deepEqual(formLines(page)[0].sources, ['低because用这一份', '低because用这一份'], 'the cells kept are those of the sources kept');
+  assert.deepEqual([page.control('cdomain:randomization process'), page.control('crationale:randomization process')], [select, reason], 'the controls of the consensus are the nodes they were');
+  assert.deepEqual([select.value, reason.value], ['low', 'agreed on the process'], 'with what was put in them');
+  assert.equal(box.focused, true, 'the focus stays on the box');
+  assert.deepEqual(page.host.querySelector('#anTeamRobConsensus').querySelectorAll('button').filter(b => b.id.startsWith('anTeamRobBase-')).map(b => b.disabled),
+    [false, true, false], 'the way to start from the source not kept is not offered; the other two are');
+  /* Kept again: the column is back where it was, and its way to take it fills the controls where they are. */
+  box.checked = true; await box.dispatchEvent({type: 'change'}); await flush();
+  assert.deepEqual(consensusHead(page).slice(0, 5), ['评估域', 'li', 'wang', 'zhang', '共识 *'], 'the column is back in its place');
+  assert.deepEqual(formLines(page).map(line => line.sources.length), [3, 3, 3, 3, 3, 3]);
+  assert.equal(page.byId('anTeamRobBase-1').disabled, false, 'and the source can serve as a draft again');
+  await page.click(page.byId('anTeamRobUse-0-1'));
+  assert.deepEqual([select.value, reason.value], ['some concerns', 'wang was unsure'], 'taken for the first domain from the column that came back');
+  assert.equal(page.control('cdomain:randomization process'), select, 'the control is the same node still');
+});
