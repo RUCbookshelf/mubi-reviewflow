@@ -3096,7 +3096,8 @@ test('the sensitivity analysis is asked for with an exact body; what cannot run 
   const f = purePage();
   assert.deepEqual(plain(f.sensitivityTargets(MAPPINGS[2])).map(item => item.key), ['overall', ...ROB2_KEYS], 'the overall judgement first, then every domain of the tool');
   assert.equal(plain(f.sensitivityTargets(MAPPINGS[2]))[0].label, '总体');
-  assert.deepEqual(plain(f.sensitivityTargets(MAPPINGS[0])).map(item => item.key), QUADAS_KEYS, 'a tool without an overall judgement: the domains only');
+  assert.deepEqual(plain(f.sensitivityTargets(MAPPINGS[0])).map(item => item.key), QUADAS_KEYS.slice(0, 4), 'a tool without an overall judgement: its risk-of-bias domains only; the applicability domains are not offered (the server refuses them)');
+  assert.deepEqual(plain(f.sensitivityTargets({...MAPPINGS[0], domains: MAPPINGS[0].domains.map(domain => ({...domain, type: 'applicability'}))})), [], 'a tool whose domains are all applicability domains: nothing to exclude on');
   assert.deepEqual([f.judgementsOfTarget(MAPPINGS[2], 'overall'), f.judgementsOfTarget(MAPPINGS[2], ROB2_KEYS[0]), f.judgementsOfTarget(MAPPINGS[0], 'overall'), f.judgementsOfTarget(MAPPINGS[0], QUADAS_KEYS[0])],
     [ROB2, ROB2, [], ['low', 'high', 'unclear']], 'the judgements the target takes; a tool without an overall judgement has none for it');
   assert.deepEqual(plain(f.sensitivityBodyOf(sensAsk())), {result_refs: [{result_id: 61, effect_version_id: 1}, {result_id: 62, effect_version_id: 1}, {result_id: 63, effect_version_id: 1}],

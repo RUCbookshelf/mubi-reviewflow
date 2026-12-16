@@ -2867,6 +2867,12 @@ async function main() {
         [1, 'reviewer', 'QUADAS-2', ['Mountain study'], LIMIT_QUADAS], 'the three reasons, in one sentence');
       assert.deepEqual(shown.buttons.slice(1).map(button => button[1]), ['下载 robvis 导入表（CSV）', '下载图表数据（JSON）'], 'the downloads stay');
       await shot(chartPage, 'team-rob-69-chart-quadas-robvis-limit', { whole: true });
+      /* What the analysis may exclude on, with this tool: the four risk-of-bias domains only (the
+         server refuses the applicability domains). The tool chosen for the chart is the analysis's. */
+      await toSensitivity(chartPage);
+      const targets = await chartPage.locator('#anTeamRobSenTarget option').evaluateAll(nodes => nodes.map(node => [node.value, node.textContent]));
+      note('what the QUADAS-2 analysis may exclude on', targets);
+      assert.deepEqual(targets.map(item => item[0]), ['patient selection', 'index test', 'reference standard', 'flow and timing'], 'no applicability domain among what to exclude on');
     });
     /* ---- Narrower than 720 pixels, the keyboard, and a language written from right to left. ---- */
     const OPEN_TABS = ['overview', 'compare', 'consensus', 'chart', 'sensitivity', 'export'];

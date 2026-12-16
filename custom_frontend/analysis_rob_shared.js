@@ -879,9 +879,11 @@
   const modelLabel = model => T({fixed: 'robTeam.model_fixed', random: 'robTeam.model_random', random_pm: 'robTeam.model_random_pm',
     random_reml: 'robTeam.model_random_reml'}[model] || 'robTeam.model_fixed');
   const intervalLabel = interval => T(interval === 'hksj' ? 'robTeam.ci_hksj' : 'robTeam.ci_normal');
-  /* What the analysis may exclude on: the overall judgement when the tool has one, then every domain of the tool in its order. */
+  /* What the analysis may exclude on: the overall judgement when the tool has one, then every domain
+     of the tool that is a risk-of-bias domain, in its order. The applicability domains of QUADAS-2
+     are not offered: the server's analysis takes risk-of-bias domains only and refuses the others. */
   const sensitivityTargets = mapping => (mapping?.overall_supported === false ? [] : [{key: 'overall', label: T('robTeam.target_overall')}])
-    .concat((mapping?.domains || []).map(domain => ({key: domain.key, label: T(domain.key)})));
+    .concat((mapping?.domains || []).filter(domain => domain.type !== 'applicability').map(domain => ({key: domain.key, label: T(domain.key)})));
   /* The judgements a target takes: those of the tool for it. */
   const judgementsOfTarget = (mapping, target) => (target === 'overall' ? mapping?.judgements?.overall : mapping?.judgements?.domain) || [];
   /* The body the analysis is asked with: the references of the scope, the tool, whose judgements, what to exclude on and by, the model and the interval. */
