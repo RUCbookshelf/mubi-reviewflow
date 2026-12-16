@@ -227,8 +227,12 @@ class TeamRobBrowserTests(unittest.TestCase):
                                     timeout=GATE_TIMEOUT)
             output = (result.stdout or "") + (result.stderr or "")
             # The names of the checks that went red are said before the last line, one long summary
-            # that would push them out of the tail kept below.
-            red = [line for line in output.splitlines() if line.startswith("FAIL ")]
+            # that would push them out of the tail kept below; what each one said follows its name.
+            lines = output.splitlines()
+            red = []
+            for at, line in enumerate(lines):
+                if line.startswith("FAIL "):
+                    red.extend(lines[at:at + 15])
             self.assertEqual(result.returncode, 0,
                              "team review browser acceptance failed:\n" + "\n".join(red) + "\n" + output[-8000:])
             self.assertIn(f'"checks":{expected_checks}', output,
