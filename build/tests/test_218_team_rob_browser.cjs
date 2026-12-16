@@ -1246,7 +1246,7 @@ async function main() {
       return !!(table && table.querySelectorAll('tbody tr').length >= 2 && document.getElementById('anTeamRobSummary').textContent);
     }, 'the progress is drawn', { arg: OVERVIEW });
     /* The card drawn whole: the banner said and the six tabs there (while the review is asked again
-       the banner is empty and the tabs are gone for a moment; what the panel shows stays). */
+       the banner and the tabs stay, and what the panel shows stays). */
     const cardWhole = page => waitFor(page, () => !document.getElementById('anTeamRobBanner').hidden
       && document.getElementById('anTeamRobBanner').textContent && document.querySelectorAll('#anTeamRobTabs [role="tab"]').length === 6,
     'the card is drawn whole', { timeout: 15000 });
@@ -1259,14 +1259,17 @@ async function main() {
     };
     /* The core data of the analysis page arrive while the card is on screen: the review is asked
        again, the answer of the catalog held for a moment (so that what is on screen meanwhile can
-       be read). answeredAgain waits for the tabs to be back and lets the catalog answer at once. */
+       be read). answeredAgain waits for that answer itself and then lets the route go: the banner
+       and the tabs are no longer gone while the review is asked again, so they say nothing of it. */
     const CATALOG_ROUTE = '**/analysis/risk-of-bias/v2/shared/catalog';
+    const catalogAnswered = new Map();
     const askAgain = async page => {
+      catalogAnswered.set(page, page.waitForResponse(response => response.url().includes('/analysis/risk-of-bias/v2/shared/catalog')));
       await page.route(CATALOG_ROUTE, async route => { await new Promise(resolve => setTimeout(resolve, 1500)); await route.continue(); });
       await page.evaluate(() => document.dispatchEvent(new CustomEvent('reviewflow:analysis-core-loaded')));
     };
     const answeredAgain = async page => {
-      await waitFor(page, () => document.querySelectorAll('#anTeamRobTabs [role="tab"]').length === 6, 'the tabs are back once the answer came', { timeout: 15000 });
+      await catalogAnswered.get(page);
       await page.unroute(CATALOG_ROUTE);
     };
 
