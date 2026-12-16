@@ -3816,3 +3816,29 @@ test('a team whose results are 2×2 tables only: the tab of the sensitivity anal
     [zhOf('robTeam.empty'), zhOf('robTeam.sensitivity_limit')], 'nothing here, and the sentence that says why');
   assert.equal(page.byId('anTeamRobSensitivityBody'), null, 'no controls and no list of the saved analyses');
 });
+
+/* ---------- A consensus one of whose sources is gone: the way to revise it is grey in the progress too. ---------- */
+test('a consensus one of whose sources is gone: the way to revise it is grey in the progress too, with the reason said, as it is in the list of the consensus records', async () => {
+  const ownerDone = record({record_id: 'owner-done', study_id: 'Done 2019', reviewer_id: 'owner', created_by: 'owner', updated_by: 'owner', ...THIRD});
+  const data = {...PROGRESS_DATA, assessors: [...PROGRESS_DATA.assessors, {user_id: 9, username: 'owner'}]};
+  const everyone = [...PROGRESS_RECORDS.filter(row => !['c-done', doneZhang.record_id, doneLi.record_id].includes(row.record_id)), doneZhang, doneLi, ownerDone,
+    consensusOf('c-done', 'Done 2019', [doneZhang, doneLi, ownerDone])];
+  /* Li's assessment of the Done study is deleted after the consensus was recorded. */
+  const page = await harness({me: ADJUDICATOR, catalog: data, records: everyone.filter(row => row.record_id !== doneLi.record_id)});
+  await page.show(TOOL);
+  const at = progressRows(page).findIndex(row => row.cells[0] === 'Done study');
+  assert.ok(at >= 0, 'the row of the Done study is in the progress');
+  const button = page.byId('anTeamRobRecord-' + at);
+  assert.deepEqual([button.textContent, button.disabled, button.title, button.getAttribute('aria-description')],
+    [zhOf('robTeam.revise_consensus'), true, zhOf('robTeam.source_missing'), zhOf('robTeam.source_missing')], 'grey, and the reason said both ways');
+  /* The same in the list of the consensus records. */
+  await page.click(page.byId('anTeamRobTab-consensus'));
+  const revise = page.byId('anTeamRobConsensus-0-revise');
+  assert.deepEqual([revise.textContent, revise.disabled, revise.title], [zhOf('robTeam.revise_consensus'), true, zhOf('robTeam.source_missing')]);
+  /* And with the assessment back, both are ways again. */
+  page.served.records.push(doneLi);
+  page.fire('reviewflow:analysis-core-loaded', {});
+  await flush();
+  await page.click(page.byId('anTeamRobTab-overview'));
+  assert.deepEqual([page.byId('anTeamRobRecord-' + at).disabled, page.byId('anTeamRobRecord-' + at).title], [false, '']);
+});

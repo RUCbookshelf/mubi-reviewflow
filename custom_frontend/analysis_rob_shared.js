@@ -1421,12 +1421,14 @@
         const button = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobCompare-' + index, text: T('robTeam.tab_compare')});
         button.addEventListener('click', () => { compareKey = row.key; onlyDiff = false; selectTab('compare', true); });
         /* The way to record a consensus for this row, or (a consensus is recorded) to revise it: grey,
-           with the reason said, when it cannot be done. */
+           with the reason said, when it cannot be done; a revision too when one of the sources of the
+           consensus is gone (as in the list of the consensus records). */
         const why = recordableOf(row, mayRecord()), settled = row.state === 'done' || row.state === 'stale';
+        const gone = settled && sourcesNow(row.consensus?.source_record_ids || []).some(item => !item);
         const record = el('button', {class: 'btn b-out sm', type: 'button', id: 'anTeamRobRecord-' + index,
           text: T(settled ? 'robTeam.revise_consensus' : 'robTeam.record_consensus')});
-        record.disabled = !why.ok;
-        if (!why.ok) { record.title = recordBlockOf(why); record.setAttribute('aria-description', record.title); }
+        record.disabled = !why.ok || gone;
+        if (record.disabled) { record.title = recordBlockOf(why) || T('robTeam.source_missing'); record.setAttribute('aria-description', record.title); }
         record.addEventListener('click', () => settled ? reviseConsensus(row.consensus, 'anTeamRobRecord-' + index) : openConsensus(row, 'anTeamRobRecord-' + index));
         const cells = [el('td', {class: 'an-team-rob-study', translate: 'no', text: row.label}),
           el('td', {translate: 'no', text: scopeLabel(row.scope)}), el('td', {text: row.tool ? toolLabel(row.tool) : '—'})];
