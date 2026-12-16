@@ -2856,6 +2856,13 @@ async function main() {
       await mine.locator('#anTeamRobSave').click();
       await waitFor(mine, () => document.getElementById('anTeamRobForm').hidden, 'the QUADAS-2 assessment is saved', { timeout: 15000 });
       assert.ok((await listRows(mine)).some(row => row[1] === 'QUADAS-2 · 2011'), 'listed with its tool');
+      /* The focus is on the row of the assessment just saved, and stays there: the list sits in the
+         scroll container of the card's own, so the analysis page's script does not move it (a moved
+         table gives the focus up to the body). Read after the page had time to react to the change. */
+      await mine.evaluate(() => new Promise(resolve => setTimeout(resolve, 500)));
+      const savedRow = (await listRows(mine)).findIndex(row => row[1] === 'QUADAS-2 · 2011');
+      assert.ok(savedRow >= 0, 'the row of the assessment saved is in the list');
+      assert.deepEqual(await focusOn(mine), { id: 'anTeamRobAct-' + savedRow + '-edit', field: '' }, 'after a save the focus is on the row of the assessment saved');
       /* The adjudicator charts the first coder with QUADAS-2: one row, and under it all of what robvis would not take. */
       await comeBack(chartPage, 'reconciler');
       await toChart(chartPage);

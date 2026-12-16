@@ -1363,7 +1363,10 @@
         .map(key => el('th', {scope: 'col', text: T(key)})));
       const body = el('tbody');
       rows.forEach((row, index) => body.append(rowOf(row, index)));
-      view.append(el('table', {class: 'an-team-rob-list'}, el('thead', {}, head), body));
+      /* Inside the scroll container of the card's own, as the other lists: the analysis page's script
+         moves any table that is not in one into a container of its making, and a control of the list
+         that has the focus (the row of the assessment just saved) loses it on the way. */
+      view.append(scrollOf(el('table', {class: 'an-team-rob-list'}, el('thead', {}, head), body)));
       const add = el('button', {class: 'btn b-out', type: 'button', id: 'anTeamRobNew', text: T('robEditor.new')});
       add.addEventListener('click', () => openForm(null, '', 'anTeamRobNew'));
       add.disabled = saving;

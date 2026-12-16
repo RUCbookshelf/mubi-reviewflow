@@ -3719,3 +3719,16 @@ test('a form being filled stays on screen while the review is asked again: the t
   assert.equal(page.control('rationale:missing outcome data').focused, true, 'the focus stays in the field that had it');
 });
 
+test('the list of one\'s own assessments sits in the scroll container of the card\'s own, so that the analysis page\'s script does not move it (and the focus after a save stays on the row)', async () => {
+  const page = await harness({me: CODER, catalog: DATA, records: [record()]});
+  await page.show(TOOL);
+  const wrapperOf = () => { const table = page.host.querySelector('#anTeamRobMine').querySelector('table'); return [table.parentElement.className, table.parentElement.tabIndex, table.parentElement.getAttribute('aria-label'), table.parentElement.parentElement.className]; };
+  assert.deepEqual(wrapperOf(), ['an-team-rob-scroll rf-table-scroll', '0', '表格可横向滚动', 'an-team-rob-mine'], 'born inside the container of the card\'s own');
+  await page.click(page.byId('anTeamRobAct-1-start'));
+  await page.fill('tool', toolKey(MAPPINGS[2]));
+  await fillNew(page, 1);
+  await page.click(page.byId('anTeamRobSave'));
+  assert.equal(page.byId('anTeamRobAct-1-edit').focused, true, 'the focus is on the row of the assessment saved');
+  assert.deepEqual(wrapperOf().slice(0, 3), ['an-team-rob-scroll rf-table-scroll', '0', '表格可横向滚动'], 'and the table drawn again is inside one too');
+});
+
