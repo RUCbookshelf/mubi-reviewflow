@@ -368,6 +368,9 @@ function serverFor({team = true, teamFails = false, me = null, ownerRole = null,
     overall: body.overall ? {status: 'recorded', classification: 'manual_framework_judgement', ...plain(body.overall)} : null});
   const api = async (url, opts = {}) => {
     calls.push(url);
+    /* The list of the records is read as it is when the request comes, as a server reads it: what is
+       saved while the answer is on its way is not in it. */
+    const asked = (opts.method || 'GET').toUpperCase() === 'GET' && url.includes(RECORDS) ? state.records.map(row => plain(row)) : null;
     const gate = hold(url, opts);
     if (gate) await gate.promise;
     if (url.endsWith('/team-progress')) {
@@ -396,7 +399,7 @@ function serverFor({team = true, teamFails = false, me = null, ownerRole = null,
     const method = (opts.method || 'GET').toUpperCase();
     if (method === 'GET') {
       if (listFails) throw listFails();
-      return {records: state.records.map(row => plain(row)), legacy_pending: plain(legacy)};
+      return {records: asked, legacy_pending: plain(legacy)};
     }
     const body = plain(opts.body);
     writes.push({method, url, body});
@@ -3469,4 +3472,117 @@ test('under the comparison there is one way per assessor to the complete apprais
   await bare.show(TOOL);
   await bare.click(bare.byId('anTeamRobCompare-0'));
   await bare.click(bare.byId('anTeamRobCompareAppraise').children[0]);
+});
+
+/* ---------- The review asked again while a record is being saved (the list of the records is read
+   before the save lands and comes back after it). ---------- */
+/* A request held before it is answered, until the test lets it go. */
+const heldGate = () => { let release; const held = {promise: new Promise(resolve => { release = resolve; })}; held.release = () => release(); return held; };
+/* What the page throws while the test runs: a rejection nobody caught on the page. */
+const listening = async run => {
+  const faults = [];
+  const listen = reason => faults.push(String(reason?.message || reason));
+  process.on('unhandledRejection', listen);
+  try { await run(); } finally { process.removeListener('unhandledRejection', listen); }
+  return faults;
+};
+test('a list of the records read before a consensus was saved, coming back after the save, does not take the saved consensus away, whichever answer comes first and though the catalog is slow: no script error, and the focus comes back to the row of the consensus', async () => {
+  const run = async order => {
+    const held = {save: null, list: null, catalog: null};
+    let lists = 0, catalogs = 0;
+    const hold = (url, opts = {}) => {
+      if (url.endsWith('/consensus')) return held.save = heldGate();
+      if ((opts.method || 'GET') === 'GET' && url.endsWith(RECORDS) && ++lists > 1 && order !== 'catalog held') return held.list = heldGate();
+      if (url.endsWith(CATALOG) && ++catalogs > 1 && order === 'catalog held') return held.catalog = heldGate();
+      return null;
+    };
+    const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS, hold});
+    await page.show(TOOL);
+    await page.click(page.byId('anTeamRobRecord-0'));
+    await page.click(page.byId('anTeamRobBase-1'));
+    await page.fill('consensus_rationale', 'Agreed on a call.');
+    /* The save is on its way, and the server has not kept it yet, when the core data of the analysis
+       page arrive: the review is asked again, and the list is read as it is now, without the consensus. */
+    page.byId('anTeamRobConsensusSave').dispatchEvent({type: 'click'});
+    await flush();
+    assert.ok(held.save, 'the save was sent');
+    const faults = await listening(async () => {
+      page.fire('reviewflow:analysis-core-loaded', {});
+      await flush();
+      assert.ok(held[order === 'catalog held' ? 'catalog' : 'list'], 'the review was asked again while the save was on its way: ' + order);
+      assert.equal(page.shared.role(), 'reconciler', 'while the answer is on its way the card does not forget who the one who asks is: ' + order);
+      /* The orders in which the two answers may come. */
+      if (order === 'list first') { held.list.release(); await flush(); held.save.release(); }
+      else if (order === 'save first') { held.save.release(); await flush(); held.list.release(); }
+      else { held.save.release(); await flush(); held.catalog.release(); }
+      await flush();
+    });
+    assert.deepEqual(faults, [], 'no script error on the page: ' + order);
+    /* The saved consensus is in the list of the consensus records and in the progress, and the focus is on its row. */
+    assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '共识已保存，是第 1 版。', order);
+    assert.deepEqual(consensusRows(page).map(row => row.state), ['done', 'done', 'stale'], order);
+    assert.equal(page.byId('anTeamRobConsensus-0-revise').focused, true, 'the focus comes back to the row of the consensus: ' + order);
+    await page.click(page.byId('anTeamRobTab-overview'));
+    assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围；已共识 2 个；可以核对 0 个；还没评完 2 个。', 'the progress counts it: ' + order);
+    /* Asked again once more, after the save: the server's own list holds it now. */
+    await page.click(page.byId('anTeamRobTab-consensus'));
+    page.fire('reviewflow:analysis-core-loaded', {});
+    await flush();
+    assert.deepEqual(consensusRows(page).map(row => row.state), ['done', 'done', 'stale'], 'and it stays: ' + order);
+  };
+  for (const order of ['list first', 'save first', 'catalog held']) await run(order);
+});
+
+test('asked again while the tab of the consensus records is on screen: the list stays, nothing is cleared, no script error, and the focus comes back to the control that had it', async () => {
+  let release, asks = 0;
+  const held = {promise: new Promise(resolve => { release = resolve; }), release: () => release()};
+  const hold = url => url.endsWith(CATALOG) && ++asks > 1 ? held : null;
+  const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS, hold});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobRecord-0'));
+  await page.click(page.byId('anTeamRobBase-1'));
+  await page.fill('consensus_rationale', 'Agreed on a call.');
+  await page.click(page.byId('anTeamRobConsensusSave'));
+  assert.equal(page.byId('anTeamRobConsensus-0-revise').focused, true);
+  const before = consensusRows(page).map(row => row.cells.join('|'));
+  const banner = page.banner().textContent, tabs = page.tabKeys();
+  /* Where the browser keeps the focused control, mirrored by hand. */
+  page.document.activeElement = page.byId('anTeamRobConsensus-0-revise');
+  const faults = await listening(async () => {
+    page.fire('reviewflow:analysis-core-loaded', {});
+    await flush();
+    /* While the answer is on its way the list stays on screen, as it was. */
+    assert.deepEqual(consensusRows(page).map(row => row.cells.join('|')), before, 'the list stays on screen');
+    assert.equal(page.status(), '', 'nothing says it is loading over it');
+    assert.equal(page.shared.role(), 'reconciler', 'and the card does not forget who the one who asks is');
+    held.release();
+    await flush();
+  });
+  assert.deepEqual(faults, [], 'no script error on the page');
+  assert.equal(page.calls.filter(url => url.endsWith(CATALOG)).length, 2, 'the review was asked again');
+  assert.deepEqual([page.banner().textContent, page.tabKeys()], [banner, tabs], 'the banner and the tabs are as they were');
+  assert.deepEqual(consensusRows(page).map(row => row.cells.join('|')), before, 'drawn again, the same');
+  assert.equal(page.byId('anTeamRobConsensus-0-revise').focused, true, 'the focus comes back to the row that had it');
+});
+
+test('a drawing that throws while the review is asked again does not leave the card waiting for ever: the error is said, and the next asking works', async () => {
+  const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS});
+  await page.show(TOOL);
+  const asked = () => page.calls.filter(url => url.endsWith(CATALOG)).length;
+  const before = asked();
+  /* The third time the card looks where it is (the first is the guard of the event, the second the
+     guard before the asking, the third the drawing at its start) the page breaks. */
+  const workspace = page.sandbox.window.RFAnalysisWorkspace, route = page.route;
+  let looks = 0, armed = true;
+  workspace.currentRoute = () => { if (armed && ++looks === 3) { armed = false; throw new Error('the drawing broke'); } return route; };
+  const faults = await listening(async () => { page.fire('reviewflow:analysis-core-loaded', {}); await flush(); });
+  assert.deepEqual(faults, [], 'the break is caught: no script error on the page');
+  assert.equal(page.status(), 'the drawing broke', 'said as it came');
+  assert.equal(asked(), before, 'nothing was asked in that round');
+  workspace.currentRoute = () => route;
+  page.fire('reviewflow:analysis-core-loaded', {});
+  await flush();
+  assert.equal(asked(), before + 1, 'the card is not left waiting: the next asking goes through');
+  assert.equal(page.status(), '');
+  assert.ok(page.byId('anTeamRobSummary'), 'and the progress is drawn again');
 });

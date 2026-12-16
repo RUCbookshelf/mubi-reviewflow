@@ -135,6 +135,13 @@
   const panel = el('div', {class: 'an-team-rob-panel', id: 'anTeamRobPanel', role: 'tabpanel', tabindex: '-1'});
   (headingOf(host) || host).after(lede, banner, ownerHint, showAll, tabs, tabPick, status, panel);
   let me = null, known = false, failure = '', loading = false, loadTicket = 0, active = '';
+  /* Records as the server saved them since the list on screen was asked for. A list asked for before a
+     save landed may not hold what was saved, so each kept record is put back when such a list arrives;
+     a list asked for after the save came back holds it itself (asked: how many list requests had been
+     sent by then). */
+  let keptSaved = new Map(), listAsks = 0;
+  /* What is done once the review asked again is drawn (null when nothing waits). */
+  let afterLoad = null;
   const onScreen = () => S?.page === 'analysis' && window.RFAnalysisWorkspace?.currentRoute?.().tool === TOOL;
   async function load() {
     if (!onScreen() || !teamEntry() || loading) return;
@@ -142,20 +149,23 @@
        read everything, the list of the records (which answers a coder the coder's own assessments
        and nothing of anyone else's, and the adjudicator and the owner every record). */
     const url = taskApi() + CATALOG, list = taskApi() + RECORDS, mine = ++loadTicket, id = taskId();
-    me = null; known = false; failure = ''; loading = true; draw();
+    /* Who the one who asks is stays as the server last said while the review is asked again: the card
+       does not lose its banner and its tabs for a moment, and nothing reads an empty account in that
+       window. A refused answer (no role any more) clears it as before. */
+    failure = ''; loading = true;
     try {
+      draw();
       const data = await api(url);
       if (mine !== loadTicket || id !== taskId()) return;
       me = data?.me || null;
       known = true;
       catalog = data || null;
       if (me?.can_submit === true || me?.can_reconcile === true) {
+        const asked = ++listAsks;
         try {
           const listed = await api(list);
           if (mine !== loadTicket || id !== taskId()) return;
-          everyone = Array.isArray(listed?.records) ? listed.records : [];
-          records = ownOf(listed, me.username);
-          legacy = Array.isArray(listed?.legacy_pending) ? listed.legacy_pending : [];
+          takeRecords(listed, asked);
         } catch (error) {
           if (mine !== loadTicket || id !== taskId()) return;
           /* The list of the records cannot be read: said as it came, and the tabs wait. */
@@ -172,21 +182,42 @@
     } finally {
       if (mine === loadTicket) loading = false;
     }
-    if (mine === loadTicket) draw();
+    if (mine === loadTicket) {
+      draw();
+      /* What waited for this: the end of a save that came back while the review was being asked again. */
+      const done = afterLoad; afterLoad = null; done?.();
+    }
   }
-  /* Read the list of the records again (after a conflict): the form on screen keeps what was typed. */
+  /* Read the list of the records again (after a conflict): the form on screen keeps what was typed.
+     It takes the place of a review being asked meanwhile: that one's answer is dropped, and the
+     card is not left waiting for it. */
   async function readRecords() {
-    const url = taskApi() + RECORDS, id = taskId(), mine = ++loadTicket;
-    const listed = await api(url);
-    if (mine !== loadTicket || id !== taskId()) return false;
-    everyone = Array.isArray(listed?.records) ? listed.records : [];
-    records = ownOf(listed, me.username);
+    const url = taskApi() + RECORDS, id = taskId(), mine = ++loadTicket, asked = ++listAsks;
+    try {
+      const listed = await api(url);
+      if (mine !== loadTicket || id !== taskId()) return false;
+      takeRecords(listed, asked);
+      return true;
+    } finally {
+      if (mine === loadTicket) loading = false;
+    }
+  }
+  /* The list as the server answered it, with what was saved since it was asked for put back. */
+  function takeRecords(listed, asked) {
+    let list = Array.isArray(listed?.records) ? listed.records : [];
+    for (const [recordId, kept] of keptSaved) {
+      /* Asked for after the save came back: this list holds the record itself. */
+      if (asked > kept.asked) { keptSaved.delete(recordId); continue; }
+      const at = list.findIndex(row => row.record_id === recordId);
+      list = at < 0 ? [...list, kept.record] : list.map(row => row === list[at] ? kept.record : row);
+    }
+    everyone = list;
+    records = ownOf({records: list}, me?.username);
     legacy = Array.isArray(listed?.legacy_pending) ? listed.legacy_pending : [];
-    return true;
   }
   function forget() {
     loadTicket++; me = null; known = false; failure = ''; loading = false;
-    catalog = null; records = []; everyone = []; legacy = [];
+    catalog = null; records = []; everyone = []; legacy = []; keptSaved = new Map(); afterLoad = null;
     form = null; baseline = null; scopeChoice = null; draftRead = false; invalid = new Set();
     note = {text: '', reload: false}; formNote = {text: '', reload: false};
     /* The owner who is an assessor sees the others' assessments folded again; the row on screen in the comparison is not kept. */
@@ -935,10 +966,13 @@
   const draftKey = () => DRAFT + [S?.task?.task_id, S?.user?.user_id, S?.user?.username].join('|');
   const recordOf = id => records.find(row => row.record_id === id) || null;
   /* A record as the server kept it goes into the list of the one who asks and into every record
-     the progress and the comparison are made of, so that what was just saved is there at once. */
-  const takeIn = saved => {
-    records = [...records.filter(row => row.record_id !== saved.record_id), saved];
+     the progress and the comparison are made of, so that what was just saved is there at once; and it
+     is kept as saved until a list asked for after this save comes back (one asked for before may not
+     hold it). A consensus is nobody's own assessment: it goes among every record only. */
+  const takeIn = (saved, own = true) => {
+    if (own) records = [...records.filter(row => row.record_id !== saved.record_id), saved];
     everyone = [...everyone.filter(row => row.record_id !== saved.record_id), saved];
+    keptSaved.set(saved.record_id, {record: saved, asked: listAsks});
   };
   /* The result scopes on offer: those of the catalog, then those of the one who asks's assessments
      whose results the catalog no longer lists. */
@@ -1608,8 +1642,9 @@
     try {
       saved = await api(url, {method: revising ? 'PATCH' : 'POST', body});
       if (id !== taskId()) return true;
-      /* The consensus as the server kept it goes among every record; it is nobody's own assessment. */
-      everyone = [...everyone.filter(row => row.record_id !== saved.record_id), saved];
+      /* The consensus as the server kept it goes among every record (it is nobody's own assessment),
+         and stays there when a list asked for before this save landed arrives. */
+      takeIn(saved, false);
     } catch (error) {
       if (id !== taskId()) return false;
       if (error?.status === 409) cnote = {text: T('robTeam.reload_conflict'), reload: true};
@@ -1619,9 +1654,11 @@
       cnote = {text: T('robTeam.consensus_saved', saved.revision), reload: false};
       cform = null; cbase = null; cinvalid = new Set();
       selectTab('consensus');
-      /* The focus comes back to the row of the consensus in the list. */
-      const at = consensusesOf(whole(), folded(), me.username).findIndex(row => row.consensus.record_id === saved.record_id);
-      (at < 0 ? null : byId('anTeamRobConsensus-' + at + '-revise') || tabs.querySelector('#anTeamRobTab-consensus'))?.focus();
+      /* The focus comes back to the row of the consensus in the list. While the review is being asked
+         again the list stays as it was until the answer comes: then the focus follows. */
+      const at = consensusesOf(whole(), folded(), me?.username || '').findIndex(row => row.consensus.record_id === saved.record_id);
+      const focusRow = () => (at < 0 ? null : byId('anTeamRobConsensus-' + at + '-revise') || tabs.querySelector('#anTeamRobTab-consensus'))?.focus();
+      if (loading) afterLoad = focusRow; else focusRow();
       return true;
     }
     paintCSaving();

@@ -3066,6 +3066,60 @@ async function main() {
       await shot(rtl, 'team-rob-77-arabic-390-consensus-form', { whole: true });
     });
 
+    /* ---- The records asked for again while a consensus is being saved: the list is read before the
+     * save lands and comes back after it (the way "the consensus vanished" happened). ---- */
+    await check('a list of the records read before a consensus was saved, coming back after the save: the saved revision stays in the list, no script error, and the focus is on its row', async () => {
+      const page = await open(browser, adjudicator.token);
+      pages.push(page);
+      await pickTheTask(page, team);
+      await learned(page);
+      await review(page);
+      await settled(page, 'reconciler');
+      await chooseTab(page, 'consensus');
+      await listOnScreen(page);
+      const ofRiver = async () => (await must(team.base + RECORDS, { token: adjudicator.token })).records.filter(row => row.record_kind === 'consensus' && row.study_id === 'TR-S1')[0];
+      const before = await ofRiver();
+      assert.ok(before, 'the River study has a consensus to revise');
+      await page.locator('#anTeamRobConsensus-0-revise').click();
+      await formOnScreen(page);
+      await page.locator(field('consensus_rationale')).fill('Revised while the analysis page asked for the records again.');
+      /* The save is held before it reaches the server. The list asked for meanwhile is read by the
+         server at once, before the save lands, and held on its way back to the page. */
+      const deferred = () => { let release; const promise = new Promise(resolve => { release = resolve; }); return { promise, release: () => release() }; };
+      const saveGate = deferred(), listBack = deferred(), saveArrived = deferred(), listArrived = deferred();
+      const saveRoute = /\/analysis\/risk-of-bias\/v2\/shared\/consensus\//, listRoute = /\/analysis\/risk-of-bias\/v2\/shared(\?.*)?$/;
+      await page.route(saveRoute, async route => { saveArrived.release(); await saveGate.promise; await route.continue(); });
+      await page.route(listRoute, async route => {
+        if (route.request().method() !== 'GET') { await route.continue(); return; }
+        const response = await route.fetch();
+        listArrived.release();
+        await listBack.promise;
+        await route.fulfill({ response });
+      });
+      await page.locator('#anTeamRobConsensusSave').click();
+      await saveArrived.promise;
+      /* The core data of the analysis page arrive meanwhile: the review is asked again. */
+      await page.evaluate(() => document.dispatchEvent(new CustomEvent('reviewflow:analysis-core-loaded')));
+      await listArrived.promise;
+      /* The save lands first; then the list read before it comes back. */
+      saveGate.release();
+      for (let tries = 0; tries < 40 && (await ofRiver()).revision !== before.revision + 1; tries++) await page.waitForTimeout(250);
+      assert.equal((await ofRiver()).revision, before.revision + 1, 'the save landed on the server');
+      /* A moment for the page to take the answer in before the list comes back. */
+      await page.waitForTimeout(400);
+      listBack.release();
+      await listOnScreen(page);
+      await waitFor(page, () => (document.getElementById('anTeamRobConsensusStatus')?.textContent || '').startsWith('共识已保存'), 'the page says the consensus was saved');
+      await waitFor(page, revision => (document.querySelector('#anTeamRobConsensus tbody tr')?.textContent || '').includes('第 ' + revision + ' 版'), 'the list shows the saved revision', { arg: before.revision + 1 });
+      assert.equal((await ofRiver()).revision, before.revision + 1, 'one revision further on the server');
+      assert.deepEqual(await focusOn(page), { id: 'anTeamRobConsensus-0-revise', field: '' }, 'the focus is on the row of the consensus');
+      assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
+      await shot(page, 'team-rob-82-saved-while-asked-again');
+      await page.unroute(saveRoute);
+      await page.unroute(listRoute);
+      await closePages([page]);
+    });
+
 
     /* ---- The old personal records of the owner: a folded read-only box under the progress, and the
      * sentence on the chart of the owner personally. And the three ways: the appraisal workspace, the
