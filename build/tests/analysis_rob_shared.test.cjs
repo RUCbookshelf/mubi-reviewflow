@@ -914,7 +914,18 @@ const keptNames = text => (text.match(KEPT_NAMES) || []).sort();
 const SAME_AS_ENGLISH = {
   'fr robTeam.view_consensus': 'the French word for a consensus is spelled as the English one',
   'de robTeam.tab_export': 'the German word for an export is spelled as the English one',
-  'de robTeam.status_col': 'the German word for a status is spelled as the English one'
+  'de robTeam.status_col': 'the German word for a status is spelled as the English one',
+  'pt robTeam.ci_normal': 'the Portuguese for a normal interval is spelled as the English one'
+};
+/* The names of the four file formats are the same in every language, the Arabic table included. */
+const FORMAT_ROWS = ['fmt_csv', 'fmt_docx', 'fmt_pptx', 'fmt_tex'];
+for (const language of OTHER_LANGUAGES) for (const name of FORMAT_ROWS)
+  SAME_AS_ENGLISH[language + ' robTeam.' + name] = 'the name of a file format is the same in every language';
+/* Latin words the Serbian keeps on purpose, sentence by sentence: the column and the word robvis
+ * reads (the robvis sentences speak of them as robvis spells them) and the names of the formats. */
+const SR_KEPT_WORDS = {
+  'robTeam.robvis_no_overall': ['Overall'], 'robTeam.robvis_wording': ['Unclear'],
+  'robTeam.fmt_docx': ['Word'], 'robTeam.fmt_pptx': ['PowerPoint'], 'robTeam.fmt_tex': ['LaTeX']
 };
 /* One row of the public dictionary (interface_locale.js), found by its Chinese and English cells. */
 function publicRow(chinese, english) {
@@ -983,7 +994,8 @@ test('Serbian is written in Cyrillic letters: besides the placeholders and the n
   const rows = dictionary(['analysis_rob_shared_locale.js']);
   const latin = [];
   for (const [key, row] of rows) {
-    const rest = row[LANGUAGES.indexOf('sr')].replace(/\{[^}]*\}/g, '').replace(KEPT_NAMES, '');
+    let rest = row[LANGUAGES.indexOf('sr')].replace(/\{[^}]*\}/g, '').replace(KEPT_NAMES, '');
+    for (const word of SR_KEPT_WORDS[key] || []) rest = rest.replaceAll(word, '');
     if (/[A-Za-z]/.test(rest)) latin.push(key + ': ' + rest);
   }
   assert.deepEqual(latin, []);
@@ -997,7 +1009,8 @@ test('every sentence of the review has its line in the Arabic table, in Arabic, 
   assert.ok(closing >= 0, 'the line that closes the Arabic table is there');
   for (const [key, cell] of lines) {
     assert.deepEqual(placeholders(cell), placeholders(rows.get(key)[0]), key + ': the placeholders of the Chinese');
-    assert.match(cell, /[\u0600-\u06FF]/, key + ': written in Arabic');
+    /* A line that is only the name of a file format holds no Arabic letter. */
+    if (!FORMAT_ROWS.some(name => key === 'robTeam.' + name)) assert.match(cell, /[\u0600-\u06FF]/, key + ': written in Arabic');
     assert.doesNotMatch(cell, /[\u4E00-\u9FFF]/, key + ': no Chinese');
     assert.ok(text.lastIndexOf("'" + key + "':") < closing, key + ': ahead of the closing line');
   }

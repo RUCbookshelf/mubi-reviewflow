@@ -34,6 +34,13 @@ const EXEMPT = new Set([
   'Модел',
   'Врста рада',
 ]);
+/* Values the team review shares with a row of another dictionary on purpose: it names the
+ * judgements as the public dictionary does, and its head for the agreement of the assessors
+ * reads as the label that says "agree". Both of its rows are registered under their key only. */
+const EXEMPT_OF_THE_TEAM_REVIEW = new Set([
+  'Извесне забринутости',
+  'Слагање',
+]);
 
 function collect(file, rows) {
   const collected = [];
@@ -127,7 +134,7 @@ test('the collision detector itself still fires (canary)', () => {
 test('serbian sentences are not shared by rows with different Chinese and English', () => {
   const rows = allRows();
   assert.ok(rows.length > 5000, `parsed only ${rows.length} dictionary rows`);
-  const unexcused = collidingPairs(rows).filter(pair => !EXEMPT.has(pair.value));
+  const unexcused = collidingPairs(rows).filter(pair => !EXEMPT.has(pair.value) && !EXEMPT_OF_THE_TEAM_REVIEW.has(pair.value));
   const lines = unexcused.map(p =>
     `${p.value} :: ${p.a.file} zh=${p.a.zh.slice(0, 30)} en=${p.a.en.slice(0, 30)} vs ` +
     `${p.b.file} zh=${p.b.zh.slice(0, 30)} en=${p.b.en.slice(0, 30)}`);
