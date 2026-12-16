@@ -1727,6 +1727,11 @@ async function main() {
       assert.ok(controls.picks.every(at => Math.abs(at[1] - controls.picks[0][1]) <= 1), 'the four controls are on one row: ' + JSON.stringify(controls));
       assert.ok(controls.go[1] >= controls.picks[0][1] - 1 && controls.go[1] <= controls.picks[0][1] + 12 && controls.go[3] <= controls.box[2] + 1,
         'the button that asks is on the row of the controls, inside the card: ' + JSON.stringify(controls));
+      /* The result scope and the tool are named at length: two shares of the width each, one for each of the others. */
+      const widths = controls.picks.map(at => at[2] - at[0]);
+      note('the width of the four controls of the chart on an English interface at 1440 pixels', widths);
+      assert.ok(widths[0] > widths[2] + 30 && widths[1] > widths[3] + 30 && widths[0] >= widths[2] && widths[1] >= widths[3],
+        'the result scope and the tool are wider than the two others by a share: ' + JSON.stringify(widths));
       await shot(english, 'team-rob-84-chart-controls-english', { whole: true });
     });
 

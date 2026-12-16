@@ -414,6 +414,10 @@ body[data-workspace="analysis"] #whoName {min-width:0;overflow-wrap:anywhere}
    window every control takes its row, as above.) */
 @media (min-width:721px) {
   .page[data-p="analysis"] #anTeamRobChart .an-team-rob-controls .an-team-rob-field {flex:1 1 150px;min-width:150px}
+  /* The result scope and the tool are named at length (in English the widest option was cut in one
+     share of the row at 1440 pixels): each of the first two takes two shares of the width, the other
+     two one. */
+  .page[data-p="analysis"] #anTeamRobChart .an-team-rob-controls .an-team-rob-field:nth-child(-n+2) {flex-grow:2}
 }
 .page[data-p="analysis"] .an-team-rob-caption {margin:0 0 8px}
 .page[data-p="analysis"] .an-team-rob-traffic {width:100%;border-collapse:collapse;font-size:13px}
