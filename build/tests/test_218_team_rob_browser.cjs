@@ -3143,6 +3143,10 @@ async function main() {
       await review(page);
       await settled(page, 'reconciler');
       await toSensitivity(page);
+      /* RoB 2 read by the consensus, on its overall judgement: the boxes of what to exclude on are the three judgements then (QUADAS-2 records no overall judgement). */
+      await page.locator('#anTeamRobSenTool').selectOption({ label: 'RoB 2 · 2019-08-22 · 分配效应' });
+      await page.locator('#anTeamRobSenWhose').selectOption({ label: /^共识/ });
+      await page.locator('#anTeamRobSenTarget').selectOption('overall');
       /* The judgement only the study of the flow carries: excluding it leaves two studies. */
       const carried = (await must(team.base + RECORDS, { token: adjudicator.token })).records
         .filter(row => row.record_kind === 'consensus' && ['TR-S1', 'TR-S2'].includes(row.study_id) && row.framework === 'RoB 2').map(row => row.overall?.judgement);
