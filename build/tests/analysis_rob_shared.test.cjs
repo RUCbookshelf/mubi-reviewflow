@@ -2630,14 +2630,14 @@ test('what the chart shows from one answer of the chart route: the rows judged, 
   assert.equal(f.robvisCsvOf(quadas),
     'Study,D1,D2,D3,D4,A1,A2,A3\r\n"X, ""the first""",Low,High,Unclear,Low,Low,High,Low\r\n"Y\nline",Low,Low,Low,Low,Low,Low,Low\r\n');
   assert.equal(f.robvisCsvOf({}), '', 'no exchange format: nothing to write');
-  /* What robvis would not take. */
-  assert.deepEqual(plain(f.robvisLimitsOf(quadas)), []);
-  assert.deepEqual(plain(f.robvisLimitsOf({...quadas, selection: {statistical_unit: 'assessment_record'}})), ['robTeam.robvis_one_row']);
-  assert.deepEqual(plain(f.robvisLimitsOf({...quadas, rows: []})), ['robTeam.robvis_nothing']);
+  /* What robvis would not take. (QUADAS-2 has no overall judgement and applicability columns: both are said whenever a row would be written; the three sentences together are pinned in the test after the last one.) */
+  assert.deepEqual(plain(f.robvisLimitsOf(quadas)), ['robTeam.robvis_no_overall', 'robTeam.robvis_no_applicability']);
+  assert.deepEqual(plain(f.robvisLimitsOf({...quadas, selection: {statistical_unit: 'assessment_record'}})), ['robTeam.robvis_one_row', 'robTeam.robvis_no_overall', 'robTeam.robvis_no_applicability']);
+  assert.deepEqual(plain(f.robvisLimitsOf({...quadas, rows: []})), ['robTeam.robvis_nothing'], 'nothing to write: the template is not the question yet');
   const unjudged = {...quadas, rows: [{record_id: 'q1', assessment_status: 'recorded', study_id: 'X', domains: {a: {status: 'not_recorded'}}, overall: null}]};
-  assert.deepEqual(plain(f.robvisLimitsOf(unjudged)), ['robTeam.robvis_all_judged']);
+  assert.deepEqual(plain(f.robvisLimitsOf(unjudged)), ['robTeam.robvis_all_judged', 'robTeam.robvis_no_overall', 'robTeam.robvis_no_applicability']);
   assert.deepEqual(plain(f.robvisLimitsOf({...unjudged, rows: [{record_id: 'q1', assessment_status: 'recorded', study_id: 'X', domains: {a: {status: 'recorded'}}, overall: null}], mapping: {overall_supported: true}})),
-    ['robTeam.robvis_overall']);
+    ['robTeam.robvis_overall', 'robTeam.robvis_no_applicability']);
   /* Why a study is not in the table, in the words of the page. */
   assert.deepEqual(['none', 'version', 'legacy', 'mapping', 'unknown_variant'].map(reason => f.pendingLabel({reason}, 'consensus')),
     ['还没有共识', '结果版本对不上', '旧版记录没有关联结果', '工具版本不认识', '工具版本不认识']);
@@ -3109,3 +3109,37 @@ test('on an English interface the sensitivity analysis and the export speak Engl
     ['The consensus is not written into the Risk of bias column of GRADE and SoF tables; that column reads the critical appraisal records.', ['Word', 'PowerPoint', 'CSV', 'LaTeX', 'Download consensus records (JSON)']]);
 });
 
+
+/* ---------- the template of robvis for QUADAS-2 (said by the one who checked robvis) ---------- */
+
+test('QUADAS-2 does not fit the template of robvis, and the sentence says all of it: no overall judgement where the template wants an Overall column, applicability columns no template of robvis has, and Unclear turned blank on import; in Chinese and in English; the download stays', () => {
+  const f = purePage();
+  /* One answer of the chart route, fixed: QUADAS-2, two studies judged on every domain, the
+     reference standard of the first judged Unclear; applicability columns A1-A3 in the exchange
+     format; no overall judgement. */
+  const cell = judgement => ({status: 'recorded', judgement, rationale: 'plausible'});
+  const judged = (study, judgements) => ({record_id: 'q-' + study, assessment_status: 'recorded', study_id: study, overall: null,
+    domains: Object.fromEntries(QUADAS_KEYS.map((key, at) => [key, cell(judgements[at])]))});
+  const fixed = {
+    selection: {statistical_unit: 'study'}, mapping: {overall_supported: false, domains: QUADAS_KEYS.map(key => ({key}))},
+    rows: [judged('Q-S1', ['low', 'low', 'unclear', 'low', 'low', 'low', 'low']), judged('Q-S2', QUADAS_KEYS.map(() => 'high'))],
+    robvis_interchange: {
+      risk_of_bias: {columns: [{key: 'Study'}, {key: 'D1'}, {key: 'D2'}, {key: 'D3'}, {key: 'D4'}],
+        rows: [{Study: 'Q-S1', D1: 'Low', D2: 'Low', D3: 'Unclear', D4: 'Low'}, {Study: 'Q-S2', D1: 'High', D2: 'High', D3: 'High', D4: 'High'}]},
+      applicability: {columns: [{key: 'Study', type: 'study'}, {key: 'A1', type: 'applicability'}, {key: 'A2', type: 'applicability'}, {key: 'A3', type: 'applicability'}],
+        rows: [{Study: 'Q-S1', A1: 'Low', A2: 'Low', A3: 'Low'}, {Study: 'Q-S2', A1: 'High', A2: 'High', A3: 'High'}]}}};
+  const zh = translateFrom(dictionary(), 'zh'), en = translateFrom(dictionary(), 'en');
+  const saidIn = say => say('robTeam.robvis_limit', f.robvisLimitsOf(fixed).map(key => say(key)).join(' / '));
+  assert.deepEqual(plain(f.robvisLimitsOf(fixed)), ['robTeam.robvis_no_overall', 'robTeam.robvis_no_applicability', 'robTeam.robvis_wording'], 'the three reasons, in this order');
+  assert.equal(saidIn(zh), '这份数据不能直接导入 robvis：robvis 的模板要一列「总体」，这个工具的评估不记总体判定 / robvis 的模板没有适用性的列，这几列导不进去 / 「不确定」不是 robvis 认的词，导进去会变空');
+  assert.equal(saidIn(en), 'This data cannot be imported into robvis directly: The template of robvis wants an Overall column; the assessments of this tool record no overall judgement / The template of robvis has no columns for applicability; these columns cannot be imported / Unclear is not a word robvis takes; imported, it turns blank');
+  /* No cell judged Unclear: the wording is not said, the other two stay. */
+  const clear = {...fixed, rows: [judged('Q-S1', QUADAS_KEYS.map(() => 'low')), fixed.rows[1]]};
+  assert.deepEqual(plain(f.robvisLimitsOf(clear)), ['robTeam.robvis_no_overall', 'robTeam.robvis_no_applicability']);
+  /* A tool with an overall judgement and no applicability columns (RoB 2): none of the three is said. */
+  const fits = {...clear, mapping: {overall_supported: true}, robvis_interchange: {risk_of_bias: fixed.robvis_interchange.risk_of_bias},
+    rows: clear.rows.map(row => ({...row, overall: cell('low')}))};
+  assert.deepEqual(plain(f.robvisLimitsOf(fits)), [], 'robvis takes it as it is');
+  /* The download stays: the table is written as it was, with the applicability columns and without an Overall column. */
+  assert.deepEqual(f.robvisCsvOf(fixed).split('\r\n').slice(0, 2), ['Study,D1,D2,D3,D4,A1,A2,A3', 'Q-S1,Low,Low,Unclear,Low,Low,Low,Low']);
+});

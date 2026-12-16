@@ -808,7 +808,11 @@
   }
   /* Why the robvis import table of this chart cannot go into robvis as it is: the sentences of the
      page for what robvis does not take (nothing judged; not one row per study; a cell without a
-     judgement; no overall judgement where the tool has one). Empty when it can. */
+     judgement; no overall judgement where the tool has one). And what robvis' own templates do not
+     take (said only when a row would be written): a tool whose assessments record no overall
+     judgement, where the template wants an Overall column; applicability columns, which no template
+     of robvis has; the judgement Unclear, which robvis does not take as a word and turns blank. Empty
+     when it can. The download stays: the table serves as a plain table. */
   function robvisLimitsOf(answer) {
     const judged = (Array.isArray(answer?.rows) ? answer.rows : []).filter(row => row.assessment_status === 'recorded');
     const limits = [];
@@ -816,6 +820,10 @@
     if (answer?.selection?.statistical_unit !== 'study' || new Set(judged.map(row => String(row.study_id))).size !== judged.length) limits.push('robTeam.robvis_one_row');
     if (judged.some(row => Object.values(row.domains || {}).some(cell => cell?.status !== 'recorded'))) limits.push('robTeam.robvis_all_judged');
     if (answer?.mapping?.overall_supported && judged.some(row => row.overall?.status !== 'recorded')) limits.push('robTeam.robvis_overall');
+    if (judged.length && answer?.mapping?.overall_supported === false) limits.push('robTeam.robvis_no_overall');
+    if (judged.length && (answer?.robvis_interchange?.applicability?.columns || []).some(column => column.type !== 'study')) limits.push('robTeam.robvis_no_applicability');
+    const cellsOf = row => [...Object.values(row.domains || {}), row.overall];
+    if (judged.some(row => cellsOf(row).some(cell => cell?.status === 'recorded' && cell.judgement === 'unclear'))) limits.push('robTeam.robvis_wording');
     return limits;
   }
   /* The names of the two downloads carry the scope and the tool, in the characters every system
