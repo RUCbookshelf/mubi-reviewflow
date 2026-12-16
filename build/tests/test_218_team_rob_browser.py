@@ -170,8 +170,24 @@ def _spawn(port: int, data_dir: Path, server_env: dict | None = None) -> subproc
         "from build.launcher import build_app\n"
         "uvicorn.run(build_app(), host='127.0.0.1', port=%d, log_level='warning')\n"
     ) % (str(REPO), port)
-    return subprocess.Popen([sys.executable, "-c", launch], cwd=str(REPO), env=env,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    # The error output of the server goes to a file, read when the run is red. Left in a pipe that
+    # nobody reads, it fills after some kilobytes; a thread of the server that then writes to it stops
+    # for good, holding what it held at that moment (a transaction, a lock): a request that never
+    # gets its answer, and every request behind it.
+    log = open(data_dir / "server-stderr.log", "ab")
+    proc = subprocess.Popen([sys.executable, "-c", launch], cwd=str(REPO), env=env,
+                            stdout=subprocess.DEVNULL, stderr=log)
+    proc.stderr_log = log
+    return proc
+
+
+def _server_said(data_dir: Path) -> str:
+    """The tail of what the server wrote to its error output."""
+    path = data_dir / "server-stderr.log"
+    try:
+        return path.read_bytes()[-6000:].decode("utf-8", "replace")
+    except OSError:
+        return ""
 
 
 def _stop(proc: subprocess.Popen) -> None:
@@ -182,8 +198,9 @@ def _stop(proc: subprocess.Popen) -> None:
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=10)
-    if proc.stderr:
-        proc.stderr.close()
+    log = getattr(proc, "stderr_log", None)
+    if log:
+        log.close()
 
 
 class TeamRobBrowserTests(unittest.TestCase):
@@ -203,7 +220,7 @@ class TeamRobBrowserTests(unittest.TestCase):
             deadline = time.monotonic() + READY_TIMEOUT
             while not _healthy(port):
                 if server.poll() is not None:
-                    err = server.stderr.read().decode("utf-8", "replace")[-2500:] if server.stderr else ""
+                    err = _server_said(data_dir)[-2500:]
                     self.fail(f"the isolated instance exited early (port {port}):\n{err}")
                 if time.monotonic() > deadline:
                     self.fail(f"the isolated instance was not ready within {READY_TIMEOUT}s (port {port})")
@@ -241,11 +258,21 @@ class TeamRobBrowserTests(unittest.TestCase):
                         kept.append(follow)
                     red.extend(kept)
             self.assertEqual(result.returncode, 0,
-                             "team review browser acceptance failed:\n" + "\n".join(red) + "\n" + output[-8000:])
+                             "team review browser acceptance failed:\n" + "\n".join(red) + "\n"
+                             + output[-8000:] + "\n--- the tail of the server's error output ---\n"
+                             + _server_said(data_dir))
             self.assertIn(f'"checks":{expected_checks}', output,
                           f"all {expected_checks} browser checks must run:\n" + output[-4000:])
         finally:
             _stop(server)
+            keep = os.environ.get("RF_TEAM_ROB_KEEP")
+            if keep:
+                # What the server said on its error output, kept with the screenshots: how much a run
+                # writes (it used to go into a pipe that nobody read).
+                os.makedirs(keep, exist_ok=True)
+                said = data_dir / "server-stderr.log"
+                if said.exists():
+                    shutil.copy2(said, Path(keep) / "server-stderr.log")
             shutil.rmtree(data_dir, ignore_errors=True)
             shutil.rmtree(artifacts, ignore_errors=True)
 

@@ -176,8 +176,15 @@ const openedPages = [];
    server refused (the status line, the answer's status), a field was read as empty (the marks), and
    the test reading too early (everything as it should be, only later). */
 async function sceneOf(page, writesSince, errorsSince) {
+  /* Times are counted from when the page was opened. */
+  const born = page.born || Date.now();
+  const said = entry => [entry.at - born, entry.method, entry.path, entry.state, entry.status ?? null, entry.failure || ''];
+  const net = (page.net || []).map(said);
   const scene = {
-    writes: (page.writes || []).slice(writesSince).slice(-12),
+    writes: (page.writes || []).slice(writesSince).map(said),
+    /* Still on their way when the check went red, then the last ones that ended. */
+    pending: net.filter(entry => entry[3] === 'pending'),
+    last: net.filter(entry => entry[3] !== 'pending').slice(-8),
     errors: (page.pageErrors || []).slice(errorsSince).map(text => text.split('\n').slice(0, 2).join(' | ')).slice(-4),
   };
   try {
@@ -358,12 +365,34 @@ async function open(browser, token, { language = null, width = 1440, height = 10
   /* Every write the page sends (anything but a GET) with what came back: the scene of a red check
      tells a request still on its way (status null) from one the server refused (its status). */
   page.writes = [];
+  /* Every request to the API with when it went and how it ended: the scene of a red check lists the
+     ones still on their way (a save that was asked for and never answered) after the last ones that
+     ended. The stream of the events pushed by the server is on its way for as long as the page lives. */
+  page.net = [];
+  page.netOf = new Map();
+  page.born = Date.now();
+  const netOf = request => {
+    let entry = page.netOf.get(request);
+    if (!entry) {
+      const url = new URL(request.url());
+      entry = { at: Date.now(), method: request.method(), path: url.pathname.replace(/^.*\/api\//, '/api/'), state: 'pending' };
+      page.net.push(entry);
+      page.netOf.set(request, entry);
+    }
+    return entry;
+  };
   page.on('request', request => {
-    if (request.method() === 'GET') return;
-    const entry = { method: request.method(), path: new URL(request.url()).pathname.replace(/^.*\/api\//, '/api/'), status: null };
-    page.writes.push(entry);
-    request.response().then(response => { entry.status = response.status(); }, () => { entry.status = 'no answer'; });
+    const url = new URL(request.url());
+    if (!url.pathname.includes('/api/') || request.resourceType() === 'eventsource') return;
+    const entry = netOf(request);
+    if (request.method() !== 'GET') page.writes.push(entry);
   });
+  page.on('requestfinished', request => { const entry = page.netOf.get(request); if (entry) entry.state = 'finished'; });
+  page.on('requestfailed', request => {
+    const entry = page.netOf.get(request);
+    if (entry) { entry.state = 'failed'; entry.failure = String(request.failure()?.errorText || '').slice(0, 80); }
+  });
+  page.on('response', response => { const entry = page.netOf.get(response.request()); if (entry) entry.status = response.status(); });
   openedPages.push(page);
   if (language) await page.addInitScript(code => localStorage.setItem('rf_lang', code), language);
   await page.addInitScript(value => sessionStorage.setItem('rf_token', value), token);
