@@ -3805,3 +3805,14 @@ test('a role changed again while the review was being asked again: the answer on
   assert.equal(page.calls.filter(url => url.endsWith(CATALOG)).length, asked + 2, 'asked once more when that answer is in');
   assert.deepEqual([page.shared.role(), page.tabKeys()], ['reconciler', VIEW], 'the card follows the latest role');
 });
+
+/* ---------- What a failed synthesis says; a team with 2×2 tables only. ---------- */
+test('a team whose results are 2×2 tables only: the tab of the sensitivity analysis says that there is nothing here, and why (the sentence of what this version does not do)', async () => {
+  /* No effect version in the catalog: the server lists the result scopes of effect sizes only. */
+  const page = await harness({me: ADJUDICATOR, catalog: {...SENS_DATA, strata: []}, records: SENS_RECORDS});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobTab-sensitivity'));
+  assert.deepEqual([page.byId('anTeamRobSensitivityNothing')?.textContent, page.byId('anTeamRobSensitivityLimit')?.textContent],
+    [zhOf('robTeam.empty'), zhOf('robTeam.sensitivity_limit')], 'nothing here, and the sentence that says why');
+  assert.equal(page.byId('anTeamRobSensitivityBody'), null, 'no controls and no list of the saved analyses');
+});

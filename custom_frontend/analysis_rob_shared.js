@@ -2336,7 +2336,9 @@
   function drawSensitivity() {
     const node = el('div', {class: 'an-team-rob-side', id: 'anTeamRobSensitivity'});
     const scopes = chartScopes(catalog), tools = chartTools(everyone).filter(tool => mappingOf(catalog, tool));
-    if (!scopes.length || !tools.length) node.append(el('p', {class: 'hint', id: 'anTeamRobSensitivityNothing', text: T('robTeam.empty')}));
+    /* Nothing here (a team whose results are 2×2 tables only): said so, and why (the sentence of what this version does not do), as under a run. */
+    if (!scopes.length || !tools.length) node.append(el('p', {class: 'hint', id: 'anTeamRobSensitivityNothing', text: T('robTeam.empty')}),
+      el('p', {class: 'hint an-team-rob-explain', id: 'anTeamRobSensitivityLimit', text: T('robTeam.sensitivity_limit')}));
     else {
       if (!chartPick || !scopes.some(item => item.key === chartPick.scope)) chartPick = {scope: scopes[0].key, tool: '', whose: '', unit: 'study'};
       if (!tools.some(item => toolKey(item) === chartPick.tool)) chartPick.tool = toolKey(tools[0]);
