@@ -292,7 +292,9 @@ async function open(browser, token, { language = null, width = 1440, height = 10
   const page = await context.newPage();
   page.pageErrors = [];
   page.requests = [];
-  page.on('pageerror', error => page.pageErrors.push(error.message));
+  /* The place of a script error is kept with its message: an error that comes once in a few runs
+   * cannot be found again from its message alone. */
+  page.on('pageerror', error => page.pageErrors.push(String(error.stack || error.message).trim()));
   page.on('request', request => page.requests.push(new URL(request.url()).pathname));
   if (language) await page.addInitScript(code => localStorage.setItem('rf_lang', code), language);
   await page.addInitScript(value => sessionStorage.setItem('rf_token', value), token);
