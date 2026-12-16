@@ -3155,6 +3155,10 @@ test('the sensitivity analysis is asked for with an exact body; what cannot run 
   const ambiguous = refusal(400, 'assessment_ambiguous', 'RoB records need reconciliation', {ambiguous: [{result_ref: {result_id: 9, effect_version_id: 2}, record_ids: ['a', 'b']}]});
   assert.deepEqual(plain(f.refusalOf(ambiguous, say, {strata: [{results: [{result_id: 9, study_id: 'X'}]}]}).studies), ['X']);
   assert.deepEqual(plain(f.refusalOf(refusal(400, 'synthesis_failed', 'Pooling failed', {model: 'fixed'}), say, catalog)), {key: 'analysis.rob.synthesis_failed', text: '合并计算失败。', studies: []});
+  const conflicted = refusal(400, 'synthesis_failed', 'Pooling failed', {model: 'fixed', reasons: [{type: 'direction_conflict', studies: ['Beta 2021', 'Alpha 2020'], detail: 'These reported effects run opposite to the comparison.'},
+    {type: 'measure_conflict', studies: ['Beta 2021']}, {type: 'something', studies: 'not-a-list'}]});
+  assert.deepEqual(plain(f.refusalOf(conflicted, say, catalog)), {key: 'analysis.rob.synthesis_failed', text: '合并计算失败。', studies: ['Beta study', 'Alpha 2020']},
+    'a failed synthesis: the studies of each of its reasons, each once and by their labels; the reason in the server\'s own sentence, the pooler\'s words left out');
   assert.equal(f.refusalOf(refusal(409, 'analysis_source_changed', 'stale'), say, catalog).text, '任务的数据在计算时变了，请重新运行。', 'the answer that carries no key: the page\'s own sentence');
   assert.equal(f.refusalOf(refusal(503, 'analysis_review_state_unavailable', 'unavailable'), say, catalog).text, '暂时读不到任务的状态，请稍后再试。');
   assert.equal(f.refusalOf(refusal(400, 'unsupported_measure', 'Stored effect measure is unsupported', {measure: 'X'}), say, catalog).text, 'Stored effect measure is unsupported', 'a key nobody speaks: the server\'s words');

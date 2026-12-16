@@ -941,7 +941,7 @@
     target: run.judgement_target, exclude: run.exclude_judgements || [], model: run.model, interval: run.ci_method}));
   const runTitle = run => [T('robTeam.run_row', (run.exclude || []).map(judgementLabel).join(' / ') || '—', run.n ?? 0),
     run.target === 'overall' ? T('robTeam.target_overall') : T(run.target || ''), modelLabel(run.model), intervalLabel(run.interval)].join(' · ');
-  /* What the page says of a refusal of the analysis: the sentence of the server's key, or the page's own for the two answers that carry no key; the studies concerned (those to reconcile, those without an assessment in this view, those with more than one), by their labels. say: how the page speaks a key. */
+  /* What the page says of a refusal of the analysis: the sentence of the server's key, or the page's own for the two answers that carry no key; the studies concerned (those to reconcile, those without an assessment in this view, those with more than one, and those of a failed synthesis, each reason's), by their labels. say: how the page speaks a key. */
   const OWN_REFUSALS = {analysis_source_changed: 'robTeam.source_changed', analysis_review_state_unavailable: 'robTeam.state_unavailable'};
   const refusalOf = (error, say, catalog) => {
     const code = error?.errorCode || '';
@@ -949,7 +949,9 @@
     const said = key ? say(key) : '';
     const params = error?.params || {};
     const studyOfRef = ref => { for (const stratum of catalog?.strata || []) { const hit = (stratum.results || []).find(item => item.result_id === ref?.result_id); if (hit) return hit.study_id; } return ''; };
-    const studies = [...(params.pending || []).map(item => item.study_id), ...(params.missing_result_refs || []).map(studyOfRef), ...(params.ambiguous || []).map(item => studyOfRef(item.result_ref))]
+    /* A failed synthesis carries its reasons (a direction or a measure that does not go together), each with the studies it is about: only the studies are listed, the reason is said in the server's own sentence. */
+    const studies = [...(params.pending || []).map(item => item.study_id), ...(params.missing_result_refs || []).map(studyOfRef), ...(params.ambiguous || []).map(item => studyOfRef(item.result_ref)),
+      ...(params.reasons || []).flatMap(reason => Array.isArray(reason?.studies) ? reason.studies : [])]
       .filter(Boolean).map(id => studyOf(catalog, id)?.label || id);
     return {key, text: said && said !== key ? said : (error?.message || ''), studies: [...new Set(studies)]};
   };
