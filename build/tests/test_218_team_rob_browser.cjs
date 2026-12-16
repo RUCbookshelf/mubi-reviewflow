@@ -1111,7 +1111,7 @@ async function main() {
     });
 
     let pageB, recordB, everything;
-    await check('the second coder\'s page holds nothing of the first coder\'s assessment: not the word, not the record in the answers the page got, and no tab of the adjudicator', async () => {
+    await check('the second coder\'s page holds nothing of the first coder\'s assessment: not the word, not the record in the answers of the review the page got (every answer is looked at in the check after this one), and no tab of the adjudicator', async () => {
       /* The owner keeps a legacy personal record of the same result scope: the adjudicator's answer
        * has it, so a coder's empty list of legacy records is a real answer and not an empty task. */
       const legacy = await must(team.base + '/analysis/risk-of-bias', { method: 'PUT', token: owner.token, body: {
