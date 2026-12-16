@@ -203,23 +203,46 @@ async function sceneOf(page, writesSince, errorsSince) {
           .map(node => node.getAttribute('data-an-team-field')).filter(Boolean),
         tab: document.querySelector('#anTeamRobTabs [aria-selected="true"]')?.dataset.anTeamTab || '',
         dialog: dialog ? { title: dialog.querySelector('#rf-confirm-title')?.textContent || '', message: dialog.querySelector('#rf-confirm-message')?.textContent || '' } : null,
+        /* Every other dialog that is open (the one that asks what to do with unsaved changes is not
+           the confirm dialog: it is the one that blocked every click on a page that had just been
+           opened), and what the page says is unsaved on it. */
+        openDialogs: [...document.querySelectorAll('dialog[open]')].filter(node => node !== dialog)
+          .map(node => ({ class: node.className || '', label: node.getAttribute('aria-label') || '', said: (node.textContent || '').replace(/\s+/g, ' ').slice(0, 160) })),
+        unsaved: (() => {
+          try {
+            return { any: !!window.WorkflowControls?.anyDirty?.(), settings: !!window.WorkflowControls?.settingsDirty?.(), decisions: !!window.WorkflowControls?.decisionDirty?.(),
+              evidence: !!window.WorkflowEvidence?.dirty?.(), extraction: !!window.WorkflowExtraction?.dirty?.() };
+          } catch (error) { return { unreadable: String(error.message || error).slice(0, 80) }; }
+        })(),
       };
     }));
   } catch (error) { scene.unreachable = String(error.message || error).split('\n')[0]; }
   return scene;
 }
 /* A confirm dialog a red check left open is said and closed with its cancel (the answer that
-   gives nothing up), so that it blocks no click of the next check. */
+   gives nothing up), so that it blocks no click of the next check. The dialog that asks what to do
+   with unsaved changes of the task's workflow is not that one, and left open it blocks every click
+   on its page the same way: it is said and closed the way Escape closes it (stay here). */
 async function closeLeftoverDialogs() {
   for (const [at, page] of openedPages.entries()) {
     if (page.isClosed()) continue;
     const dialog = page.locator('#rf-confirm-dialog[open]');
-    if (!(await dialog.count().catch(() => 0))) continue;
-    const said = await dialog.evaluate(node => ({ title: node.querySelector('#rf-confirm-title')?.textContent || '',
-      message: node.querySelector('#rf-confirm-message')?.textContent || '' })).catch(error => ({ unreadable: String(error.message || error).split('\n')[0] }));
-    note('a confirm dialog was left open by the check before (page ' + at + '); it is closed with its cancel', said);
-    await dialog.locator('.rf-confirm-actions .btn').first().click({ timeout: 5000 })
-      .catch(error => note('the dialog left open could not be closed', String(error.message || error).split('\n')[0]));
+    if (await dialog.count().catch(() => 0)) {
+      const said = await dialog.evaluate(node => ({ title: node.querySelector('#rf-confirm-title')?.textContent || '',
+        message: node.querySelector('#rf-confirm-message')?.textContent || '' })).catch(error => ({ unreadable: String(error.message || error).split('\n')[0] }));
+      note('a confirm dialog was left open by the check before (page ' + at + '); it is closed with its cancel', said);
+      await dialog.locator('.rf-confirm-actions .btn').first().click({ timeout: 5000 })
+        .catch(error => note('the dialog left open could not be closed', String(error.message || error).split('\n')[0]));
+    }
+    const other = page.locator('dialog[open]:not(#rf-confirm-dialog)');
+    if (await other.count().catch(() => 0)) {
+      const said = await other.first().evaluate(node => ({ class: node.className || '', label: node.getAttribute('aria-label') || '',
+        said: (node.textContent || '').replace(/\s+/g, ' ').slice(0, 160) })).catch(error => ({ unreadable: String(error.message || error).split('\n')[0] }));
+      note('another dialog was left open by the check before (page ' + at + '); it is closed the way Escape closes it', said);
+      await page.keyboard.press('Escape').catch(() => {});
+      await other.first().waitFor({ state: 'hidden', timeout: 5000 })
+        .catch(error => note('the dialog left open could not be closed', String(error.message || error).split('\n')[0]));
+    }
   }
 }
 
