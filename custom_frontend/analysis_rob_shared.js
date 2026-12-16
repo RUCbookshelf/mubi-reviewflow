@@ -1135,6 +1135,8 @@
       formNote = {text: T('robEditor.editing'), reload: false};
     } else note = {text: '', reload: false};
     persist(); drawMine();
+    /* The focus was on the button that asked (gone with the status line): it goes to the tab of the form, not to the page. */
+    tabs.querySelector('#anTeamRobTab-mine')?.focus();
     return true;
   }
   /* "Update to the current version": the same assessment, linked to the current version of each of
@@ -1660,7 +1662,8 @@
     cform = consensusFormOf({key: open.key}, sourcesNow(now.source_record_ids || []), now, now);
     cbase = JSON.parse(JSON.stringify(cform)); cinvalid = new Set();
     cnote = {text: T('robEditor.editing'), reload: false};
-    selectTab('consensus');
+    /* The focus was on the button that asked (gone with the status line): it goes to the tab of the form, as when the form is opened. */
+    selectTab('consensus', true);
     return true;
   }
   async function saveConsensus() {

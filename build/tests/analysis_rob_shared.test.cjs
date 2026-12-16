@@ -577,16 +577,18 @@ async function harness({nameIn = 'tag', runtime = 'on', language = 'zh', me = nu
   /* The control of a field of the form on screen. */
   const control = name => host.querySelector('[data-an-team-field="' + name + '"]');
   /* Type into a field (the word of an input or a textarea) or choose in one (the word of a select or
-     a check box), as the one who fills the form would. */
+     a check box), as the one who fills the form would: the control has the focus meanwhile. */
   const fill = async (name, value) => {
     const item = control(name);
     assert.ok(item, 'the form has a field ' + name);
+    item.focus();
     if (item.getAttribute('type') === 'checkbox') item.checked = value; else item.value = value;
     item.dispatchEvent({type: item[item.nameIn] === 'select' || item.getAttribute('type') === 'checkbox' ? 'change' : 'input'});
     await flush();
     return item;
   };
-  const click = async item => { assert.ok(item, 'the thing to click is on screen'); await item.dispatchEvent({type: 'click'}); await flush(); };
+  /* Clicked as on a page: the control has the focus first. */
+  const click = async item => { assert.ok(item, 'the thing to click is on screen'); item.focus?.(); await item.dispatchEvent({type: 'click'}); await flush(); };
   const invalid = () => host.querySelectorAll('[aria-invalid]').map(item => item.getAttribute('data-an-team-field')).filter(Boolean);
   return {
     sandbox, shared, effects, calls: real.calls, writes: real.writes, served: real.state, document, host, personal, elements, rows, S, route, fire, show, me,
@@ -1771,6 +1773,7 @@ test('a revision that meets the record changed elsewhere is said, with the way t
   assert.equal(page.byId('anTeamRobFormStatusReload'), null);
   assert.equal(page.byId('anTeamRobDiscard').hidden, true);
   assert.deepEqual(page.drafts(), []);
+  assert.equal(page.byId('anTeamRobTab-mine').focused, true, 'the focus is on the tab of the form after the reload, not lost to the page');
   await page.fill('rationale:randomization process', 'typed again');
   await page.click(page.byId('anTeamRobSave'));
   assert.equal(page.writes[1].url, LIST + '/r1?expected_revision=3', 'now on the revision that is current');
@@ -2700,6 +2703,7 @@ test('a consensus is revised from the list: the form comes with its judgements, 
   assert.deepEqual(page.effects.confirms.map(asked => asked.title), ['robTeam.discard_draft'], 'what was typed is given up for the record as it is now only on the owner\'s word');
   assert.equal(page.host.querySelector('#anTeamRobConsensus').children[0].textContent, '修改共识 · 第 5 版');
   assert.equal(page.byId('anTeamRobConsensusStatus').textContent, zhOf('robEditor.editing'));
+  assert.equal(page.byId('anTeamRobTab-consensus').focused, true, 'the focus is on the tab of the form after the reload, not lost to the page');
   /* What was not saved is given up only on the owner's word: another tab waits for it. */
   await page.fill('consensus_rationale', 'half typed');
   await page.click(page.byId('anTeamRobTab-overview'));
