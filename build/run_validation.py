@@ -137,6 +137,7 @@ NODE_TEST_FILES = (
     "build/tests/analysis_rob_shared.test.cjs",
     "build/tests/dictionary_placeholder_names.test.cjs",
     "build/tests/dictionary_sr_value_collisions.test.cjs",
+    "build/tests/dictionary_scripts.test.cjs",
 )
 
 PY_VALIDATORS = (

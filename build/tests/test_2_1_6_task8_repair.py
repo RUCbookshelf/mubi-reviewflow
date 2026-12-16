@@ -488,12 +488,14 @@ class TestPlanStability:
         # 64 since the page polish sentences suite joined it;
         # 65 since the narrow analysis bar suite joined it;
         # 66 since the dictionary placeholder name suite joined it;
-        # 67 since the Serbian dictionary collision suite joined it.
-        assert len(set(node_suites)) == len(node_suites) == 67
+        # 67 since the Serbian dictionary collision suite joined it;
+        # 68 since the dictionary script suite joined it.
+        assert len(set(node_suites)) == len(node_suites) == 68
         assert "build/tests/coding_review.test.cjs" in node_suites
         assert "build/tests/analysis_rob_shared.test.cjs" in node_suites
         assert "build/tests/dictionary_placeholder_names.test.cjs" in node_suites
         assert "build/tests/dictionary_sr_value_collisions.test.cjs" in node_suites
+        assert "build/tests/dictionary_scripts.test.cjs" in node_suites
         assert "build/tests/test_218_success_toast_after_confirm.test.cjs" in node_suites
         assert "build/tests/page_polish_sentences.test.cjs" in node_suites
         assert "build/tests/test_218_article_tags_page.test.cjs" in node_suites
