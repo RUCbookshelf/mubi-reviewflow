@@ -135,6 +135,8 @@ NODE_TEST_FILES = (
     "build/tests/test_218_success_toast_after_confirm.test.cjs",
     "build/tests/coding_review.test.cjs",
     "build/tests/analysis_rob_shared.test.cjs",
+    "build/tests/dictionary_placeholder_names.test.cjs",
+    "build/tests/dictionary_sr_value_collisions.test.cjs",
 )
 
 PY_VALIDATORS = (
