@@ -3024,8 +3024,14 @@ async function main() {
       note('the assessment saved from the keyboard', added && { framework: added.framework, study: added.study_id, judgements: Object.values(added.domains || {}).map(cell => cell.judgement) });
       assert.deepEqual([reached, !!added, added?.framework, added?.study_id, Object.values(added?.domains || {}).length, Object.values(added?.domains || {}).every(cell => cell.judgement === 'low')],
         ['anTeamRobSave', true, 'QUADAS-2', 'TR-S3', 7, true], 'one more assessment, QUADAS-2 on the Forest study, every one of its seven domains low');
-      /* Where the focus is after the save is written down, not asserted: the review of the second segment knows that the block drawn again drops it; it is left as it is until the owner decides. */
-      note('where the focus is after the assessment was saved from the keyboard', await focusOn(mine));
+      /* The focus is on the row of the assessment just saved, on its way to edit it (the list sits in
+         the scroll container of the card's own, so the analysis page's script does not move it). */
+      await mine.evaluate(() => new Promise(resolve => setTimeout(resolve, 500)));
+      const savedAt = (await listRows(mine)).findIndex(row => row[0] === 'Forest study');
+      assert.ok(savedAt >= 0, 'the assessment saved is in the list');
+      const landedMine = await focusOn(mine);
+      note('where the focus is after the assessment was saved from the keyboard', landedMine);
+      assert.deepEqual(landedMine, { id: 'anTeamRobAct-' + savedAt + '-edit', field: '' }, 'after the save from the keyboard the focus is on the row of the assessment saved');
       /* The form opened again from the keyboard and given up without a change: the focus comes back to the button that opened it. */
       assert.ok(await tabUntil(mine, 'anTeamRobNew') >= 0, 'the way to a new assessment is reached again');
       await mine.keyboard.press('Enter');
@@ -3059,10 +3065,13 @@ async function main() {
       await listOnScreen(chartPage);
       const after = await ofRiver();
       assert.deepEqual([after.length, after.at(-1)], [revisions.length, revisions.at(-1) + 1], 'the next revision of the same consensus');
-      /* The focus goes to the row of the saved consensus in the list (the way to revise it), or to the tab. */
+      /* The focus is on the row of the consensus just saved, on its way to revise it: the row of the River study in the list. */
+      const reviseOfRiver = await chartPage.evaluate(() => [...document.querySelectorAll('#anTeamRobConsensus tbody tr')]
+        .map(tr => ({ study: tr.cells[0]?.textContent || '', id: tr.querySelector('[id$="-revise"]')?.id || '' })).find(row => row.study.includes('River study'))?.id || '');
+      assert.ok(reviseOfRiver, 'the way to revise the consensus of the River study is in the list');
       const landed = await focusOn(chartPage);
       note('where the focus is after the consensus was saved from the keyboard', landed);
-      assert.ok(landed.id.startsWith('anTeamRobConsensus-') || landed.id === 'anTeamRobTab-consensus' || landed.id === 'anTeamRobRecord-0', 'the focus is on the list of the consensus, not lost: ' + JSON.stringify(landed));
+      assert.deepEqual(landed, { id: reviseOfRiver, field: '' }, 'after the save from the keyboard the focus is on the row of the consensus saved');
     });
 
     await check('in Arabic, written from right to left, the progress, the comparison and the form follow the direction', async () => {
