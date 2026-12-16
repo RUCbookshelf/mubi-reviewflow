@@ -247,7 +247,9 @@ async function closeLeftoverDialogs() {
 }
 
 async function check(name, fn) {
-  await closeLeftoverDialogs();
+  /* Only recover after a failure already recorded. A surprise dialog on the
+     successful path must be visible to the next interaction. */
+  if (results.findLast(item => item.ok !== null)?.ok === false) await closeLeftoverDialogs();
   const before = openedPages.map(page => (page.writes || []).length), errorsBefore = openedPages.map(page => (page.pageErrors || []).length);
   try {
     await fn();
@@ -262,6 +264,10 @@ async function check(name, fn) {
     }
     const scene = scenes.map(([at, value]) => 'SCENE page ' + at + ' ' + JSON.stringify(value)).join('\n');
     results.push({ name, ok: false, scene: scenes, message: scene + '\n' + String((error && error.stack) || error) });
+    if (KEEP) {
+      fs.mkdirSync(KEEP, { recursive: true });
+      fs.appendFileSync(path.join(KEEP, 'scenes.log'), 'FAIL ' + name + '\n' + scene + '\n' + String(error.stack || error) + '\n');
+    }
     console.log('FAIL', name);
     console.log(scene);
     console.log(String((error && error.stack) || error).split('\n').slice(0, 14).join('\n'));
@@ -492,7 +498,17 @@ async function appraisalWorkspace(page, task, token) {
 /* Opens a route of the analysis page the way the menus do, and waits for the page. */
 async function go(page, route, { address = null } = {}) {
   if (address) await page.goto(SERVER + '/' + address);
-  else await page.evaluate(where => window.RFWorkspaceShell.navigate(where), route);
+  else {
+    /* A guard can block navigation for an answer forever. Time out here so
+       check() can record the dialog before the outer process limit. */
+    let timer;
+    try {
+      await Promise.race([
+        page.evaluate(where => window.RFWorkspaceShell.navigate(where), route),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Waiting for the workspace to open')), 25000); })
+      ]);
+    } finally { clearTimeout(timer); }
+  }
   await waitFor(page, () => {
     const node = document.querySelector('#appMain section.page[data-p="analysis"]');
     return !!(node && node.classList.contains('on')) && S.page === 'analysis';
@@ -3581,7 +3597,7 @@ async function main() {
     const TRANSLATED = ['robvis_no_overall', 'robvis_no_applicability', 'robvis_wording', 'tab_pick', 'run', 'target', 'target_overall', 'exclude', 'no_exclusion', 'model',
       'model_fixed', 'model_random', 'model_random_pm', 'model_random_reml', 'interval', 'ci_normal', 'ci_hksj', 'no_hksj_fixed', 'running', 'run_saved', 'col_analysis',
       'col_studies', 'col_pooled', 'col_ci', 'col_excluded', 'all_studies', 'after_exclusion', 'viewing_run', 'sensitivity_limit', 'audit_report', 'fmt_docx', 'fmt_pptx',
-      'fmt_csv', 'fmt_tex', 'pick_run', 'source_changed', 'state_unavailable', 'recorder_col'];
+      'fmt_csv', 'fmt_tex', 'pick_run', 'source_changed', 'state_unavailable', 'recorder_col', 'copy_legacy'];
     await check('in every language the sentences of the analysis and of the export are translated; whatever still shows English, Chinese or a key is listed for the translation batch', async () => {
       /* The rows of the dictionary, read as the page reads them: the text between the two backticks. */
       const source = fs.readFileSync(path.join(__dirname, '..', '..', 'custom_frontend', 'analysis_rob_shared_locale.js'), 'utf8');
@@ -3596,7 +3612,7 @@ async function main() {
          languages, every one has as many placeholders as the Chinese, and a line of its own in Arabic. */
       const arabic = fs.readFileSync(path.join(__dirname, '..', '..', 'custom_frontend', 'arabic_locale.js'), 'utf8');
       const LANGUAGES = ['fr', 'ru', 'es', 'ja', 'pt', 'de', 'sr', 'ko'];
-      assert.equal(rows.length, 158, 'every row of the dictionary is read');
+      assert.equal(rows.length, 159, 'every row of the dictionary is read');
       for (const key of TRANSLATED) {
         const row = rows.find(cells => cells[0] === key);
         assert.ok(row, key + ' is in the dictionary');

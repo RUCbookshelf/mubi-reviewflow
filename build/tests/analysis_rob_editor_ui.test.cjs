@@ -25,7 +25,8 @@ function mount(){
   const domainHost=new Element('div',{id:'anRobDomains'}),save=new Element('button',{id:'anRobSave'});host.append(domainHost,save);body.append(new Element('pre',{id:'anDtaResult'}));
   const dom=id=>body.querySelector('#'+id),rows=[],storage=new Map(),calls=[],prompts=[],drafts=[];
   let consent=false;
-  const sandbox={S:{task:{task_id:'T1'},user:{user_id:1,username:'alice'}},document:{getElementById:dom,addEventListener(){}},
+  const events=new Map();
+  const sandbox={S:{task:{task_id:'T1'},user:{user_id:1,username:'alice'}},document:{getElementById:dom,addEventListener(type,fn){events.set(type,fn);}},
     el:(tag,attrs,...nodes)=>{const e=new Element(tag,attrs);e.append(...nodes);return e;},
     T:(key,...args)=>{let text=rows.find(row=>row.aliases?.includes(key)||row.includes(key))?.[1]||key;args.forEach((arg,i)=>text=text.replace('{'+i+'}',arg));return text;},
     RFLang:{register:r=>rows.push(...r)},taskApi:()=>'/tasks/'+sandbox.S.task.task_id,
@@ -37,8 +38,25 @@ function mount(){
   };
   sandbox.window=sandbox;vm.createContext(sandbox);vm.runInContext(source('analysis_rob_editor_locale.js'),sandbox);vm.runInContext(source('analysis_rob_editor.js'),sandbox);
   const edit=async()=>{sandbox.AnalysisRobEditor.loaded([saved]);const pick=dom('anRobSaved');pick.value=JSON.stringify(['S1','A vs B','Pain','4 weeks','RoB 2']);await pick.emit('change');};
-  return {sandbox,host,dom,calls,prompts,drafts,storage,edit,setConsent:value=>consent=value};
+  return {sandbox,host,dom,calls,prompts,drafts,storage,edit,fire:type=>events.get(type)?.(),setConsent:value=>consent=value};
 }
+test('Automatic study and source choices are clean before optional analysis results arrive',async()=>{
+  const e=mount(),dirty=e.drafts[0].dirty;
+  e.dom('anRobStudy').value='S1';e.dom('anRobSource').value='R1';
+  e.fire('reviewflow:analysis-core-loaded');
+  assert.equal(dirty(),false,'the browser chose the first study and report');
+  e.dom('anRobStudy').value='S2';e.dom('anRobSource').value='R2';
+  e.fire('reviewflow:analysis-core-loaded');
+  assert.equal(dirty(),false,'another untouched refresh is also clean');
+  e.dom('anRobOverallWhy').value='What I typed';await e.host.emit('input');
+  e.fire('reviewflow:analysis-core-loaded');assert.equal(dirty(),true,'the event does not absorb a real edit');
+  e.sandbox.AnalysisRobEditor.loaded([]);
+  assert.equal(e.dom('anRobOverallWhy').value,'What I typed');assert.equal(dirty(),true);
+  e.sandbox.S.task.task_id='T2';e.sandbox.AnalysisRobEditor.loaded([]);
+  e.sandbox.S.task.task_id='T1';e.fire('reviewflow:task-context-changed');
+  e.fire('reviewflow:analysis-core-loaded');assert.equal(dirty(),true,'a restored draft is still guarded');
+  assert.equal(e.dom('anRobOverallWhy').value,'What I typed');
+});
 test('E-15 loads all saved fields and revises the same backend identity',async()=>{
   const e=mount();await e.edit();assert.equal(e.dom('anRobSourceLocator').value,'p. 7');assert.equal(e.dom('anRobOverallWhy').value,'All checked');
   assert.equal(e.dom('anRobDomains').children[0].querySelector('input').value,'Random sequence');

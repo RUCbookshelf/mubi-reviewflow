@@ -168,6 +168,11 @@
   function register(){if(registered||!window.WorkflowControls?.registerDraft)return;registered=true;WorkflowControls.registerDraft('analysis-rob',{dirty,save,discard:()=>{fill(baseline||{});remembered=baseline;persist();},saving:()=>busy});}
   window.AnalysisRobEditor={save,loaded,openCompleteAppraisal};
   document.addEventListener('reviewflow:task-context-changed',bind);
+  /* The browser chooses a study and report as soon as the core options arrive.
+     The optional records can still be in flight when navigation asks for drafts. */
+  document.addEventListener('reviewflow:analysis-core-loaded',()=>{
+    if(bound && bound===scope() && !remembered)baseline=capture();
+  });
   document.addEventListener('reviewflow:workspace-changed',()=>{bind();register();});
   document.addEventListener('reviewflow:language-changed',()=>{loaded(items);newButton.textContent=T('robEditor.new');provenance.textContent=T('robEditor.provenance');appraisalButton.textContent=T('robEditor.open_appraisal');controls.querySelector('label').textContent=T('robEditor.saved');pick.setAttribute('aria-label',T('robEditor.saved'));});
   bind();register();

@@ -489,8 +489,10 @@ class TestPlanStability:
         # 65 since the narrow analysis bar suite joined it;
         # 66 since the dictionary placeholder name suite joined it;
         # 67 since the Serbian dictionary collision suite joined it;
-        # 68 since the dictionary script suite joined it.
-        assert len(set(node_suites)) == len(node_suites) == 68
+        # 68 since the dictionary script suite joined it;
+        # 69 since the extraction workbench suite joined it.
+        assert len(set(node_suites)) == len(node_suites) == 69
+        assert "build/tests/extraction_workbench.test.cjs" in node_suites
         assert "build/tests/coding_review.test.cjs" in node_suites
         assert "build/tests/analysis_rob_shared.test.cjs" in node_suites
         assert "build/tests/dictionary_placeholder_names.test.cjs" in node_suites

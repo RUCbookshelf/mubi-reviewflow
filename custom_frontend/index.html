@@ -12203,7 +12203,9 @@ async function enterApp() {
     else if (fragment.startsWith('an') && document.getElementById(fragment)?.closest('.page[data-p="analysis"]')) initialPage = 'analysis';
     else if (fragment) unrecognizedLink = true;
   } catch (_) { unrecognizedLink = location.hash.length > 1; /* 解码失败同样是坏链，但仍安全回首页 */ }
-  go(initialPage);
+  /* A page reached while the login requests were pending is already open.
+     Asking to leave it again would interrupt typing or a restored draft. */
+  if (S.page !== initialPage || document.body.dataset.workspace !== initialPage) go(initialPage);
   if (unrecognizedLink) toast('未识别的链接，已返回首页。', 'warn', 5000);
   const initialRoute = window.RFNavigation?.parse(location.hash);
   if (initialRoute?.page === 'analysis') window.RFAnalysisWorkspace?.applyRoute(initialRoute, {history:false});
@@ -12432,7 +12434,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <!-- review67 L-38：注册风险偏倚契约错误。 -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_locale.js?v=20261112-r67"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor_locale.js?v=20261121-dictionary"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor.js?v=20261216-source-appraisal"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor.js?v=20261217-sync-study-defaults"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_shared_locale.js?v=20261217-legacy-copy-text"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_shared.js?v=20261217-legacy-assessment"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./assessment_tables_locale.js?v=20261215-srfix29"></script>

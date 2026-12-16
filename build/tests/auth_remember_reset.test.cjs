@@ -152,3 +152,23 @@ test('An expired session removes the same drafts even on a rejected write', {tim
   await other.logout(null, {force: true});
   other.check(true, [other.box.localStorage]);
 });
+
+test('Late login navigation does not ask to leave a workspace the user has already reached',async()=>{
+  const text = html;
+  const start = text.indexOf('// Resolve only known local destinations');
+  const end = text.indexOf('window.RFWorkspaceShell?.refresh();', start);
+  assert.ok(start > 0 && end > start);
+  for (const [page, current, expected] of [
+    ['analysis', 'analysis', []], ['bench', 'bench', []], ['analysis', 'home', ['analysis']],
+    ['home', undefined, ['home']], ['analysis', undefined, ['analysis']]
+  ]) {
+    const calls = [];
+    const window = {RFNavigation:{parse:()=>({page})}};
+    runInNewContext(text.slice(start, end), {
+      window, location:{hash:'#workspace/' + page}, S:{page:current},
+      document:{body:{dataset:{workspace:current}},querySelectorAll:()=>[{dataset:{p:page}}]},
+      go:p=>calls.push(p),toast:()=>assert.fail('a recognized route should not warn')
+    });
+    assert.deepEqual(calls, expected, 'navigating from ' + current + ' to ' + page);
+  }
+});

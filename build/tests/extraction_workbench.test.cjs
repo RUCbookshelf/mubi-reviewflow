@@ -43,7 +43,7 @@ function mountExtraction() {
   page.window = page;
   vm.runInNewContext(script, page, {filename: 'extraction_workbench.js'});
   const select = elements.get('rfXTpl');
-  return {S, pending, fire: name => events.get(name)({detail: 'bench'}), repaint, select,
+  return {S, pending, draft: page.WorkflowExtraction, body: elements.get('rfExtractBody'), fire: name => events.get(name)({detail: 'bench'}), repaint, select,
     choices: () => select.options.map(item => item.value).filter(Boolean)};
 }
 const templates = template_id => ({templates: [{template_id, fields: [], effect_measure: 'RR'}]});
@@ -90,4 +90,21 @@ test('An article repaint does not invalidate a template request but a task chang
   p.pending[1].resolve(templates('rct_binary'));
   await flush();
   assert.deepEqual(p.choices(), ['rct_binary']);
+});
+
+test('Loading study designs is clean and an actual template change is guarded until discarded', async () => {
+  const p = mountExtraction();
+  p.pending[0].resolve(templates('rct_binary'));
+  await flush();
+  assert.equal(p.draft.dirty(), false);
+  p.select.value = 'rct_binary';
+  p.select.fire('change');
+  p.body.fire('change');
+  assert.equal(p.draft.dirty(), true);
+  p.fire('reviewflow:coding-loaded');
+  await flush();
+  assert.equal(p.draft.dirty(), true, 'the same article still has its selection');
+  p.draft.discard();
+  assert.equal(p.draft.dirty(), false);
+  assert.equal(p.select.value, '');
 });
