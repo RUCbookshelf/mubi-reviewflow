@@ -92,6 +92,19 @@ function node(nameIn, tag, root = null) {
       at.children.splice(at.children.indexOf(this) + 1, 0, ...added.filter(child => child != null));
       for (const child of added) if (child && typeof child !== 'string') child.parentElement = at;
     },
+    /* Before this node, and taking it off its parent: the node itself stays where the page can act on it. */
+    before(...added) {
+      if (!this.parentElement) return;
+      const at = this.parentElement, nodes = added.flat(Infinity).filter(child => child != null);
+      at.children.splice(at.children.indexOf(this), 0, ...nodes);
+      for (const child of nodes) if (typeof child !== 'string') child.parentElement = at;
+    },
+    remove() {
+      if (!this.parentElement) return;
+      const at = this.parentElement, index = at.children.indexOf(this);
+      if (index >= 0) at.children.splice(index, 1);
+      this.parentElement = null;
+    },
     replaceChildren(...added) { this.givesUpFocus(); this.children = []; this._text = ''; this.append(...added); },
     replaceWith(next) {
       this.givesUpFocus();
@@ -3845,4 +3858,32 @@ test('a consensus one of whose sources is gone: the way to revise it is grey in 
   await flush();
   await page.click(page.byId('anTeamRobTab-overview'));
   assert.deepEqual([page.byId('anTeamRobRecord-' + at).disabled, page.byId('anTeamRobRecord-' + at).title], [false, '']);
+});
+
+/* ---------- Asked again while the form of an assessment is open: the controls of the form stay. ---------- */
+test('asked again while the form of an assessment is open: the controls of the form stay the nodes they were (a press on the save ends where it began, the field being typed in keeps its place and the focus), and the list above is drawn again', async () => {
+  const {hold, held} = heldCatalog();
+  const page = await harness({me: CODER, catalog: DATA, records: [record()], hold});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobAct-0-edit'));
+  const save = page.byId('anTeamRobSave'), field = await page.fill('rationale:randomization process', 'typed before the review was asked again');
+  const form = page.byId('anTeamRobForm'), scope = page.byId('anTeamRobScope'), list = page.byId('anTeamRobMine').querySelector('table');
+  page.fire('reviewflow:analysis-core-loaded', {});
+  await flush();
+  await page.fill('rationale:missing outcome data', 'typed while the answer was on its way');
+  held.release();
+  await flush();
+  assert.ok(page.byId('anTeamRobMine'), 'the tab is there');
+  assert.notEqual(page.byId('anTeamRobMine').querySelector('table'), list, 'the list is drawn again');
+  assert.notEqual(page.byId('anTeamRobScope'), scope, 'and the choice of the result scope');
+  assert.equal(page.byId('anTeamRobForm'), form, 'the form is the same node');
+  assert.equal(page.byId('anTeamRobSave'), save, 'and so is its save');
+  assert.equal(page.control('rationale:randomization process'), field, 'and the field that was being typed in');
+  assert.equal(field.value, 'typed before the review was asked again', 'with what was typed');
+  assert.equal(page.control('rationale:missing outcome data').value, 'typed while the answer was on its way');
+  assert.equal(page.control('rationale:missing outcome data').focused, true, 'the focus never left the field');
+  /* A form drawn again for another record, or after a reload of its own, is drawn whole. */
+  await page.click(save);
+  assert.deepEqual(page.writes.map(write => write.method), ['PATCH'], 'the save pressed on the node that stayed is made');
+  assert.equal(page.byId('anTeamRobForm').hidden, true, 'and the form closes');
 });

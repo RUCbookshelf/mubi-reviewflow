@@ -295,6 +295,15 @@
     if (loading && kept && catalog && byId(kept)) { resumeFocus = heldInPanel() || resumeFocus; return; }
     const focused = kept ? heldInPanel() : '';
     if (focused) resumeFocus = focused;
+    /* The form of an assessment being filled is not replaced when the review was asked again and it
+       is the same form: its tab is drawn again in place, the list above the form only (drawMine).
+       The panel is not emptied on the way: the controls stay the nodes they are. */
+    const filling = byId('anTeamRobForm');
+    if (active === 'mine' && !loading && !failure && form && form === drawnForm && filling && !filling.hidden && tabKeys().includes('mine')) {
+      panel.hidden = false; status.textContent = '';
+      drawMine();
+      return;
+    }
     panel.replaceChildren(); panel.hidden = true; status.textContent = '';
     /* Loading as well while the server has not yet said whether this is a team task. */
     if (loading || (offers() && teamTask() === null)) { status.textContent = T('robTeam.loading'); return; }
@@ -1244,10 +1253,13 @@
       el('td', {class: 'an-team-rob-tool', text: record ? toolLabel(record) : '—'}), status, actions);
   }
   /* The form on screen, built from its values. */
+  /* The form whose controls are on screen: the same object means they are still its. */
+  let drawnForm = null;
   function renderForm() {
     const host = byId('anTeamRobForm');
     if (!host) return;
     host.replaceChildren(); host.hidden = !form;
+    drawnForm = form;
     if (!form) return;
     const mapping = mappingFor(form), scope = scopeFor(form), study = studyOf(catalog, form.study_id);
     const current = currentResults(catalog, form.study_id, stratumOf(catalog, form.scope));
@@ -1358,8 +1370,19 @@
     discard.hidden = !dirty(); discard.disabled = saving;
     actions.append(discard);
     host.append(actions);
+    paintForm();
+  }
+  /* What the state of the form says of its controls, put where they are: the empty marks, the status
+     line, the buttons that wait while a save is on its way, the way to give the draft up. */
+  function paintForm() {
+    const host = byId('anTeamRobForm');
+    if (!host) return;
+    for (const control of host.querySelectorAll('[aria-invalid]')) control.removeAttribute('aria-invalid');
     for (const name of invalid) markInvalid(name);
     paintNote('anTeamRobFormStatus', formNote);
+    paintSaving();
+    const discard = byId('anTeamRobDiscard');
+    if (discard) discard.hidden = !dirty();
   }
   /* The tab: the result scope on screen, the list, the button of a new assessment and the form. */
   function drawMine() {
@@ -1391,10 +1414,23 @@
     }
     const host = el('div', {class: 'an-team-rob-form', id: 'anTeamRobForm', tabindex: '-1', hidden: true});
     view.append(host);
-    /* The tab is drawn again in place: whatever it showed before goes. */
-    const shown = byId('anTeamRobMine');
-    if (shown) shown.replaceWith(view); else panel.append(view);
-    renderForm();
+    /* The tab is drawn again in place: whatever it showed before goes, except the controls of a form
+       being filled when it is the same form (the review was asked again meanwhile, or a save came
+       back while something was typed): they stay the nodes they are, so that a press on a button of
+       the form ends where it began and what is being typed stays where it is. What is above them
+       is drawn again. */
+    const shown = byId('anTeamRobMine'), open = byId('anTeamRobForm');
+    const kept = shown && open && form && form === drawnForm && !open.hidden;
+    if (kept) {
+      /* What was above the form goes once what replaces it is in its place. */
+      const above = [...shown.children].filter(child => child !== open);
+      open.before(...view.children.filter(node => node !== host));
+      for (const child of above) child.remove();
+      paintForm();
+    } else {
+      if (shown) shown.replaceWith(view); else panel.append(view);
+      renderForm();
+    }
     paintNote('anTeamRobMineStatus', note);
   }
 
