@@ -57,3 +57,10 @@ test('wide windows keep the bar as it was: outside the narrow window the title a
   const token = html.match(/\.\/analysis_workbench\.css\?v=(\d{8}-[a-z0-9-]+)"/);
   assert.ok(token, 'the style sheet is loaded with a version token');
 });
+
+test('The progress table keeps both actions at the reading end on wide windows and the study on phones', () => {
+  const wide = [...css.matchAll(/@media \(min-width:721px\) \{([\s\S]*?)\n\}/g)].map(match => match[1]).join('\n');
+  assert.match(wide, /\.an-team-rob-progress th:last-child,\s*\.page\[data-p="analysis"\] \.an-team-rob-progress td\.an-team-rob-act \{position:sticky;inset-inline-end:0;z-index:1;background:var\(--surface\)/);
+  assert.match(wide, /\.an-team-rob-progress \.an-team-rob-act \.btn \{display:block;width:max-content;/);
+  assert.match(css, /@media \(max-width:720px\) \{[^@]*\.an-team-rob-progress td\.an-team-rob-study \{position:sticky;inset-inline-start:0/);
+});

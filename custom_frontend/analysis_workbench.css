@@ -413,6 +413,11 @@ body[data-workspace="analysis"] #whoName {min-width:0;overflow-wrap:anywhere}
    Sized by their widest option, in English, they pushed the button to a second row. (On a narrow
    window every control takes its row, as above.) */
 @media (min-width:721px) {
+  /* Keep the comparison and consensus actions in reach when the table scrolls. */
+  .page[data-p="analysis"] .an-team-rob-progress th:last-child,
+  .page[data-p="analysis"] .an-team-rob-progress td.an-team-rob-act {position:sticky;inset-inline-end:0;z-index:1;background:var(--surface)}
+  .page[data-p="analysis"] .an-team-rob-progress .an-team-rob-act .btn {display:block;width:max-content;white-space:nowrap}
+  .page[data-p="analysis"] .an-team-rob-progress .an-team-rob-act .btn + .btn {margin:4px 0 0}
   .page[data-p="analysis"] #anTeamRobChart .an-team-rob-controls .an-team-rob-field {flex:1 1 150px;min-width:150px}
   /* The result scope and the tool are named at length (in English the widest option was cut in one
      share of the row at 1440 pixels): each of the first two takes two shares of the width, the other
