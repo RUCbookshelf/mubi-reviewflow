@@ -4135,3 +4135,46 @@ test('The consensus revision guard keeps edits on a refused save and drops them 
   assert.equal(page.writes.length, 1);
   assert.equal(page.effects.confirms.length, 0);
 });
+
+test('The method menu follows a team offer that arrives after the task changed', () => {
+  const source = read('workspace_shell.js');
+  const listeners = new Map(), renders = [];
+  const element = {setAttribute() {}};
+  let offered = false;
+  const context = {
+    window: {AnalysisRobShared: {teamEntry: () => offered}},
+    document: {getElementById: () => null, addEventListener: (event, handler) => listeners.set(event, handler)},
+    getPage: () => ({id: 'analysis', label: 'Analysis'}),
+    currentRoute: () => ({page: 'analysis', group: 'data', tool: 'risk-of-bias'}),
+    S: {task: {name: 'Current'}, page: 'analysis'},
+    RFLang: {get: () => 'en'}, T: text => text, taskLabel: {}, taskName: {}, taskContext: element,
+    crumb: element, trail: {replaceChildren() {}}, close() {}, syncVocabulary() {},
+    registry: {groups: [], group: id => ({id}), tool: id => ({id, group: 'data'}), routeFor: item => item,
+      methods: () => [{label: 'Personal'}, {label: 'Team'}], offered: items => offered ? items : items.slice(0, 1)},
+    makeLevel: value => { if (value.id === 'tool') renders.push(Array.from(value.items, item => item.label)); }
+  };
+  vm.runInNewContext(between('  const stageLast=', '  const crumb=', source)
+    + '\n' + between('  function refresh(){', '  function focusDestination(', source)
+    + '\n' + between("  document.addEventListener('reviewflow:analysis-view-changed'", "  window.addEventListener('resize'", source), context);
+  context.refresh();
+  const update = listeners.get('reviewflow:team-rob-offer-changed');
+  assert.equal(typeof update, 'function');
+  offered = true; update(); update();
+  offered = false; update();
+  assert.deepEqual(renders, [['Personal'], ['Personal', 'Team'], ['Personal']]);
+});
+
+test('The breadcrumb can list a team task before the owner role request finishes', async () => {
+  let answerTask, answerRole;
+  const task = {promise: new Promise(resolve => { answerTask = resolve; })};
+  const role = {promise: new Promise(resolve => { answerRole = resolve; })};
+  const page = await harness({hold: url => url.endsWith('/team-progress') ? task : url.endsWith('/business-role') ? role : null});
+  const seen = [];
+  page.sandbox.window.RFWorkspaceShell.refresh = () => seen.push(page.shared.teamEntry());
+  answerTask();
+  await flush();
+  assert.equal(page.shared.teamEntry(), true);
+  assert.deepEqual(seen, [true], 'the menu already knows about the team while the role request is pending');
+  answerRole();
+  await flush();
+});

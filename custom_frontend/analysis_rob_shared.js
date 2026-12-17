@@ -76,6 +76,8 @@
       if (data) {
         team = data?.team === true;
         if (team && data?.owner_user_id !== undefined && String(data.owner_user_id) === String(S?.user?.user_id)) {
+          /* The method menu depends on team membership, not on the owner's role. */
+          window.RFWorkspaceShell?.refresh?.();
           /* The owner's own role is a question of its own: an answer that does not come does not make
              the task a solo task. What was said of the role for this task stays (nothing, and so the
              banner of an owner, when nothing was); it is asked for again whenever a role in the team

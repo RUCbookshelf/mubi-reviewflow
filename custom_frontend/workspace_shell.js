@@ -5,7 +5,7 @@
   const registry=window.RFNavigation,shell=document.getElementById('appShell'),main=document.getElementById('appMain');
   if(!registry||!shell||!main)return;
   const top=main.querySelector('.top');
-  const stageLast={};let navigating=false,lastRenderKey='',lastArbitrationAvailable=false,openNode=null,closeTimer=null,hoverTimer=null,pinned=false,suppressed=null;
+  const stageLast={};let navigating=false,lastRenderKey='',lastArbitrationAvailable=false,lastTeamAvailable=false,openNode=null,closeTimer=null,hoverTimer=null,pinned=false,suppressed=null;
   const crumb=el('nav',{class:'rf-breadcrumb','aria-label':T('当前位置')});
   const trail=el('ol',{class:'rf-breadcrumb-list'});crumb.append(trail);
   const taskContext=el('button',{id:'rfTaskContext',class:'rf-task-context',type:'button'});
@@ -145,7 +145,9 @@
     const arbitrationAvailable=window.RFArbitrationReader?.available() === true;
     if(!arbitrationAvailable&&stageLast.screening==='arbitration')delete stageLast.screening;
     const key=JSON.stringify([route,RFLang.get(),stageLast]);
-    if(key===lastRenderKey&&arbitrationAvailable===lastArbitrationAvailable)return;
+    const teamAvailable=window.AnalysisRobShared?.teamEntry?.() === true;
+    if(key===lastRenderKey&&arbitrationAvailable===lastArbitrationAvailable&&teamAvailable===lastTeamAvailable)return;
+    lastTeamAvailable=teamAvailable;
     lastArbitrationAvailable=arbitrationAvailable;
     lastRenderKey=key;close();syncVocabulary();trail.replaceChildren();
     if(page.stage){
@@ -221,6 +223,7 @@
   document.addEventListener('reviewflow:analysis-view-changed',()=>{if(S.page==='analysis')refresh();});
   document.addEventListener('reviewflow:task-context-changed',refresh);
   document.addEventListener('reviewflow:analysis-core-loaded',refresh);
+  document.addEventListener('reviewflow:team-rob-offer-changed',refresh);
   document.addEventListener('reviewflow:language-changed',()=>{lastRenderKey='';refresh();});
   window.addEventListener('resize',()=>close());main.querySelector('.view').addEventListener('scroll',()=>{if(openNode)close();},{passive:true});
   const mobileClose=el('button',{id:'rfCloseNavigation',type:'button','aria-label':T('关闭导航')});
