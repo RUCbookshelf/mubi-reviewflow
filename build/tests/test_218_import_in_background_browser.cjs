@@ -396,6 +396,44 @@ const progressSentences = page => page.evaluate(keys => keys.map(key => T(key)),
     await pick(tab, live);
   });
 
+  await check('refreshing the task list before the next status response still announces deletion once', async () => {
+    const doomed = await makeTask(user.token, 'import-refresh');
+    await pick(tab, doomed);
+    await tab.evaluate(() => { window.__toasts.length = 0; });
+    const match = url => url.pathname.startsWith('/api/tasks/' + doomed + '/import-jobs/');
+    let release, waiting = false;
+    const held = new Promise(resolve => { release = resolve; });
+    /* Delay only the poll. The server receives the upload, deletion and list requests normally. */
+    const delay = async route => {
+      waiting = true;
+      await held;
+      await route.continue().catch(() => {});  // the selection may already have aborted the request
+    };
+    await tab.route(match, delay);
+    try {
+      await chooseFile(tab, 'refresh.ris', risOf('refresh', MIDDLE));
+      await waitOverlay(tab, 'the import overlay');
+      await until(async () => waiting, 'the first status request');
+      assert.ok(['queued', 'running'].includes((await firstJob(doomed, user.token)).status));
+      const deleted = await http('/api/tasks/' + doomed, { method: 'DELETE', token: user.token });
+      assert.equal(deleted.status, 200, deleted.text.slice(0, 200));
+      await tab.evaluate(async () => loadTasks());
+      assert.notEqual(await tab.evaluate(() => S.task?.task_id), doomed);
+    } finally {
+      release();
+      await tab.unroute(match, delay);
+    }
+    await waitQuiet(tab, 'the old overlay goes away', 15000);
+    await waitFor(tab, () => window.__toasts.includes('任务被删除时这次导入停了，没有导入任何文献。'),
+      'the interruption notice after the list refresh', { timeout: 15000 });
+    await tab.evaluate(async () => loadTasks());
+    const shown = await toasts(tab);
+    assert.equal(shown.filter(text => text === '任务被删除时这次导入停了，没有导入任何文献。').length, 1);
+    assert.ok(!shown.some(text => text.includes('导入失败') || text.includes('已停止查看进度')));
+    await shot(tab, 'import-background-6-refreshed');
+    await pick(tab, live);
+  });
+
   await check('no uncaught page error', async () => {
     assert.deepEqual(tab.pageErrors, []);
     note('toasts the page showed', await toasts(tab));

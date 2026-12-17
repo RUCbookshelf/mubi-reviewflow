@@ -198,6 +198,90 @@ test('a deleted task is announced the same way when the delete was over before t
   assert.deepEqual(world.toasts, [{ message: '任务被删除时这次导入停了，没有导入任何文献。', kind: 'warn' }]);
 });
 
+/* On refresh, pickTask changes the selection, increments the generation and aborts the poll.
+ * The request for the old task must use its ID, even if another task is now displayed. */
+async function changeDuringImport({ resumed = false, visible = false, noOther = false,
+                                   refresh = true, reply = GONE, late = '' } = {}) {
+  const world = page({ upload: async () => ({ status: 202, json: async () => RUNNING }), list: [RUNNING] });
+  const ctx = world.context, oldApi = ctx.api;
+  const checks = [];
+  let beforeSwitch = false;
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const other = { task_id: 'task-2' };
+  ctx.S.tasks = [ctx.S.task, other];
+  ctx.api = async (url, opts = {}) => {
+    if (opts.signal && url.includes('/import-jobs/job-1')) {
+      ctx.S.tasks = visible ? [ctx.S.task, other] : noOther ? [] : [other];
+      if (refresh) world.handlers['reviewflow:task-list-changed']?.();
+      ctx.S.task = noOther ? null : other;
+      ctx.importVersion++;
+      ctx.importAbort.abort();
+      ctx.importAbort = null;
+      throw Object.assign(new Error('stopped'), { name: 'AbortError' });
+    }
+    if (url.includes('/import-jobs?limit=1')) {
+      beforeSwitch = ctx.S.task?.task_id === 'task-1';
+      checks.push(url);
+      if (late) await pending;
+      if (late === 'logout') ctx.S.user = null;
+      if (late === 'another user') ctx.S.user = { username: 'bob' };
+      if (late === 'new import') ctx.importVersion++;
+      if (late === 'restored') ctx.S.tasks.push({ task_id: 'task-1' });
+      if (reply instanceof Error) throw reply;
+      return reply;
+    }
+    return oldApi(url, opts);
+  };
+  if (resumed) await ctx.resumeImportJobs();
+  else await run(world);
+  release();
+  await world.settle();
+  return { checks, beforeSwitch, toasts: world.toasts };
+}
+
+test('when the list switches away first, a deleted task is announced exactly once', async () => {
+  for (const resumed of [false, true]) for (const noOther of [false, true]) {
+    const { checks, toasts, beforeSwitch } = await changeDuringImport({ resumed, noOther });
+    assert.equal(beforeSwitch, true, 'check before the other task starts loading its history');
+    assert.deepEqual(toasts, [{ message: '任务被删除时这次导入停了，没有导入任何文献。', kind: 'warn' }]);
+    assert.equal(checks.length, 1);
+    assert.match(checks[0], /^\/api\/tasks\/task-1\/import-jobs(?:\?|$)/);
+  }
+});
+
+test('an import aborted before it saw the list update still checks the missing task', async () => {
+  const { checks, toasts } = await changeDuringImport({ refresh: false });
+  assert.equal(checks.length, 1);
+  assert.deepEqual(toasts, [{ message: '任务被删除时这次导入停了，没有导入任何文献。', kind: 'warn' }]);
+});
+
+test('a normal switch stops watching quietly, without an extra request for the previous task', async () => {
+  for (const resumed of [false, true])
+    assert.deepEqual(await changeDuringImport({ resumed, visible: true }), { checks: [], beforeSwitch: false, toasts: [] });
+});
+
+test('permission, a missing job and a transient error are not confirmation of deletion', async () => {
+  for (const reply of [new ApiError(403, '仅任务参与者可访问该任务。'), new ApiError(404, '找不到这次导入。'),
+                       new ApiError(409, '暂时无法确认'), new ApiError(0, '连接中断'), { jobs: [] }]) {
+    const { checks, toasts } = await changeDuringImport({ reply });
+    assert.equal(checks.length, 1);
+    assert.deepEqual(toasts, []);
+  }
+  const world = page({ upload: async () => ({ status: 202, json: async () => RUNNING }),
+    states: [new ApiError(404, '找不到这次导入。')] });
+  await run(world);
+  assert.deepEqual(world.toasts, [{ message: '导入失败：找不到这次导入。', kind: 'warn' }]);
+});
+
+test('a late deletion answer is ignored after logout, a user change, a new import or restoration', async () => {
+  for (const late of ['logout', 'another user', 'new import', 'restored']) {
+    const { checks, toasts } = await changeDuringImport({ late });
+    assert.equal(checks.length, 1);
+    assert.deepEqual(toasts, []);
+  }
+});
+
 test('a delete that was refused ends nothing: the page goes on following the import', async () => {
   const world = page({
     upload: async () => ({ status: 202, json: async () => ({ job_id: 'job-1' }) }),
