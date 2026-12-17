@@ -313,7 +313,7 @@ body[data-workspace="analysis"] #whoName {min-width:0;overflow-wrap:anywhere}
 .page[data-p="analysis"] .an-team-rob-banner {margin:10px 0;padding:10px 12px;border:1px solid var(--border);border-left:3px solid var(--primary);border-radius:10px;background:var(--surface);font-weight:600;line-height:1.6}
 .page[data-p="analysis"] .an-team-rob-tabs {display:flex;flex-wrap:wrap;gap:4px 6px;margin:10px 0;border-bottom:1px solid var(--border)}
 .page[data-p="analysis"] .an-team-rob-tabs:empty {display:none}
-.page[data-p="analysis"] .an-team-rob-tab {border:0;border-bottom:2px solid transparent;border-radius:6px 6px 0 0;background:none;color:var(--muted);padding:6px 10px;font:inherit;cursor:pointer}
+.page[data-p="analysis"] .an-team-rob-tab {flex:none;white-space:nowrap;border:0;border-bottom:2px solid transparent;border-radius:6px 6px 0 0;background:none;color:var(--muted);padding:6px 10px;font:inherit;cursor:pointer}
 .page[data-p="analysis"] .an-team-rob-tab:hover {color:var(--ink)}
 .page[data-p="analysis"] .an-team-rob-tab[aria-selected="true"] {color:var(--ink);border-bottom-color:var(--primary);font-weight:600}
 .page[data-p="analysis"] .an-team-rob-panel {margin:10px 0;padding:4px 0 0 2px}

@@ -65,3 +65,9 @@ test('The progress table keeps both actions at the reading end on wide windows a
   assert.match(wide, /\.an-team-rob-progress \.an-team-rob-act \.btn \{display:block;width:max-content;/);
   assert.match(css, /@media \(max-width:720px\) \{[^@]*\.an-team-rob-progress td\.an-team-rob-study \{position:sticky;inset-inline-start:0/);
 });
+
+test('Team review tabs wrap as whole labels without compressing the selected tab', () => {
+  assert.match(css, /\.an-team-rob-tabs \{display:flex;flex-wrap:wrap;/);
+  assert.match(css, /\.an-team-rob-tab \{flex:none;white-space:nowrap;/);
+  assert.match(css, /@media \(max-width:720px\) \{[^@]*\.an-team-rob-tabs \{display:none\}/);
+});
