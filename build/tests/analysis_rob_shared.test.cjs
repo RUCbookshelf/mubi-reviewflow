@@ -1357,7 +1357,23 @@ test('the menu of the breadcrumb offers the review only when it is listed, and t
   assert.match(appraisal, /const entry = window\.AnalysisRobShared\?\.teamEntry\?\.\(\) === true\s*\n\s*\? \[button\('robTeam\.go_team', \(\) => window\.AnalysisRobShared\.open\(\)\)\] : \[\];/);
   assert.match(appraisal, /button\('polish\.open_legacy_rob',[^\n]*\n\s*\.\.\.entry,\n\s*recommendationCards\(\), linkedTools\(\)\);/,
     'the button comes right after the way to the personal tool, and nothing (not a null) when there is none');
-  assert.match(appraisal, /document\.addEventListener\('reviewflow:team-rob-offer-changed', \(\) => render\(\)\);/);
+  const listeners = new Map(), renders = [];
+  let offered = true;
+  const context = {
+    window: {AnalysisRobShared: {teamEntry: () => offered}},
+    document: {addEventListener: (event, handler) => listeners.set(event, handler)},
+    render: () => { renders.push(offered); context.teamEntryShown = offered; },
+    teamEntryShown: true
+  };
+  vm.runInNewContext(between("  document.addEventListener('reviewflow:team-rob-offer-changed'",
+    "  document.addEventListener('reviewflow:language-changed'", appraisal), context);
+  const update = listeners.get('reviewflow:team-rob-offer-changed');
+  update();
+  assert.deepEqual(renders, [], 'a role update with the same entry must leave the input node in place');
+  offered = false; update(); update();
+  offered = true; update();
+  assert.deepEqual(renders, [false, true], 'remove and then restore the entry exactly once each');
+  assert.match(appraisal, /teamEntryShown = entry\.length > 0;/);
 });
 
 /* ---------- the tab of one's own assessments ----------

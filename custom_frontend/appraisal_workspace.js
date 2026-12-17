@@ -134,6 +134,7 @@
   let drafts = new Map();
   let feedback = '';
   let returnFocus = null;
+  let teamEntryShown = false;
   const queryTool = id => query({ tool: id });
   const endpoint = () => taskApi() + '/appraisal';
   const recordPath = () => endpoint() + '/' + encodeURIComponent(article.zotero_key);
@@ -837,6 +838,7 @@
       tr('p','polish.appraisal_source',{class:'hint'}),button('polish.open_legacy_rob',async()=>{if(window.RFWorkspaceShell)await RFWorkspaceShell.navigate({page:'analysis',group:'data',tool:'risk-of-bias'});else if(await go('analysis')!==false)document.getElementById('anJumpRob')?.scrollIntoView({block:'start'});}),
       ...entry,
       recommendationCards(), linkedTools());
+    teamEntryShown = entry.length > 0;
     const team = teamActions();
     if (team) host.append(team);
     updateProgress();
@@ -940,7 +942,9 @@
   document.addEventListener('reviewflow:workspace-changed', syncTeamCards);
   /* The shared review of risk of bias learned whether this is a team task after the workspace was
      drawn: the button of the review follows (render draws nothing while no article is open). */
-  document.addEventListener('reviewflow:team-rob-offer-changed', () => render());
+  document.addEventListener('reviewflow:team-rob-offer-changed', () => {
+    if (teamEntryShown !== (window.AnalysisRobShared?.teamEntry?.() === true)) render();
+  });
   document.addEventListener('reviewflow:language-changed', () => {
     appraisalTab.textContent = T('appraisal.title');
     codingTab.textContent = T('数据提取与编码');
