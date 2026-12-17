@@ -85,7 +85,7 @@ html[data-theme="dark"] .page[data-p="analysis"] .btn.b-inc {color:var(--bg)}
 .page[data-p="analysis"] #anSynthesize {padding:8px 18px;min-height:36px}
 .an-export-wrap {position:relative}
 .page[data-p="analysis"] .an-export-button {border:1px solid var(--an-line);background:var(--an-paper);color:var(--an-ink);min-height:36px}
-.an-export-menu {position:absolute;z-index:40;right:0;top:calc(100% + 7px);width:280px;max-width:85vw;background:var(--an-paper);border:1px solid var(--an-line);border-radius:6px;box-shadow:0 12px 36px #10201824;padding:10px}
+.an-export-menu {position:absolute;z-index:40;inset-inline-end:0;top:calc(100% + 7px);width:280px;max-width:85vw;background:var(--an-paper);border:1px solid var(--an-line);border-radius:6px;box-shadow:0 12px 36px #10201824;padding:10px}
 .an-export-menu h4 {font-size:11px!important;padding:9px 6px 5px;color:var(--an-muted)!important}
 .page[data-p="analysis"] .an-export-menu .btn {display:block;width:100%;text-align:left;border:0;margin:2px 0;background:none}
 .an-export-menu .hint {padding:0 6px}

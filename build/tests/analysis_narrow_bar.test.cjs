@@ -52,7 +52,8 @@ test('wide windows keep the bar as it was: outside the narrow window the title a
   assert.match(wide, /\.an-analysis-header \{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:15px\}/);
   assert.match(wide, /\.an-header-actions \{display:flex;gap:8px;align-items:center;flex:none\}/);
   assert.doesNotMatch(wide, /\.an-analysis-header \{flex-wrap/, 'the bar of a wide window does not wrap');
-  assert.doesNotMatch(wide, /\.an-export-menu \{[^}]*inset-inline-end/, 'the menu of a wide window keeps its place');
+  assert.match(wide, /\.an-export-menu \{position:absolute;[^}]*inset-inline-end:0;/, 'the menu opens inward in both reading directions');
+  assert.doesNotMatch(wide, /\.an-export-menu \{[^}]*(?:left|right):/, 'a physical edge must not override the reading end');
   const html = fs.readFileSync(path.join(root, 'custom_frontend', 'index.html'), 'utf8').replace(/\r\n/g, '\n');
   const token = html.match(/\.\/analysis_workbench\.css\?v=(\d{8}-[a-z0-9-]+)"/);
   assert.ok(token, 'the style sheet is loaded with a version token');
