@@ -71,3 +71,11 @@ test('Team review tabs wrap as whole labels without compressing the selected tab
   assert.match(css, /\.an-team-rob-tab \{flex:none;white-space:nowrap;/);
   assert.match(css, /@media \(max-width:720px\) \{[^@]*\.an-team-rob-tabs \{display:none\}/);
 });
+
+test('The result scope takes the largest share of the chart row before the other controls', () => {
+  const wide = [...css.matchAll(/@media \(min-width:721px\) \{([\s\S]*?)\n\}/g)].map(match => match[1]).join('\n');
+  const control = '#anTeamRobChart .an-team-rob-controls .an-team-rob-field';
+  assert.ok(wide.includes(control + ' {flex:1 1 0;min-width:150px}'), 'divide the whole row among the four controls');
+  assert.ok(wide.includes(control + ':nth-child(-n+2) {flex-grow:2}'));
+  assert.ok(wide.includes(control + ':first-child {flex-grow:2.2}'), 'leave room for the time point of the result scope');
+});
