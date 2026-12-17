@@ -49,9 +49,9 @@ const TEXT = {
   ar: {
     own: name => `مصدر المسودة: مؤشرات المهمة «${name}».`,
     other: (from, open) => `هذه مسودة المهمة «${from}»، وليست أرقام المهمة الحالية «${open}»؛ الملفات التي تُنزَّل تنتمي أيضًا إلى المهمة «${from}».`,
-    importButton: 'استيراد مؤشرات المهمة', apply: 'Apply selected metrics',
+    importButton: 'استيراد مؤشرات المهمة', apply: 'تطبيق المؤشّرات المحدّدة',
     none: 'لم يُختر أي مؤشر؛ يبقى النموذج كما هو.',
-    applied: 'Selected task metrics applied. Review unresolved counts before generating.',
+    applied: 'طُبّقت المؤشّرات المحدّدة. راجع الأعداد المعلّقة قبل إنشاء المخطّط.',
     owner: name => `موضوع المطابقة: المهمة الحالية «${name}».`,
     review: 'Review current counts', toast: name => `(مسودة المهمة «${name}»)`,
   },
@@ -236,7 +236,7 @@ async function importMetrics(page, text, tickAll) {
     if (tick) for (const box of boxes) if (!box.disabled) box.checked = true;
     return { total: boxes.length, enabled };
   }, 'the metric choices', { arg: tickAll });
-  const applied = page.evaluate(label => {
+  const applied = await page.evaluate(label => {
     const button = [...document.querySelectorAll('dialog.wf-source-dialog[open] button')]
       .find(node => node.textContent.trim() === label);
     if (!button) return false;
@@ -245,6 +245,10 @@ async function importMetrics(page, text, tickAll) {
   }, text.apply);
   if (!applied) throw new Error('the import dialog has no button reading "' + text.apply + '"');
   await waitFor(page, () => !document.querySelector('dialog.wf-source-dialog[open]'), 'the closed import dialog');
+  if (tickAll && counts.enabled) {
+    await waitFor(page, label => document.getElementById('prMetricNotice')?.textContent.trim() === label,
+      'the applied notice', { arg: text.applied });
+  }
   return counts;
 }
 
