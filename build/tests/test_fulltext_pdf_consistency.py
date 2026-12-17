@@ -26,6 +26,7 @@ import unittest
 import uuid
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
@@ -89,6 +90,71 @@ class FulltextPdfConsistencyTests(unittest.TestCase):
 
     def tearDown(self):
         self._fixture.cleanup()
+
+    def test_long_key_uses_short_sibling_files_for_save_and_replace(self):
+        key = "long-key-" + "z" * 180
+        articles_db.upsert_articles(
+            self.db, [Article(zotero_key=key, title="Long key", doi="10.x/long")], [],
+        )
+        first, replacement = _pdf(1, "first"), _pdf(2, "second")
+        target = self.pdfs / fulltext._pdf_disk_filename(key)
+        opened = []
+        stage = tempfile.NamedTemporaryFile
+        backup = tempfile.mkstemp
+
+        def record_stage(**kwargs):
+            handle = stage(**kwargs)
+            opened.append(Path(handle.name))
+            return handle
+
+        def record_backup(**kwargs):
+            fd, name = backup(**kwargs)
+            opened.append(Path(name))
+            return fd, name
+
+        with patch.object(tempfile, "NamedTemporaryFile", record_stage), \
+                patch.object(tempfile, "mkstemp", record_backup):
+            saved = fulltext.save_pdf(self.db, key, first, pdfs_dir=self.pdfs)
+            self.assertEqual(target.read_bytes(), first)
+            updated = fulltext.save_pdf(self.db, key, replacement, pdfs_dir=self.pdfs)
+        self.assertEqual(Path(saved.path), target)
+        self.assertEqual(updated.path, saved.path)
+        self.assertEqual(updated.filename, saved.filename)
+        self.assertEqual([p.suffix for p in opened], [".tmp", ".tmp", ".backup"])
+        for candidate in opened:
+            # A directory that accepts the final PDF must also fit its working files.
+            self.assertEqual(candidate.parent, target.parent)
+            self.assertLessEqual(len(candidate.name), len(target.name))
+        self.assertEqual(list(self.pdfs.iterdir()), [target])
+        self.assertEqual(target.read_bytes(), replacement)
+        self.assertEqual(fulltext.get_fulltext(self.db, key).sha256, hashlib.sha256(replacement).hexdigest())
+
+    def test_cannot_create_staging_file_preserves_original_error(self):
+        original = _pdf(1, "saved")
+        saved = fulltext.save_pdf(self.db, "K1", original, pdfs_dir=self.pdfs)
+        problem = PermissionError("Cannot create the temporary file")
+        with patch.object(tempfile, "NamedTemporaryFile", side_effect=problem):
+            with self.assertRaises(PermissionError) as caught:
+                fulltext.save_pdf(self.db, "K1", _pdf(2, "new"), pdfs_dir=self.pdfs)
+        self.assertIs(caught.exception, problem)
+        self.assertEqual(list(self.pdfs.iterdir()), [Path(saved.path)])
+        self.assertEqual(Path(saved.path).read_bytes(), original)
+        self.assertEqual(fulltext.get_fulltext(self.db, "K1").sha256, saved.sha256)
+
+    def test_stream_copy_failure_removes_incomplete_file(self):
+        source = self.root / "member.pdf"
+        source.write_bytes(_pdf(1, "package"))
+
+        def open_member(path, mode):
+            if Path(path) == source and any(self.pdfs.glob("*.tmp")):
+                raise OSError("Cannot reopen the package member")
+            return open(path, mode)
+
+        with patch.object(fulltext, "open", open_member, create=True):
+            with self.assertRaisesRegex(OSError, "Cannot reopen"):
+                fulltext.save_pdf(self.db, "K1", None, data_path=source, pdfs_dir=self.pdfs)
+        self.assertEqual(list(self.pdfs.iterdir()), [])
+        self.assertIsNone(fulltext.get_fulltext(self.db, "K1"))
 
     # ------------------------------------------------------------------
     # MM-07 钉子 1：清洗后同名的不同键 → 落盘名必须互异，各键读回自己的字节

@@ -341,10 +341,14 @@ def save_pdf(
     backup = None
     replaced = False
     had_file = path.exists()
+    # Keep the key digest for recovery without repeating a long filename in
+    # Windows paths. tempfile adds its own random part in the same directory.
+    temp_prefix = path.stem[-_PDF_DISK_DIGEST_CHARS:] + "."
     try:
         with tempfile.NamedTemporaryFile(
-            mode="wb", prefix=path.name + ".", suffix=".tmp", dir=directory, delete=False,
+            mode="wb", prefix=temp_prefix, suffix=".tmp", dir=directory, delete=False,
         ) as temp_file:
+            staging = Path(temp_file.name)
             if data_path is not None:
                 # D1：_CHUNK 拷贝（1MiB/块），不整块入内存；sha256 在同一
                 # 循环里边拷边算（Tee）——与落盘字节必然同源，无 TOCTOU 窗口。
@@ -356,7 +360,6 @@ def save_pdf(
                 sha_hex = digest.hexdigest()
             else:
                 temp_file.write(data)
-            staging = Path(temp_file.name)
         meta = FulltextMeta(
             zotero_key=key,
             filename=filename,
@@ -433,7 +436,7 @@ def save_pdf(
             else:
                 if path.exists():
                     fd, backup_name = tempfile.mkstemp(
-                        prefix=path.name + ".", suffix=".backup", dir=directory,
+                        prefix=temp_prefix, suffix=".backup", dir=directory,
                     )
                     os.close(fd)
                     backup = Path(backup_name)
@@ -462,9 +465,9 @@ def save_pdf(
             except OSError:
                 # Preserve the original exception; the backup remains for recovery.
                 pass
-        for temp_path in (staging,):
+        if staging is not None:
             with contextlib.suppress(OSError):
-                temp_path.unlink()
+                staging.unlink(missing_ok=True)
         # v06·F4-49 后半：恢复失败时备份是**唯一**可恢复副本，绝不能删。
         # 只有「尚未替换」或「已成功恢复」两种情形下备份才是多余副本。
         if backup is not None and (not replaced or restored):
