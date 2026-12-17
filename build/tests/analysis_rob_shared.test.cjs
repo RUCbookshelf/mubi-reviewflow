@@ -4194,3 +4194,34 @@ test('The breadcrumb can list a team task before the owner role request finishes
   answerRole();
   await flush();
 });
+
+test('A restored assessment waits for the page to accept focus and respects a later focus choice', async () => {
+  const storage = new Map();
+  const start = await harness({me: CODER, catalog: DATA, storage});
+  await start.show(TOOL);
+  await start.click(start.byId('anTeamRobAct-1-start'));
+  await start.fill('tool', toolKey(MAPPINGS[2]));
+  const direct = await harness({me: CODER, catalog: DATA, storage});
+  await direct.show(TOOL);
+  assert.equal(direct.document.activeElement === direct.control('study'), true, 'the restored form accepts typing right away');
+  for (const moved of [false, true]) {
+    let notify, stopped = false;
+    const container = {inert: true};
+    class Observer {
+      constructor(callback) { notify = callback; }
+      observe(node, options) { assert.equal(node, container); assert.deepEqual(plain(options.attributeFilter), ['inert']); }
+      disconnect() { stopped = true; }
+    }
+    const page = await harness({me: CODER, catalog: DATA, storage, globals: {MutationObserver: Observer}});
+    const closest = page.host.closest.bind(page.host);
+    page.host.closest = selector => selector === '[inert]' ? container : closest(selector);
+    await page.show(TOOL);
+    assert.equal(typeof notify, 'function', 'focus waits for the busy page');
+    assert.notEqual(page.control('study').focused, true);
+    if (moved) page.byId('anTeamRobTab-mine').focus();
+    container.inert = false;
+    notify();
+    assert.equal(stopped, true);
+    assert.equal(page.document.activeElement === (moved ? page.byId('anTeamRobTab-mine') : page.control('study')), true);
+  }
+});

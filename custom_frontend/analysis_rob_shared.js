@@ -1447,9 +1447,26 @@
     const discard = byId('anTeamRobDiscard');
     if (discard) discard.hidden = !dirty();
   }
+  /* The form can arrive before the analysis page releases its inert state. */
+  function focusRestoredAssessment(restored) {
+    const focus = () => {
+      if (form !== restored || !onScreen() || active !== 'mine') return;
+      const current = document.activeElement;
+      if (current && current !== document.body && current !== host && current !== panel) return;
+      focusControl(restored.editing ? 'links' : 'study');
+    };
+    const blocked = host.closest('[inert]');
+    if (!blocked) { focus(); return; }
+    const observer = new MutationObserver(() => {
+      if (blocked.inert) return;
+      observer.disconnect();
+      focus();
+    });
+    observer.observe(blocked, {attributes: true, attributeFilter: ['inert']});
+  }
   /* The tab: the result scope on screen, the list, the button of a new assessment and the form. */
   function drawMine() {
-    if (!form && !draftRead) restore();
+    const restored = !form && !draftRead && restore();
     const scope = chosenScope(), rows = rowsOf(catalog, records, scope), options = scopeOptions();
     const view = el('div', {class: 'an-team-rob-mine', id: 'anTeamRobMine'});
     if (options.length) {
@@ -1496,6 +1513,7 @@
       renderForm();
     }
     paintNote('anTeamRobMineStatus', note);
+    if (restored) focusRestoredAssessment(form);
   }
 
   /* ---------- the tab of the progress: a row per study in each result scope ---------- */
