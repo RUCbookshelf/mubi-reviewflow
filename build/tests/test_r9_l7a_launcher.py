@@ -702,10 +702,13 @@ class TestPortSelectionAndIdentity:
         if ready:
             routes["/api/runtime"] = (200, {"instance_id": "a" * 32})
         opened = []
+        process_clock = time.monotonic, time.sleep
         monkeypatch = pytest.MonkeyPatch()
         try:
-            monkeypatch.setattr(launcher.time, "monotonic", lambda: clock["now"])
-            monkeypatch.setattr(launcher.time, "sleep", fake_sleep)
+            # Background workers keep using the real clock while the launcher polls.
+            local_clock = SimpleNamespace(monotonic=lambda: clock["now"], sleep=fake_sleep)
+            monkeypatch.setattr(launcher, "time", local_clock)
+            assert (time.monotonic, time.sleep) == process_clock
             with _StubServer(routes) as server:
                 monkeypatch.setattr(launcher, "open_browser", opened.append)
                 url = f"http://127.0.0.1:{server.port}"
