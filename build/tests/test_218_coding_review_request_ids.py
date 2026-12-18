@@ -44,7 +44,9 @@ from coscreen import tasks as tasks_mod  # noqa: E402
 from custom_backend import auth as auth_mod  # noqa: E402
 from custom_backend.main import DATA_DIR, app  # noqa: E402
 
-OWNER, CODER_A, CODER_B = "rf218owner", "rf218codea", "rf218codeb"
+# Other suites register users in the same server session during full validation.
+_TEAM = uuid.uuid4().hex[:10]
+OWNER, CODER_A, CODER_B = (f"req{role}{_TEAM}" for role in ("o", "a", "b"))
 PASSWORD = "Coding-Review-218"
 
 #: K1 供编码页保存（真实 values-batch）；其余键各归一个用例，互不串数。
@@ -60,8 +62,10 @@ class CodingReviewRequestIdsTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
+        cls.addClassCleanup(fixture.cleanup)
         cls.client = TestClient(app)
         cls.client.__enter__()
+        cls.addClassCleanup(cls.client.__exit__, None, None, None)
         cls.users = {}
         for name in (OWNER, CODER_A, CODER_B):
             user = auth_mod.create_user(name, PASSWORD)
@@ -69,11 +73,6 @@ class CodingReviewRequestIdsTests(unittest.TestCase):
                 "user_id": user["id"], "username": user["username"],
                 "token": auth_mod.create_access_token(user["id"], user["username"])}
         cls._build_team()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.client.__exit__(None, None, None)
-        fixture.cleanup()
 
     @classmethod
     def _auth(cls, name: str) -> dict:
