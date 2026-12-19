@@ -172,7 +172,15 @@ def _write(path: Path, record: dict) -> bool:
     temp = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")
     try:
         temp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
-        temp.replace(path)
+        # Windows 读者刚打开旧状态时可能拒绝替换。只重试同一份临时文件，合计最多等 70 毫秒。
+        for attempt in range(4):
+            try:
+                temp.replace(path)
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) not in (5, 32, 33) or attempt == 3:
+                    raise
+                time.sleep(0.01 * 2 ** attempt)
         return True
     except (OSError, TypeError, ValueError):
         logger.warning("could not keep the state of import %s", path.stem, exc_info=True)

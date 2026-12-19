@@ -721,6 +721,64 @@ class BackgroundImportTests(ImportJobCases):
         self.assertEqual(len(self.articles(task_id)), 0)
 
     @background
+    def test_a_short_windows_read_does_not_lose_the_last_import_state(self) -> None:
+        folder = self.folder(self.task())
+        jobs_mod.folder_of(folder).mkdir(exist_ok=True)
+        original = Path.replace
+        for code in (5, 32, 33):
+            with self.subTest(code=code):
+                path = jobs_mod.state_path(folder, str(uuid.uuid4()))
+                self.assertTrue(jobs_mod._write(path, {"status": "running"}))
+                attempts = []
+
+                def replace_once_busy(source, target):
+                    if target == path:
+                        attempts.append(source)
+                        if len(attempts) == 1:
+                            error = PermissionError("a reader still has the old file")
+                            error.winerror = code
+                            raise error
+                    return original(source, target)
+
+                final = {"status": "done", "percent": 100}
+                with mock.patch.object(Path, "replace", new=replace_once_busy):
+                    self.assertTrue(jobs_mod._write(path, final))
+                self.assertEqual(len(attempts), 2)
+                self.assertEqual(jobs_mod._read(path), final)
+                self.assertFalse(attempts[0].exists())
+
+    @background
+    def test_a_persistent_refusal_preserves_the_old_state_and_releases_the_task(self) -> None:
+        folder = self.folder(self.task())
+        path = jobs_mod.state_path(folder, str(uuid.uuid4()))
+        path.parent.mkdir(exist_ok=True)
+        self.assertTrue(jobs_mod._write(path, {"status": "running"}))
+        before = path.read_bytes()
+        error = PermissionError("locked")
+        error.winerror = 32
+        with mock.patch.object(Path, "replace", side_effect=error) as replace, \
+                self.assertLogs(jobs_mod.logger, level="WARNING"):
+            self.assertFalse(jobs_mod._write(path, {"status": "done"}))
+        self.assertGreater(replace.call_count, 1)
+        self.assertLessEqual(replace.call_count, 4)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertFalse(list(path.parent.glob("*.tmp")))
+        self.addCleanup(jobs_mod.resume, folder)
+        self.assertTrue(jobs_mod.stand_aside(folder, 0))
+
+    @background
+    def test_an_unrelated_permission_error_is_not_retried(self) -> None:
+        folder = self.folder(self.task())
+        path = jobs_mod.state_path(folder, str(uuid.uuid4()))
+        path.parent.mkdir(exist_ok=True)
+        with mock.patch.object(Path, "replace", side_effect=PermissionError("forbidden")) as replace, \
+                self.assertLogs(jobs_mod.logger, level="WARNING"):
+            self.assertFalse(jobs_mod._write(path, {"status": "done"}))
+        replace.assert_called_once()
+        self.assertFalse(path.exists())
+        self.assertFalse(list(path.parent.glob("*.tmp")))
+
+    @background
     def test_files_left_by_an_ended_import_are_dropped_when_it_is_read(self) -> None:
         """文件里写着的一次已经结束的导入，收下的文件还在（恢复回来的，或者当初没删掉的）：
         启动时扫到、页面读到，都删。"""
