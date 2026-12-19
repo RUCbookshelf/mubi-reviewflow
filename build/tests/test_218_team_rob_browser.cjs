@@ -1757,7 +1757,7 @@ async function main() {
         [['River study', '已评', '等人评（1/2）'], ['Mountain study', '未评', '等人评（0/2）']]);
       assert.equal(await shown(assessor, '#anTeamRobOwnerHint'), true, 'the reason is said');
       assert.equal((await assessor.locator('#anTeamRobOwnerHint').textContent()).trim(),
-        '你本人也是评估者，所以你有权限看到所有人的评估。下面默认只显示你自己的。');
+        '作为负责人，你可以查看所有人的评估。下面默认只显示你自己的评估。');
       assert.equal(await shown(assessor, '#anTeamRobShowAll'), true, 'and the way to ask for everyone\'s assessments');
       assert.equal((await assessor.locator('#anTeamRobShowAll').textContent()).trim(), '查看所有人的评估');
       /* Nothing of the two coders' assessments on the owner's page. */
@@ -2017,7 +2017,7 @@ async function main() {
       await page.locator('#anTeamRobTab-overview').click();
       await progressDrawn(page);
       const banner = (await page.locator(BANNER).textContent()).trim();
-      assert.equal(banner, '你是负责人，可以查看全部进展、出图、做敏感性分析和导出。要录共识或写评估，请先在成员管理里给自己选对应角色。');
+      assert.equal(banner, '你是负责人，也是评估者，可以填写自己的评估。要录共识或改共识，请先在成员管理里给自己选「核对员」。');
       for (const sentence of [banner, why]) assert.ok(sentence.includes('成员管理') && sentence.includes('录共识'), 'both say where the role is chosen and what it is for: ' + sentence);
       const ways = await page.locator(OVERVIEW + ' [id^="anTeamRobRecord-"]').evaluateAll(nodes => nodes.map(node => [node.disabled, node.title]));
       note('the ways to a consensus on the progress of the owner who is not an adjudicator', ways);
@@ -3597,7 +3597,8 @@ async function main() {
     const TRANSLATED = ['robvis_no_overall', 'robvis_no_applicability', 'robvis_wording', 'tab_pick', 'run', 'target', 'target_overall', 'exclude', 'no_exclusion', 'model',
       'model_fixed', 'model_random', 'model_random_pm', 'model_random_reml', 'interval', 'ci_normal', 'ci_hksj', 'no_hksj_fixed', 'running', 'run_saved', 'col_analysis',
       'col_studies', 'col_pooled', 'col_ci', 'col_excluded', 'all_studies', 'after_exclusion', 'viewing_run', 'sensitivity_limit', 'audit_report', 'fmt_docx', 'fmt_pptx',
-      'fmt_csv', 'fmt_tex', 'pick_run', 'source_changed', 'state_unavailable', 'recorder_col', 'copy_legacy'];
+      'fmt_csv', 'fmt_tex', 'pick_run', 'source_changed', 'state_unavailable', 'recorder_col', 'copy_legacy',
+      'owner_assessor_banner', 'owner_assessor_hint'];
     await check('in every language the sentences of the analysis and of the export are translated; whatever still shows English, Chinese or a key is listed for the translation batch', async () => {
       /* The rows of the dictionary, read as the page reads them: the text between the two backticks. */
       const source = fs.readFileSync(path.join(__dirname, '..', '..', 'custom_frontend', 'analysis_rob_shared_locale.js'), 'utf8');
@@ -3612,7 +3613,7 @@ async function main() {
          languages, every one has as many placeholders as the Chinese, and a line of its own in Arabic. */
       const arabic = fs.readFileSync(path.join(__dirname, '..', '..', 'custom_frontend', 'arabic_locale.js'), 'utf8');
       const LANGUAGES = ['fr', 'ru', 'es', 'ja', 'pt', 'de', 'sr', 'ko'];
-      assert.equal(rows.length, 159, 'every row of the dictionary is read');
+      assert.equal(rows.length, 160, 'every row of the dictionary is read');
       for (const key of TRANSLATED) {
         const row = rows.find(cells => cells[0] === key);
         assert.ok(row, key + ' is in the dictionary');

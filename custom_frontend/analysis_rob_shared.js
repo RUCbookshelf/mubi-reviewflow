@@ -141,7 +141,8 @@
   const roleOf = who => !who ? 'none'
     : who.is_owner === true ? (ownerRole === 'reconciler' ? 'reconciler' : 'owner')
     : who.can_reconcile === true ? 'reconciler' : who.can_submit === true ? 'coder' : 'none';
-  const BANNERS = {reconciler: 'robTeam.reconciler_banner', owner: 'robTeam.owner_banner', coder: 'robTeam.coder_banner', none: 'robTeam.no_role'};
+  const BANNERS = {reconciler: 'robTeam.reconciler_banner', owner: 'robTeam.owner_banner',
+    assessingOwner: 'robTeam.owner_assessor_banner', coder: 'robTeam.coder_banner', none: 'robTeam.no_role'};
   const lede = el('p', {class: 'hint', id: 'anTeamRobLede', text: T('robTeam.lede')});
   const banner = el('p', {class: 'an-team-rob-banner', id: 'anTeamRobBanner', role: 'note'});
   const ownerHint = el('p', {class: 'hint', id: 'anTeamRobOwnerHint', hidden: true, text: T('robTeam.owner_assessor_hint')});
@@ -349,10 +350,11 @@
     if (!onScreen()) return;
     const role = roleOf(me), keys = tabKeys(), answered = teamEntry() && !failure && (known || me);
     /* The banner says who the one who asks is once the server said it; a member with no role is told so. It stays while the review is asked again. */
-    banner.textContent = answered ? T(BANNERS[role]) : '';
+    const assessingOwner = role === 'owner' && me.can_submit === true;
+    banner.textContent = answered ? T(BANNERS[assessingOwner ? 'assessingOwner' : role]) : '';
     banner.hidden = !banner.textContent;
     /* The owner is an assessor too: say why the others' assessments stay folded, and offer to show them. */
-    ownerHint.hidden = !answered || role !== 'owner' || me.can_submit !== true;
+    ownerHint.hidden = !answered || !assessingOwner;
     showAll.hidden = ownerHint.hidden || showEveryone;
     const changedTabs = tabs.dataset.keys !== keys.join(' ');
     if (changedTabs) {

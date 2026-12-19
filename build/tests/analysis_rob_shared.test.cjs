@@ -706,10 +706,10 @@ test('the owner sees everything but records no consensus; an owner who is an ass
     'the catalog lets the owner read everything whatever the role, so the owner\'s own role is asked for as well, and the list of the records answers every record');
   const assessor = await harness({ownerRole: 'coder', me: {...catalog, can_submit: true}});
   await assessor.show(TOOL);
-  assert.equal(assessor.banner().textContent, plain1.banner().textContent, 'the banner of the owner');
+  assert.equal(assessor.banner().textContent, '你是负责人，也是评估者，可以填写自己的评估。要录共识或改共识，请先在成员管理里给自己选「核对员」。');
   assert.deepEqual(assessor.tabKeys(), ['mine', ...VIEW]);
   assert.equal(assessor.host.querySelector('#anTeamRobOwnerHint').hidden, false, 'why the others\' assessments stay folded is said');
-  assert.equal(assessor.host.querySelector('#anTeamRobOwnerHint').textContent, '你本人也是评估者，所以你有权限看到所有人的评估。下面默认只显示你自己的。');
+  assert.equal(assessor.host.querySelector('#anTeamRobOwnerHint').textContent, '作为负责人，你可以查看所有人的评估。下面默认只显示你自己的评估。');
   const adjudicator = await harness({ownerRole: 'reconciler', me: {...catalog}});
   await adjudicator.show(TOOL);
   assert.equal(adjudicator.banner().textContent, '你是核对员：可以看所有人的评估，并排比较后录一份共识。');
@@ -4199,6 +4199,30 @@ test('The team assessment guard follows changes, recovery, save and discard', as
   assert.deepEqual(restored.drafts(), []);
   assert.equal(restored.writes.length, 1);
   assert.equal(restored.effects.confirms.length, 0);
+});
+
+test('The owner banner follows permission to assess without granting permission to record consensus', async () => {
+  const me = {user_id: 1, username: 'owner', is_owner: true, can_submit: false, can_reconcile: true};
+  const page = await harness({me, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS});
+  await page.show(TOOL);
+  const original = page.banner().textContent;
+  assert.match(original, /写评估，请先/);
+  page.ownerRole('coder');
+  page.me.can_submit = true;
+  page.fire('reviewflow:team-role-changed', {task_id: 't1'});
+  await flush();
+  assert.equal(page.banner().textContent, '你是负责人，也是评估者，可以填写自己的评估。要录共识或改共识，请先在成员管理里给自己选「核对员」。');
+  assert.equal(page.byId('anTeamRobOwnerHint').hidden, false);
+  assert.ok(page.tabKeys().includes('mine'));
+  assert.equal(page.byId('anTeamRobRecord-0').disabled, true);
+  page.me.can_submit = false;
+  page.ownerRole(null);
+  page.fire('reviewflow:team-role-changed', {task_id: 't1'});
+  await flush();
+  assert.equal(page.banner().textContent, original);
+  assert.equal(page.byId('anTeamRobOwnerHint').hidden, true);
+  assert.ok(!page.tabKeys().includes('mine'));
+  assert.deepEqual(page.writes, []);
 });
 
 test('The consensus revision guard keeps edits on a refused save and drops them only when asked', async () => {
