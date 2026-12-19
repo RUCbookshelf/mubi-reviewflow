@@ -255,6 +255,25 @@ class ImportJobCases(unittest.TestCase):
 
 class BackgroundImportTests(ImportJobCases):
     @background
+    def test_accepted_upload_identifies_the_job_before_reading_the_response_body(self) -> None:
+        items = [("a.ris", ris("first", 1)), ("b.ris", ris("second", 1))]
+        header = "X-ReviewFlow-Import-Job-Id"
+        for count in (1, 2):
+            with self.subTest(files=count):
+                task_id = self.task()
+                accepted = self.upload(task_id, items[:count], background_way=True)
+                self.assertEqual(accepted.status_code, 202)
+                job_id = accepted.headers.get(header)
+                body = accepted.json()
+                self.assertEqual(job_id, body["job_id"])
+                self.assertEqual(body["status_url"], f"/api/tasks/{task_id}/import-jobs/{job_id}")
+                self.assertEqual(self.settled(task_id, job_id)["status"], "done")
+        with mock.patch.object(runtime_switches, "IMPORT_IN_BACKGROUND", False):
+            answer = self.upload(self.task(), items[:1], background_way=True)
+            self.assertEqual(answer.status_code, 200)
+            self.assertNotIn(header, answer.headers)
+
+    @background
     def test_the_request_answers_202_before_the_import_has_run(self) -> None:
         task_id = self.task()
         gate = self.park("process")

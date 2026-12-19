@@ -302,6 +302,42 @@ test('a task switched before polling starts remembers the accepted job on deleti
   await reopenDeletedJob(world);
 });
 
+test('deletion before reading the accepted response body remembers only that import', { timeout: 5000 }, async t => {
+  // Keep the real response body incomplete until switching tasks aborts the fetch.
+  const server = require('node:http').createServer((req, res) => {
+    res.writeHead(202, { 'Content-Type': 'application/json', 'X-ReviewFlow-Import-Job-Id': 'job-1' });
+    res.write('{"job_id":');
+  });
+  t.after(() => { server.close(); server.closeAllConnections(); });
+  server.listen(0, '127.0.0.1');
+  await require('node:events').once(server, 'listening');
+
+  let response;
+  const world = page({ upload: async (url, opts) => {
+    response = await fetch('http://127.0.0.1:' + server.address().port + url, {
+      method: 'POST', signal: opts.signal,
+    });
+    const ctx = world.context;
+    ctx.S.task = { task_id: 'task-2' };
+    ctx.S.tasks = [ctx.S.task];
+    ctx.importVersion++;
+    ctx.importAbort.abort();
+    return response;
+  } });
+  // The fake page normally fast-forwards all timers in microtasks. Let the socket run.
+  world.context.setTimeout = fn => setTimeout(fn, 10);
+  const api = world.context.api;
+  world.context.api = async (url, opts) => {
+    if (url.includes('/import-jobs?limit=1')) throw GONE;
+    return api(url, opts);
+  };
+  await run(world);
+  assert.equal(response.status, 202);
+  assert.equal(world.toasts.length, 1);
+  assert.equal(world.context.importJobsSeen()['task-1'], 'job-1');
+  await reopenDeletedJob(world);
+});
+
 test('when the list switches away first, a deleted task is announced exactly once', async () => {
   for (const resumed of [false, true]) for (const noOther of [false, true]) {
     const { checks, toasts, beforeSwitch } = await changeDuringImport({ resumed, noOther });

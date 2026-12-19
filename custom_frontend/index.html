@@ -7373,7 +7373,13 @@ async function realImport(files, {holdForReplacement = false} = {}) {
     }
     const answer = await request;
     accepted.job = answer.status === 202;
-    if (accepted.job) accepted.record = await answer.json();
+    if (accepted.job) {
+      /* 列表刷新切走任务时，正文可能还没读完。先保留服务器给的编号，
+         只有确认任务被删除并实际提示后才把这次导入记为已看过。 */
+      const acceptedId = answer.headers?.get('X-ReviewFlow-Import-Job-Id');
+      if (acceptedId) accepted.record = { job_id: acceptedId };
+      accepted.record = await answer.json();
+    }
     if (ticket !== importVersion || S.task?.task_id !== taskId || S.screener !== screener) return;
     /* 202：服务器只收了文件，后面按任务号看进度和结果。200：老服务器、或者开关关
        着，这就是同步做完的结果——后面和原来一样。 */

@@ -842,9 +842,15 @@ def register_import_job_routes(app, require_user, *, jobs: ImportJobs, runtime, 
             info.task_id, user, received, batch=batch, job_id=record["progress_id"], screener=screener,
             search_run_id=search_run_id, hold_for_replacement=hold_for_replacement,
             parse_stored=parse_stored, before_retry=before_retry))
-        return JSONResponse(status_code=202, content={
-            "job_id": record["job_id"], "status": record["status"],
-            "status_url": f"/api/tasks/{info.task_id}/import-jobs/{record['job_id']}"})
+        # 页面切换任务可能中止读取正文。响应头也带上服务器分配的编号。
+        return JSONResponse(
+            status_code=202,
+            headers={"X-ReviewFlow-Import-Job-Id": record["job_id"]},
+            content={
+                "job_id": record["job_id"], "status": record["status"],
+                "status_url": f"/api/tasks/{info.task_id}/import-jobs/{record['job_id']}",
+            },
+        )
 
     app.state.start_background_import = start
 
