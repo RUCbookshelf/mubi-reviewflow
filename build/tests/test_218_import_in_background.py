@@ -778,6 +778,73 @@ class BackgroundImportTests(ImportJobCases):
         self.assertFalse(path.exists())
         self.assertFalse(list(path.parent.glob("*.tmp")))
 
+    def _assert_interrupted_before_forget(self, owner, step, items) -> None:
+        """先移走任务，等后台收尾后才登记删除。解析和错误说明都走原来的代码。"""
+        task_id = self.task()
+        folder = self.folder(task_id)
+        gate = Gate()
+        self.addCleanup(gate.release.set)
+        finished = threading.Event()
+        drop = jobs_mod._drop_uploads
+        forget = self.jobs.forget_task
+
+        def record_cleanup(path, record):
+            try:
+                return drop(path, record)
+            finally:
+                if Path(path) == folder and record["status"] not in UNFINISHED:
+                    finished.set()
+
+        def finish_before_forget(path):
+            self.assertEqual(Path(path), folder)
+            self.assertFalse(folder.exists())
+            gate.release.set()
+            # idle 在最后一次保存和清理之前，不能在那时就把目录放回来。
+            self.assertTrue(finished.wait(min(10.0, PATIENCE)))
+            forget(path)
+
+        with (mock.patch.object(owner, step, new=gate.around(getattr(owner, step))),
+              mock.patch.object(self.jobs, "forget_task", new=finish_before_forget),
+              mock.patch.object(jobs_mod, "_drop_uploads", new=record_cleanup),
+              mock.patch.object(jobs_mod, "error_of", wraps=jobs_mod.error_of) as describe):
+            job_id = self.start(task_id, items)
+            self.assertTrue(gate.entered.wait(PATIENCE))
+            self.assertEqual(self.jobs.outcome_of(job_id)[0], "running")
+            staged = jobs_mod.uploads_path(folder, job_id)
+            self.assertGreaterEqual(len(list(staged.iterdir())), len(items))
+            deleted = self.client.delete(f"/api/tasks/{task_id}", headers=self.auth())
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertTrue(finished.is_set())
+        self.assertFalse(folder.exists())
+        self.assertEqual(self.state(task_id, job_id).status_code, 404)
+        response = self.client.get("/api/import-jobs?since=2000-01-01", headers=self.auth())
+        self.assertEqual(response.status_code, 200, response.text)
+        notices = [row["status"] for row in response.json()["jobs"] if row["job_id"] == job_id]
+        os.rename(tasks_mod.trash_root(DATA_DIR) / deleted.json()["trash"], folder)
+        state = self.state(task_id, job_id)
+        self.assertEqual(state.status_code, 200, state.text)
+        record = state.json()
+        self.assertEqual((record["status"], record.get("reason"), record.get("error"), notices),
+                         ("interrupted", jobs_mod.TASK_DELETED, None, []))
+        self.assertEqual(len(self.articles(task_id)), 0)
+        self.assertFalse(staged.exists())
+        if step == "parse_file":
+            describe.assert_not_called()
+
+    @background
+    def test_parsing_a_single_file_after_the_move_keeps_the_interruption(self) -> None:
+        self._assert_interrupted_before_forget(main_mod, "parse_file", [("one.ris", ris("one", 3))])
+
+    @background
+    def test_parsing_a_batch_after_the_move_keeps_the_interruption(self) -> None:
+        items = [("one.ris", ris("one", 3)), ("two.ris", ris("two", 3))]
+        self._assert_interrupted_before_forget(main_mod, "parse_file", items)
+
+    @background
+    def test_a_move_while_preparing_the_error_keeps_the_interruption(self) -> None:
+        content = b"this is not a reference manager file\njust some words\n"
+        self._assert_interrupted_before_forget(jobs_mod, "error_of", [("bad.ris", content)])
+
     @background
     def test_files_left_by_an_ended_import_are_dropped_when_it_is_read(self) -> None:
         """文件里写着的一次已经结束的导入，收下的文件还在（恢复回来的，或者当初没删掉的）：
