@@ -508,7 +508,41 @@ function assertArabicSentences(sources) {
     assert.match(arabic, /[\u0621-\u063a\u0641-\u064a]/, source);
     assert.deepEqual(placeholders(arabic), placeholders(source), source);
   }
+  return window.RFArabic;
 }
+
+test('Arabic task, coding and analysis messages retain their technical abbreviations', {timeout: 5000}, () => {
+  const sources = [
+    '输入任务 ID 以确认彻底删除：{task_id}',
+    '请输入任务 ID',
+    '请输入完整任务 ID {task_id}，以确认彻底删除。',
+    '确认值须与任务 ID {task_id} 完全一致，并区分大小写。',
+    'AI 建议生成中…',
+    '本任务由负责人启用了 AI（{0}），请求以任务名义发出。',
+    '点击“AI 建议”为本篇生成建议。',
+    '任务未启用 AI 建议。',
+    'AI 服务调用失败：{0}',
+    '任务未开放任何建议字段，请负责人在任务 AI 设置中勾选字段白名单。',
+    'AI 抽取建议',
+    '任务 AI 设置（负责人）',
+    '启用 AI 抽取建议（默认关闭）',
+    '共享 API Key 已启用：{0}',
+    '保存任务 AI 设置',
+    '任务已启用 AI 建议（使用你的个人 API Key）。',
+    '任务已启用 AI，你尚未配置可用 API Key（个人或共享）。',
+    '当前浏览器不支持全屏 API',
+    '持有订阅链接即可查看任务 ID、提醒时间和五个进度数字。服务端只存令牌的 SHA-256 摘要，链接仅生成时显示。题录、摘要、全文、决定和理由不会出现在订阅中。撤销或成员退出立即使链接失效，日历下次刷新时收到 404。',
+    '成员的令牌 ID',
+    '仅访问 ERIC 官方 API（api.ies.ed.gov）获取题录与摘要；不向其他地址发送数据。检索与导入都由你手动触发。',
+    '效应估计（95% CI）',
+    '合成口径：{0} 模型 · {1} 项研究 · 合并效应 {2}（95% CI {3} 至 {4}）· I²={5}%',
+  ];
+  const dictionary = assertArabicSentences(sources);
+  const abbreviations = text => (text.match(/\b(?:AI|API|ID|CI)\b/g) || []).sort();
+  const mismatched = sources.filter(source =>
+    abbreviations(source).join() !== abbreviations(dictionary.get(source)).join());
+  assert.deepEqual(mismatched, []);
+});
 
 test('Arabic translations remain available for risk of bias assessment and sensitivity analysis', () => {
   assertArabicSentences([
