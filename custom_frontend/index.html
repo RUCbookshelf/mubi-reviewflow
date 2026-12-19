@@ -5730,8 +5730,9 @@ async function logout(msg, { token = AUTH_TOKEN, force = false } = {}) {
   for (const area of ['sessionStorage', 'localStorage']) {
     try {
       const store = window[area];
-      for (let index = store.length - 1; index >= 0; index--) {
-        const key = store.key(index);
+      // Removing a key may change the order of every remaining key.
+      const keys = Array.from({length: store.length}, (_, index) => store.key(index));
+      for (const key of keys) {
         if (/^rf[._-][^:|]*draft/i.test(key)) store.removeItem(key);
       }
     } catch (_) { /* One storage area may be unavailable independently of the other. */ }

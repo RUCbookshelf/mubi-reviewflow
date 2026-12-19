@@ -79,7 +79,7 @@ test('remembered tokens take precedence and switching storage clears stale token
   assert.equal(restoreToken(), null);
 });
 
-function logoutPage() {
+function logoutPage({reorder = false} = {}) {
   const drafts = [
     'rf_team_rob_draft:t1|7|actor', 'rf_mp_evidence_draft:t1|7::links',
     'rf_analysis_rob_draft:t2|7', 'rf-arbitration-kept-draft',
@@ -88,11 +88,14 @@ function logoutPage() {
   const keep = ['rf_lang', 'rfpb_theme', 'rf.reading-note.v1:["draft"]', 'another_app_draft'];
   const makeStore = () => {
     const items = new Map([...keep, ...drafts].map(key => [key, 'content']));
+    let reversed = false;
     return {
       get length() { return items.size; },
-      key: i => [...items.keys()][i],
+      key: i => [...items.keys()][reversed ? items.size - 1 - i : i] ?? null,
       getItem: key => items.get(key) ?? null,
-      removeItem: key => items.delete(key),
+      removeItem(key) {
+        if (items.delete(key) && reorder) reversed = !reversed;
+      },
     };
   };
   const box = {
@@ -152,6 +155,25 @@ test('An expired session removes the same drafts even on a rejected write', {tim
   await other.logout(null, {force: true});
   other.check(true, [other.box.localStorage]);
 });
+
+for (const action of ['manual', 'GET', 'POST']) {
+  test(`Logout clears drafts even when deleting keys reorders storage (${action})`, {timeout: 5000}, async () => {
+    const {box, logout, api, check} = logoutPage({reorder: true});
+    box.WorkflowControls.guard = async () => false;
+    await logout();
+    check(false);
+    assert.equal(box.AUTH_TOKEN, 'current');
+    box.WorkflowControls.guard = async () => action !== 'POST';
+    if (action === 'manual') {
+      await logout();
+    } else {
+      await assert.rejects(api('/api/tasks', {method: action}), error => error.status === 401);
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(box.AUTH_TOKEN, null);
+    check(true);
+  });
+}
 
 test('Late login navigation does not ask to leave a workspace the user has already reached',async()=>{
   const text = html;
