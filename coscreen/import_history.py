@@ -6,6 +6,7 @@ import json
 import hashlib
 import logging
 import sqlite3
+import time
 import uuid
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -37,9 +38,27 @@ def _connect(path: str | Path) -> sqlite3.Connection:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=_BUSY_TIMEOUT_MS / 1000)
+    try:
+        _prepare_history(conn)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def _prepare_history(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA busy_timeout=15000")
-    # WAL 是库文件级持久设置；对既有库是幂等切换，对并发读者无破坏。
-    conn.execute("PRAGMA journal_mode=WAL")
+    # 两个连接首次同时切换 WAL，SQLite 可能不等 busy_timeout 就返回 SQLITE_BUSY。
+    deadline = time.monotonic() + _BUSY_TIMEOUT_MS / 1000
+    for attempt in range(4):
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            break
+        except sqlite3.OperationalError as exc:
+            if (getattr(exc, "sqlite_errorcode", None) != sqlite3.SQLITE_BUSY
+                    or attempt == 3 or time.monotonic() >= deadline):
+                raise
+            time.sleep(0.01 * 2 ** attempt)
     conn.execute("PRAGMA foreign_keys = ON")
     conn.executescript("""
         CREATE TABLE IF NOT EXISTS imports (
@@ -58,6 +77,7 @@ def _connect(path: str | Path) -> sqlite3.Connection:
             filename TEXT NOT NULL,
             content BLOB NOT NULL,
             sha256 TEXT NOT NULL,
+            archive_state TEXT NOT NULL DEFAULT 'available',
             PRIMARY KEY(import_id, file_index)
         );
     """)
@@ -68,9 +88,13 @@ def _connect(path: str | Path) -> sqlite3.Connection:
     # 不破坏旧库打开）：archive_state='removed' 表示原件已被更正命令清理。
     columns = {row[1] for row in conn.execute('PRAGMA table_info(import_files)')}
     if 'archive_state' not in columns:
-        conn.execute("ALTER TABLE import_files ADD COLUMN archive_state TEXT "
-                     "NOT NULL DEFAULT 'available'")
-    return conn
+        # 仅旧库需要写锁。拿到锁后再看一次，另一请求可能已在等候期间补齐了列。
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            columns = {row[1] for row in conn.execute('PRAGMA table_info(import_files)')}
+            if 'archive_state' not in columns:
+                conn.execute("ALTER TABLE import_files ADD COLUMN archive_state TEXT "
+                             "NOT NULL DEFAULT 'available'")
 
 
 def delete_import(
