@@ -7255,13 +7255,21 @@ function checkWatchedImport() {
     watch.deleted = importTaskDeleted(watch.taskId);
   }
 }
-async function confirmRemovedImport(abort, taskId, user, version) {
+/* 进度请求或任务列表先发现任务已经删除时，服务器没有返回这次导入的终态。
+   只在确实要给用户提示时记下这次的编号，免得任务从回收站恢复后又提示一遍。 */
+function showImportInterruption(error, taskId, job) {
+  if (job?.job_id && importJobsSeen()[taskId] !== job.job_id) {
+    rememberImportJob({ task_id: taskId, job_id: job.job_id, status: 'interrupted' });
+  }
+  toast(error.message, 'warn');
+}
+async function confirmRemovedImport(abort, taskId, user, version, job) {
   const removed = () => user && S.user === user && importVersion === version + 1 &&
     S.task?.task_id !== taskId && !S.tasks.some(task => task.task_id === taskId);
   if (!removed()) return;
   /* 上传刚被接收时也可能发生切换，还没开始跟进度就没有提前发出的查询。 */
   const deleted = await (watchedImports.get(abort)?.deleted || importTaskDeleted(taskId));
-  if (deleted && removed()) toast(importInterrupted('task_deleted').message, 'warn');
+  if (deleted && removed()) showImportInterruption(importInterrupted('task_deleted'), taskId, job);
 }
 async function resumeImportJobs() {
   const taskId = S.task?.task_id, screener = S.screener, ticket = ++importResumeVersion;
@@ -7300,13 +7308,13 @@ async function resumeImportJobs() {
   } catch (e) {
     if (importAbort !== abort || S.user !== user || S.task?.task_id !== taskId || S.screener !== screener) return;
     if (e && e.name === 'AbortError') toast(T('已停止查看进度。导入在服务器上继续进行；完成后打开这个任务的「导入」页就能看到结果。'), 'warn');
-    else if (e && e.importInterrupted) toast(e.message, 'warn');
+    else if (e && e.importInterrupted) showImportInterruption(e, taskId, job);
     else toast(e.status === 0 ? e.message : T('导入失败：') + e.message, 'warn');
   } finally {
     /* 这一次看着的进度卡收起来。换了任务、退出了登录的也收，不让它留在别人后来看到的页面上；
        换过去的任务自己也有导入在做、已经由新的一次接着看的，不动新那一次的进度卡。 */
     if (importAbort === abort) { importAbort = null; setImportBusy(false); }
-    if (abort.signal.aborted) void confirmRemovedImport(abort, taskId, user, version);
+    if (abort.signal.aborted) void confirmRemovedImport(abort, taskId, user, version, job);
   }
 }
 document.addEventListener('reviewflow:task-context-changed', () => { resumeImportJobs(); });
@@ -7365,12 +7373,13 @@ async function realImport(files, {holdForReplacement = false} = {}) {
     }
     const answer = await request;
     accepted.job = answer.status === 202;
+    if (accepted.job) accepted.record = await answer.json();
     if (ticket !== importVersion || S.task?.task_id !== taskId || S.screener !== screener) return;
     /* 202：服务器只收了文件，后面按任务号看进度和结果。200：老服务器、或者开关关
        着，这就是同步做完的结果——后面和原来一样。 */
     if (accepted.job) {
       if (typeof followImportNotices === 'function') followImportNotices(true);   // 别的任务上方很快显示「正在导入」
-      await followImportJob(await answer.json(), {ticket, taskId, screener, abort, files, batch});
+      await followImportJob(accepted.record, {ticket, taskId, screener, abort, files, batch});
       return;
     }
     await importFinished(await answer.json(), {ticket, taskId, screener, files, batch});
@@ -7384,13 +7393,13 @@ async function realImport(files, {holdForReplacement = false} = {}) {
       toast(accepted.job ? T('已停止查看进度。导入在服务器上继续进行；完成后打开这个任务的「导入」页就能看到结果。')
         : T('已取消等待导入结果。已上传的文件可能仍在服务器处理，稍后可在导入批次列表查看。'), 'warn');
     } else if (e && e.importInterrupted) {
-      toast(e.message, 'warn');
+      showImportInterruption(e, taskId, accepted.record);
     } else if (!(window.RFLibraryCompaction?.importRefused?.(e))) {
       toast(e.status === 0 ? e.message : T('导入失败：') + e.message, 'warn');
     }
   } finally {
     if (importAbort === abort) importAbort = null;
-    if (accepted.job && abort.signal.aborted) void confirmRemovedImport(abort, taskId, user, ticket);
+    if (accepted.job && abort.signal.aborted) void confirmRemovedImport(abort, taskId, user, ticket, accepted.record);
     /* 仅按导入代际判断是否收起遮罩：任务/筛选员中途变化（如 401 登出）时
        也要恢复交互，避免遮罩滞留在登录页；较新的导入接管时不动它的遮罩。 */
     if (ticket === importVersion) setImportBusy(false);

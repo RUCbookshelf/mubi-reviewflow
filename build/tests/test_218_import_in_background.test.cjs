@@ -201,7 +201,7 @@ test('a deleted task is announced the same way when the delete was over before t
 /* On refresh, pickTask changes the selection, increments the generation and aborts the poll.
  * The request for the old task must use its ID, even if another task is now displayed. */
 async function changeDuringImport({ resumed = false, visible = false, noOther = false,
-                                   refresh = true, reply = GONE, late = '' } = {}) {
+                                   refresh = true, reply = GONE, late = '', reopen = false } = {}) {
   const world = page({ upload: async () => ({ status: 202, json: async () => RUNNING }), list: [RUNNING] });
   const ctx = world.context, oldApi = ctx.api;
   const checks = [];
@@ -237,8 +237,70 @@ async function changeDuringImport({ resumed = false, visible = false, noOther = 
   else await run(world);
   release();
   await world.settle();
+  if (reopen) {
+    assert.equal(world.toasts.length, 1);
+    await reopenDeletedJob(world);
+  } else if (!world.toasts.length) {
+    assert.equal(ctx.importJobsSeen()['task-1'], undefined, 'no visible notice means the result is still unseen');
+  }
   return { checks, beforeSwitch, toasts: world.toasts };
 }
+
+async function reopenDeletedJob(world) {
+  const ctx = world.context;
+  ctx.S.task = { task_id: 'task-1' };
+  ctx.S.tasks = [ctx.S.task];
+  const state = { ...RUNNING, status: 'interrupted', reason: 'task_deleted' };
+  ctx.api = async () => ({ jobs: [state] });
+  await ctx.resumeImportJobs();
+  await ctx.resumeImportJobs();
+  assert.deepEqual(world.toasts, [{ message: '任务被删除时这次导入停了，没有导入任何文献。', kind: 'warn' }]);
+  ctx.api = async () => ({ jobs: [{ ...DONE, job_id: 'job-2' }] });
+  await ctx.resumeImportJobs();
+  assert.deepEqual(world.calls.render, [RESULT], 'another import still has its own result');
+}
+
+test('restoring after the status request saw deletion does not repeat the notice', { timeout: 5000 }, async () => {
+  const world = page({
+    upload: async () => ({ status: 202, json: async () => ({ job_id: 'job-1' }) }),
+    states: [GONE],
+  });
+  await run(world);
+  assert.equal(world.toasts.length, 1);
+  await reopenDeletedJob(world);
+});
+
+test('restoring a deleted import that was being followed again is quiet', { timeout: 5000 }, async () => {
+  const world = page({ list: [RUNNING], states: [GONE] });
+  await world.context.resumeImportJobs();
+  assert.equal(world.toasts.length, 1);
+  await reopenDeletedJob(world);
+});
+
+test('list-first deletion is not announced again when the task returns', { timeout: 5000 }, async () => {
+  for (const resumed of [false, true]) {
+    await changeDuringImport({ resumed, reopen: true });
+  }
+});
+
+test('a task switched before polling starts remembers the accepted job on deletion', { timeout: 5000 }, async () => {
+  const world = page({ upload: async () => {
+    const ctx = world.context;
+    ctx.S.task = { task_id: 'task-2' };
+    ctx.S.tasks = [ctx.S.task];
+    ctx.importVersion++;
+    ctx.importAbort.abort();
+    return { status: 202, json: async () => ({ job_id: 'job-1' }) };
+  } });
+  const api = world.context.api;
+  world.context.api = async (url, opts) => {
+    if (url.includes('/import-jobs?limit=1')) throw GONE;
+    return api(url, opts);
+  };
+  await run(world);
+  assert.equal(world.toasts.length, 1);
+  await reopenDeletedJob(world);
+});
 
 test('when the list switches away first, a deleted task is announced exactly once', async () => {
   for (const resumed of [false, true]) for (const noOther of [false, true]) {
