@@ -133,7 +133,7 @@ READY_TIMEOUT = 90.0
 # minutes later; the limit of five a minute is waited out when it is met: the gate is given twenty
 # minutes before it counts as hung.
 GATE_TIMEOUT = 1200
-EXPECTED_CHECKS = 71
+EXPECTED_CHECKS = 72
 EXPECTED_CHECKS_SWITCH_OFF = 2
 
 

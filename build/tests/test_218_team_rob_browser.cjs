@@ -3760,6 +3760,90 @@ async function main() {
       await closePages([otherPage]);
     });
 
+    await check('a single press through a refresh creates and revises a consensus without losing the note selection', async () => {
+      const task = await teamTask(owner, { coder, adjudicator, norole: other });
+      await reviewResults(task, owner.token);
+      const enter = async member => {
+        const page = await open(browser, member.token);
+        pages.push(page);
+        await pickTheTask(page, task);
+        await learned(page);
+        await review(page);
+        await settled(page, member.business);
+        return page;
+      };
+      for (const member of [coder, other]) {
+        const page = await enter(member);
+        await openFormOfRow(page, 'start');
+        await page.locator(field('tool')).selectOption({ label: 'RoB 2 · 2019-08-22 · 分配效应' });
+        await fillJudgements(page);
+        await page.locator(field('locator')).fill('Table 1');
+        await page.locator('#anTeamRobSave').click();
+        await page.locator('#anTeamRobForm').waitFor({ state: 'hidden' });
+        await closePages([page]);
+      }
+      const page = await enter(adjudicator);
+      const writes = sentWrites(page);
+      const refresh = async () => {
+        const list = page.waitForResponse(r => new URL(r.url()).pathname === task.base + RECORDS);
+        await page.evaluate(() => document.dispatchEvent(new CustomEvent('reviewflow:analysis-core-loaded')));
+        const response = await list;
+        assert.equal(response.status(), 200);
+        await response.finished();
+        await quiet(page);
+      };
+      await page.locator('#anTeamRobRecord-0').click();
+      await page.locator('#anTeamRobBase-0').click();
+      for (const revision of [1, 2]) {
+        if (revision === 2) await page.locator('#anTeamRobConsensus-0-revise').click();
+        const reason = page.locator(field('consensus_rationale'));
+        const text = 'Agreed after reading the report, revision ' + revision;
+        await reason.fill(text);
+        await reason.evaluate(node => {
+          node.scrollIntoView({ block: 'center', behavior: 'instant' });
+          node.setSelectionRange(3, 8);
+        });
+        await refresh();
+        const selection = await reason.evaluate(node => [node.value, document.activeElement === node, node.selectionStart, node.selectionEnd]);
+        await shot(page, 'team-rob-consensus-selection-' + revision);
+        const save = page.locator('#anTeamRobConsensusSave');
+        await save.scrollIntoViewIfNeeded();
+        const box = await save.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        let release;
+        const held = new Promise(resolve => { release = resolve; });
+        await page.route(CATALOG_ROUTE, async route => { await held; await route.continue(); }, { times: 1 });
+        const asked = page.waitForRequest(CATALOG_ROUTE);
+        const refreshed = refresh();
+        try {
+          await asked;
+          await page.mouse.down();
+        } finally {
+          release();
+        }
+        try {
+          await refreshed;
+        } finally {
+          await page.mouse.up();
+        }
+        // The browser can deliver the request event after mouse.up() returns.
+        await listOnScreen(page);
+        await quiet(page);
+        note('consensus after one release', { revision, selection, writes: [...writes] });
+        assert.deepEqual(writes, revision === 1 ? ['POST'] : ['POST', 'PATCH']);
+        assert.deepEqual(selection, [text, true, 3, 8]);
+        const saved = (await must(task.base + RECORDS, { token: adjudicator.token })).records.filter(r => r.record_kind === 'consensus');
+        assert.deepEqual(saved.map(row => [row.revision, row.consensus_rationale]), [[revision, text]]);
+        await shot(page, 'team-rob-consensus-release-' + revision);
+      }
+      await page.locator('#anTeamRobConsensus-0-revise').click();
+      await page.locator(field('consensus_rationale')).fill('Leave without saving this edit');
+      await refresh();
+      await checkLeaveGuard(page, 'consensus_rationale', 'team-rob-consensus-discard', true);
+      assert.deepEqual(writes, ['POST', 'PATCH'], 'discarding the last edit sends no write');
+      await closePages([page]);
+    });
+
     await check('no script error on the way either', async () => {
       for (const opened of pages) assert.deepEqual(opened.pageErrors, [], opened.pageErrors.join('\n'));
     });

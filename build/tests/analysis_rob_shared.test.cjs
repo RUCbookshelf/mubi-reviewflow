@@ -4082,6 +4082,84 @@ test('the adjudicator does not keep one of three sources: its column goes from t
   assert.equal(page.control('cdomain:randomization process'), select, 'the control is the same node still');
 });
 
+for (const [row, method] of [[0, 'POST'], [4, 'PATCH']]) {
+  test(`A refresh keeps the adjudicator's active consensus controls and saves exactly once (${method})`, async () => {
+    const {hold, held} = heldCatalog();
+    const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS, hold});
+    await page.show(TOOL);
+    await page.click(page.byId('anTeamRobRecord-' + row));
+    if (method === 'POST') await page.click(page.byId('anTeamRobBase-0'));
+    const save = page.byId('anTeamRobConsensusSave');
+    const field = page.control('crationale:randomization process');
+    page.fire('reviewflow:analysis-core-loaded', {});
+    await flush();
+    const note = await page.fill('consensus_rationale', 'Agreed while refreshing');
+    held.release();
+    await flush();
+    assert.ok(page.byId('anTeamRobConsensusSave') === save, 'the pressed button stays mounted');
+    assert.ok(page.control('consensus_rationale') === note && note.focused, 'the note keeps focus');
+    assert.ok(page.control('crationale:randomization process') === field, 'the domain editor stays mounted');
+    assert.equal(note.value, 'Agreed while refreshing');
+    await page.click(save);
+    assert.deepEqual(page.writes.map(write => write.method), [method]);
+    assert.ok(!page.byId('anTeamRobConsensusSave'), 'the form is closed');
+  });
+}
+
+test('Rechecking an open consensus refreshes the source judgements without replacing the editor', async () => {
+  const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobRecord-0'));
+  const note = await page.fill('consensus_rationale', 'Keep these words');
+  const source = page.served.records.find(item => item.reviewer_id === 'li' && item.study_id === 'Chen 2021');
+  source.revision++;
+  source.domains['randomization process'].rationale = 'Updated by reviewer';
+  page.fire('reviewflow:analysis-core-loaded', {});
+  await flush();
+  assert.ok(page.control('consensus_rationale') === note && note.focused);
+  assert.equal(note.value, 'Keep these words');
+  assert.match(formLines(page)[0].sources[0], /Updated by reviewer/);
+  await page.click(page.byId('anTeamRobUse-0-0'));
+  assert.equal(page.control('crationale:randomization process').value, 'Updated by reviewer');
+  const box = page.control('csources').querySelectorAll('input')[0];
+  box.checked = false;
+  await box.dispatchEvent({type: 'change'});
+  await flush();
+  assert.deepEqual(formLines(page).map(line => line.sources.length), [1, 1, 1, 1, 1, 1]);
+  box.focus();
+  page.fire('reviewflow:analysis-core-loaded', {});
+  await flush();
+  assert.ok(box === page.control('csources').querySelectorAll('input')[0] && box.focused && !box.checked);
+  assert.equal(page.byId('anTeamRobBase-0').disabled, true);
+  assert.equal(page.writes.length, 0);
+});
+
+test('An owner losing adjudication can no longer save an open consensus, even from the old button', async () => {
+  const {hooks, globals} = draftHooks();
+  const me = {user_id: 1, username: 'owner', is_owner: true, can_submit: false, can_reconcile: true};
+  const page = await harness({me, ownerRole: 'reconciler', catalog: PROGRESS_DATA, records: PROGRESS_RECORDS, globals});
+  await page.show(TOOL);
+  await page.click(page.byId('anTeamRobRecord-4'));
+  const save = page.byId('anTeamRobConsensusSave');
+  await page.fill('consensus_rationale', 'Under review');
+  page.ownerRole(null);
+  page.fire('reviewflow:team-role-changed', {task_id: 't1'});
+  await flush();
+  assert.equal(page.shared.role(), 'owner');
+  assert.ok(!page.byId('anTeamRobConsensusSave'), 'only the read-only list remains');
+  await page.click(save);
+  const edit = hooks.get('team-rob-consensus');
+  assert.equal(edit.dirty(), true);
+  assert.equal(await edit.save(), false);
+  assert.equal(page.writes.length, 0);
+  page.ownerRole('reconciler');
+  page.fire('reviewflow:team-role-changed', {task_id: 't1'});
+  await flush();
+  assert.equal(page.control('consensus_rationale').value, 'Under review');
+  await page.click(save);
+  assert.equal(page.writes.length, 0, 'a detached button cannot save a reopened form');
+});
+
 function draftHooks() {
   const hooks = new Map();
   const WorkflowControls = {registerDraft: (name, draft) => hooks.set(name, draft)};
