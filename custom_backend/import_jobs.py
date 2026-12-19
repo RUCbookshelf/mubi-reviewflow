@@ -752,12 +752,27 @@ class ImportJobs:
 
     def _failed(self, record: dict, exc: BaseException) -> None:
         """出错了：记下同步的请求本来会回的状态码和那句话（算不出来就按 500 算）。"""
+        # 删除会先挪走目录，再由 forget_task 标记中断。两步之间读上传文件也会扑空。
+        moved = False
+        if isinstance(exc, FileNotFoundError):
+            folder = Path(record["_task_dir"])
+            with _REGISTRY_LOCK:
+                moved = _key(folder) in _ASIDE and not folder.is_dir()
+        with self._lock:
+            if record["status"] == INTERRUPTED:
+                return
+            if moved:
+                _interrupt(record, TASK_DELETED)
+                return
         try:
             status, body = error_of(self._app, exc, f"/api/tasks/{record['task_id']}/import")
         except Exception:  # noqa: BLE001
             logger.exception("could not describe the failure of import %s", record["job_id"], exc_info=True)
             status, body = 500, {"detail": "服务暂时无法完成请求，请稍后重试。"}
         with self._lock:
+            # 生成错误说明期间也可能删掉任务。
+            if record["status"] == INTERRUPTED:
+                return
             record.update(status=FAILED, phase="error", percent=100,
                           error={"status": status, "body": body}, finished_at=_now())
 

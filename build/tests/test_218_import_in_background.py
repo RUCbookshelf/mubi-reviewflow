@@ -646,6 +646,81 @@ class BackgroundImportTests(ImportJobCases):
         self.assertFalse(staged.exists(), "再读这一次的时候，收下的文件跟着删")
 
     @background
+    def test_deleting_the_task_during_digest_keeps_the_interruption_after_restore(self) -> None:
+        task_id = self.task()
+        folder = self.folder(task_id)
+        gate = self.park("_parsed")
+        job_id = self.start(task_id, [("gone.ris", ris("gone", 2))])
+        self.assertTrue(gate.entered.wait(PATIENCE))
+        staged = jobs_mod.uploads_path(folder, job_id)
+        deleted = self.client.delete(f"/api/tasks/{task_id}", headers=self.auth())
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertEqual(self.jobs.outcome_of(job_id), ("interrupted", jobs_mod.TASK_DELETED))
+        with mock.patch.object(jobs_mod, "error_of", wraps=jobs_mod.error_of) as describe:
+            gate.release.set()
+            self.assertTrue(self.jobs.wait_until_idle(PATIENCE))
+        self.assertFalse(folder.exists())
+        self.assertEqual(self.state(task_id, job_id).status_code, 404)
+        os.rename(tasks_mod.trash_root(DATA_DIR) / deleted.json()["trash"], folder)
+        state = self.state(task_id, job_id)
+        self.assertEqual(state.status_code, 200, state.text)
+        record = state.json()
+        self.assertEqual((record["status"], record.get("reason"), record.get("error")),
+                         ("interrupted", jobs_mod.TASK_DELETED, None))
+        self.assertEqual(len(self.articles(task_id)), 0)
+        self.assertFalse(staged.exists())
+        describe.assert_not_called()
+
+    @background
+    def test_the_digest_can_finish_after_the_move_before_the_deletion_is_recorded(self) -> None:
+        task_id = self.task()
+        folder = self.folder(task_id)
+        gate = self.park("_parsed")
+        job_id = self.start(task_id, [("one.ris", ris("one", 2)), ("two.ris", ris("two", 2))])
+        self.assertTrue(gate.entered.wait(PATIENCE))
+        forget = self.jobs.forget_task
+
+        def after_move(path):
+            self.assertFalse(folder.exists())
+            gate.release.set()
+            self.assertTrue(self.jobs.wait_until_idle(min(10.0, PATIENCE)))
+            forget(path)
+
+        with mock.patch.object(self.jobs, "forget_task", new=after_move):
+            deleted = self.client.delete(f"/api/tasks/{task_id}", headers=self.auth())
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertTrue(gate.release.is_set())
+        self.assertEqual(self.jobs.outcome_of(job_id), ("interrupted", jobs_mod.TASK_DELETED))
+        self.assertFalse(folder.exists())
+
+    @background
+    def test_a_delete_while_describing_a_parse_error_keeps_the_interruption(self) -> None:
+        task_id = self.task()
+        gate = Gate()
+        self.addCleanup(gate.release.set)
+        with mock.patch.object(jobs_mod, "error_of", new=gate.around(jobs_mod.error_of)):
+            content = b"this is not a reference manager file\njust some words\n"
+            job_id = self.start(task_id, [("broken.ris", content)])
+            self.assertTrue(gate.entered.wait(PATIENCE))
+            deleted = self.client.delete(f"/api/tasks/{task_id}", headers=self.auth())
+            self.assertEqual(deleted.status_code, 200, deleted.text)
+            gate.release.set()
+            self.assertTrue(self.jobs.wait_until_idle(PATIENCE))
+        self.assertEqual(self.jobs.outcome_of(job_id), ("interrupted", jobs_mod.TASK_DELETED))
+
+    @background
+    def test_a_missing_upload_of_an_existing_task_is_still_an_error(self) -> None:
+        task_id = self.task()
+        with mock.patch.object(self.runtime, "_parsed", side_effect=FileNotFoundError("missing upload")):
+            job_id = self.start(task_id, [("missing.ris", ris("missing", 2))])
+            record = self.settled(task_id, job_id)
+        self.assertEqual(record["status"], "failed", record)
+        self.assertEqual(record["error"]["status"], 500, record)
+        self.assertNotEqual(record.get("reason"), jobs_mod.TASK_DELETED)
+        self.assertTrue(self.folder(task_id).is_dir())
+        self.assertEqual(len(self.articles(task_id)), 0)
+
+    @background
     def test_files_left_by_an_ended_import_are_dropped_when_it_is_read(self) -> None:
         """文件里写着的一次已经结束的导入，收下的文件还在（恢复回来的，或者当初没删掉的）：
         启动时扫到、页面读到，都删。"""
