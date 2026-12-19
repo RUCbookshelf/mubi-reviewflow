@@ -114,6 +114,48 @@ class ProcessOutputTests(unittest.TestCase):
                 self.assertIn(b"end first", saved)
                 self.assertTrue(saved.endswith(b"end last"))
 
+    def test_team_review_keeps_both_server_logs_after_a_failed_run(self):
+        from inspect import unwrap
+        from types import SimpleNamespace
+        import test_218_team_rob_browser as review
+
+        first = b"FIRST\n" + b"large diagnostic\n" * 700 + b"end of first"
+        second = b"SECOND\n"
+        messages = iter([first, second])
+
+        def start(port, folder, env):
+            (folder / "server-stderr.log").write_bytes(next(messages))
+            return SimpleNamespace(poll=lambda: None)
+
+        outcomes = [
+            subprocess.CompletedProcess([], 1, "FAIL interrupted\nSCENE page 0 unsaved\n", ""),
+            subprocess.CompletedProcess([], 0, '{"checks":1}', ""),
+        ]
+        # Both external processes are simulated, so this test also runs without Playwright.
+        gate = unwrap(review.TeamRobBrowserTests._gate)
+        runner = review.TeamRobBrowserTests()
+        with (
+            tempfile.TemporaryDirectory() as evidence,
+            patch.dict(os.environ, {"RF_TEAM_ROB_KEEP": evidence}),
+            patch.object(review, "_node_exe", return_value="node"),
+            patch.object(review, "_free_port", return_value=0),
+            patch.object(review, "_spawn", side_effect=start),
+            patch.object(review, "_healthy", return_value=True),
+            patch.object(review, "_stop"),
+            patch.object(review.subprocess, "run", side_effect=outcomes),
+        ):
+            with self.assertRaises(AssertionError) as failed:
+                gate(runner, 1)
+            self.assertIn("SCENE page 0 unsaved", str(failed.exception))
+            self.assertIn("end of first", str(failed.exception))
+            gate(runner, 1, gate_env={"REVIEWFLOW_TEAM_ROB_OFF": "1"})
+            log = (Path(evidence) / "server-stderr.log").read_bytes()
+            self.assertIn(first, log)
+            self.assertIn(second, log)
+            self.assertLess(log.index(first), log.index(second))
+            self.assertIn(b"team review enabled", log[:log.index(first)])
+            self.assertIn(b"team review disabled", log[log.index(first):log.index(second)])
+
     def test_silent_second_instance_does_not_erase_the_first_log(self):
         with tempfile.TemporaryDirectory() as scratch, tempfile.TemporaryDirectory() as evidence:
             folder = Path(scratch)

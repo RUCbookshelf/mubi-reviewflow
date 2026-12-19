@@ -272,7 +272,10 @@ class TeamRobBrowserTests(unittest.TestCase):
                 os.makedirs(keep, exist_ok=True)
                 said = data_dir / "server-stderr.log"
                 if said.exists():
-                    shutil.copy2(said, Path(keep) / "server-stderr.log")
+                    mode = "disabled" if (gate_env or {}).get("REVIEWFLOW_TEAM_ROB_OFF") == "1" else "enabled"
+                    with said.open("rb") as source, (Path(keep) / "server-stderr.log").open("ab") as output:
+                        output.write(f"\n--- team review {mode} ---\n".encode("ascii"))
+                        shutil.copyfileobj(source, output)
             shutil.rmtree(data_dir, ignore_errors=True)
             shutil.rmtree(artifacts, ignore_errors=True)
 
