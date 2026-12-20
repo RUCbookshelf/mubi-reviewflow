@@ -512,6 +512,49 @@ async function shot(page, name, { wait = true } = {}) {
     await page.context().close();
   }
 
+  // A reason can equal a preset or a different node's generated heading.
+  {
+    const page = await openWorkspace(browser, token, 'zh-CN', DESK);
+    await check('typed exclusions survive language changes in the preview and standalone SVG', async () => {
+      await switchTask(page, large.taskId);
+      await nav(page, 'prisma');
+      await importMetrics(page, TEXT['zh-CN'], true);
+      await completeForm(page, 13, 7);
+      const names = ['研究设计不符', '进入筛选的记录', '删除', 'Not in scope'];
+      for (const [i, value] of names.entries()) {
+        if (i) await page.locator('#prAddReasonFull').evaluate(button => button.click());
+        const row = page.locator('#prReasonsFull .row').nth(i);
+        await row.locator('input:not(.prn)').fill(value);
+        await row.locator('input.prn').fill(i ? '1' : '3');
+      }
+      const result = await generate(page);
+      if (!result.figure) throw new Error(JSON.stringify(result));
+      // Subsequent form edits must not change the source of the last generated diagram.
+      await page.locator('#prReasonsFull input:not(.prn)').first().fill('Edited after generation');
+      for (const lang of ['ar', 'en']) {
+        await page.locator('#rf-app-language-menu [data-language="' + lang + '"]').evaluate(b => b.click());
+        await page.waitForFunction(l => RFLang.get() === l && document.querySelector('#prView svg')?.getAttribute('direction') === (l === 'ar' ? 'rtl' : 'ltr'), lang);
+        const pending = page.waitForEvent('download', { timeout: 30000 });
+        await page.locator('#prSvgDl').evaluate(b => b.click());
+        const file = path.join(FILES, 'manual-reasons-' + lang + '.svg');
+        await (await pending).saveAs(file);
+        const xml = fs.readFileSync(file, 'utf8');
+        const lines = await page.evaluate(source => {
+          const labels = node => [...node.querySelectorAll('tspan')].map(t => t.textContent);
+          return [labels(document.querySelector('#prView svg')), labels(new DOMParser().parseFromString(source, 'image/svg+xml'))];
+        }, xml);
+        for (const labels of lines) {
+          const lost = names.filter(value => !labels.some(line => line.startsWith(value)));
+          if (lost.length) throw new Error(lang + ' lost manual reasons: ' + lost.join(', '));
+          if (!labels.some(line => line.includes('13') && (lang === 'ar' ? line.includes('السجلات التي خضعت للفرز') : line.includes('Records screened'))))
+            throw new Error(lang + ' generated screening label missing');
+        }
+        await checkDiagramBounds(page, xml, lang === 'ar');
+      }
+    });
+    await page.context().close();
+  }
+
   /* ---------- English and Arabic, desk width ---------- */
   for (const language of ['en', 'ar']) {
     const page = await openWorkspace(browser, token, language, DESK);

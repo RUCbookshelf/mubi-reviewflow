@@ -130,8 +130,8 @@ async function run(browser) {
       const fillRows = (hostId, rows) => {
         const box = document.getElementById(hostId);
         box.replaceChildren();
-        for (const [reason, n] of rows) {
-          box.append(prReasonRow());
+        for (const [reason, n, fromMetrics] of rows) {
+          box.append(prReasonRow(fromMetrics ? reason : undefined));
           const inputs = box.lastElementChild.querySelectorAll('input');
           inputs[0].value = reason;
           inputs[1].value = String(n);
@@ -195,7 +195,8 @@ async function run(browser) {
   };
 
   const baseReasons = () => ({
-    screenReasons: [['研究设计不符', 40], ['Included', 20]],
+    // Explicit task metrics use preset translation, manually added rows keep their wording.
+    screenReasons: [['研究设计不符', 40, true], ['Included', 20, true]],
     fullReasons: [['Other', 10]],
   });
 

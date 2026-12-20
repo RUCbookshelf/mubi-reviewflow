@@ -130,7 +130,7 @@
             if(choice.id){$('#'+choice.id).value=String(choice.value);PR_AUTO.manual.add(choice.id);}
             else{
               const [hostId,make]=choice.list,host=$('#'+hostId);host.replaceChildren();
-              for(const entry of choice.value){const row=make();host.append(row);const inputs=row.querySelectorAll('input');inputs[0].value=entry.name||entry.reason;inputs[1].value=String(entry.n);if(entry.source_type)row.querySelector('select').value=entry.source_type;}
+              for(const entry of choice.value){const row=make(entry.reason);host.append(row);const inputs=row.querySelectorAll('input');inputs[0].value=entry.name||entry.reason;inputs[1].value=String(entry.n);if(entry.source_type)row.querySelector('select').value=entry.source_type;}
             }
           }
           if(chosen.some(c=>c.key==='identified_rows_other'))$('#prScope').value='db_reg_other';

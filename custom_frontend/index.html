@@ -10096,11 +10096,14 @@ function prIdentifiedRow(kind, vocab) {
   row._collect = () => ({ source_type: sel.value, name: name.value.trim(), n: Math.max(0, parseInt(n.value, 10) || 0) });
   return row;
 }
-function prReasonRow(host) {
+function prReasonRow(importedReason) {
   const name = el('input', { class: 'input', style: 'max-width:240px', placeholder: '排除理由' });
   const n = el('input', { class: 'input prn', type: 'number', min: '0', value: '0', style: 'max-width:110px' });
   const row = el('div', { class: 'row', style: 'margin:4px 0' }, name, n,
     el('button', { class: 'btn b-out sm', text: '✕', onclick: () => { row.remove(); prAutoCalc(); } }));
+  // Only an untouched task metric may stand for a preset. Editing a count is harmless.
+  if (typeof importedReason === 'string') name.dataset.metricReason = importedReason;
+  name.addEventListener('input', () => { delete name.dataset.metricReason; });
   row._collect = () => ({ reason: name.value.trim(), n: Math.max(0, parseInt(n.value, 10) || 0) }).reason ? { reason: name.value.trim(), n: Math.max(0, parseInt(n.value, 10) || 0) } : null;
   return row;
 }
@@ -10428,11 +10431,20 @@ $('#prGenerate').addEventListener('click', async () => {
   if (missing.length) { prShowMissing(missing); return; }
   prClearMissing();
   if (window.PrismaTaskUI && !PrismaTaskUI.completeForm(form)) return;
+  // Freeze the source of each reason with the generated view, outside the API and JSON.
+  const typed = id => new Set(Array.from(document.querySelectorAll('#' + id + ' input:not(.prn)'))
+    .filter(input => input.value !== input.dataset.metricReason).map(input => input.value.trim()).filter(Boolean));
+  const manualReasons = {
+    excl_screen_db: typed('prReasonsScreen'),
+    excl_ft_db: typed('prReasonsFull'),
+    excl_ft_other: typed('prOtherReasons'),
+  };
   try {
     const d = await api('/api/prisma/generate', { method: 'POST', body: { form } });
     /* 后端按 validate 契约在 ok=False 时不产出导出物（dot/json 为 null），
        只有拿到合法导出物时才注入溯源元数据。 */
     if (d.json) d.json = JSON.stringify({...JSON.parse(d.json), _provenance:{generated_at:new Date().toISOString(),...(window.PrismaTaskUI?.provenance || {metric_mode:'manual'}),manual_overrides:[...PR_AUTO.manual]}},null,2);
+    d.manualReasons = manualReasons;
     S.prLast = d;
     prRenderResult();
     toast(d.ok ? T('流程图已生成（勾稽一致）') : T('校验未通过：存在 {0} 处勾稽错误', (d.errors || []).length), d.ok ? 'inc' : 'warn');
@@ -10499,13 +10511,15 @@ function prRenderResult() {
     items.forEach(t => ul.append(el('li', { class: cls, text: t })));
     box.append(ul);
   };
-  list(T('错误（阻断导出）'), (d.errors || []).map(prMsg), 'c-exc');
-  list(T('提醒'), (d.warnings || []).map(prMsg), 'c-may');
-  list(T('提示'), (d.hints || []).map(prMsg), '');
+  const typed = new Set(Object.values(d.manualReasons || {}).flatMap(reasons => [...reasons]));
+  const format = text => prMsg(text, typed);
+  list(T('错误（阻断导出）'), (d.errors || []).map(format), 'c-exc');
+  list(T('提醒'), (d.warnings || []).map(format), 'c-may');
+  list(T('提示'), (d.hints || []).map(format), '');
   if (d.ok) {
     /* 渲染 DOT 为可视流程图（客户端 SVG，出版级；用户文案均经 XML 转义） */
     let svg = null;
-    try { svg = prismaDotToSvg(d.dot); } catch (e) { console.warn('流程图渲染失败', e); }
+    try { svg = prismaDotToSvg(d.dot, d.manualReasons); } catch (e) { console.warn('流程图渲染失败', e); }
     if (svg) {
       view.hidden = false;
       view.innerHTML = svg;
@@ -10740,10 +10754,10 @@ function prLocArg(value) {
    逐项钉住）；日后改词表只改下拉，判据不会与下拉分叉。
    注意：预设集合在页面生命周期内只解析一次（见下方缓存）。若将来有代码向下拉注入不带
    data-library 的选项，该文本会被当作预设词永久参与翻译，此时需清空 prLocTpl.presets。
-   已知限制：判据按值匹配中文源串，手输文本恰等于某预设源串（如「研究设计不符」）会被当作预设翻译，恰等于预设的英文译名（如 Study design mismatch）则不在词表、原样输出。
+   手填或编辑过的理由按生成时记录的来源保留。未编辑的任务指标只有理由值可用，按预设词表判断。
    表放在函数内，便于测试从 index.html 原样抽取本函数单独回放（无 DOM 时按无预设
    词表处理：宁可少译，也不改写用户文本）。 */
-function prLocTpl(tpl, args) {
+function prLocTpl(tpl, args, typed) {
   if (!window.RFLang) return tpl;
   /* 无条件原样：用户自由文本参数位。 */
   const verbatim = {
@@ -10771,7 +10785,7 @@ function prLocTpl(tpl, args) {
   }
   return RFLang.t(tpl, ...(args || []).map((value, index) => {
     if (verbatim.includes(index)) return String(value);
-    if (reasons.includes(index) && !prLocTpl.presets.has(String(value))) return String(value);
+    if (reasons.includes(index) && (typed?.has(String(value)) || !prLocTpl.presets.has(String(value)))) return String(value);
     return prLocArg(value);
   }));
 }
@@ -10784,21 +10798,31 @@ function prLocDotLine(line) {
   return line;
 }
 /* 整段标签：先整体匹配（阶段侧栏 / 列标题为两行：本地化 + 官方英文），再逐行匹配 */
-function prLocDotLabel(label) {
+function prLocDotLabel(label, node, typed) {
   for (const [re, tpl] of PR_DOT_WHOLE) {
     if (re.test(label)) return prLocTpl(tpl, []);
   }
-  return label.split('\n').map(prLocDotLine).join('\n');
+  // Identify reason rows before matching generic heading text, even if their wording is identical.
+  return label.split('\n').map(line => {
+    if (node === 'excl_ft_db' || node === 'excl_ft_other') {
+      const reason = /^(.+)（n = (-?\d+)）$/.exec(line);
+      if (reason) return prLocTpl('{0}（n = {1}）', reason.slice(1), typed);
+    } else if (node === 'excl_screen_db') {
+      const reason = /^· (.+)（n = (-?\d+)）$/.exec(line);
+      if (reason) return prLocTpl('· {0}（n = {1}）', reason.slice(1), typed);
+    }
+    return prLocDotLine(line);
+  }).join('\n');
 }
 /* 校验文案：中文保留既有「友好文案」（prFriendlyMsg），其余语言走本地化模板 */
-function prMsg(text) {
+function prMsg(text, typed) {
   const raw = String(text);
   const friendly = prFriendlyMsg(raw);
   if (friendly) return friendly;
   const zh = prZhOnly(raw);
   for (const [re, tpl] of PR_MSG_RULES) {
     const m = zh.match(re);
-    if (m) return prLocTpl(tpl, m.slice(1));
+    if (m) return prLocTpl(tpl, m.slice(1), typed);
   }
   return zh;
 }
@@ -10843,7 +10867,7 @@ function prAttrBlock(text, kw) {
   }
   return out;
 }
-function prParseDot(src) {
+function prParseDot(src, manualReasons) {
   const res = { nodes: {}, edges: [], groups: [], label: '' };
   const text = String(src);
   /* graph 级 label（页脚署名） */
@@ -10869,7 +10893,7 @@ function prParseDot(src) {
     const name = m[1];
     if (name === 'graph' || name === 'node' || name === 'edge') continue;
     const a = prAttrMap(m[2]);
-    const label = prLocDotLabel(prUnescapeDot(a.label || name));
+    const label = prLocDotLabel(prUnescapeDot(a.label || name), name, manualReasons?.[name]);
     res.nodes[name] = {
       lines: label.split('\n').filter((ln, i, arr) => !(i === arr.length - 1 && ln === '')),
       /* r6 #51：先剥掉成对的转义反斜杠再测 \l——字面 'D\lE' 的 DOT 形态
@@ -10913,8 +10937,8 @@ function prCitationText(raw) {
   const selected = PR_CITATIONS[$('#prCitationStyle').value];
   return T('来源：') + (selected ? selected.citation : original) + note;
 }
-function prismaDotToSvg(dot) {
-  const parsed = prParseDot(dot);
+function prismaDotToSvg(dot, manualReasons) {
+  const parsed = prParseDot(dot, manualReasons);
   if (parsed.label) parsed.label = prCitationText(parsed.label);
   const names = Object.keys(parsed.nodes);
   if (!names.length) return null;
@@ -12478,7 +12502,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_library_locale.js?v=20261215-srfix10"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_library.js?v=20261127-import-dock"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./team_prisma_locale.js?v=20261207-draft-source"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_task_ui.js?v=20261207-draft-source-task"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_task_ui.js?v=20261220-reason-source"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_locale.js?v=20261215-srfix15"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_ui.js?v=20261212-issue-labels-ten-languages"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_undo.js?v=20261211-switch-then-save"></script>

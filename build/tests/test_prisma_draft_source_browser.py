@@ -29,7 +29,7 @@ REPO = Path(__file__).resolve().parents[2]
 CJS = REPO / "build" / "tests" / "prisma_draft_source_browser.cjs"
 PORT = 19442
 READY_TIMEOUT = 90.0
-EXPECTED_CHECKS = 13
+EXPECTED_CHECKS = 14
 
 
 def _free_port(start: int) -> int:
