@@ -1432,6 +1432,18 @@ def _prepare_inputs(
             member=member,
         )
 
+    # The path can be replaced between the earlier stat and reserve().
+    # Check again while the owner transaction is held, before exposing a writer.
+    locked_owner, locked_entry = _inspect_task_path(
+        owner_path, base_dir, reason="owner_db_unreadable", member=owner_username)
+    if (locked_owner != owner_resolved
+            or _identity_key(locked_entry, locked_owner) != owner_pre_identity):
+        _fail(
+            "owner_db_unreadable",
+            "owner catalog physical identity changed during reservation",
+            member=owner_username,
+        )
+
     connection_paths = tuple(dict.fromkeys(
         [collab_resolved, owner_resolved, accounts_resolved, actor_resolved]
         + list(member_paths.values())

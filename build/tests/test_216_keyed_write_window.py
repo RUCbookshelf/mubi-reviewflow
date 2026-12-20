@@ -271,6 +271,7 @@ import threading
 import time
 import unittest
 from contextlib import closing
+from functools import partial
 from pathlib import Path
 
 _P10_BOX_ROOT = Path(__file__).resolve().parents[2]
@@ -307,6 +308,7 @@ from coscreen import team_terminal_registry as tr  # noqa: E402
 from coscreen.team_flow_types import KeyedReadPlan, TeamOperation  # noqa: E402
 from fastapi import HTTPException  # noqa: E402
 import custom_backend.auth as auth  # noqa: E402
+import custom_backend.team_keyed_inputs as tki  # noqa: E402
 from custom_backend.review_workflow_api import WorkflowRuntime  # noqa: E402
 from custom_backend.team_source_lifecycle import make_source_identity as tsl_make_source_identity  # noqa: E402
 
@@ -1569,12 +1571,37 @@ class OwnerTargetNoSelfSharedTests(P10WriteWindowBase):
                        self.users_root / "users.db"), runtime, task_id)
 
 
+def _p10_pause_for_replacement(before_reserve, ready, resume, frame, event, result):
+    if ready.is_set():
+        return
+    if before_reserve:
+        if event != "call" or frame.f_code is not tws.ReservedWriteConnections.reserve.__code__:
+            return
+    elif (event != "return" or frame.f_code is not tki._scan_holder_seals.__code__
+          or not result or not result[0] or result[1] is not None):
+        return
+    ready.set()
+    if not resume.wait(45):
+        raise TimeoutError("replacement did not finish")
+
+
+def _p10_replacement_worker(before_reserve, ready, resume, *args):
+    # Only synchronize this worker. The lock and file probes run independently.
+    previous = sys.getprofile()
+    try:
+        sys.setprofile(partial(_p10_pause_for_replacement, before_reserve,
+                               ready, resume))
+        _p10_window_main(*args)
+    finally:
+        sys.setprofile(previous)
+
+
 class RetainedFileReplacementTests(P10WriteWindowBase):
     """用例 4：保留输入文件替换被拒（owner typed／witness 漂移→重算→409）。"""
 
-    def test_retained_file_replacement_rejected(self):
-        # ---- (a) owner 替换→typed owner_db_unreadable ----------------------
-        with self.subTest(section="owner-replacement"):
+    def _check_owner_replacement(self, *, before_reserve):
+        section = "before-reserve" if before_reserve else "owner-replacement"
+        with self.subTest(section=section):
             task_id = "p10-t4a-owner"
             instance = "inst-p10-t4a"
             task_dir = self._init_team_task("t4a", task_id)
@@ -1603,52 +1630,41 @@ class RetainedFileReplacementTests(P10WriteWindowBase):
                 _p10_member_library_id(USERS["bob"]), holder,
                 "reg-p10-t4a-bob")
             runtime = self._make_runtime(task_dir, task_id)
-            # c6 修法 4：弃 E_b 门＋collab 检出（恒真信号禁用），检出锚定
-            # plan 扫描本身——采样器（c6 修法 2 语义：armed 先于 worker、
-            # 连续观测、seen 只认 commit 相 BUSY）在 worker 启动前 armed，
-            # commit 相 BUSY＝plan 发现环对 holder 的真实 SHARED 读取进行中
-            # （resolve 身份头点查或 60 键 seal 扫描；夹具扩为 60 键使扫描窗
-            # 数百 ms ≫ 1ms 检出+os.replace——确定性余量，park_probe 实测）。
-            # 扫描中段换入 owner 副本在结构上必落在 _prepare_inputs 的 owner
-            # 身份复查（worker :1020 同款语义）之前→typed owner_db_unreadable。
-            sampler_box = {}
-            sampler_start = threading.Event()
-            sampler_stop = threading.Event()
-            sampler = threading.Thread(
-                target=_p10_shared_sampler_main,
-                args=(holder, sampler_start, sampler_stop, sampler_box))
-            sampler.daemon = True
-            sampler.start()
-            sampler_start.set()
-            thread, outcome = _p10_start_window(
-                runtime, self._task_info(task_dir, task_id),
-                self._user("owner"), target_kind="actor",
-                operation=self.op, item_keys=keys)
+            # Keep the reader open until the actual SQLite lock is observed,
+            # or stop at the subsequent reserve call after identity validation.
+            ready, resume = threading.Event(), threading.Event()
+            outcome = {}
+            thread = threading.Thread(
+                target=_p10_replacement_worker,
+                args=(before_reserve, ready, resume, runtime,
+                      self._task_info(task_dir, task_id), self._user("owner"),
+                      "actor", self.op, keys, None, outcome), daemon=True)
+            thread.start()
             try:
-                detected = _p10_poll_until(
-                    _P10BoxFlag(sampler_box, "commit_phase"), 30.0, 0.001)
-                # 采样器先排干（句柄面：其 holder 连接会令后续 os.replace/
-                # 清洁断言失真——T1 同款收尾纪律）。
-                sampler_stop.set()
-                sampler.join(6)
-                self.assertFalse(sampler.is_alive(), "T4a: 采样器必须结束")
-                owner_busy_at_plan = _p10_collab_busy(owner_db)
-                _p10_diag("T4a-planpark", "owner_busy=%s" % owner_busy_at_plan,
-                          "detected=%s" % detected,
-                          "samples=%s" % sampler_box.get("samples"))
-                self.assertTrue(detected,
-                                "T4a: plan 扫描的 holder SHARED 必须真实存在"
-                                "（采样器 commit 相 BUSY 实测）；未捕＝诚实红")
-                self.assertFalse(owner_busy_at_plan,
-                                 "T4a: plan 扫描段 owner 尚未 reserve（换入"
-                                 "窗口合法）")
-                os.replace(owner_copy, owner_db)   # plan 扫描中段替换 owner
+                self.assertTrue(ready.wait(30), "worker did not reach %s: %r"
+                                % (section, outcome.get("error")))
+                if not before_reserve:
+                    with closing(sqlite3.connect(str(holder), timeout=0)) as probe:
+                        probe.execute("BEGIN IMMEDIATE")
+                        try:
+                            updated = probe.execute(_P10_TOUCH_GATE, ("probe",))
+                            self.assertEqual(updated.rowcount, 1)
+                            with self.assertRaises(sqlite3.OperationalError) as busy:
+                                probe.commit()
+                            self.assertEqual(busy.exception.sqlite_errorcode,
+                                             sqlite3.SQLITE_BUSY,
+                                             "real holder SHARED required")
+                        finally:
+                            probe.rollback()
+                self.assertFalse(_p10_collab_busy(owner_db),
+                                 "owner must not yet be reserved")
+                self.assertFalse(os.path.samefile(owner_copy, owner_db))
+                os.replace(owner_copy, owner_db)
             finally:
-                sampler_stop.set()
-                sampler.join(6)
-                # 泄漏根修：同上——失败路径排干 worker（缩进随 subTest）。
+                resume.set()
                 thread.join(90)
             self.assertFalse(thread.is_alive(), "T4a: worker 必须结束")
+            self.assertFalse("inputs" in outcome, "writer must not be reached")
             error = outcome.get("error")
             self.assertIsNotNone(error, "T4a: owner 替换必须 typed 拒绝")
             self.assertNotIsInstance(error, HTTPException,
@@ -1659,6 +1675,12 @@ class RetainedFileReplacementTests(P10WriteWindowBase):
             self._assert_clean_state(
                 task_dir, (collab_path, owner_db, holder,
                            self.users_root / "users.db"), runtime, task_id)
+
+    def test_owner_replaced_before_reserve_is_rejected(self):
+        self._check_owner_replacement(before_reserve=True)
+
+    def test_retained_file_replacement_rejected(self):
+        self._check_owner_replacement(before_reserve=False)
         # ---- (b) witness 两换→漂移重算仍不实→409 write_plan_drift ---------
         with self.subTest(section="witness-replacement-409"):
             task_id = "p10-t4b-witness"
