@@ -82,6 +82,8 @@ class CorrectionInventoryBase(unittest.TestCase):
 
         cls.client = TestClient(main_mod.app)
         cls.client.__enter__()
+        # unittest skips tearDownClass if preparing the team fails.
+        cls.addClassCleanup(cls.client.__exit__, None, None, None)
         cls.main_mod = main_mod
         cls.users = {}
         for name in ("corowner", "corarbza", "corarbzb", "cormemba",
@@ -101,10 +103,6 @@ class CorrectionInventoryBase(unittest.TestCase):
         cls.tsl = importlib.import_module("custom_backend.team_source_lifecycle")
         cls._task_one()
         cls._task_two()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.client.__exit__(None, None, None)
 
     # ------------------------------------------------------------------
     # fixture helpers (real team building)
@@ -222,11 +220,11 @@ class CorrectionInventoryBase(unittest.TestCase):
                 "user_db": user_db}
 
     @classmethod
-    def _vote(cls, task_id, name, key, decision, reason=""):
+    def _vote(cls, task_id, name, key, decision, reason="", *, notes=""):
         resp = cls.client.post(
             f"/api/tasks/{task_id}/decisions",
             json={"zotero_key": key, "decision": decision,
-                  "reason": reason, "notes": "", "tags": None},
+                  "reason": reason, "notes": notes, "tags": None},
             headers=cls._auth(name))
         assert resp.status_code == 200, resp.text
 
@@ -324,7 +322,9 @@ class CorrectionInventoryBase(unittest.TestCase):
             cls._vote(task["task_id"], "corowner", key, "include")
             cls._vote(task["task_id"], "cormemba", key, "exclude",
                       reason=f"SECRET-B-{key}")
-            cls._vote(task["task_id"], "cormembb", key, "include")
+            # Same-second votes must still be distinct decision packages.
+            cls._vote(task["task_id"], "cormembb", key, "include",
+                      notes="Third screener")
         # KEY_A and KEY_B are adjudicated INCLUDE so the items go on to the
         # fulltext stage (an upstream final EXCLUDE blocks stage2 writes);
         # KEY_D stays EXCLUDE for variety in the matrix.
