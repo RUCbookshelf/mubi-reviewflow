@@ -77,7 +77,7 @@ class TermListTitleTests(unittest.TestCase):
                       "analysis_workbench.css?v=20261217-chart-scope",
                       "mobile_concept.css?v=20261206-task-context-tap",
                       "mobile_motion.css?v=20261206-task-context-tap",
-                      "import_export_workspace.js?v=20261214-library-compaction-import-hold",
+                      "import_export_workspace.js?v=20261220-live-version-2",
                       "import_export_workspace.css?v=20261206-checklist-inline-end",
                       "keyword-layout.js?v=20261206-keyword-editor-labels"):
             self.assertIn(token, html, token)
