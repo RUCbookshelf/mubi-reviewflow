@@ -93,6 +93,82 @@ def test_existing_destination_is_never_nested_or_overwritten(task, monkeypatch):
     assert content(occupied) == {'prior.txt': b'previous content'}
 
 
+@pytest.mark.skipif(os.name != 'nt', reason='native Windows directory rename')
+@pytest.mark.parametrize('winerror', [5, 32, 33])
+def test_recycle_retries_only_the_same_atomic_rename(task, monkeypatch, winerror):
+    client, task_id, path, root = task
+    before = content(path)
+    original = os.rename
+    calls = []
+
+    def transient(src, dst):
+        if Path(src) == path:
+            calls.append((src, dst))
+            if len(calls) < 4:
+                raise PermissionError(errno.EACCES, 'brief reader', str(src), winerror)
+        return original(src, dst)
+
+    monkeypatch.setattr(tasks.os, 'rename', transient)
+    response = client.delete(f'/api/tasks/{task_id}')
+    assert response.status_code == 200, response.text
+    destination = root / '.trash' / response.json()['trash']
+    assert calls == [(path, destination)] * 4
+    assert not path.exists() and content(destination) == before
+    assert not (destination / f'{task_id}{tasks.LOCK_SUFFIX}').exists()
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='native Windows directory rename')
+@pytest.mark.parametrize('conflict', ['source', 'late_source', 'destination', 'persistent', 'other_error'])
+def test_recycle_stops_on_conflict_or_persistent_lock(task, monkeypatch, conflict):
+    client, task_id, path, root = task
+    before = content(path)
+    original = os.rename
+    targets = []
+    saved = root / 'original'
+    exists = os.path.lexists
+
+    def replace_source():
+        original(path, saved)
+        path.mkdir()
+        (path / 'replacement.txt').write_bytes(b'different task')
+
+    def check_destination(dst):
+        if conflict == 'late_source' and targets and Path(dst) == targets[0] and not saved.exists():
+            replace_source()
+        return exists(dst)
+
+    def contended(src, dst):
+        if Path(src) != path:
+            return original(src, dst)
+        targets.append(Path(dst))
+        if conflict == 'persistent' or len(targets) == 1:
+            if conflict == 'source':
+                replace_source()
+            elif conflict == 'destination':
+                Path(dst).mkdir()
+                (Path(dst) / 'prior.txt').write_bytes(b'prior task')
+            code = 87 if conflict == 'other_error' else 32
+            raise PermissionError(errno.EACCES, 'occupied', str(src), code)
+        return original(src, dst)
+
+    monkeypatch.setattr(tasks.os.path, 'lexists', check_destination)
+    monkeypatch.setattr(tasks.os, 'rename', contended)
+    response = client.delete(f'/api/tasks/{task_id}')
+    assert response.status_code == 409, response.text
+    assert response.json()['detail']['error_code'] == 'trash_move_failed'
+    assert str(root) not in response.text
+    assert len(targets) == (4 if conflict == 'persistent' else 1)
+    if conflict in ('source', 'late_source'):
+        assert content(saved) == before
+        assert content(path) == {'replacement.txt': b'different task'}
+    else:
+        assert content(path) == before
+    if conflict == 'destination':
+        assert content(targets[0]) == {'prior.txt': b'prior task'}
+    else:
+        assert not list((root / '.trash').iterdir())
+
+
 @pytest.mark.skipif(os.name != 'nt', reason='native Windows open-file semantics')
 def test_native_windows_open_task_file_never_causes_partial_delete(task):
     client, task_id, path, root = task

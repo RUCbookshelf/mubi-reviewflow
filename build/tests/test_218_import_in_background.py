@@ -665,6 +665,51 @@ class BackgroundImportTests(ImportJobCases):
         self.assertFalse(staged.exists(), "再读这一次的时候，收下的文件跟着删")
 
     @background
+    @unittest.skipUnless(os.name == "nt", "native Windows open-file semantics")
+    def test_delete_succeeds_when_an_import_file_reader_releases_after_one_attempt(self) -> None:
+        task_id = self.task()
+        folder = self.folder(task_id)
+        gate = self.park("_parsed")
+        job_id = self.start(task_id, [("brief.ris", ris("brief", 2))])
+        self.assertTrue(gate.entered.wait(PATIENCE))
+        upload = next(jobs_mod.uploads_path(folder, job_id).glob("*.ris"))
+        original = os.rename
+        attempts = []
+
+        def held_once(src, dst):
+            if Path(src) == folder:
+                attempts.append(Path(dst))
+                if len(attempts) == 1:
+                    with upload.open("rb"):
+                        return original(src, dst)
+            return original(src, dst)
+
+        with mock.patch.object(tasks_mod.os, "rename", new=held_once):
+            deleted = self.client.delete(f"/api/tasks/{task_id}", headers=self.auth())
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        destination = tasks_mod.trash_root(DATA_DIR) / deleted.json()["trash"]
+        self.assertEqual(attempts, [destination, destination])
+        # The worker marks itself idle before its last save and upload cleanup.
+        finished = threading.Event()
+        drop = jobs_mod._drop_uploads
+
+        def after_cleanup(path, record):
+            drop(path, record)
+            if record["job_id"] == job_id:
+                finished.set()
+
+        with mock.patch.object(jobs_mod, "_drop_uploads", new=after_cleanup):
+            gate.release.set()
+            self.assertTrue(finished.wait(PATIENCE))
+        self.assertTrue(self.jobs.wait_until_idle(PATIENCE))
+        self.assertFalse(folder.exists())
+        self.assertEqual(self.jobs.outcome_of(job_id), ("interrupted", jobs_mod.TASK_DELETED))
+        os.rename(destination, folder)
+        state = self.state(task_id, job_id).json()
+        self.assertEqual((state["status"], state["reason"]), ("interrupted", jobs_mod.TASK_DELETED))
+        self.assertEqual(len(self.articles(task_id)), 0)
+
+    @background
     def test_deleting_the_task_during_digest_keeps_the_interruption_after_restore(self) -> None:
         task_id = self.task()
         folder = self.folder(task_id)

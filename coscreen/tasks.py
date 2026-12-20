@@ -667,10 +667,23 @@ def delete_task(task_id: str, data_dir: str | Path = "data") -> Path:
             raise ValueError("任务有操作进行中（导入/分析等），请等待完成后再删除。")
     dst = trash_root(data_dir) / f"{_now_iso().replace(':', '')}_{info.task_id}"
     dst.parent.mkdir(parents=True, exist_ok=True)
-    if os.path.lexists(dst):
-        raise FileExistsError("Recycle-bin entry already exists")
-    # Never fall back to copy-and-delete: an open file can leave a partial task.
-    os.rename(info.dir, dst)
+    # A background import can still be reading its upload when the move starts.
+    # Retry only the same atomic rename on Windows, never copy and delete.
+    identity = info.dir.stat(follow_symlinks=False) if os.name == "nt" else None
+    for attempt in range(4):
+        if attempt:
+            time.sleep(0.01 * 2 ** (attempt - 1))
+        if os.path.lexists(dst):
+            raise FileExistsError("Recycle-bin entry already exists")
+        if attempt and not os.path.samestat(identity, info.dir.stat(follow_symlinks=False)):
+            raise OSError("Task directory changed during recycle")
+        try:
+            os.rename(info.dir, dst)
+            break
+        except OSError as exc:
+            if (identity is None or not identity.st_ino or attempt == 3
+                    or getattr(exc, "winerror", None) not in (5, 32, 33)):
+                raise
     if local_owner == pid:
         # The request's lock moved with the task. Release it at its new path
         # so a manually restored directory can be opened by this process.
