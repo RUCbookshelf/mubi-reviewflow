@@ -40,6 +40,66 @@ test('E-18 previous values are a reviewable manual revision, not an immediate wr
  assert.equal(e.calls.length,0);assert.equal(e.source.value,'manual');assert.equal(e.body.find(el=>el.tag==='textarea').value,'Earlier decision');
  const ack=e.body.find(el=>el.tag==='input'&&el.type==='checkbox');ack.checked=true;await e.save.onclick();assert.equal(e.calls[0].options.body.overall,'low');assert.equal(e.calls[0].options.body.adopt_from_suggestion,undefined);
 });
+test('generated table notes and ratings follow the locale without translating research text', () => {
+  const node = (tag,text,attrs,...children) => {
+    const el = new Element(tag,text,attrs);
+    el.append(...children);
+    return el;
+  };
+  const rows = new Map();
+  let language = 'ar';
+  const ctx = { node, raw:node, tr:node, button:node, grid:(headers,cells) => node('grid', '', {cells,headers}),
+    RFLang:{get:()=>language, register:items=>items.forEach(row=>row.aliases?.forEach(key=>rows.set(key,row)))} };
+  ctx.window = ctx;
+  ctx.T = (key,...args) => {
+    const row = rows.get(key);
+    if (!row) return key;
+    const template = language==='ar' ? ctx.RFArabic.get(key) ?? ctx.RFArabic.get(row[0]) : row[1];
+    assert.ok(template, key);
+    return template.replace(/\{(\d+)\}/g, (_,i)=>args[i]);
+  };
+  vm.createContext(ctx);
+  for (const file of ['assessment_tables_locale.js','table_wizards_polish_locale.js','arabic_locale.js'])
+    vm.runInContext(read(file),ctx);
+  const src = read('table_wizards.js');
+  vm.runInContext(src.slice(src.indexOf('  const components ='),src.indexOf('  function openWizard(')),ctx);
+  const label = '纳入」无降级{0}（12 months）· MD', raw = '未提供 rob_tool：研究局限性按「未评价」留空。';
+  const row = {label,comparison:raw,cells:{label, n_studies:'2', effect:'MD 1.25 (95% CI 0.9728 to 1.527)',
+    inconsistency:'严重(-1)｜i2_percent=68.0',imprecision:'无降级｜ci_low=0.9728141417748732',certainty:'中 ⊕⊕⊕○'},
+    footnotes:['「'+label+'」发表偏倚：未评价（rank correlation needs at least three studies for the asymptotic variance）。',
+      '「'+label+'」总体置信度：研究局限性、发表偏倚未评价，按「无降级」计入（不臆造降级档位）。']};
+  const snapshot = JSON.stringify(row);
+  for (language of ['ar','en','zh-CN']) {
+    const result = ctx.sofPreview({rows:[row],footnotes:['自动生成于 2026-12-01。',raw,...row.footnotes]}, {}, {}, false);
+    const cells = result.find(el=>el.tag==='grid').cells[0];
+    const notes = result.all(el=>el.tag==='li').map(el=>el.textContent);
+    assert.equal(cells[0],label);
+    assert.ok(result.find(el=>el.tag==='p'&&el.textContent===raw));
+    assert.equal(notes.length,4);
+    assert.ok(notes[0].includes('2026-12-01'));
+    assert.ok(notes[2].includes(label));
+    assert.ok(cells[4].includes('i2_percent=68.0') && cells[5].includes('0.9728141417748732'));
+    assert.ok(cells[7].includes('⊕⊕⊕○'));
+    const table = ctx.table1Preview({columns:[{column:raw}],rows:[{title:raw,values:{[raw]:raw}}],
+      notes:['自动生成于 2026-12-01，字段以任务模板为准。']});
+    const grid = table.find(el=>el.tag==='grid');
+    assert.equal(grid.headers[2],raw);
+    assert.equal(grid.cells[0][1],raw);
+    assert.equal(grid.cells[0][2],raw);
+    if (language === 'zh-CN') {
+      assert.equal(notes[1],raw);
+      assert.equal(cells[7],row.cells.certainty);
+      continue;
+    }
+    for (const value of [...notes,cells[4],cells[5],cells[7],table.find(el=>el.tag==='li').textContent]) {
+      const generated = value.replace(label,'');
+      assert.doesNotMatch(generated,/[\u3400-\u9fff]|tables\.|\{\d+\}/);
+      assert.match(generated,language==='ar' ? /[\u0600-\u06ff]/ : /[A-Za-z]/);
+    }
+  }
+  assert.equal(JSON.stringify(row), snapshot);
+});
+
 test('new visible vocabulary has all ten translated locales',()=>{
  for(const file of ['table_wizards_polish_locale.js','analysis_rob_editor_locale.js']){const rows=[];vm.runInNewContext(read(file),{RFLang:{register:items=>rows.push(...items)}});assert.ok(rows.length);for(const row of rows){assert.equal(row.length,10);assert.ok(row.every(value=>typeof value==='string'&&value.trim()));assert.ok(row.aliases.length);}}
 });

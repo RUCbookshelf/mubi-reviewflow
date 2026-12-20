@@ -59,8 +59,106 @@
     return node('div', null, {}, grid(names, rows), tr('p', 'tables.empty_cell_footnote', { class: 'hint' }), noteList(data.notes));
   }
 
-  function noteList(notes) {
-    return node('ul', null, { class: 'hint' }, (notes || []).map(line => raw('li', line)));
+  // Only the server's own explanations use this vocabulary. Labels, comparison
+  // names, evidence, saved notes and article fields are always supplied verbatim.
+  const explain = (key, ...args) => T('tables.polish.note_' + key, ...args);
+  const tableExplanations = new Map(Object.entries({
+    "空格表示该文献未提取该字段（不填 0、不臆造）。": 'blank',
+    "效应：未评价（该任务还没有分析库）。": 'no_database',
+    "效应：未评价（还没有已保存的分析条目）。": 'no_entries',
+    "效应估计为已保存研究效应的合并结果（模型/区间见参数）；空单元格表示无可用数据，不填 0、不臆造。": 'pooled',
+    "降级建议由 grade_assessor 自动生成，仅供研究者参考；研究者可通过判定写回端点把建议或手工判定定稿（留痕）。": 'advice',
+    "间接性无法从数据自动推导，未评价，按无降级计入总体置信度。": 'indirect',
+    "标记「已判定」的行：四构件与总体置信度以定稿判定为准展示，自动建议保留在明细中并列。": 'final_rows',
+    "研究设计未另行指定：总体置信度按 RCT（初始质量=高）计算；可在向导中选择 observational / diagnostic 重算。": 'design',
+    "未提供 rob_tool：研究局限性按「未评价」留空。": 'no_tool',
+    "仅 1 项研究：展示该研究自身估计与 95% CI，未做合并。": 'single',
+    "同一研究的关联报告有评价记录，未自动纳入本行汇总，请核对适用性。": 'related',
+    "同一研究的关联报告有评价记录；存在未能确定已选效应来源的研究，请核对汇总与适用性。": 'unclear',
+    "关联报告或评价库未能完整读取，相关评价可能未显示。": 'incomplete',
+  }));
+  const assessmentReasons = new Map(Object.entries({
+    "未选择评价工具": 'no_selection',
+    "当前来源无可用于汇总的评价": 'no_rating',
+    "无可用数据": 'no_data',
+    "无效应数据": 'no_effect',
+    "仅 1 项研究，未做 GRADE 合成评价": 'one_grade',
+    "无已选结果（该分层存在变体但未选定，或选择异常）": 'no_results',
+    "无合成结果，需用户手动评估": 'missing_analysis',
+    "无置信区间/事件数据，需用户手动评估": 'missing_ci',
+    "无发表偏倚检验结果，需用户手动评估": 'missing_bias',
+    "待复核：同一样本的报告被挂在不同研究（dependent_inputs_undeclared）": 'dependent',
+    'rank correlation needs at least three studies for the asymptotic variance': 'rank',
+  }));
+  const factorNames = new Map([
+    ['研究局限性', 'rob'], ['不一致性', 'inconsistency'],
+    ['不精确性', 'imprecision'], ['发表偏倚', 'publication_bias'],
+  ]);
+  function tableExplanation(note, row) {
+    if (RFLang.get() === 'zh-CN') return note;
+    const prefix = row ? '「' + row.label + '」' : '';
+    if (!note.startsWith(prefix)) return note;
+    const source = note.slice(prefix.length);
+    const factor = name => T(componentLabel(factorNames.get(name)));
+    const reason = text => assessmentReasons.has(text) ? explain(assessmentReasons.get(text)) : text;
+    const rendered = tableExplanationBody(source, factor, reason);
+    return rendered ? (row ? row.label + ' · ' : '') + rendered : note;
+  }
+
+  function tableExplanationBody(source, factor, reason) {
+    if (tableExplanations.has(source)) return explain(tableExplanations.get(source));
+    let match = /^自动生成于 (\d{4}-\d\d-\d\d)(。|，字段以任务模板为准。)$/.exec(source);
+    if (match) return explain(match[2] === '。' ? 'generated' : 'generated_table', match[1]);
+    match = /^研究局限性来自评价模块 GRADE 输入聚合（工具：(.+)），多人评价取最严重档。$/.exec(source);
+    if (match) return explain('tool', match[1]);
+    match = /^评价库暂时不可读，已跳过 (\d+) 个库。$/.exec(source);
+    if (match) return explain('skipped', match[1]);
+    match = /^研究局限性：(\d+)\/(\d+) 项研究没有可用于汇总的来源评价，降级建议只按已评价的 (\d+) 项研究汇总。$/.exec(source);
+    if (match) return explain('few', ...match.slice(1));
+    match = /^总体置信度：(.+)未评价，按「无降级」计入（不臆造降级档位）。$/.exec(source);
+    if (match) {
+      const names = match[1].split('、');
+      if (names.every(name => factorNames.has(name))) return explain('unrated', names.map(factor).join(' · '));
+    }
+    match = /^(.+?)：未评价（(.+)）。$/.exec(source);
+    if (match) {
+      const field = match[1];
+      const title = field === '总体置信度' ? T('tables.sof.judgment.overall') :
+        field === '效应估计' ? T('tables.sof.effect') : factorNames.has(field) ? factor(field) : '';
+      if (title) return explain('not_rated', title, reason(match[2]));
+    }
+    match = /^效应选择异常：(.+)（未合并）。$/.exec(source);
+    if (match) return explain('selection', reason(match[1]));
+    match = /^已判定（(采纳自动建议|人工判定)）：四构件与总体置信度以判定为准，自动建议保留在明细中并列。$/.exec(source);
+    if (match) return explain('judged', T(match[1] === '采纳自动建议' ? 'tables.sof.judged_by_adopted' : 'tables.sof.judged_by_manual'));
+    const suffix = '其中有记录尚不能转换为风险档位。';
+    if (source.endsWith(suffix)) {
+      const key = tableExplanations.get(source.slice(0, -suffix.length));
+      if (key) return explain(key) + ' ' + explain('ungradable');
+    }
+    return '';
+  }
+
+  function previewCell(key, value) {
+    if (!value || RFLang.get() === 'zh-CN') return value;
+    if (key === 'effect') return value.replace(/(95% CI \S+) to (?=\S+\)$)/, '$1 – ');
+    if (key === 'certainty') {
+      const match = /^(高|中|低|极低) ([⊕○]{4})$/.exec(value);
+      const levels = { '高':'high', '中':'moderate', '低':'low', '极低':'very_low' };
+      return match ? T('appraisal.rating.' + levels[match[1]]) + ' ' + match[2] : value;
+    }
+    if (!components.includes(key)) return value;
+    // Preserve all evidence after the delimiter, including full precision.
+    const match = /^(?:(低|严重|非常严重)（(\d+)\/(\d+) 项研究）｜)?(无降级|严重\(-1\)|非常严重\(-2\)|极其严重\(-3\))(｜.*)$/.exec(value);
+    if (!match) return value;
+    const ratings = { '低':'low', '严重':'serious', '非常严重':'very_serious' };
+    const steps = { '无降级':'none', '严重(-1)':'serious', '非常严重(-2)':'very_serious', '极其严重(-3)':'very_very_serious' };
+    const risk = match[1] ? explain('risk_count', T('appraisal.rating.' + ratings[match[1]]), match[2], match[3]) + '｜' : '';
+    return risk + T('tables.level.' + steps[match[4]]) + match[5];
+  }
+
+  function noteList(notes, row) {
+    return node('ul', null, { class: 'hint' }, (notes || []).map(line => raw('li', tableExplanation(line, row))));
   }
 
   function suggestionsBlock(values, overall, showEvidence) {
@@ -184,7 +282,7 @@
     const cols = [T('tables.sof.label'), T('tables.sof.n_studies'), T('tables.sof.effect'),
       ...components.map(key => T(componentLabel(key))), T('tables.sof.judgment.overall')];
     const rows = (data.rows || []).map(row => cellNames.map(key => {
-      if (!row.judgment || ![...components, 'certainty'].includes(key)) return row.cells?.[key] ?? '';
+      if (!row.judgment || ![...components, 'certainty'].includes(key)) return previewCell(key, row.cells?.[key] ?? '');
       const value = key === 'certainty' ? row.judgment.overall : row.judgment.components?.[key];
       return node('span', null, {}, tr('span', (key === 'certainty' ? 'appraisal.rating.' : 'tables.level.') + value),
         tr('span', 'tables.sof.judged', { class: 'chip' }));
@@ -196,7 +294,7 @@
       }), grid(cols, rows), noteList((data.footnotes || []).filter(note => !rowNotes.has(note))));
     for (const row of data.rows || []) {
       const audit = node('section', null, { class: 'card rf-tables-audit' }, raw('h3', row.label));
-      audit.append(raw('p', row.comparison), noteList(row.footnotes));
+      audit.append(raw('p', row.comparison), noteList(row.footnotes, row));
       const current = row.detail?.grade;
       audit.append(expanded('tables.current_suggestion',
         suggestionsBlock(current?.suggestions, current?.quality?.final_quality, privileged)));
