@@ -544,6 +544,27 @@ test('Arabic task, coding and analysis messages retain their technical abbreviat
   assert.deepEqual(mismatched, []);
 });
 
+test('Arabic covers registered interface rows and key-only messages across workspaces', () => {
+  const h = loadNewCorpus(loadBaseline(makeHarness()));
+  const ar = h.window.RFArabic;
+  const missing = new Set();
+  const fields = text => (text.match(/\{\w+\}/g) || []).sort();
+  const rows = [...h.registered, ...h.aliasRows];
+  assert.ok(rows.length > 7000);
+  for (const row of rows) {
+    const [zh, en] = row;
+    const keys = row.aliasOnly ? row.aliases : [zh, ...(row.aliases || [])];
+    for (const key of keys) {
+      const value = ar.get(key) ?? ar.get(zh) ?? ar.get(en) ?? row[10];
+      if (!value?.trim()) missing.add(key);
+    }
+  }
+  assert.equal(missing.size, 0, 'Untranslated: ' + [...missing].slice(0, 6).join(', '));
+  for (const [source, translation] of ar) {
+    if (/\{\w+\}/.test(source)) assert.deepEqual(fields(translation), fields(source), source);
+  }
+});
+
 test('Arabic translations remain available for risk of bias assessment and sensitivity analysis', () => {
   assertArabicSentences([
     '研究',
