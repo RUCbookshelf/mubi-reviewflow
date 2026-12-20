@@ -565,6 +565,49 @@ test('Arabic covers registered interface rows and key-only messages across works
   }
 });
 
+test('Arabic recommendations and generated search notes cover server prose and preserve database markers', () => {
+  const h = loadNewCorpus(loadBaseline(makeHarness()));
+  const keys = new Set(h.registered.flatMap(row => row.aliases || []));
+  for (const name of ['syntax_pubmed', 'syntax_transcribed', 'syntax_unbalanced', 'syntax_incomplete', 'syntax_pico', 'edit_draft'])
+    assert.ok(keys.has('search_strategy.' + name), name);
+  assertArabicSentences([
+    "Per arm: n, median and minimum/maximum or Q1/Q3; explicit method; source table/page and units",
+    "MD / SMD (estimated summaries)",
+    "零格需显式选择连续性校正或改走 zero_cell_binary 路径",
+    "RR/OR 的 SE 在对数尺度上合成",
+    "RD 的区间方法与本库逆方差主路径不同，录入前核对一致口径",
+    "按具体 format_name 而定（n、两时点/两处理均值、SD 或相关系数及来源）",
+    "clusters、icc(+source)、analysis_status、arm 级 mean/sd 或 events",
+    "敏感度/特异度/DOR（DTA 专用流程）",
+    "配对/变化分数 MD 与独立两臂 MD 不能直接混入同一逆方差合成（相关性未建模）；如需合并，使用 dependent_synthesis 的多臂/相关流程。",
+    "整群研究必须走设计效应路径，不能与未调整的臂级数据混池（有效样本量被高估）。",
+    "标准差",
+    "样本标准差",
+    "原始 PubMed 语法",
+    "从 PubMed 转写为 {database} 字段语法，已用括号明确布尔运算顺序。",
+    "输入中的括号或引号不配对，保留原检索式。",
+    "输入不完整，保留原检索式。",
+    "根据 PICO 概念块生成的 {database} 检索语法",
+    "编辑检索式",
+  ]);
+});
+
+test('Reproduction limitations and the running version have Arabic labels', () => {
+  assertArabicSentences([
+    '版本 {0}',
+    "保存的快照完整，且摘要校验一致。",
+    "保存的快照不完整或摘要校验不一致，请将数值视为暂定值。",
+    "这次旧版运行没有 data_sha256 摘要。",
+    "保存的快照与其 data_sha256 不匹配。",
+    "此次运行所用的具体效应量版本不可用。",
+    "部分或全部效应量的方向尚未确认。",
+    "缺少各组原始输入，无法重新计算效应量。",
+    "部分效应量缺少各组原始输入，无法重新计算。",
+    "输入快照不完整，脚本只使用已保存的效应值。",
+    "尚无与此配置完全对应的独立 R 对照记录（零格校正：{zero}，SMD J：{smd}）。这里只提供 R 复算的起点，结果尚未复现。",
+  ]);
+});
+
 test('Arabic translations remain available for risk of bias assessment and sensitivity analysis', () => {
   assertArabicSentences([
     '研究',

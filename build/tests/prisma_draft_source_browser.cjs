@@ -316,6 +316,9 @@ async function checkDiagramBounds(page, svg, rtl) {
     }
     try {
       const root = svg ? host.firstElementChild : document.querySelector('#prView svg');
+      const title = root.getAttribute('aria-label') || '';
+      if (!title.includes('PRISMA 2020') || (rtl && !/[\u0621-\u064a]/.test(title)))
+        throw new Error('Untranslated PRISMA label: ' + title);
       let count = 0;
       const failures = [];
       for (const text of root.querySelectorAll('rect[rx] + text')) {

@@ -140,7 +140,14 @@
     ])].filter(reason => typeof reason === 'string' && reason.trim());
     if (reasons.length) {
       const details = el('details', {}, el('summary', {text:label('limitations')}));
-      details.append(el('ul', {}, ...reasons.map(reason => el('li', {text:reason, translate:'no'}))));
+      // Localize only server-generated limitations. Keep the script and file names verbatim.
+      const limitations = new Set(preview.limitations || []);
+      const description = reason => {
+        if (!limitations.has(reason)) return reason;
+        const shape = /^No independent R comparison record exists for this exact profile shape \(zero-cell correction: ([^,]+), SMD J: ([^)]+)\); this is an R starting point, not a reproduced result\.$/.exec(reason);
+        return shape ? T(key('limit_no_profile'), {zero:shape[1], smd:shape[2]}) : T(reason);
+      };
+      details.append(el('ul', {}, ...reasons.map(reason => el('li', {text:description(reason), translate:'no'}))));
       content.append(details);
     }
     const actions = el('div', {class:'row'});

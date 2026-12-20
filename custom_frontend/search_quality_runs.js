@@ -95,7 +95,7 @@
       const chosen = strategies.find(item => String(item.id) === strategy.value);
       query.hidden = !chosen;
       query.replaceChildren(text('summary', t('pinned_query')),
-        chosen ? text('pre', chosen.query_text, {translate: 'no'}) : null);
+        ...(chosen ? [text('pre', chosen.query_text, {translate: 'no'})] : []));
       const countsOnly = completeness.value === 'count_only';
       fileField.hidden = !completeness.value || countsOnly;
       file.disabled = fileField.hidden;
@@ -136,8 +136,8 @@
       grid(field(t('completeness'), completeness), field(t('result_count'), total)),
       fileField, field(t('result_limits'), limitNote),
       hint(t('backtest_scope')), row(save, button(T('取消'), cancel)), status);
-    host.replaceChildren(text('h4', t('new_backtest')), strategies.length ? form : hint(t('requires_final_strategy')),
-      strategies.length ? null : button(t('back_to_runs'), cancel));
+    host.replaceChildren(text('h4', t('new_backtest')),
+      ...(strategies.length ? [form] : [hint(t('requires_final_strategy')), button(t('back_to_runs'), cancel)]));
     update();
     if (strategies.length) loadSets(false);
   }

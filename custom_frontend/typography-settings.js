@@ -6,8 +6,8 @@
   const fontSizes = {small: 0.9, standard: 1, large: 1.125, extraLarge: 1.25};
   const databaseName = 'reviewflow-typography-v1', limit = 32 * 1024 * 1024;
   const fonts = [
-    {id:'noto-sans-sc',name:'Noto Sans SC · 无衬线',family:'RF Noto Sans SC',file:'NotoSansSC-Variable.ttf',weight:'100 900'},
-    {id:'noto-serif-sc',name:'Noto Serif SC · 衬线',family:'RF Noto Serif SC',file:'NotoSerifSC-Regular.woff2',weight:'400'},
+    {id:'noto-sans-sc',label:'sans',name:'Noto Sans SC · 无衬线',family:'RF Noto Sans SC',file:'NotoSansSC-Variable.ttf',weight:'100 900'},
+    {id:'noto-serif-sc',label:'serif',name:'Noto Serif SC · 衬线',family:'RF Noto Serif SC',file:'NotoSerifSC-Regular.woff2',weight:'400'},
     {id:'wenkai',name:'霞鹜文楷 Lite · LXGW WenKai Lite',family:'RF LXGW WenKai',file:'LXGWWenKaiLite-Regular.ttf',weight:'400'},
     {id:'inter',name:'Inter + Noto Sans SC',family:'RF Inter',file:'InterVariable.woff2',weight:'100 900',fallback:'noto-sans-sc'},
     {id:'source-serif',name:'Source Serif 4 + Noto Serif SC',family:'RF Source Serif 4',file:'SourceSerif4Variable-Roman.woff2',weight:'200 900',fallback:'noto-serif-sc'},
@@ -15,6 +15,9 @@
   ];
   const languages = ['en','fr','ru','es','ja','pt','de','sr','ko'];
   const dictionary = {
+    sans:['Noto Sans SC · 无衬线','Noto Sans SC · Sans serif','Noto Sans SC · Sans empattement','Noto Sans SC · Без засечек','Noto Sans SC · Sin serifas','Noto Sans SC · ゴシック体','Noto Sans SC · Sem serifa','Noto Sans SC · Serifenlos','Noto Sans SC · Без серифа','Noto Sans SC · 고딕체'],
+    serif:['Noto Serif SC · 衬线','Noto Serif SC · Serif','Noto Serif SC · Avec empattements','Noto Serif SC · С засечками','Noto Serif SC · Con serifas','Noto Serif SC · 明朝体','Noto Serif SC · Com serifa','Noto Serif SC · Mit Serifen','Noto Serif SC · Са серифима','Noto Serif SC · 명조체'],
+    preview:['研究始于清晰的阅读。 Research begins with careful reading. 0123456789','Research begins with careful reading. 0123456789','La recherche commence par une lecture attentive. 0123456789','Исследование начинается с внимательного чтения. 0123456789','La investigación comienza con una lectura atenta. 0123456789','研究は丁寧に読むことから始まります。0123456789','A pesquisa começa com uma leitura atenta. 0123456789','Forschung beginnt mit sorgfältigem Lesen. 0123456789','Истраживање почиње пажљивим читањем. 0123456789','연구는 꼼꼼한 읽기에서 시작됩니다. 0123456789'],
     size:['字体大小','Font size','Taille du texte','Размер шрифта','Tamaño de fuente','文字サイズ','Tamanho da fonte','Schriftgröße','Величина фонта','글자 크기'],
     small:['小','Small','Petite','Мелкий','Pequeño','小','Pequeno','Klein','Мала','작게'],
     standard:['标准','Standard','Standard','Обычный','Estándar','標準','Padrão','Standard','Стандардна','표준'],
@@ -41,6 +44,9 @@
   /* Arabic has no positional slot (a miss would clamp to the Chinese entry),
      so the panel keeps its own strings. */
   const arabic = {
+    sans: 'Noto Sans SC · بلا زوائد',
+    serif: 'Noto Serif SC · بزوائد',
+    preview: 'يبدأ البحث بالقراءة المتأنية. 0123456789',
     size: 'حجم الخط',
     small: 'صغير',
     standard: 'قياسي',
@@ -134,7 +140,12 @@
       label.id = 'rfTypographyLabel'; label.htmlFor = 'rfFontSelect'; label.dataset.rffText = 'font';
       select = element('select','input'); select.id = 'rfFontSelect';
       const original = element('option'); original.value = 'default'; original.dataset.rffText = 'original'; select.append(original);
-      for (const font of fonts) { const option = element('option','',font.name); option.value = font.id; select.append(option); }
+      for (const font of fonts) {
+        const option = element('option','',font.name);
+        option.value = font.id;
+        if (font.label) option.dataset.rffText = font.label;
+        select.append(option);
+      }
       field.append(label,select);
       const sizeField = element('div', 'rff-field rff-size-field'), sizeLabel = element('label', 'rff-label');
       sizeSelect = element('select', 'input');
@@ -157,7 +168,7 @@
       picker = element('input','rff-file'); picker.id = 'rfFontFile'; picker.type = 'file'; picker.accept = '.ttf,.otf,.woff,.woff2'; picker.tabIndex = -1; picker.hidden = true;
       const note = element('p','hint rff-note'); note.dataset.rffText = 'note'; note.id = 'rfFontNote'; select.setAttribute('aria-describedby',note.id);
       const privacy = element('p','hint rff-privacy'); privacy.dataset.rffText = 'privacy';
-      const preview = element('p','rff-preview','研究始于清晰的阅读。 Research begins with careful reading. 0123456789'); preview.lang = 'zh-CN';
+      const preview = element('p','rff-preview'); preview.dataset.rffText = 'preview';
       status = element('p','hint rff-status'); status.setAttribute('role','status'); status.setAttribute('aria-live','polite');
       actions.append(importButton,remove,picker); row.append(field,sizeField,actions); block.append(row,note,sizeNote,preview,privacy,status);
       select.addEventListener('change',() => { void applyChoice(select.value); });

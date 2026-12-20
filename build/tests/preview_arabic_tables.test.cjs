@@ -36,6 +36,15 @@ test('home-layout: every preview label has an Arabic string without CJK', () => 
   for (const row of Object.values(translations)) assert.equal(row.length, 9);
 });
 
+test('Arabic font names distinguish serif families and use an Arabic reading sample', () => {
+  const source = read('typography-settings.js');
+  const {arabic} = evalSlice(source,
+    'const languages = [', 'let block, select', '{arabic}');
+  assert.match(arabic.sans, /Noto Sans SC.*[\u0621-\u064a]/);
+  assert.match(arabic.serif, /Noto Serif SC.*[\u0621-\u064a]/);
+  assert.match(arabic.preview, /[\u0621-\u064a].*0123456789/);
+});
+
 test('typography-settings: every dictionary key has an Arabic string without CJK', () => {
   const source = read('typography-settings.js');
   const {arabic, dictionary} = evalSlice(source,

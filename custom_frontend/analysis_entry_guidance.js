@@ -152,15 +152,16 @@
       resultHost.replaceChildren(el('p', { class:'hint', text:response.candidates.length
         ? T('找到 {0} 条录入路径。排序靠前的路径通常使用更直接的原文数据。', response.candidates.length)
         : T('仅凭所选数据无法计算受支持的效应量；请查看下方建议。') }));
-      response.combinations.forEach(item => resultHost.append(el('p', { class:'hint', text:item.note })));
+      response.combinations.forEach(item => resultHost.append(el('p', { class:'hint', text:T(item.note) })));
       response.candidates.forEach(candidate => {
         const required = Array.isArray(candidate.required_fields)
-          ? candidate.required_fields.join(', ') : T('请打开对应表单核对字段');
+          ? candidate.required_fields.map(field => /^[a-zA-Z0-9_]+$/.test(field) ? field : T(field)).join(', ')
+          : T('请打开对应表单核对字段');
         const card = el('article', {},
           el('b', {}, `${candidate.precision_rank}. `, el('span', {text:label(candidate.shape)}),
-            ` → ${candidate.produces_measure}`),
+            ` → ${T(candidate.produces_measure)}`),
           el('p', { class:'hint' }, el('span', {text:T('所需字段：')}), ' ',
-            el('span', {text:required}), '。 ',
+            el('span', {text:required}), ' · ',
             el('span', {text:T(precisionLabels[candidate.precision_rank] || candidate.precision_label)})),
           ...candidate.cautions.map(caution => el('p', { class:'hint', text:T(cautionLabels[caution] || caution) })));
         if (candidate.shape === 'median_survival') card.append(el('p', { class:'hint', text:

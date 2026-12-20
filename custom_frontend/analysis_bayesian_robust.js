@@ -9,9 +9,10 @@
     const specs = [['mu_prior_family','μ 的先验分布',['normal','student_t']],['mu_prior_mean','μ 的位置参数'],['mu_prior_scale','μ 的尺度'],['mu_prior_df','μ 的自由度'],
       ['tau_prior_family','τ 的先验分布',['half_normal','half_student_t']],['tau_prior_scale','τ 的尺度'],['tau_prior_df','τ 的自由度']];
     for (const [key,label,choices] of specs) {
-      const node = choices ? el('select',{class:'input','data-prior-key':key,'aria-label':label}) : el('input',{class:'input',type:'number',step:'any','data-prior-key':key,'aria-label':label});
-      if (choices) for (const value of ['',...choices]) node.append(el('option',{value,text:value ? T(({normal:'正态',student_t:'Student-t',half_normal:'半正态',half_student_t:'半 Student-t'})[value]) : T('请选择：{0}',label)}));
-      fields.append(el('label',{text:label},node));
+      const caption = T(label);
+      const node = choices ? el('select',{class:'input','data-prior-key':key,'aria-label':caption}) : el('input',{class:'input',type:'number',step:'any','data-prior-key':key,'aria-label':caption});
+      if (choices) for (const value of ['',...choices]) node.append(el('option',{value,text:value ? T(({normal:'正态',student_t:'Student-t',half_normal:'半正态',half_student_t:'半 Student-t'})[value]) : T('请选择：{0}',caption)}));
+      fields.append(el('label',{text:caption},node));
     }
     for (const parameter of ['mu','tau']) {
       const family = fields.querySelector(`[data-prior-key="${parameter}_prior_family"]`), df = fields.querySelector(`[data-prior-key="${parameter}_prior_df"]`);
