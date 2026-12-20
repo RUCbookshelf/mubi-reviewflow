@@ -287,9 +287,14 @@ class UndoBookkeepingConsistencyTests(unittest.TestCase):
         raw = json.loads(self.registry.read_text(encoding="utf-8"))
         path = self.registry
         fault = _ReplaceFault(failures=None)
-        with mock.patch("os.replace", fault), mock.patch("time.sleep") as sleep, \
-                self.assertRaises(PermissionError):
-            self.tasks._atomic_write_json(path, raw)
+        # Other workers still need the real sleep while this test measures retry delays.
+        real_sleep = time.sleep
+        sleep = mock.Mock()
+        clock = mock.Mock(wraps=time, sleep=sleep)
+        with mock.patch("os.replace", fault), mock.patch.object(self.tasks, "time", clock):
+            self.assertIs(time.sleep, real_sleep)
+            with self.assertRaises(PermissionError):
+                self.tasks._atomic_write_json(path, raw)
         self.assertGreaterEqual(sleep.call_count, 2)
         self.assertLessEqual(sleep.call_count, 10)
         self.assertEqual(fault.attempts, sleep.call_count + 1)
@@ -302,7 +307,7 @@ class UndoBookkeepingConsistencyTests(unittest.TestCase):
         self._age_last_used()
         raw = json.loads(self.registry.read_text(encoding="utf-8"))
         fault = _ReplaceFault(failures=1, error=lambda src, dst: _locked(src, dst, 32))
-        with mock.patch("os.replace", fault), mock.patch("time.sleep"):
+        with mock.patch("os.replace", fault):
             self.tasks._atomic_write_json(self.registry, raw)
         self.assertEqual(fault.attempts, 2)
         self.assertEqual(self._last_used(), _STALE, "the file itself is rewritten unchanged")
