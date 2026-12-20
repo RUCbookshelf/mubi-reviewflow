@@ -303,6 +303,41 @@ async function downloadFive(page, tag) {
   return saved;
 }
 
+async function checkDiagramBounds(page, svg, rtl) {
+  const result = await page.evaluate(async ({ svg, rtl }) => {
+    await document.fonts.ready;
+    const host = document.createElement('div');
+    host.dir = 'ltr';
+    host.style.cssText = 'position:fixed;left:-10000px;top:0';
+    if (svg) {
+      const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      host.append(document.importNode(doc.documentElement, true));
+      document.body.append(host);
+    }
+    try {
+      const root = svg ? host.firstElementChild : document.querySelector('#prView svg');
+      let count = 0;
+      const failures = [];
+      for (const text of root.querySelectorAll('rect[rx] + text')) {
+        const box = text.previousElementSibling.getBBox();
+        for (const line of text.querySelectorAll('tspan')) {
+          if (!line.textContent.trim()) continue;
+          count++;
+          const b = line.getBBox();
+          if (b.width <= 0 || b.x < box.x - 1 || b.x + b.width > box.x + box.width + 1 ||
+              b.y < box.y - 1 || b.y + b.height > box.y + box.height + 1 ||
+              getComputedStyle(line).direction !== (rtl ? 'rtl' : 'ltr')) {
+            failures.push([line.textContent, b.x, b.width, box.x, box.width]);
+          }
+        }
+      }
+      return { count, failures, original: root.textContent.includes('Synthetic database') };
+    } finally { host.remove(); }
+  }, { svg, rtl });
+  if (!result.original || !result.count || result.failures.length)
+    throw new Error((svg ? 'SVG download' : 'preview') + ' text bounds: ' + JSON.stringify(result));
+}
+
 /* ---------- what the downloaded files say about themselves ---------- */
 
 function crc32(bytes) {
@@ -493,6 +528,15 @@ async function shot(page, name, { wait = true } = {}) {
       state = await readPrisma(page);
       if (state.sourceButton !== text.importButton) throw new Error(JSON.stringify(state.sourceButton));
       await shot(page, `${language}-desk-other-task`);
+      await checkDiagramBounds(page, '', language === 'ar');
+      if (language === 'ar') {
+        const files = await downloadFive(page, 'ar-in-small-task');
+        assertFilesSay(files, large);
+        await checkDiagramBounds(page, files['.svg'].toString('utf8'), true);
+        await page.setViewportSize(PHONE);
+        await checkDiagramBounds(page, '', true);
+        await shot(page, 'ar-phone-other-task');
+      }
     });
     await check(`${language} desk: no script error on the way`, async () => {
       if (page.scriptErrors.length) throw new Error(JSON.stringify(page.scriptErrors));

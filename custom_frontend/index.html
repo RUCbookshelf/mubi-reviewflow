@@ -11008,7 +11008,9 @@ function prismaDotToSvg(dot) {
   const H = Math.ceil(y - rowGap + M + (footerLines.length ? footerLines.length * 16 + 10 : 8));
   /* 5) SVG 装配 */
   const edgeColor = '#234F4B';
-  let s = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="PRISMA 2020 flow diagram">';
+  // SVG start is the right edge in RTL. Keep that direction when the file leaves the page.
+  const rtl = document.documentElement.dir === 'rtl';
+  let s = '<svg xmlns="http://www.w3.org/2000/svg" direction="' + (rtl ? 'rtl' : 'ltr') + '" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="PRISMA 2020 flow diagram">';
   s += '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="#ffffff"/>';
   s += "<svg x='" + ((W - diagramW) / 2) + "' y='0' width='" + diagramW + "' height='" + (H - M) + "' font-family=\"'Helvetica Neue',Arial,'Noto Sans SC','PingFang SC','Microsoft YaHei',sans-serif\">";
   s += '<defs><marker id="prArrow" viewBox="0 0 10 10" refX="8.6" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto-start-reverse"><path d="M0 0.9 L9 5 L0 9.1 Z" fill="' + edgeColor + '"/></marker></defs>';
@@ -11037,7 +11039,7 @@ function prismaDotToSvg(dot) {
   for (const n of names) {
     const d = parsed.nodes[n], b = box[n];
     const anchor = d.left ? 'start' : 'middle';
-    const tx = d.left ? b.x + padX : b.cx;
+    const tx = d.left ? b.x + (rtl ? b.w - padX : padX) : b.cx;
     if (!b.head) {
       s += '<rect x="' + b.x + '" y="' + b.y + '" width="' + b.w + '" height="' + b.h + '" rx="10" fill="' + d.fill + '" stroke="' + d.stroke + '" stroke-width="1.4"' + (d.dashed ? ' stroke-dasharray="6 4"' : '') + '/>';
     }
