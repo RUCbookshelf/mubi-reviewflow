@@ -237,7 +237,7 @@ const workspaceScript = workspaceFile.slice(0, workspaceFile.indexOf(SCREENING_P
 
 /* A few words of the shared dictionary, so the labels read like the page's. */
 const WORDS = {
-  'reading.all': '全部文献', 'reading.pending': '待筛（含跳过）', 'reading.filter_results': '显示 {0} / {1} 篇',
+  'reading.all': '全部文献', 'reading.pending': '待筛（含跳过）', 'desk.count': '{0} / {1} 篇',
   '标签': '标签', '已停用': '已停用', '未打标签': '未打标签', '纳入': '纳入', '排除': '排除',
   'workspace.report_filtered': '当前阅读的文献不在筛选结果中', '无匹配记录': '无匹配记录',
 };
@@ -297,7 +297,6 @@ async function openPage({switch: on = true, groups = GROUPS(), data = SESSION(),
     el('h2', {id: 'rf-arbitration-title', tabindex: '-1'}),
     el('p', {class: 'hint', id: 'rf-arbitration-note'}),
     el('div', {class: 'row scr-status', id: 'rf-arbitration-top'},
-      el('span', {class: 'chip', id: 'rf-arbitration-position', hidden: '', text: '—'}),
       el('button', {class: 'btn b-out sm rf-reading-toggle', id: 'arbitrationQueueToggle', type: 'button', hidden: ''}),
       el('button', {class: 'btn b-out sm rf-reading-conditions-toggle', id: 'arbitrationConditionsToggle', type: 'button', hidden: ''})),
     el('div', {class: 'rf-reading-workspace'},
@@ -341,6 +340,9 @@ async function openPage({switch: on = true, groups = GROUPS(), data = SESSION(),
     AbortController: class { constructor() { this.signal = {}; } abort() {} },
     URL: {revokeObjectURL() {}, createObjectURL: () => 'blob:x'},
     api: async (url, init = {}) => {
+      if (url.endsWith('/session/personal')) {
+        return {version:init.body.version + 1};
+      }
       /* readOnly is written down only where it was set. */
       calls.push({url, method: (init.method || 'GET').toUpperCase(), body: init.body ? JSON.parse(JSON.stringify(init.body)) : undefined,
         ...(init.readOnly === true ? {readOnly: true} : {})});
@@ -361,6 +363,8 @@ async function openPage({switch: on = true, groups = GROUPS(), data = SESSION(),
   vm.runInContext(tags, page, {filename: 'article_tags.js'});
   page.RFArticleTags.setSwitch(on);
   page.RFArbitrationReader.sync();
+  await flush();
+  document.getElementById('arbitrationQueueToggle').dispatchEvent({type:'click'});
   await flush();
   const list = () => under(body, 'ol.rf-reading-records')[0];
   const rows = () => list().children.map(row => row.children[0]);
@@ -434,8 +438,8 @@ test('the tag block sits on the arbitration card under the abstract, before the 
   /* The first conflict waiting is the report on show. */
   assert.equal(view.title(), 'Conflict one');
   assert.ok(view.block(), 'the card has the block');
-  same(view.shape().slice(0, 6), ['h3.scr-title', 'div.hint', 'p.absbox', 'button.btn', 'section.rf-tags', 'div.row'],
-    'title, meta line, abstract with its toggle, the tag block, then the row of the note button');
+  assert.ok(document.querySelector('.arb-judge .rf-tags'), 'tags are in the decision column');
+  assert.ok(document.querySelector('.arb-paper .absbox'), 'the abstract stays in the reading column');
   same(view.block().querySelectorAll('.rf-tags-group-name').map(name => name.textContent), ['研究设计', '用途'],
     'the block is the one of the screening pages: every group in use');
   assert.equal(view.block().querySelectorAll('.rf-tags-group')[0].querySelector('input').type, 'radio', 'a one-choice group has radio boxes');
@@ -444,8 +448,7 @@ test('the tag block sits on the arbitration card under the abstract, before the 
   /* The next conflict carries two tags of the arbitrator. */
   await view.openRow('Conflict two');
   assert.equal(view.title(), 'Conflict two');
-  same(view.shape().slice(0, 6), ['h3.scr-title', 'div.hint', 'div.rf-tags-picked', 'p.absbox', 'button.btn', 'section.rf-tags'],
-    'the picked line comes right under the meta line, the block after the abstract');
+  assert.ok(document.querySelector('.arb-paper .rf-tags-picked'), 'the reading column carries the selected tags');
   same(view.picked(), [MINE, MINE_TOO], 'the line under the title names the tags of the arbitrator');
   same(view.block().querySelectorAll('input').filter(input => input.checked).map(input => input.parentElement.textContent),
     [MINE, MINE_TOO], 'and they are ticked in the block');
@@ -630,8 +633,10 @@ test('before the conclusion no reveal is asked; after it each screener line carr
   assert.equal(view.revealCalls(), 1, 'back on a waiting report: nothing more is asked');
   /* The arbitrator includes the first conflict. */
   await view.decideButton().dispatchEvent({type: 'click'});
+  document.getElementById('rf-arbitration-confirm').dispatchEvent({type:'click'});
   await flush();
   assert.equal(view.data.items[0].status, 'decided');
+  await view.openRow('Conflict one');
   const panel = document.getElementById('rf-arbitration-reveal');
   assert.ok(panel, 'the panel of the original decisions is on show');
   const lines = panel.querySelectorAll('li');
@@ -704,6 +709,9 @@ test('a number key pressed on a box of the block decides the report on show, as 
   const box = view.boxIn(MINE);
   assert.ok(box, 'the block has the box');
   await view.press(box, '1');
+  assert.equal(view.calls.filter(call => call.url.endsWith('/session/item')).length, 0);
+  document.getElementById('rf-arbitration-confirm').dispatchEvent({type:'click'});
+  await flush();
   const sent = view.calls.filter(call => call.url.endsWith('/session/item'));
   assert.equal(sent.length, 1, 'the key was handed to the card: the report was included');
   assert.equal(sent[0].body.decision, 'include');

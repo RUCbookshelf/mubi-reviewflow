@@ -9,8 +9,19 @@
   const footer = document.getElementById('rf-arbitration-footer');
   const mergeStage = document.getElementById('mergeStage');
   if (!launch || !page || !heading || !body || !footer || !mergeStage) return;
-  const toolbar = el('div', {class:'rf-reader-bar', hidden:''});
-  body.before(toolbar);
+  const toolbar = el('div', {class:'arb-toolbar', hidden:''});
+  const parking = document.getElementById('rf-arbitration-top');
+  const criteria = page.querySelector('.rf-criteria-panel');
+  const blind = document.getElementById('rf-arbitration-note');
+  const controls = ['arbitrationQueueToggle','arbitrationConditionsToggle'].map(id => document.getElementById(id));
+  const workspace = page.querySelector('.rf-reading-workspace');
+  (workspace || body).before(toolbar);
+
+  function parkControls() {
+    if (!parking) return;
+    const filters = document.getElementById('rf-reading-conditions-arbitration');
+    for (const control of [...controls, filters]) if (control) parking.append(control);
+  }
 
   const node = (tag, source, attrs = {}, ...children) =>
     el(tag, {...attrs, text: source == null ? null : T(source)}, children);
@@ -106,7 +117,9 @@
     session.busy = true;
     session.error = null;
     render(session);
-    try { await action(); }
+    try {
+      if (await flushPersonal(session) && isCurrent(session)) await action();
+    }
     catch (error) { report(session, error); }
     finally {
       if (isCurrent(session)) {
@@ -164,6 +177,7 @@
       session.excluding = held.excluding;
       session.editing = held.editing;
       session.reason = held.reason;
+      if (held.excluding) Object.assign(workingCopy(session), {choice:'exclude', reason:held.reason});
       return true;
     }
     if (held.reason.trim()) session.kept = {key: held.key, text: held.reason};
@@ -174,13 +188,13 @@
   async function load(session, key = null, held = null) {
     session.reveal = null;
     clearPdf(session);
-    const data = await request(session, '?' + paramsFor(session.stage));
+    const data = await request(session, '?' + paramsFor(session.stage) + '&include_personal=true');
     if (!isCurrent(session)) return;
+    session.personal = new Map(Object.entries(data.personal || {}));
+    delete data.personal;
     /* 正在输入的那一条还问得到：停回它上面，不跳到别的文献去。 */
     place(session, data, held?.open ? held.key : key);
-    session.editing = false;
-    session.excluding = false;
-    session.reason = '';
+    restoreChoice(session);
     await readReveal(session);
     settle(session, held);
   }
@@ -225,9 +239,7 @@
     session.reveal = null;
     clearPdf(session);
     announce(place(session, data, held.key));
-    session.editing = false;
-    session.excluding = false;
-    session.reason = '';
+    restoreChoice(session);
     settle(session, held);
     render(session);
     await readReveal(session);
@@ -283,9 +295,7 @@
     return run(session, async () => {
       session.key = key;
       session.reveal = null;
-      session.excluding = false;
-      session.editing = false;
-      session.reason = '';
+      restoreChoice(session);
       clearPdf(session);
       render(session);
       body.scrollTop = 0;
@@ -302,7 +312,9 @@
       /* 保存时明说「只要这一条」：服务器采纳时只回这一条加汇总（就地更新
          列表里那一行，不重取整份）；没采纳（开关关着的老服务器）时回整份
          会话（整份替换）。两种回答页面都照常能用。 */
-      const body = {stage:session.stage, zotero_key:item.zotero_key, decision, item_only:true};
+      const entry = workingCopy(session);
+      const body = {stage:session.stage, zotero_key:item.zotero_key, decision, item_only:true,
+        personal_version:entry.version};
       if (decision === 'exclude') body.reason = reason;
       let result;
       try {
@@ -331,26 +343,192 @@
         await load(session, session.key);
         return;
       }
-      session.reveal = result.reveal;
-      session.excluding = false;
-      session.editing = false;
-      session.reason = '';
+      entry.choice = entry.reason = '';
+      if (entry.version) entry.version++;
+      const next = nextPending(session);
+      session.reveal = next ? null : result.reveal;
+      if (next) {
+        session.key = next.zotero_key;
+        session.expanded = true;
+        clearPdf(session);
+      }
+      restoreChoice(session);
+      document.getElementById('rf-arbitration-body').scrollTop = 0;
     });
   }
 
-  function showReason(session) {
+  // Server-side, private working copy. Only one save is in flight for an item.
+  function workingCopy(session) {
+    const key = session.key;
+    if (!session.personal.has(key)) {
+      let legacy = '';
+      try {
+        legacy = localStorage.getItem('rf.personal-reading-note.v1:' +
+          JSON.stringify([session.userId, S.user.username, session.taskId, key])) || '';
+      } catch (_) { /* Old local notes may be unavailable. */ }
+      session.personal.set(key, {choice:'', reason:'', evidence:'', note:legacy, version:0});
+    }
+    return session.personal.get(key);
+  }
+
+  function restoreChoice(session) {
+    session.editing = false;
+    const entry = session.key && workingCopy(session);
+    session.excluding = currentItem(session)?.status === 'pending' && entry?.choice === 'exclude';
+    session.reason = entry?.reason || '';
+  }
+
+  function hasDraft(entry) {
+    return !!(entry && (entry.choice || entry.reason || entry.note || entry.evidence));
+  }
+
+  function nextPending(session) {
+    const items = session.data.items;
+    const start = items.indexOf(currentItem(session));
+    for (let offset = 1; offset < items.length; offset++) {
+      const item = items[(start + offset) % items.length];
+      if (item.status === 'pending' && !isFinalized(session, item)) return item;
+    }
+  }
+
+  function updateDraftStatus(session) {
+    const count = session.data.items.filter(item => item.status === 'pending' &&
+      hasDraft(session.personal.get(item.zotero_key))).length;
+    const badge = toolbar.querySelector('#rf-arbitration-drafts');
+    if (badge) badge.textContent = T('desk.drafts', count);
+    const status = body.querySelector('#rf-arbitration-status');
+    if (status && currentItem(session)?.status === 'pending')
+      status.textContent = hasDraft(workingCopy(session)) ? T('desk.draft') : T('待裁决');
+  }
+
+  function saveMessage(session, entry) {
+    if (!isCurrent(session) || session.personal.get(session.key) !== entry) return;
+    const line = body.querySelector('#rf-arbitration-save-status');
+    if (!line) return;
+    line.replaceChildren();
+    if (entry.error) {
+      line.append(node('span', entry.error.errorCode === 'arbitration_personal_changed'
+        ? 'desk.changed' : 'desk.failed', {role:'alert'}));
+      if (entry.error.errorCode !== 'arbitration_personal_changed')
+        line.append(button('重试', () => flushPersonal(session)));
+    }
+  }
+
+  function flushPersonal(session) {
+    if (!session?.key || !isCurrent(session)) return Promise.resolve(true);
+    const entry = workingCopy(session);
+    clearTimeout(entry.timer);
+    if (entry.saving) return entry.saving;
+    if (!entry.dirty) return Promise.resolve(true);
+    const stage = session.stage, key = session.key;
+    entry.saving = (async () => {
+      while (entry.dirty) {
+        if (!isCurrent(session) || session.stage !== stage || session.key !== key) return false;
+        const {choice, reason, evidence, note, version} = entry;
+        const revision = entry.revision;
+        try {
+          const saved = await api(session.path + '/personal', {method:'POST', keepalive:true,
+            body:{stage, zotero_key:key, choice, reason, evidence, note, version}});
+          entry.version = saved.version;
+          entry.error = null;
+          entry.dirty = revision !== entry.revision;
+        } catch (error) {
+          entry.error = error;
+          return false;
+        } finally {
+          saveMessage(session, entry);
+        }
+      }
+      return true;
+    })().finally(() => { entry.saving = null; });
+    return entry.saving;
+  }
+
+  function changePersonal(session, patch) {
+    const entry = workingCopy(session);
+    const wasDraft = hasDraft(entry);
+    Object.assign(entry, patch);
+    entry.dirty = true;
+    entry.revision = (entry.revision || 0) + 1;
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => flushPersonal(session), 300);
+    if (wasDraft !== hasDraft(entry) && !('choice' in patch)) syncWorkspace();
+    updateDraftStatus(session);
+  }
+
+  window.WorkflowControls?.registerDraft?.('arbitration-personal', {
+    dirty: () => !!view?.personal.get(view.key)?.dirty,
+    save: () => flushPersonal(view),
+    discard: () => {
+      const entry = view?.personal.get(view.key);
+      if (entry) { clearTimeout(entry.timer); entry.dirty = false; }
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') void flushPersonal(view);
+  });
+  window.addEventListener?.('pagehide', () => void flushPersonal(view));
+
+  function choose(session, choice) {
     if (session.busy) return;
-    session.excluding = true;
+    session.excluding = choice === 'exclude';
+    changePersonal(session, {choice});
     render(session);
-    page.querySelector('#rf-arbitration-reason')?.focus();
+    const target = session.excluding ? '#rf-arbitration-reason' : '#rf-arbitration-include';
+    page.querySelector(target)?.focus({preventScroll:true});
   }
 
   function closeReason(session) {
-    session.excluding = false;
     session.reason = '';
-    render(session);
-    page.querySelector('#rf-arbitration-include')?.focus();
+    changePersonal(session, {reason:''});
+    choose(session, '');
   }
+
+  function renderPersonal(session, panel, editable) {
+    const entry = workingCopy(session);
+    const field = (id, label, value, placeholder) => {
+      const area = node('textarea', null, {id, class:'input', rows:2, maxlength:20000, dir:'auto',
+        placeholder:T(placeholder), disabled:session.busy ? '' : null});
+      area.value = entry[value];
+      area.addEventListener('input', () => changePersonal(session, {[value]:area.value}));
+      area.addEventListener('blur', () => flushPersonal(session));
+      const caption = el('div', {class:'arb-caption'},
+        node('label', label, {for:id}, node('small', 'desk.optional')));
+      panel.append(caption, area);
+      return {caption, area};
+    };
+    const evidence = field('rf-arbitration-evidence', 'desk.evidence', 'evidence', 'desk.quoteHelp');
+    const quote = button('desk.quote', () => {
+      const selection = window.getSelection();
+      const range = selection?.rangeCount && selection.getRangeAt(0);
+      const source = range && document.querySelectorAll(
+        '#rf-arbitration-card .scr-title-text, #rf-arbitration-abstract, #rf-arbitration-full-title');
+      const text = selection?.toString().trim();
+      if (!text || !range || !Array.from(source).some(n => n.contains(range.commonAncestorContainer))) {
+        toast(T('desk.quoteHelp'), 'info');
+        return;
+      }
+      const value = [evidence.area.value, text].filter(Boolean).join('\n');
+      if (value.length > evidence.area.maxLength) { toast(T('desk.tooLong'), 'warn'); return; }
+      evidence.area.value = value;
+      changePersonal(session, {evidence:value});
+      selection.removeAllRanges();
+    }, session.busy);
+    quote.addEventListener('pointerdown', e => e.preventDefault());
+    evidence.caption.append(quote);
+    field('rf-arbitration-personal-note', '个人笔记', 'note', 'desk.noteHelp');
+    panel.append(el('div', {id:'rf-arbitration-save-status', role:'status'}));
+    if (!editable) return;
+    const next = nextPending(session);
+    const skip = button('desk.skip', () => selectItem(session, next.zotero_key), session.busy || !next);
+    skip.id = 'rf-arbitration-skip';
+    const submit = button('desk.confirm', () => decide(session, entry.choice),
+      session.busy || !entry.choice || (session.excluding && !session.reason.trim()), true);
+    submit.id = 'rf-arbitration-confirm';
+    panel.append(el('div', {class:'arb-commit'}, skip, submit),
+      node('p','desk.shortcuts',{class:'hint'}));
+  }
+
 
   /* ---- 常用理由库（与初筛/复筛 F24 同款；stage1→screen、stage2→fulltext 共用同一库） ---- */
   const SAVE_REASON_VALUE = '__save_reason__';
@@ -413,22 +591,32 @@
   }
 
   function renderDecisions(session, card) {
+    const entry = workingCopy(session);
+    const choice = (value, label, key) => {
+      const control = button(label, () => choose(session, value), session.busy);
+      control.id = 'rf-arbitration-' + value;
+      control.setAttribute('aria-pressed', String(entry.choice === value));
+      control.append(literal('kbd', key));
+      return control;
+    };
+    card.append(el('div', {class:'rf-arbitration-decisions'},
+      choice('include','纳入','1'), choice('exclude','排除','3')));
+    if (session.editing) card.append(button('取消', () => {
+      session.editing = false;
+      session.excluding = false;
+      session.reason = '';
+      changePersonal(session, {choice:'',reason:''});
+      render(session);
+    }, session.busy));
     if (session.excluding) {
-      const submit = button('3 排除', () => decide(session, 'exclude'), session.busy || !session.reason.trim(), true);
       const hint = node('p', null, {class:'hint', role:'status'});
       const update = () => {
-        submit.disabled = session.busy || !session.reason.trim();
-        hint.textContent = submit.disabled && !session.busy ? RFServerMessage('team.arbitration_reason_required') : '';
+        const submit = card.querySelector('#rf-arbitration-confirm');
+        if (submit) submit.disabled = session.busy || !session.reason.trim();
+        hint.textContent = !session.reason.trim() ? RFServerMessage('team.arbitration_reason_required') : '';
+        changePersonal(session, {reason:session.reason});
       };
       const label = node('label', '仲裁理由（排除必填）', {for:'rf-arbitration-reason'});
-      const row = el('div', {class:'row rf-arbitration-decisions'}, submit, button('取消', () => closeReason(session), session.busy));
-      const submitByKey = event => {
-        if (event.isComposing) return;
-        if (event.key === 'Enter' && !event.shiftKey) {
-          event.preventDefault();
-          if (!submit.disabled) decide(session, 'exclude');
-        }
-      };
       const library = Array.isArray(session.reasons) ? session.reasons : null;
       if (library) {
         /* 与初筛/复筛同款（F24）：常用理由下拉 + 自定义输入 +「＋存为常用」动作项。 */
@@ -460,26 +648,17 @@
           session.reason = picked === '__custom__' ? custom.value : picked;
           update();
         });
-        select.addEventListener('keydown', submitByKey);
         custom.addEventListener('input', () => { session.reason = custom.value; update(); });
-        custom.addEventListener('keydown', submitByKey);
-        card.append(label, select, custom, hint, row);
+        card.append(label, select, custom, hint);
       } else {
         /* 理由库尚未载入或不可用：退回纯文本输入，不阻断裁决。 */
         const input = node('textarea', null, {id:'rf-arbitration-reason', class:'input',
           rows:'3', maxlength:'2000', required:'', disabled:session.busy ? '' : null});
         input.value = session.reason;
         input.addEventListener('input', () => { session.reason = input.value; update(); });
-        input.addEventListener('keydown', submitByKey);
-        card.append(label, input, hint, row);
+        card.append(label, input, hint);
       }
-      update();
-    } else {
-      const include = button('1 纳入', () => decide(session, 'include'), session.busy, true);
-      include.id = 'rf-arbitration-include';
-      card.append(el('div', {class:'row rf-arbitration-decisions'}, include, button('3 排除', () => showReason(session), session.busy),
-        session.editing ? button('取消', () => {session.editing = false; render(session);}, session.busy) : null),
-        node('p', '← / → 切换文献，1 纳入，3 排除', {class:'hint'}));
+      if (!session.reason.trim()) hint.textContent = RFServerMessage('team.arbitration_reason_required');
     }
   }
 
@@ -580,21 +759,21 @@
   });
 
   function renderItem(session, item) {
-    /* 和初筛页同一张卡：撤稿警示槽、作者行、研究设计徽章都来自文献本身；
-       关键词高亮、摘要批注、个人笔记按用户+任务+条目记在本机。 */
-    const meta = [
-      item.authors ? literal('span', item.authors, {class:'scr-authors', title:item.authors}) : null,
-      item.journal ? literal('span', item.journal, {class:'chip scr-journal',title:item.journal}) : null,
-      item.year ? literal('span', item.year, {class:'chip scr-year'}) : null,
-      item.item_type ? literal('span', item.item_type, {class:'chip scr-type', title:item.item_type}) : null,
-      item.doi ? literal('span', T('DOI {0}', item.doi), {class:'chip',title:item.doi}) : null
-    ].filter(Boolean);
-    const head = [
-      screenTitle(item, undefined, 'rf-arbitration-full-title'),
-      window.RFRetraction?.badgeSlot(item.zotero_key) || null,
-      meta.length ? el('div', {class:'hint scr-meta rf-reader-meta'}, meta) : null
-    ].filter(part => part !== null && part !== undefined);
-    const card = el('article', {class:'card rf-reader-card', id:'rf-arbitration-card'}, ...head);
+    const card = el('section', {class:'arb-paper'});
+    for (const control of controls) {
+      if (!control) continue;
+      control.classList.add('rf-corner');
+      card.append(control, el('span', {class:'rf-corner-label', 'aria-hidden':'true', dir:'auto',
+        text:control.title}));
+    }
+    card.append(el('div', {class:'hint scr-meta rf-reader-meta'},
+      item.authors ? literal('span', item.authors, {class:'scr-authors',dir:'auto'}) : null,
+      item.year ? literal('span', item.year, {class:'scr-year'}) : null),
+      screenTitle(item, undefined, 'rf-arbitration-full-title'));
+    const warning = window.RFRetraction?.badgeSlot(item.zotero_key);
+    if (warning) card.append(warning);
+    card.append(literal('div', [item.journal, item.item_type, item.doi].filter(Boolean).join(' · '),
+      {class:'scr-journal', dir:'auto'}));
     if (designWanted()) { askDesigns(session); mountDesign(session, card); }
     if (item.abstract) {
       const abstract = literal('p', item.abstract, {
@@ -610,12 +789,11 @@
       toggle.classList.add('sm');
       toggle.setAttribute('aria-controls', abstract.id);
       toggle.setAttribute('aria-expanded', String(session.expanded));
-      card.append(abstract, toggle);
+      card.append(node('h3','摘要',{class:'arb-abstract-heading'}), abstract, toggle);
     } else {
       card.append(node('p', '（无摘要）', {class:'hint'}));
     }
-    const noteButton = button('个人笔记', () => window.RFReadingWorkspace?.openNote('arbitration', noteButton));
-    card.append(el('div', {class:'row rf-arbitration-card-actions'}, noteButton));
+
     if (session.stage === 'stage2') {
       const showPdf = button('打开裁决全文', () => run(session, async () => {
         const blob = await api(session.taskPath + '/fulltext/' + encodeURIComponent(item.zotero_key),
@@ -630,13 +808,25 @@
       if (session.pdfUrl) card.append(el('div', {class:'pdfstage rf-arbitration-pdf'},
         el('iframe', {src:session.pdfUrl, title:T('打开裁决全文')})));
     }
-    if (session.data.status === 'open' && (item.status === 'pending' || session.editing)) renderDecisions(session, card);
-    renderReveal(session, item, card);
+    const editable = session.data.status === 'open' && !isFinalized(session, item)
+      && (item.status === 'pending' || session.editing);
+    const judge = el('aside', {class:'arb-judge'},
+      el('div', {class:'arb-caption'}, node('h3','desk.judgment'),
+        node('span', item.status === 'pending' ? '待裁决' : '已裁决', {id:'rf-arbitration-status'})));
+    if (editable) renderDecisions(session, judge);
+    renderReveal(session, item, judge);
+    const fields = el('div', {class:'rf-arbitration-card-actions'});
+    renderPersonal(session, fields, editable);
+    judge.append(fields);
+    if (blind && item.status === 'pending') judge.append(blind);
+    const filters = document.getElementById('rf-reading-conditions-arbitration');
+    const side = el('div', {class:'arb-side'}, judge, filters);
+    if (filters) judge.hidden = !filters.hidden;
     window.RFKeywordHighlight?.show(item, {
-      title: card.querySelector('.scr-title-text'),
+      compact:true, title: card.querySelector('.scr-title-text'),
       abstract: card.querySelector('#rf-arbitration-abstract')});
     window.RFAbstractAnnotations?.show(item, card.querySelector('#rf-arbitration-abstract'));
-    return card;
+    return el('article', {id:'rf-arbitration-card'}, card, side);
   }
 
   function finish(session) {
@@ -683,7 +873,7 @@
      生效的分不出来是谁生效的，照旧说「已生效」。 ---- */
   const ARBITRATION_STATUS_LABELS = {
     pending: '待裁决', include: '已裁决·纳入', exclude: '已裁决·排除', finalized: '已生效', decided: '已裁决',
-    peer: '已由他人生效'};
+    draft:'desk.draft', peer: '已由他人生效'};
   let workspaceMounted = false;
   const itemState = (session, item) => {
     if (item.finalized === true || !!session.finalized?.has(item.zotero_key)) {
@@ -692,7 +882,7 @@
     if (item.status === 'decided') {
       return item.decision === 'include' || item.decision === 'exclude' ? item.decision : 'completed';
     }
-    return 'pending';
+    return hasDraft(session.personal.get(item.zotero_key)) ? 'draft' : 'pending';
   };
   function workspaceSource() {
     return {
@@ -703,7 +893,7 @@
          out from its own rows. The reasons group reads only the arbitrator's own
          arbitration reason of each row — never a screener's exclusion reason
          (judge first, show later). */
-      statusOptions: ['all', 'pending', 'decided'],
+      statusOptions: ['all', 'pending', 'draft', 'decided'],
       facetFields: ['abstract_state', 'fulltext_availability', 'arbitration_reason'],
       showing: () => S.page === 'arbitration',
       ready: () => !!(view && view.data),
@@ -784,11 +974,38 @@
     return note;
   }
 
-  /* keepCard：回头问回来、正在看的那一条没变——卡片原样不动（有人正在里面
-     输入），只换它外面的：列表、计数、页脚。 */
+  function navigation(session, index, total) {
+    const next = nextPending(session);
+    const prev = button('desk.previous', () => session.navigate(-1), session.busy || index === 0);
+    const forward = button('desk.next', () => session.navigate(1), session.busy || index + 1 === total);
+    prev.id = 'rf-arbitration-prev';
+    forward.id = 'rf-arbitration-next';
+    const jump = el('input', {class:'input', type:'number', id:'rf-arbitration-jump',
+      min:1, max:total, step:1, value:index+1, required:'', disabled:session.busy ? '' : null});
+    const locate = () => {
+      if (jump.reportValidity()) selectItem(session, session.data.items[jump.valueAsNumber - 1].zotero_key);
+    };
+    jump.addEventListener('keydown', event => {
+      if (event.key === 'Enter') { event.preventDefault(); locate(); }
+    });
+    const size = el('select', {class:'input', id:'rf-arbitration-size', 'aria-label':T('desk.font')},
+      ...['normal','large','small'].map(value => node('option','desk.' + value,{value})));
+    size.value = session.size || 'normal';
+    size.addEventListener('change', () => {
+      session.size = size.value;
+      body.setAttribute('data-arb-size', size.value);
+    });
+    return el('div', {class:'arb-navigation'},
+      el('div', {class:'rf-reader-pagination'}, prev, literal('span', (index + 1) + ' / ' + total,
+        {id:'rf-arbitration-position','aria-live':'polite'}),
+        forward, button('desk.todo', () => selectItem(session, next.zotero_key), session.busy || !next)),
+      el('div', {class:'arb-jump'}, node('label','desk.go',{for:jump.id}), jump,
+        button('desk.locate', locate, session.busy), size));
+  }
+
   function render(session, keepCard = false) {
     heading.textContent = T('冲突裁决');
-    if (!keepCard) body.replaceChildren();
+    if (!keepCard) { parkControls(); body.replaceChildren(); }
     body.setAttribute('aria-busy', String(session.busy));
     footer.replaceChildren();
     footer.hidden = true;
@@ -802,8 +1019,18 @@
       disabled:session.busy ? '' : null},
       node('option', '初筛裁决', {value:'stage1'}), node('option', '复筛裁决', {value:'stage2'}));
     stage.value = session.stage;
-    stage.addEventListener('change', () => {
-      session.stage = stage.value;
+    stage.addEventListener('change', async () => {
+      const selected = stage.value;
+      stage.disabled = true;
+      if (!await flushPersonal(session) || !isCurrent(session)) {
+        stage.value = session.stage;
+        stage.disabled = false;
+        return;
+      }
+      session.stage = selected;
+      session.key = null;
+      session.personal.clear();
+      window.RFReadingWorkspace?.closeFilters?.('arbitration');
       mergeStage.value = stage.value;   /* 重进页面回到这一阶段（位置记忆按阶段记）。 */
       rememberStage(session.stage);     /* 整页刷新以后也回到这一阶段。 */
       session.data = null;
@@ -815,7 +1042,12 @@
       run(session, () => load(session));
       loadReasons(session);
     });
-    toolbar.replaceChildren(stage);
+    const manage = button('管理标签组', () => window.RFArticleTagsManage?.open());
+    manage.id = 'rf-arbitration-manage';
+    manage.hidden = !window.RFArticleTags?.canManage?.();
+    const tools = el('div', {class:'arb-tools'}, stage, manage, criteria);
+    const summary = el('div', {class:'arb-summary'}, tools);
+    toolbar.replaceChildren(summary);
     toolbar.hidden = false;
     if (!keepCard) {
       if (session.error) {
@@ -832,8 +1064,7 @@
          一起空下来，不留上一阶段的内容——否则那些旧行点下去只会说「记录不可用」。
          取不到的时候，列表里那一句就是右边那一句。 */
       syncWorkspace();
-      const position = document.getElementById('rf-arbitration-position');
-      if (position) { position.hidden = true; position.textContent = '—'; }
+
       /* 会话没到手，状态三个取值不带数（「全部 · 0」读起来像「没有条目」）。 */
       const filters = document.getElementById('rf-reading-list-arbitration')?.querySelector('.rf-reading-filters');
       for (const option of filters?.querySelectorAll('option') || []) {
@@ -850,16 +1081,12 @@
     syncWorkspace();
     const {decided, total, remaining} = data.summary;
     const progress = T('裁决进度 {0} / {1} · 剩余 {2}', decided, total, remaining);
-    toolbar.append(el('div', {class:'rf-reader-progress'},
-      el('progress', {max:Math.max(total, 1), value:decided, 'aria-label':progress}),
-      el('span', {class:'hint', role:'status', text:progress})));
+    summary.prepend(el('div', {class:'arb-stats', role:'status'},
+      el('strong', {text:T('已裁决') + ' ' + decided + ' / ' + total}),
+      el('span', {text:T('待裁决') + ' ' + remaining}),
+      el('span', {id:'rf-arbitration-drafts'})));
+    toolbar.append(el('progress', {max:Math.max(total, 1), value:decided, 'aria-label':progress}));
     const item = currentItem(session);
-    /* 页顶的位置徽标（和初筛页同一套）：第 i / N。 */
-    const badge = document.getElementById('rf-arbitration-position');
-    if (badge) {
-      badge.hidden = !item;
-      badge.textContent = item ? T('第 {0} / {1}', data.items.indexOf(item) + 1, total) : '—';
-    }
     if (item) {
       const index = data.items.indexOf(item);
       session.navigate = offset => {
@@ -868,16 +1095,16 @@
         session.expanded = true;
         selectItem(session, target.zotero_key);
       };
-      toolbar.append(el('div', {class:'rf-reader-pagination'},
-        button('上一页', () => session.navigate(-1), session.busy || index === 0),
-        literal('span', (index + 1) + ' / ' + total),
-        button('下一页', () => session.navigate(1), session.busy || index + 1 === total)));
+      toolbar.append(navigation(session, index, total));
       if (!keepCard) {
         body.append(renderItem(session, item));
         /* 标签区是裁决员自己的那一份（和初筛页同一个标签区）：摘要下面、决定行上面，卡片进了
            页面以后才挂。已经生效的条目只读——没有勾选框，题名下那一行照常显示裁决员已有的标签。 */
-        window.RFArticleTags?.showCard('arbitration', item, {readOnly: isFinalized(session, item)});
+        if (!session.busy)
+          window.RFArticleTags?.showCard('arbitration', item, {readOnly: isFinalized(session, item)});
+        saveMessage(session, workingCopy(session));
       }
+      updateDraftStatus(session);
     } else if (!keepCard) {
       body.append(node('p', '当前阶段没有待裁决的分歧。', {class:'hint', role:'status'}));
     }
@@ -907,11 +1134,14 @@
   function dispose() {
     stopAsking();
     if (view) {
+      for (const entry of view.personal.values()) clearTimeout(entry.timer);
       view.controller.abort();
       clearPdf(view);
       view = null;
     }
     if (workspaceMounted) syncWorkspace(); /* 会话没了：列表跟着清空。 */
+    parkControls();
+    body.removeAttribute('data-arb-size');
     body.replaceChildren();
     body.removeAttribute('aria-busy');
     toolbar.replaceChildren();
@@ -952,7 +1182,7 @@
     const taskPath = taskApi();
     const session = view = {controller:new AbortController(), taskPath,
       path:taskPath + '/screening-arbitrations/session', taskId:S.task.task_id,
-      stage, userId:S.user.user_id, busy:false, reason:'',
+      stage, userId:S.user.user_id, busy:false, reason:'', personal:new Map(),
       reasonRequest:0, reasons:null, canManage:false, navigate:null, expanded:true};
     heading.focus({preventScroll:true});
     loadReasons(session);
@@ -968,14 +1198,22 @@
     const session = view;
     if (!session || !isCurrent(session) || session.busy || window.RFModalActive?.() ||
         event.defaultPrevented || event.isComposing || event.repeat ||
-        event.ctrlKey || event.altKey || event.metaKey || event.shiftKey ||
+        event.altKey || event.shiftKey ||
         (!page.contains(event.target) && event.target !== document.body)) return;
+    if (document.getElementById('rf-reading-conditions-arbitration')?.hidden === false) return;
+    if (event.ctrlKey || event.metaKey) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        page.querySelector('#rf-arbitration-confirm')?.click();
+      }
+      return;
+    }
     if (event.key === 'Escape' && session.excluding) {
       event.preventDefault();
       closeReason(session);
       return;
     }
-    if (event.target.closest('input,textarea,select,[contenteditable]') || session.excluding) return;
+    if (event.target.closest('input,textarea,select,[contenteditable]')) return;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
       session.navigate?.(event.key === 'ArrowRight' ? 1 : -1);
@@ -984,8 +1222,8 @@
     if (session.data?.status !== 'open') return;
     const item = currentItem(session);
     if (!item || (item.status !== 'pending' && !session.editing)) return;
-    if (event.key === '1') { event.preventDefault(); decide(session, 'include'); }
-    if (event.key === '3') { event.preventDefault(); showReason(session); }
+    if (event.key === '1') { event.preventDefault(); choose(session, 'include'); }
+    if (event.key === '3') { event.preventDefault(); choose(session, 'exclude'); }
   });
   for (const event of ['reviewflow:task-context-changed', 'reviewflow:workspace-changed']) {
     document.addEventListener(event, () => {

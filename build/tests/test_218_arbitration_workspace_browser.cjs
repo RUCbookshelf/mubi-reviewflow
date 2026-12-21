@@ -8,7 +8,7 @@
  * screen every reference of the first stage with opposite verdicts (two dozen
  * conflicts) and both screen the second stage, which keeps two conflicts;
  * then every screening stage is paused and the arbitrator opens the page:
- *  - the list stands open on a desktop, one row per conflict, titled with its
+ *  - the list opens on a desktop, one row per conflict, titled with its
  *    year and the arbitrator's own four status words;
  *  - before the arbitrator decides, no screener name appears on the page;
  *  - clicking a row jumps (the card follows) and the highlight moves;
@@ -16,7 +16,7 @@
  *    remaining count and the decided row follow;
  *  - the stage switch turns to the full-text adjudication stage (its two
  *    conflicts);
- *  - the status narrowing holds the own three views, each with its count, and
+ *  - the status narrowing holds the own four views, each with its count, and
  *    moving it moves the list; a DOI search finds its one reference in the
  *    page's memory;
  *  - the condition groups: any value within a group is enough (OR), every
@@ -127,6 +127,7 @@ const PENDING_RIS = PENDING_TITLES.map((title, index) =>
   `TY  - JOUR\nTI  - ${title}\nAU  - Pending Author ${index + 1}\nDO  - 10.9999/arbws.p${index + 1}\nPY  - ${2016 + (index % 4)}\nER  -\n`).join('\n');
 
 const results = [];
+const openContexts = new Set();
 async function check(name, fn) {
   try {
     await fn();
@@ -136,6 +137,9 @@ async function check(name, fn) {
     results.push({ name, ok: false, message: String((error && error.stack) || error) });
     console.log('FAIL', name);
     console.log(String((error && error.stack) || error).split('\n').slice(0, 12).join('\n'));
+  } finally {
+    for (const context of openContexts) await context.close();
+    openContexts.clear();
   }
 }
 
@@ -435,6 +439,7 @@ async function shot(page, name) {
 const pageErrors = [];
 async function openAs(browser, token, { viewport = { width: 1440, height: 1000 } } = {}) {
   const context = await browser.newContext({ viewport });
+  openContexts.add(context);
   const page = await context.newPage();
   page.pageErrors = pageErrors;
   page.on('pageerror', error => pageErrors.push(error.message));
@@ -492,7 +497,7 @@ const badge = page => page.evaluate(() => ({
   hidden: !!document.getElementById('rf-arbitration-position')?.hidden,
 }));
 const progressText = page => page.evaluate(() =>
-  document.querySelector('#rf-arbitration-reader .rf-reader-progress span')?.textContent || '');
+  document.querySelector('#rf-arbitration-reader progress')?.getAttribute('aria-label') || '');
 const listRows = page => page.evaluate(() =>
   Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record')).map(row => ({
     title: row.querySelector('.rf-reading-record-title')?.textContent || '',
@@ -569,7 +574,10 @@ const panelFits = page => page.evaluate(() => {
 const cardTitleText = page => page.evaluate(() =>
   document.querySelector('#rf-arbitration-card .scr-title-text')?.textContent || '');
 
-(async () => {
+module.exports = {register, inviteCoders, businessRole, importReferences, articleKeys, decideAll,
+  stageModes, http, must, nav, openAs, pickTask, shot, pageErrors};
+
+if (require.main === module) (async () => {
   const { arbiter, screenerA, screenerB, second, taskId, keys } = await seed();
   /* Two more tasks of the same arbitrator for the not-yet-in-effect panel: one
      where a third screener never voted, one whose roster keeps one screener. */
@@ -582,18 +590,24 @@ const cardTitleText = page => page.evaluate(() =>
   /* The arbitrator has already settled and archived the first stage (22
      includes, 2 excludes of their own), so the desktop list shows decided
      rows; the undecided conflicts to decide live in the second stage. */
+  const expandQueue = async page => {
+    const toggle = page.locator('#arbitrationQueueToggle');
+    await toggle.waitFor({state:'visible'});
+    if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+  };
   const openArbitration = async (browser, options) => {
     const page = await openAs(browser, arbiter.token, options);
     await pickTask(page, taskId);
     await nav(page, 'arbitration');
     await waitFor(page, () => !!document.querySelector('#rf-arbitration-card'),
       'the reader card is shown', { timeout: 30000 });
+    if (!options?.viewport || options.viewport.width >= 1000) await expandQueue(page);
     return page;
   };
   try {
-    await check('the list stands open on a desktop: one row per reference, the own status words only', async () => {
+    await check('the list opens on a desktop: one row per reference, the own status words only', async () => {
       const page = await openArbitration(browser);
-      assert.equal(await dockVisible(page), true, 'the list is open on a desktop without a click');
+      assert.equal(await dockVisible(page), true, 'the list is open after a click');
       const rows = await listRows(page);
       assert.equal(rows.length, CONFLICT_COUNT, 'one row per reference of the session');
       assert.ok(rows.every(row => /· (待裁决|已裁决·纳入|已裁决·排除|已生效)$/.test(row.meta)),
@@ -603,7 +617,7 @@ const cardTitleText = page => page.evaluate(() =>
       assert.ok(rows.every(row => /已生效$/.test(row.meta) || /已裁决·(纳入|排除)$/.test(row.meta)),
         'the decided rows read as decided or as taken into effect');
       const pos = await badge(page);
-      assert.equal(pos.text, `第 1 / ${CONFLICT_COUNT}`, 'the badge names the position in the session');
+      assert.equal(pos.text, `1 / ${CONFLICT_COUNT}`, 'the badge names the position in the session');
       await shot(page, 'arbws-desktop');
     });
 
@@ -617,7 +631,7 @@ const cardTitleText = page => page.evaluate(() =>
         'the second stage lists its two conflicts', { arg: STAGE2_CONFLICTS });
       const rows = await listRows(page);
       assert.ok(rows.every(row => row.meta.includes('待裁决')), 'the pending conflicts read as such: ' + JSON.stringify(rows));
-      assert.equal((await badge(page)).text, `第 1 / ${STAGE2_CONFLICTS}`, 'the badge restarts with the stage');
+      assert.equal((await badge(page)).text, `1 / ${STAGE2_CONFLICTS}`, 'the badge restarts with the stage');
       assert.ok((await progressText(page)).includes(`剩余 ${STAGE2_CONFLICTS}`), await progressText(page));
       /* Judge first, show later: the two conflicts are undecided, so nothing of
          the two screeners may be anywhere on the page. */
@@ -643,7 +657,7 @@ const cardTitleText = page => page.evaluate(() =>
       const rows = await listRows(page);
       assert.equal(rows.filter(row => row.current).length, 1, 'exactly one row is marked');
       assert.equal(rows[1].current, true, 'the clicked row is the marked one');
-      assert.equal((await badge(page)).text, `第 2 / ${STAGE2_CONFLICTS}`, 'the badge follows');
+      assert.equal((await badge(page)).text, `2 / ${STAGE2_CONFLICTS}`, 'the badge follows');
     });
 
     await check('after the arbitrator decides, the row, the remaining count and the summary follow', async () => {
@@ -653,20 +667,22 @@ const cardTitleText = page => page.evaluate(() =>
         'the second stage lists its two conflicts', { arg: STAGE2_CONFLICTS });
       assert.ok((await progressText(page)).includes(`剩余 ${STAGE2_CONFLICTS}`), await progressText(page));
       await page.locator('#rf-arbitration-include').click();
-      await waitFor(page, left => (document.querySelector('.rf-reader-progress span')?.textContent || '').includes(`剩余 ${left}`),
+      await page.locator('#rf-arbitration-confirm').click();
+      await waitFor(page, left => (document.querySelector('#rf-arbitration-reader progress')?.getAttribute('aria-label') || '').includes(`剩余 ${left}`),
         'the remaining count drops', { arg: STAGE2_CONFLICTS - 1 });
       const rows = await listRows(page);
       assert.ok(rows[0].meta.includes('已裁决·纳入'), 'the decided row speaks its new word: ' + rows[0].meta);
-      assert.equal((await badge(page)).text, `第 1 / ${STAGE2_CONFLICTS}`, 'the badge stays with the decided item');
+      assert.equal((await badge(page)).text, `2 / ${STAGE2_CONFLICTS}`, 'the badge advances to the other pending item');
     });
 
-    await check('the status narrowing holds the own three views with their counts and moves the list', async () => {
+    await check('the status narrowing holds the own four views with their counts and moves the list', async () => {
       const page = await openArbitration(browser);
       const options = await statusOptions(page);
-      assert.equal(options.length, 3, 'the conflict page offers its own three views: ' + JSON.stringify(options));
+      assert.equal(options.length, 4, 'the conflict page offers its own four views: ' + JSON.stringify(options));
       assert.match(options[0], new RegExp(`^全部文献 · ${CONFLICT_COUNT}$`), options[0]);
       assert.match(options[1], /^待裁决 · 0$/, 'the archived stage has nothing left to adjudicate: ' + options[1]);
-      assert.match(options[2], new RegExp(`^已裁决 · ${CONFLICT_COUNT}$`), options[2]);
+      assert.equal(options[2], '草稿 · 0');
+      assert.match(options[3], new RegExp(`^已裁决 · ${CONFLICT_COUNT}$`), options[3]);
       await selectStatus(page).selectOption('pending');
       await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
         'narrowing to the waiting ones empties the settled stage', { arg: 0 });
@@ -682,8 +698,8 @@ const cardTitleText = page => page.evaluate(() =>
           || {textContent: ''}).textContent === 'All articles · ' + n,
         'the English words arrive on the status options', { arg: CONFLICT_COUNT });
       assert.deepEqual(await statusOptions(page),
-        [`All articles · ${CONFLICT_COUNT}`, 'To adjudicate · 0', `Adjudicated · ${CONFLICT_COUNT}`],
-        'the three views speak English with their counts');
+        [`All articles · ${CONFLICT_COUNT}`, 'To adjudicate · 0', 'Draft · 0', `Adjudicated · ${CONFLICT_COUNT}`],
+        'the four views speak English with their counts');
       const groupNames = await page.evaluate(() =>
         Array.from(document.querySelectorAll('#rf-reading-conditions-arbitration details > summary'))
           .map(node => node.textContent));
@@ -733,7 +749,7 @@ const cardTitleText = page => page.evaluate(() =>
         'the survivors meet both groups: ' + JSON.stringify(titles));
       const resultLine = await page.evaluate(() =>
         document.querySelector('section[data-p="arbitration"] .rf-reading-result')?.textContent || '');
-      assert.match(resultLine, /显示 3 \/ 24/, 'the result line counts the narrowed scope');
+      assert.match(resultLine, /3 \/ 24/, 'the result line counts the narrowed scope');
       await shot(page, 'arbws-combined-groups');
       await page.locator('section[data-p="arbitration"] button.rf-reading-clear-filters').click();
       await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
@@ -754,6 +770,7 @@ const cardTitleText = page => page.evaluate(() =>
       await page.locator('#rf-arbitration-stage').selectOption('stage2');
       await waitFor(page, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
         'the second stage lists its two conflicts', { arg: STAGE2_CONFLICTS });
+      await page.locator('#arbitrationConditionsToggle').click();
       await waitFor(page, () => {
         const group = Array.from(document.querySelectorAll('#rf-reading-conditions-arbitration details'))
           .find(node => (node.querySelector('summary')?.textContent || '') === '全文是否可用');
@@ -785,12 +802,12 @@ const cardTitleText = page => page.evaluate(() =>
       const remainingBefore = Number((((await progressText(page)) || '').match(/剩余 (\d+)/) || [])[1]);
       const badgeBefore = (await badge(page)).text;
       /* The user excludes the conflict on show, typing a custom reason. */
-      await page.locator('#rf-arbitration-card button').filter({hasText: '3 排除'}).click();
+      await page.locator('#rf-arbitration-exclude').click();
       await page.locator('#rf-arbitration-reason').waitFor({state: 'visible'});
       await page.locator('#rf-arbitration-reason').selectOption('__custom__');
       await page.locator('#rf-arbitration-custom').fill(saveReason);
-      await page.locator('#rf-arbitration-card button').filter({hasText: '3 排除'}).click();
-      await waitFor(page, left => (document.querySelector('.rf-reader-progress span')?.textContent || '')
+      await page.locator('#rf-arbitration-confirm').click();
+      await waitFor(page, left => (document.querySelector('#rf-arbitration-reader progress')?.getAttribute('aria-label') || '')
         .includes(`剩余 ${left}`), 'the remaining count drops', { arg: remainingBefore - 1 });
       const rows = await listRows(page);
       const savedRow = rows.find(row => row.title === savedTitle);
@@ -876,28 +893,19 @@ const cardTitleText = page => page.evaluate(() =>
       await shot(page, 'arbws-card-pieces');
     });
 
-    await check('the personal note stays on this machine and away from another identity', async () => {
+    await check('the private note stays on the server and away from another identity', async () => {
       const page = await openArbitration(browser);
       const noteText = 'This trial fits the review question; keep for the full text pass.';
-      const writeNote = async () => {
-        await page.locator('#rf-arbitration-card button').filter({hasText: '个人笔记'}).click();
-        await page.locator('.rf-personal-note-dialog').waitFor({state: 'visible'});
-        await page.locator('.rf-personal-note-dialog textarea').fill(noteText);
-        await page.locator('.rf-personal-note-dialog button').filter({hasText: '保存'}).click();
-        await waitFor(page, () => !document.querySelector('.rf-personal-note-dialog') ||
-          document.querySelector('.rf-personal-note-dialog').open === false, 'the note dialog closed');
-      };
-      await writeNote();
+      const saved = page.waitForResponse(r => r.url().endsWith('/session/personal') && r.ok());
+      await page.locator('#rf-arbitration-personal-note').fill(noteText);
+      await saved;
       /* Re-entering the page, the note comes back on the same article. */
       await nav(page, 'home');
       await nav(page, 'arbitration');
       await waitFor(page, () => !!document.querySelector('#rf-arbitration-card'),
         'the reader card is shown again', { timeout: 30000 });
-      await page.locator('#rf-arbitration-card button').filter({hasText: '个人笔记'}).click();
-      await page.locator('.rf-personal-note-dialog').waitFor({state: 'visible'});
-      assert.equal(await page.locator('.rf-personal-note-dialog textarea').inputValue(), noteText,
+      assert.equal(await page.locator('#rf-arbitration-personal-note').inputValue(), noteText,
         'the note comes back after re-entering the page');
-      await page.locator('.rf-personal-note-dialog button').filter({hasText: '取消'}).click();
       /* A second adjudicator identity reads no note of the first one. */
       const other = await openAs(browser, second.token);
       await pickTask(other, taskId);
@@ -905,6 +913,7 @@ const cardTitleText = page => page.evaluate(() =>
       /* The first stage is fully resolved for the team; the second identity's
          own pending conflicts live in the second stage. */
       await other.locator('#rf-arbitration-stage').selectOption('stage2');
+      await expandQueue(other);
       await waitFor(other, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
         'the second identity sees the second stage conflicts', { arg: STAGE2_CONFLICTS });
       await waitFor(other, () => !!document.querySelector('#rf-arbitration-card'),
@@ -916,11 +925,8 @@ const cardTitleText = page => page.evaluate(() =>
       }, 'Workspace Study 1');
       await waitFor(other, title => document.querySelector('#rf-arbitration-card .scr-title-text')?.textContent === title,
         'the second identity opens the same article', { arg: 'Workspace Study 1' });
-      await other.locator('#rf-arbitration-card button').filter({hasText: '个人笔记'}).click();
-      await other.locator('.rf-personal-note-dialog').waitFor({state: 'visible'});
-      assert.equal(await other.locator('.rf-personal-note-dialog textarea').inputValue(), '',
+      assert.equal(await other.locator('#rf-arbitration-personal-note').inputValue(), '',
         'the second identity reads an empty note');
-      await other.locator('.rf-personal-note-dialog button').filter({hasText: '取消'}).click();
       await shot(page, 'arbws-note-own');
     });
 
@@ -939,7 +945,7 @@ const cardTitleText = page => page.evaluate(() =>
       await shot(page, 'arbws-narrow-open');
     });
 
-    await check('the toggles and the conditions trigger are on the top row', async () => {
+    await check('the list and the conditions trigger are on the card', async () => {
       const page = await openArbitration(browser);
       assert.equal(await page.locator('#arbitrationQueueToggle').isVisible(), true);
       assert.equal(await page.locator('#arbitrationConditionsToggle').isVisible(), true);
@@ -1086,7 +1092,7 @@ const cardTitleText = page => page.evaluate(() =>
         { arg: pending.titles[changed] });
       assert.equal(await pendingPanel(page).count(), 0, 'the panel closed');
       assert.ok((await pendingControl(page).innerText()).includes('有 3 条'), 'the count follows the reopened session');
-      assert.equal((await badge(page)).text, '第 4 / 6', 'the page landed on that reference, not on the first one waiting');
+      assert.equal((await badge(page)).text, '4 / 6', 'the page landed on that reference, not on the first one waiting');
       const sent = (await page.evaluate(() => window.__rfRequests)).slice(before);
       assert.ok(sent.some(request => request.method === 'GET' && /session\?stage=stage1/.test(request.url)),
         'the session was opened again from the server');
@@ -1135,6 +1141,7 @@ const cardTitleText = page => page.evaluate(() =>
       const page = await openAs(browser, arbiter.token);
       await pickTask(page, which.taskId);
       await nav(page, 'arbitration');
+      await expandQueue(page);
       await waitFor(page, () => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === 3,
         'the three conflicts are listed', { timeout: 30000 });
       await page.bringToFront();
@@ -1144,7 +1151,7 @@ const cardTitleText = page => page.evaluate(() =>
       await page.locator('.rf-reading-records .rf-reading-record', { hasText: title }).click();
       await waitFor(page, wanted => (document.querySelector('#rf-arbitration-card .scr-title')?.textContent || '') === wanted,
         'the card shows the reference', { arg: title });
-      await page.getByRole('button', { name: '3 排除', exact: true }).click();
+      await page.locator('#rf-arbitration-exclude').click();
       const reason = page.locator('#rf-arbitration-reason');
       /* With the reason library the reason is chosen from a list and the typed one
        * goes into a field of its own; without it (not loaded, or unavailable) the
@@ -1166,7 +1173,7 @@ const cardTitleText = page => page.evaluate(() =>
       const waiting = PEER_TITLES[2], decided = PEER_TITLES[0], leaving = PEER_TITLES[1];
       assert.deepEqual((await listRows(page)).map(row => [row.title, row.meta]), [
         [decided, '2021 · 已裁决·纳入'], [leaving, '2021 · 待裁决'], [waiting, '2021 · 待裁决']]);
-      assert.deepEqual(await statusOptions(page), ['全部文献 · 3', '待裁决 · 2', '已裁决 · 1']);
+      assert.deepEqual(await statusOptions(page), ['全部文献 · 3', '待裁决 · 2', '草稿 · 0', '已裁决 · 1']);
       assert.equal(await progressText(page), '裁决进度 1 / 3 · 剩余 2');
       const custom = await openReasonFor(page, waiting);
       assert.equal(await custom.inputValue(), PEER_TYPED);
@@ -1191,7 +1198,7 @@ const cardTitleText = page => page.evaluate(() =>
       const sent = (await page.evaluate(() => window.__rfRequests)).slice(before);
       assert.ok(sent.some(request => request.method === 'GET' && /session\?stage=stage1/.test(request.url)),
         'the page asked for the session again by itself');
-      assert.equal(sent.filter(request => request.method === 'POST' && /screening-arbitrations/.test(request.url)).length, 0,
+      assert.equal(sent.filter(request => request.method === 'POST' && /screening-arbitrations\/session\/(item|finish)/.test(request.url)).length, 0,
         'and wrote no decision');
       assert.equal(await custom.inputValue(), PEER_TYPED, 'the typed reason is still in its input');
       assert.equal(await custom.evaluate(node => node === document.activeElement), true,
@@ -1201,9 +1208,9 @@ const cardTitleText = page => page.evaluate(() =>
       assert.deepEqual(await rowMeta(page, decided), { meta: '2021 · 已由他人生效', state: 'peer' });
       assert.deepEqual((await listRows(page)).map(row => row.title), [decided, waiting],
         'the reference the other arbitrator decided differently left the list');
-      assert.deepEqual(await statusOptions(page), ['全部文献 · 2', '待裁决 · 1', '已裁决 · 1'], 'the counts follow');
+      assert.deepEqual(await statusOptions(page), ['全部文献 · 2', '待裁决 · 1', '草稿 · 1', '已裁决 · 1'], 'the counts follow');
       assert.equal(await progressText(page), '裁决进度 1 / 2 · 剩余 1');
-      assert.equal((await badge(page)).text, '第 2 / 2');
+      assert.equal((await badge(page)).text, '2 / 2');
       assert.ok((await page.evaluate(() => document.getElementById('toasts')?.textContent || ''))
         .includes('他人让 1 条裁决生效了，列表已更新。'), 'one line says what happened');
       await custom.type(PEER_MORE, { delay: 12 });
@@ -1211,7 +1218,7 @@ const cardTitleText = page => page.evaluate(() =>
       await shot(page, 'arbws-peer-typing');
       /* The save goes through with the whole reason. */
       const savedFrom = (await page.evaluate(() => window.__rfRequests)).length;
-      await page.getByRole('button', { name: '3 排除', exact: true }).click();
+      await page.locator('#rf-arbitration-confirm').click();
       await waitFor(page, wanted => {
         const row = Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record'))
           .find(entry => entry.querySelector('.rf-reading-record-title')?.textContent === wanted);
@@ -1239,7 +1246,7 @@ const cardTitleText = page => page.evaluate(() =>
       assert.equal(await custom.inputValue(), PEER_TYPED);
       const archived = await adjudicateAll(second.token, own.taskId, own.keys, 'include');
       assert.deepEqual([...archived.workflow.sealed].sort(), [...own.keys].sort(), 'every reference took effect');
-      await page.getByRole('button', { name: '3 排除', exact: true }).click();
+      await page.locator('#rf-arbitration-confirm').click();
       await waitFor(page, () => (document.querySelector('#rf-arbitration-reader .mp-error')?.textContent || '')
         .includes('该条目的仲裁已生效，不能改判。'), 'the refusal is shown');
       const note = page.locator('#rf-arbitration-kept');
@@ -1283,17 +1290,17 @@ const cardTitleText = page => page.evaluate(() =>
         'the badge joins the card once the switch is on', { timeout: 20000 });
       const design = await page.evaluate(() => {
         const node = document.querySelector('#rf-arbitration-card .rfl-design-badge');
-        const firstTag = node.closest('.rf-reader-meta').querySelector('.chip');
+        const year = node.closest('.rf-reader-meta').querySelector('.scr-year');
         return { text: node.textContent, design: node.getAttribute('data-design'), title: node.title,
           aria: node.getAttribute('aria-label'),
-          inFrontOfTheTags: !!firstTag && !!(node.compareDocumentPosition(firstTag) & Node.DOCUMENT_POSITION_FOLLOWING) };
+          besideYear: !!year && year.parentElement === node.parentElement };
       });
       assert.equal(design.text, '综 (Review)', 'the badge says what the screening page says for a systematic review');
       assert.equal(design.design, 'review', 'the badge names the family of the design the server gave');
       assert.equal(design.title, '本地关键词规则判定为「系统综述」（命中：systematic review）。仅供参考，请人工核对。',
         'the hover text is the sentence of the screening page');
       assert.equal(design.aria, '研究设计（本地规则）: 系统综述', 'the badge is named for assistive technology');
-      assert.equal(design.inFrontOfTheTags, true, 'the badge stands in the authors row in front of the year and journal tags');
+      assert.equal(design.besideYear, true, 'the badge stands in the authors row beside the year');
       assert.equal(await designAsks(page), 1, 'the designs were asked for once');
       assert.equal(await cardTitleText(page), 'Workspace Study 24', 'the card on show stayed the card on show');
       await shot(page, 'arbws-design-on');
@@ -1336,6 +1343,7 @@ const cardTitleText = page => page.evaluate(() =>
         () => { const node = document.querySelector('#rf-arbitration-stage'); return !!node && !node.disabled; },
         null, { timeout: 60000 });
       await other.locator('#rf-arbitration-stage').selectOption('stage2');
+      await expandQueue(other);
       await waitFor(other, n => document.querySelectorAll('.rf-reading-records .rf-reading-record').length === n,
         'the second identity sees both conflicts waiting', { arg: STAGE2_CONFLICTS });
       await waitFor(other, () => !!document.querySelector('#rf-arbitration-card'),
@@ -1379,25 +1387,15 @@ const cardTitleText = page => page.evaluate(() =>
          words in the message, if the conflicts do not wait for this identity. */
       assert.ok(((await otherMetas())[1] || '').includes('待裁决'),
         'the paged-to reference waits for this identity: ' + JSON.stringify(await otherMetas()));
-      for (let attempt = 0; attempt < 4; attempt += 1) {
-        await other.keyboard.press('1');
-        try {
-          if (await other.evaluate(() => (((document.querySelectorAll('.rf-reading-records .rf-reading-record-meta')[1] || {}).textContent) || '').includes('已裁决·纳入'))) break;
-        } catch (_) { /* mid-render: press again */ }
-        await other.waitForTimeout(600);
-      }
-      /* The save keeps the card on the same reference, so the card title cannot
-         tell busy from done: wait for the row to read decided instead, so the
-         next key never lands while the page still busy-guards the keyboard. */
+      await other.keyboard.press('1');
+      assert.equal(await posts(), postsBefore, 'selection does not conclude a reference');
+      await other.keyboard.press('Control+Enter');
       await waitFor(other, () => {
         const metas = Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record-meta'))
           .map(node => node.textContent);
-        return (metas[1] || '').includes('已裁决·纳入') ? true
-          : metas.join('|') + ' · posts=' + window.__rfRequests.filter(request =>
-              request.method === 'POST' && request.url.includes('/session/item')).length
-          + ' · active=' + ((document.activeElement || {}).id || (document.activeElement || {}).tagName);
+        return (metas[1] || '').includes('已裁决·纳入');
       }, 'the included row reads decided');
-      /* Left pages back; 3 opens the reason UI; a typed reason and Enter save
+      /* Left pages back; 3 opens the reason UI; a typed reason and Ctrl + Enter save
          the exclusion. */
       await pressUntil(other, 'ArrowLeft',
         seen => document.querySelector('#rf-arbitration-card .scr-title-text')?.textContent === seen,
@@ -1410,13 +1408,11 @@ const cardTitleText = page => page.evaluate(() =>
       }
       await other.locator('#rf-arbitration-reason').selectOption('__custom__');
       await other.locator('#rf-arbitration-custom').fill(keyboardReason);
-      await other.locator('#rf-arbitration-custom').press('Enter');
+      await other.locator('#rf-arbitration-custom').press('Control+Enter');
       await waitFor(other, () => {
         const metas = Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record-meta'))
           .map(node => node.textContent);
-        return (metas[0] || '').includes('已裁决·排除') ? true
-          : metas.join('|') + ' · posts=' + window.__rfRequests.filter(request =>
-              request.method === 'POST' && request.url.includes('/session/item')).length;
+        return (metas[0] || '').includes('已裁决·排除');
       }, 'the excluded row reads decided');
       assert.equal(await posts(), postsBefore + 2, 'the keyboard saved include and exclude');
       const lastBody = JSON.parse(await other.evaluate(() =>
@@ -1583,12 +1579,21 @@ const cardTitleText = page => page.evaluate(() =>
     const reasonTexts = seen => seen.lines.map(line => line.reasons.map(reason => reason.text));
     /* A reference the arbitrator has not concluded yet in this run is concluded from the card; one
        concluded before gets its panel with the answer of the reveal, which takes a moment. */
+    const includeAndReturn = async page => {
+      const title = await cardTitleText(page);
+      await page.locator('#rf-arbitration-include').click();
+      const saved = page.waitForResponse(response => response.url().endsWith('/session/item') && response.ok());
+      await page.locator('#rf-arbitration-confirm').click();
+      await saved;
+      await page.locator('#rf-arbitration-body[aria-busy=false]').waitFor();
+      if (await cardTitleText(page) !== title) await openReasonRow(page,title);
+    };
     const concludeIfWaiting = async page => {
       if (!(await page.locator('#rf-arbitration-include').isVisible().catch(() => false))) {
         await waitFor(page, () => !!document.getElementById('rf-arbitration-reveal'), 'the panel of a reference concluded before', { timeout: 20000 });
         return false;
       }
-      await page.locator('#rf-arbitration-include').click();
+      await includeAndReturn(page);
       await waitFor(page, () => !!document.getElementById('rf-arbitration-reveal'), 'the panel of the original decisions', { timeout: 20000 });
       return true;
     };
@@ -1601,7 +1606,7 @@ const cardTitleText = page => page.evaluate(() =>
       for (const secret of [screenerA.username, screenerB.username, INCLUDE_REASON, EXCLUDE_REASON]) {
         assert.equal(waiting.includes(secret), false, `nothing of the screeners is on the page before the conclusion: ${secret}`);
       }
-      await page.locator('#rf-arbitration-include').click();
+      await includeAndReturn(page);
       await waitFor(page, () => !!document.getElementById('rf-arbitration-reveal'), 'the panel of the original decisions', { timeout: 20000 });
       const decided = await reasonLines(page);
       assert.equal(decided.heading, '原筛选决定', 'the panel is the one of the original decisions');
@@ -1619,7 +1624,7 @@ const cardTitleText = page => page.evaluate(() =>
       /* The third conflict: the first screener included without a reason, so their line has none. */
       await openReasonRow(page, REASON_TITLES[2]);
       assert.equal((await reasonLines(page)).panel, false, 'no panel before the conclusion of the third conflict');
-      await page.locator('#rf-arbitration-include').click();
+      await includeAndReturn(page);
       await waitFor(page, () => !!document.getElementById('rf-arbitration-reveal'), 'the panel of the third conflict', { timeout: 20000 });
       const oneReason = await reasonLines(page);
       assert.deepEqual(reasonTexts(oneReason), [[], [EXCLUDE_REASON]], 'no reason line for the screener who gave none');

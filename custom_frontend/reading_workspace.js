@@ -52,7 +52,7 @@
 
   const dockKey = () => wide.matches ? 'desktopOpen' : 'narrowOpen';
   const preferredDock = view => typeof view.preferences?.[dockKey()]==='boolean'
-    ? view.preferences[dockKey()] : wide.matches;
+    ? view.preferences[dockKey()] : wide.matches && view.stage !== 'arbitration';
 
   function icon(pathData) {
     const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
@@ -198,7 +198,7 @@
        own four words); every other page keeps the shared screening words. */
     const labels = view.source.statusLabels
       ? Object.assign({}, statusLabel, view.source.statusLabels) : statusLabel;
-    const counts = {all:0, pending:0, skip:0, include:0, exclude:0, not_retrieved:0, decided:0};
+    const counts = {all:0, pending:0, skip:0, draft:0, include:0, exclude:0, not_retrieved:0, decided:0};
     let matches = [];
     let start = 0;
     const term = view.search.value.trim().toLocaleLowerCase();
@@ -223,7 +223,7 @@
       if (!view.conditions.matches(row, term)) continue;
       counts.all++;
       counts[state] = (counts[state] || 0) + 1;
-      if (state === 'skip') counts.pending++;
+      if (state === 'skip' || state === 'draft') counts.pending++;
       if (!RFReadingFilters.statusMatches(view.filter.value, state)) continue;
       if (article.zotero_key === active) activeIndex = matches.length;
       matches.push(row);
@@ -393,7 +393,9 @@
     view.toggleLabel.textContent = T('reading.list');
     const label = T(view.open ? 'reading.hide_list' : 'reading.show_list');
     view.toggle.setAttribute('aria-label', label);
-    view.toggle.title = label;
+    view.toggle.title = view.stage === 'arbitration' ? T('reading.list') : label;
+    if (view.stage === 'arbitration' && view.toggle.nextElementSibling?.classList.contains('rf-corner-label'))
+      view.toggle.nextElementSibling.textContent = view.toggle.title;
   }
 
   function setOpen(view, open, animate = false) {
@@ -831,29 +833,41 @@
     }) : null;
     if (offline) offline.textContent = T('保存离线阅读包');
     view.toggleLabel=el('span',{class:'rf-reading-toggle-label'});
-    view.toggle.append(icon('M3 5h18v14H3zM9 5v14'),view.toggleLabel);
+    view.toggle.append(icon(stage === 'arbitration' ? 'M3 5h1M3 12h1M3 19h1M9 5h12M9 12h12M9 19h12'
+      : 'M3 5h18v14H3zM9 5v14'), view.toggleLabel);
     const panelBody=el('div',{class:'rf-reading-list-body'},
       el('div',{class:'rf-reading-filters'},searchField,view.filter),view.notice,view.retry,view.empty,view.list,view.pager);
     view.panel=el('aside',{id:'rf-reading-list-'+stage,class:'rf-reading-list'},
       el('header',{class:'rf-reading-panel-head rf-reading-panel-actions'},view.panelTitle,batch,offline),panelBody);
+    if (stage === 'arbitration') {
+      const close = button('btn b-out sm', () => view.toggle.click());
+      close.textContent = '×';
+      close.setAttribute('aria-label', T('关闭'));
+      view.panel.querySelector('header').append(close);
+    }
     view.dock=el('div',{class:'rf-reading-dock'},view.panel);
     workspace.prepend(view.dock);
     view.toggle.setAttribute('aria-controls',view.panel.id);
     view.toggle.hidden=false;
     view.toggle.addEventListener('click',()=>{
-      setOpen(view,!view.open,true);
+      if (stage === 'arbitration' && !wide.matches && !view.open) view.conditions.close();
+      setOpen(view,!view.open,stage !== 'arbitration');
       saveView(view,{[dockKey()]:view.open});
     });
     view.conditions=RFReadingFilters.mount({stage, workspace, change:()=>reset(),
       facetFields:source.facetFields, glyph:icon('M3 4h18l-7 8v6l-4 2v-8z'),
-      reveal:()=>setOpen(view,true), opened:()=>refreshList(view), searchFacet:()=>queryList(view,{facetOnly:true})});
+      reveal:()=>{if (stage !== 'arbitration' || wide.matches) setOpen(view,true);},
+      opened:()=>{
+        if (stage === 'arbitration' && !wide.matches) setOpen(view,false);
+        refreshList(view);
+      }, searchFacet:()=>queryList(view,{facetOnly:true})});
     view.note=button('btn b-out sm rf-note-trigger',()=>openNote(view));
     view.noteLabel=el('span',{class:'rf-note-label'});
     view.note.append(icon('M5 3h11l3 3v15H5zM16 3v4h3M8 11h8m-8 4h5'),view.noteLabel);
     if (stage==='fulltext') page.querySelector('.ft-decide>.row').append(view.note);
     views.set(stage, view);
     relabel(view);
-    setOpen(view, wide.matches);
+    setOpen(view, wide.matches && stage !== 'arbitration');
   }
 
   function sync(stage) {
@@ -867,7 +881,8 @@
       view.scope = scope;
       view.preferences = savedView(scope);
       view.page = 0;
-      view.filter.value = Object.hasOwn(statusLabel,view.preferences.status) && view.preferences.status!=='completed'
+      view.filter.value = (source.statusOptions?.includes(view.preferences.status) ??
+        Object.hasOwn(statusLabel,view.preferences.status)) && view.preferences.status!=='completed'
         ? view.preferences.status : 'all';
       view.search.value = typeof view.preferences.search==='string' ? view.preferences.search.slice(0,240) : '';
     }
@@ -883,7 +898,11 @@
     /* A list the page keeps in memory reads the tags of all its rows at once (the reader's own):
        the rows show them, and the tag groups of the panel count them. */
     if (!source.features.serverList) window.RFArticleTags?.listTags?.(view.stage, view.rows.map(({article}) => article));
-    if (scopeChanged) setOpen(view,preferredDock(view));
+    if (scopeChanged) {
+      const switchingStage = view.stage === 'arbitration' && wasReady && source.showing();
+      const keepList = switchingStage && view.open && view.preferences?.[dockKey()] == null;
+      setOpen(view, keepList || preferredDock(view));
+    }
     if (source.showing() && currentKey(view) && currentKey(view)!==view.preferences?.key) {
       saveView(view,{key:currentKey(view)});
     }
@@ -965,10 +984,11 @@
     },
     openNote(stage,opener){const view=views.get(stage);if(view)openNote(view,opener);},
     /* The filter panel of a page, opened (the picked tags of a card's title line lead here). */
+    closeFilters(stage) { views.get(stage)?.conditions.close(); },
     openFilters(stage){
       const view=views.get(stage);
       if(!view?.ready)return false;
-      setOpen(view,true);
+      if (stage !== 'arbitration') setOpen(view,true);
       view.conditions.open?.();
       return true;
     },

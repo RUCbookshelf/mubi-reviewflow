@@ -135,10 +135,22 @@
   }
   const viewOf = (tag, group) => ({...tag, group_name: group.name, group_active: group.active});
 
+  function showDefinitions(group, tags) {
+    const dialog = el('dialog', {class:'rf-tags-dialog arb-definitions', 'aria-label':group.name});
+    const close = el('button', {type:'button', class:'btn b-out sm', text:T('关闭'),
+      onclick:() => dialog.close()});
+    dialog.append(el('header', {}, el('h2', {'data-rf-verbatim':'',text:group.name}), close),
+      el('dl', {}, tags.map(tag => [el('dt', {'data-rf-verbatim':'',text:tag.name}),
+        el('dd', {'data-rf-verbatim':'',text:tag.definition || '—'})])));
+    dialog.addEventListener('close', () => dialog.remove(), {once:true});
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+
   function build(state) {
     const rows = rowsOf(state);
     const signature = JSON.stringify(rows.map(([group, tags]) => [group.group_id, group.name, group.selection, group.active,
-      tags.map(tag => [tag.tag_id, tag.name, tag.active])]));
+      tags.map(tag => [tag.tag_id, tag.name, tag.active, tag.definition])]));
     if (state.built === signature) return;
     state.built = signature;
     state.inputs.clear();
@@ -151,6 +163,14 @@
         const input = el('input', {type: single && !locked ? 'radio' : 'checkbox', 'data-tag-id': tag.tag_id});
         if (single && !locked) input.name = 'rf-tags-' + state.page + '-' + group.group_id;
         input.addEventListener('change', () => toggle(state, group, tag, input.checked));
+        if (state.page === 'arbitration' && single && !locked) {
+          input.addEventListener('click', () => {
+            if (state.marks.has(tag.tag_id)) {
+              input.checked = false;
+              toggle(state, group, tag, false);
+            }
+          });
+        }
         state.inputs.set(tag.tag_id, input);
         const words = T('已停用');
         if (locked) {
@@ -160,7 +180,11 @@
         }
         return el('label', {class: 'rf-tags-option'}, input, el('span', {text: tag.name}));
       });
-      return el('div', {class: 'rf-tags-group', role: 'group', 'aria-labelledby': name.id}, name,
+      const header = state.page === 'arbitration'
+        ? el('div', {class:'arb-caption'}, name, el('small',{text:T(single ? '单选' : '多选')}),
+          el('button', {type:'button',class:'btn',text:T('desk.define'),
+            onclick:()=>showDefinitions(group,tags)})) : name;
+      return el('div', {class: 'rf-tags-group', role: 'group', 'aria-labelledby': name.id}, header,
         el('span', {class: 'rf-tags-options'}, ...options));
     }));
   }
@@ -171,6 +195,7 @@
      there is no limit: the block is as short as its rows. Measured once the block is on show: a
      hidden block has no layout to measure. */
   function cap(state) {
+    if (state.page === 'arbitration') return;
     const rows = [...state.groups.children];
     const shown = matchMedia('(max-width: 480px)').matches ? 2 : 3;
     state.groups.style.maxHeight = rows.length > shown ? rows[shown].offsetTop - rows[0].offsetTop + 'px' : '';
@@ -207,6 +232,8 @@
      reader who may manage them finds it while the task has no group yet. */
   function panelEntries() {
     const allowed = canManage();
+    const entry = document.getElementById('rf-arbitration-manage');
+    if (entry) entry.hidden = !allowed;
     for (const page of pages) {
       const panel = document.getElementById('rf-reading-conditions-' + page);
       if (!panel) continue;
@@ -555,6 +582,7 @@
       state.title.textContent = T('标签');
       state.manage.textContent = T('管理标签组');
       state.undo.textContent = T('撤销刚才的修改');
+      if (state.page === 'arbitration') state.built = '';
       if (!state.node.hidden) { state.status.textContent = ''; state.status.hidden = true; sync(state); }
     }
     exportOption();

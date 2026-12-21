@@ -40,7 +40,7 @@ const SCREENER_TAG_B = '只有筛选员乙打过的标签';
 const WORDS = {
   'reading.all': '全部文献',
   'reading.filter_arbitration_reason': '仲裁理由',
-  'reading.filter_results': '显示 {0} / {1} 篇',
+  'desk.count': '{0} / {1} 篇',
 };
 
 const poison = item => Object.assign(item, {
@@ -223,7 +223,6 @@ async function openPage({data = SESSION_ONE(), itemOnlyAnswer = true} = {}) {
     el('h2', {id: 'rf-arbitration-title', tabindex: '-1'}),
     el('p', {class: 'hint', id: 'rf-arbitration-note'}),
     el('div', {class: 'row scr-status', id: 'rf-arbitration-top'},
-      el('span', {class: 'chip', id: 'rf-arbitration-position', hidden: '', text: '—'}),
       el('button', {class: 'btn b-out sm rf-reading-toggle', id: 'arbitrationQueueToggle', type: 'button', hidden: ''}),
       el('button', {class: 'btn b-out sm rf-reading-conditions-toggle', id: 'arbitrationConditionsToggle', type: 'button', hidden: ''})),
     el('div', {class: 'rf-reading-workspace'},
@@ -261,6 +260,9 @@ async function openPage({data = SESSION_ONE(), itemOnlyAnswer = true} = {}) {
     URL: {revokeObjectURL() {}, createObjectURL: () => 'blob:x'},
     URLSearchParams,
     api: async (url, init = {}) => {
+      if (url.endsWith('/session/personal')) {
+        return {version:init.body.version + 1};
+      }
       const sent = {...init, body: init.body ? JSON.parse(JSON.stringify(init.body)) : undefined};
       apiCalls.push({url, ...sent});
       return answers(url, sent);
@@ -283,6 +285,8 @@ async function openPage({data = SESSION_ONE(), itemOnlyAnswer = true} = {}) {
   vm.runInContext(workspaceScript, page, {filename: 'reading_workspace.js'});
   vm.runInContext(reader, page, {filename: 'arbitration_reader.js'});
   page.window.RFArbitrationReader.sync();
+  await flush();
+  document.getElementById('arbitrationQueueToggle').dispatchEvent({type:'click'});
   const list = () => under(body, 'ol.rf-reading-records')[0];
   const rows = () => list().children.map(row => row.children[0]);
   const rowKeys = () => rows().map(row => row.textContent.replace(/\d{4} · .*$/, ''));
@@ -293,14 +297,14 @@ async function openPage({data = SESSION_ONE(), itemOnlyAnswer = true} = {}) {
   const statusSelect = () => under(body, '.rf-reading-list')[0].querySelector('.rf-reading-filters')
     .children.find(child => child.tag === 'select');
   const statusOptions = () => statusSelect().options.map(option => option.textContent);
-  const progressText = () => under(body, '.rf-reader-progress span')[0].textContent;
+  const progressText = () => under(body, 'progress')[0].attrs['aria-label'];
   const badge = () => document.getElementById('rf-arbitration-position').textContent;
   const cardButton = label => {
     const card = under(body, '#rf-arbitration-card')[0];
     return card ? card.querySelectorAll('button').find(button => button.textContent === label) : null;
   };
   const excludeWithReason = async reason => {
-    cardButton('3 排除').dispatchEvent({type: 'click'});
+    cardButton('排除3').dispatchEvent({type: 'click'});
     await flush();
     const select = document.getElementById('rf-arbitration-reason');
     select.value = '__custom__';
@@ -310,7 +314,7 @@ async function openPage({data = SESSION_ONE(), itemOnlyAnswer = true} = {}) {
     custom.value = reason;
     custom.dispatchEvent({type: 'input'});
     await flush();
-    cardButton('3 排除').dispatchEvent({type: 'click'});
+    document.getElementById('rf-arbitration-confirm').dispatchEvent({type:'click'});
     await flush();
   };
   const openConditions = async () => {
@@ -339,7 +343,8 @@ async function openPage({data = SESSION_ONE(), itemOnlyAnswer = true} = {}) {
 
 test('saving asks for only this one, and the row, counts and summary update in place without a refetch', async () => {
   const view = await openPage();
-  view.cardButton('1 纳入').dispatchEvent({type: 'click'});
+  view.body.querySelector('#rf-arbitration-include').dispatchEvent({type:'click'});
+  view.body.querySelector('#rf-arbitration-confirm').dispatchEvent({type:'click'});
   await flush();
   const post = view.apiCalls.find(call => call.url.includes('/screening-arbitrations/session/item'));
   assert.ok(post, 'the save was sent');
@@ -351,8 +356,8 @@ test('saving asks for only this one, and the row, counts and summary update in p
     'the saved row speaks its new word, the others stay as they were');
   assert.equal(view.rows().length, 5, 'the session keeps every row');
   assert.ok(view.progressText().includes('剩余 1'), view.progressText());
-  assert.equal(view.badge(), '第 1 / 5', 'the position badge stays where it was');
-  assert.deepEqual(view.statusOptions(), ['全部文献 · 5', '待裁决 · 1', '已裁决 · 4'],
+  assert.equal(view.badge(), '5 / 5', 'the pager advances to the next pending article');
+  assert.deepEqual(view.statusOptions(), ['全部文献 · 5', '待裁决 · 1', 'desk.draft · 0', '已裁决 · 4'],
     'the status options recount in place');
 });
 
@@ -382,7 +387,8 @@ test('saving an exclusion puts the own reason on the row and into the reasons gr
 
 test('a whole-session answer is recognized and replaces the page wholesale, and stays usable', async () => {
   const view = await openPage({itemOnlyAnswer: false});
-  view.cardButton('1 纳入').dispatchEvent({type: 'click'});
+  view.body.querySelector('#rf-arbitration-include').dispatchEvent({type:'click'});
+  view.body.querySelector('#rf-arbitration-confirm').dispatchEvent({type:'click'});
   await flush();
   const post = view.apiCalls.find(call => call.url.includes('/screening-arbitrations/session/item'));
   assert.equal(post.body.item_only, true, 'the save still asks for only this one');
@@ -390,7 +396,7 @@ test('a whole-session answer is recognized and replaces the page wholesale, and 
     'Conflict four', 'Conflict five'], 'the answer items replace the page wholesale');
   assert.equal(view.rowWords()[0], '已裁决·纳入', 'the saved row shows its new word');
   assert.ok(view.progressText().includes('剩余 1'), view.progressText());
-  assert.equal(view.badge(), '第 1 / 5');
+  assert.equal(view.badge(), '5 / 5');
   assert.equal(view.rows().length, 5, 'the page stays usable');
 });
 
@@ -401,7 +407,10 @@ test('the original screening decisions appear only after the conclusion, with ea
   for (const secret of [SCREENER_A, SCREENER_B, SCREENER_REASON, SCREENER_TAG_A, SCREENER_TAG_B]) {
     assert.ok(!view.wholePageText().includes(secret), `the page leaks screener content: ${secret}`);
   }
-  view.cardButton('1 纳入').dispatchEvent({type: 'click'});
+  view.body.querySelector('#rf-arbitration-include').dispatchEvent({type:'click'});
+  view.body.querySelector('#rf-arbitration-confirm').dispatchEvent({type:'click'});
+  await flush();
+  await view.rows()[0].dispatchEvent({type:'click'});
   await flush();
   const reveal = view.body.querySelector('#rf-arbitration-reveal');
   assert.ok(reveal, 'the reveal panel appears after the conclusion');

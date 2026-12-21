@@ -92,6 +92,7 @@ function el(tag, attrs = {}, ...children) {
     removeEventListener() {},
     append(...items) { for (const item of items.flat(Infinity))
       if (item !== null && item !== undefined) this.children.push(item); },
+    prepend(item) { this.children.unshift(item); },
     replaceChildren(...items) { this.children = [...items]; },
     before(item) { this.before_node = item; },
     contains() { return false; },

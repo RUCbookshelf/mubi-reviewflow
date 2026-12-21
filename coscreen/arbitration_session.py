@@ -1355,6 +1355,63 @@ def open_session(
 # decide / reveal
 # ---------------------------------------------------------------------------
 
+class PersonalDraftChanged(ArbitrationSessionRejected):
+    code = "arbitration_personal_changed"
+
+
+def personal_entries(store_path: StrPath, *, task_id: str, stage: str,
+                     arbitrator_id: str | int) -> dict[str, dict]:
+    """Private working notes are never part of a queue, reveal or archive."""
+    with closing(_read_only_connection(Path(store_path))) as conn:
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                            "AND name='arbitration_personal'").fetchone():
+            return {}
+        rows = conn.execute(
+            "SELECT p.zotero_key,p.choice,p.reason,p.evidence,p.note,p.version "
+            "FROM arbitration_personal p JOIN arbitration_decision d "
+            "USING(task_id, stage, arbitrator_id, zotero_key) "
+            "WHERE p.task_id=? AND p.stage=? AND p.arbitrator_id=?",
+            (_task_id(task_id), _stage(stage), _actor(arbitrator_id)))
+        return {key: dict(choice=choice, reason=reason, evidence=evidence,
+                          note=note, version=version)
+                for key, choice, reason, evidence, note, version in rows}
+
+
+def _check_personal_version(conn: sqlite3.Connection, identity: tuple, expected: int):
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS arbitration_personal ("
+        "task_id TEXT NOT NULL,stage TEXT NOT NULL,arbitrator_id TEXT NOT NULL,"
+        "zotero_key TEXT NOT NULL,choice TEXT NOT NULL,reason TEXT NOT NULL,"
+        "evidence TEXT NOT NULL,note TEXT NOT NULL,version INTEGER NOT NULL,"
+        "PRIMARY KEY(task_id,stage,arbitrator_id,zotero_key))")
+    prior = conn.execute(
+        "SELECT version FROM arbitration_personal WHERE task_id=? AND stage=? "
+        "AND arbitrator_id=? AND zotero_key=?", identity).fetchone()
+    if (prior[0] if prior else 0) != expected:
+        raise PersonalDraftChanged("个人草稿已在其他窗口更新，请重新加载。")
+
+
+def save_personal(store_path: StrPath, *, task_id: str, stage: str,
+                  arbitrator_id: str | int, zotero_key: str, version: int,
+                  choice: str, reason: str, evidence: str, note: str) -> dict:
+    identity = (_task_id(task_id), _stage(stage), _actor(arbitrator_id), _key(zotero_key))
+    with closing(_store_connection(Path(store_path))) as conn, conn:
+        _ensure_schema(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute(
+            "SELECT 1 FROM arbitration_decision WHERE task_id=? AND stage=? "
+            "AND arbitrator_id=? AND zotero_key=?", identity
+        ).fetchone():
+            raise ArbitrationSessionItemNotFound("该文献不在本次仲裁冲突集中。")
+        _check_personal_version(conn, identity, version)
+        conn.execute(
+            "INSERT OR REPLACE INTO arbitration_personal "
+            "(task_id,stage,arbitrator_id,zotero_key,choice,reason,evidence,note,version) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
+            (*identity, choice, reason, evidence, note, version + 1))
+        return {"version": version + 1}
+
+
 def decide(
     store_path: StrPath,
     *,
@@ -1365,6 +1422,7 @@ def decide(
     decision: Any,
     reason: Any = "",
     item_only: bool = False,
+    personal_version: int | None = None,
 ) -> dict[str, Any]:
     """裁决单条冲突（r18 两道闸先行），返回该条的 reveal 载荷。
 
@@ -1401,6 +1459,13 @@ def decide(
             if item is None:
                 raise ArbitrationSessionItemNotFound(
                     "该文献不在本次仲裁冲突集中。", params={"zotero_key": key})
+            if personal_version is not None:
+                identity = (task, stage, actor, key)
+                _check_personal_version(conn, identity, personal_version)
+                conn.execute(
+                    "UPDATE arbitration_personal SET choice='',reason='',version=version+1 "
+                    "WHERE task_id=? AND stage=? AND arbitrator_id=? AND zotero_key=?",
+                    identity)
             now = _now()
             conn.execute(
                 "UPDATE arbitration_decision SET decision=?, reason=?, decided_at=?, revealed=1 "

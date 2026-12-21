@@ -170,19 +170,39 @@ def _clean_export_name(raw: Any, name: str) -> str | None:
     return value
 
 
+def _write_definition(conn: sqlite3.Connection, tag_id: str, value: str) -> None:
+    conn.execute("CREATE TABLE IF NOT EXISTS article_tag_definitions "
+                 "(tag_id TEXT PRIMARY KEY, definition TEXT NOT NULL)")
+    if value:
+        conn.execute("INSERT OR REPLACE INTO article_tag_definitions VALUES (?,?)",
+                     (tag_id, value))
+    else:
+        conn.execute("DELETE FROM article_tag_definitions WHERE tag_id=?", (tag_id,))
+
+
+def _definition(value: Any) -> str:
+    if not isinstance(value, str) or len(value) > 2000:
+        raise _error("article_tags_body_invalid", "article_tags.body_invalid")
+    return value.strip()
+
+
 def _definitions_on(conn: sqlite3.Connection) -> list[dict]:
     """定义按组和组内顺序排好；没有表当作没有定义。"""
     from coscreen import review_workflow as store
 
     if not all(store.has_table(conn, table) for table in _DEFINITION_TABLES):
         return []
+    definitions = (dict(conn.execute("SELECT tag_id,definition FROM article_tag_definitions"))
+                   if store.has_table(conn, "article_tag_definitions") else {})
     tags: dict[str, list[dict]] = {}
     for row in conn.execute(
             "SELECT tag_id,group_id,name,position,active FROM article_tags "
             "ORDER BY position,rowid"):
-        tags.setdefault(row[1], []).append(
-            {"tag_id": row[0], "name": row[2], "position": int(row[3]),
-             "active": bool(row[4])})
+        tag = {"tag_id": row[0], "name": row[2], "position": int(row[3]),
+               "active": bool(row[4])}
+        if row[0] in definitions:
+            tag["definition"] = definitions[row[0]]
+        tags.setdefault(row[1], []).append(tag)
     return [{"group_id": row[0], "name": row[1], "selection": row[2],
              "export_name": row[3], "position": int(row[4]), "active": bool(row[5]),
              "tags": tags.get(row[0], [])}
@@ -760,7 +780,7 @@ def register_article_tag_routes(
                                  user: dict = Depends(require_user)) -> dict:
         _require_on()
         body = _body_dict(body)
-        _only(body, ("name", "selection", "export_name", "tags"))
+        _only(body, ("name", "selection", "export_name", "tags", "definitions"))
         name = _clean_name(body.get("name"))
         if name is None:
             raise _group_name_invalid()
@@ -769,6 +789,10 @@ def register_article_tag_routes(
         if export_name is None:
             raise _export_name_invalid()
         tag_names = _new_tag_names(body.get("tags"))
+        definitions = body.get("definitions", [""] * len(tag_names))
+        if not isinstance(definitions, list) or len(definitions) != len(tag_names):
+            raise _error("article_tags_body_invalid", "article_tags.body_invalid")
+        definitions = [_definition(value) for value in definitions]
         with _manage(task_id, user) as ctx:
             try:
                 with closing(store.connect(ctx.owner_db)) as conn, conn:
@@ -794,11 +818,12 @@ def register_article_tag_routes(
                         "INSERT INTO article_tag_groups VALUES(?,?,?,?,?,?,?,?,?,?)",
                         (group_id, name, normalized, selection, export_name,
                          normalized_export, count, 1, now, now))
-                    conn.executemany(
-                        "INSERT INTO article_tags VALUES(?,?,?,?,?,?,?,?)",
-                        [(uuid.uuid4().hex, group_id, tag_name, tag_normalized, position,
-                          1, now, now)
-                         for position, (tag_name, tag_normalized) in enumerate(tag_names)])
+                    rows = [(uuid.uuid4().hex, group_id, text, norm, pos, 1, now, now)
+                            for pos, (text, norm) in enumerate(tag_names)]
+                    conn.executemany("INSERT INTO article_tags VALUES(?,?,?,?,?,?,?,?)", rows)
+                    for row, definition in zip(rows, definitions):
+                        if definition:
+                            _write_definition(conn, row[0], definition)
                     return {"group": _group(conn, group_id)}
             except sqlite3.IntegrityError as exc:
                 raise _conflict(exc)
@@ -913,7 +938,7 @@ def register_article_tag_routes(
                                user: dict = Depends(require_user)) -> dict:
         _require_on()
         body = _body_dict(body)
-        _only(body, ("name",))
+        _only(body, ("name", "definition"))
         name = _clean_name(body.get("name"))
         if name is None:
             raise _tag_name_invalid()
@@ -932,6 +957,8 @@ def register_article_tag_routes(
                     conn.execute(
                         "INSERT INTO article_tags VALUES(?,?,?,?,?,?,?,?)",
                         (tag_id, group_id, name, normalized, len(group["tags"]), 1, now, now))
+                    if "definition" in body:
+                        _write_definition(conn, tag_id, _definition(body["definition"]))
                     return {"group_id": group_id, "tag": _tag(conn, tag_id)}
             except sqlite3.IntegrityError as exc:
                 raise _conflict(exc)
@@ -943,7 +970,7 @@ def register_article_tag_routes(
                                user: dict = Depends(require_user)) -> dict:
         _require_on()
         body = _body_dict(body)
-        _only(body, ("name", "active"))
+        _only(body, ("name", "active", "definition"))
         if not body:
             raise _error("article_tags_body_invalid", "article_tags.body_invalid")
         name = None if body.get("name") is None else _clean_name(body["name"])
@@ -971,6 +998,8 @@ def register_article_tag_routes(
                         (new_name, normalized,
                          int(current["active"]) if active is None else int(active),
                          _now(), tag_id))
+                    if "definition" in body:
+                        _write_definition(conn, tag_id, _definition(body["definition"]))
                     return {"tag": _tag(conn, tag_id)}
             except sqlite3.IntegrityError as exc:
                 raise _conflict(exc)

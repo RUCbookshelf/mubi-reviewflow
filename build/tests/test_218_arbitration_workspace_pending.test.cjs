@@ -294,7 +294,6 @@ async function openPage({data = SESSION(), withPanel = true} = {}) {
     el('h2', {id: 'rf-arbitration-title', tabindex: '-1'}),
     el('p', {class: 'hint', id: 'rf-arbitration-note'}),
     el('div', {class: 'row scr-status', id: 'rf-arbitration-top'},
-      el('span', {class: 'chip', id: 'rf-arbitration-position', hidden: '', text: '—'}),
       el('button', {class: 'btn b-out sm rf-reading-toggle', id: 'arbitrationQueueToggle', type: 'button', hidden: ''}),
       el('button', {class: 'btn b-out sm rf-reading-conditions-toggle', id: 'arbitrationConditionsToggle', type: 'button', hidden: ''})),
     el('div', {class: 'rf-reading-workspace'},
@@ -348,6 +347,8 @@ async function openPage({data = SESSION(), withPanel = true} = {}) {
   if (withPanel) vm.runInContext(panelFile, page, {filename: 'arbitration_pending.js'});
   vm.runInContext(reader, page, {filename: 'arbitration_reader.js'});
   page.window.RFArbitrationReader.sync();
+  await flush();
+  document.getElementById('arbitrationQueueToggle').dispatchEvent({type:'click'});
   const footer = () => document.getElementById('rf-arbitration-footer');
   const trigger = () => under(body, '#rf-arbitration-pending-toggle')[0] || null;
   const panel = () => under(body, '#rf-arbitration-pending')[0] || null;
@@ -458,11 +459,11 @@ test('each reference carries what to do: the one whose votes changed goes back t
   view.panel().querySelectorAll('button')[0].dispatchEvent({type: 'click'});
   await flush();
   assert.deepEqual(view.apiCalls.slice(before).map(call => [call.method, call.url]),
-    [['GET', '/api/tasks/task-9/screening-arbitrations/session?stage=stage1']],
+    [['GET', '/api/tasks/task-9/screening-arbitrations/session?stage=stage1&include_personal=true']],
     'going back reopens the session from the server for this stage, nothing else');
   assert.equal(view.cardTitle(), 'Conflict two', 'the card lands on the reference that was asked for, not on the first one waiting');
   assert.ok(view.decideButton(), 'the reference waits again: its decision row is on the card');
-  assert.equal(view.badge(), '第 2 / 6', 'the badge names the row it landed on');
+  assert.equal(view.badge(), '2 / 6', 'the badge names the row it landed on');
   assert.equal(view.panel(), null, 'the panel closes when the arbitrator leaves for the reference');
   assert.equal(view.trigger().attrs['aria-expanded'], 'false');
   assert.ok(view.trigger().textContent.startsWith(PENDING_SENTENCE(3)), 'the count follows the reopened session');

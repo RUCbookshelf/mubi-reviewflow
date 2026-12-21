@@ -102,7 +102,7 @@
       }
       const activeSet = settings.sets.find(set => set.set_id === settings.active_set_id);
       if (!activeSet?.terms.length) {
-        surface.legend.textContent = T('highlight.inactive');
+        if (!surface.compact) surface.legend.textContent = T('highlight.inactive');
         return;
       }
       const results = await Promise.all(surface.fields.map(async field => {
@@ -142,9 +142,9 @@
     const fields = [
       {node: nodes.title, plain: nodes.title.textContent, text: article.title || ''},
       {node: nodes.abstract, plain: article.abstract || nodes.abstract.textContent, text: article.abstract || '',
-        label: article.abstract ? '摘要：' : null, placeholder: article.abstract ? null : '（无摘要）'},
+        label: article.abstract && !nodes.compact ? '摘要：' : null, placeholder: article.abstract ? null : '（无摘要）'},
     ];
-    current = {fields, legend};
+    current = {fields, legend, compact:nodes.compact};
     compute(current);
   }
 

@@ -1,7 +1,7 @@
 'use strict';
 /*
  * The filters of the conflict adjudication page: the status narrowing holds the
- * arbitrator's own three views (all / to adjudicate / decided) and each option
+ * arbitrator's own four views (all / to adjudicate / decided) and each option
  * carries its count of the arbitrator's own rows; the quick search narrows by
  * title, DOI, journal and year entirely in the page's memory (no request); the
  * condition groups are worked out from the rows the page already holds — one
@@ -44,7 +44,7 @@ const SCREENER_TAG = '只有筛选员打过的标签';
 /* A few words of the shared dictionary, so the labels read like the page's. */
 const WORDS = {
   'reading.all': '全部文献', 'reading.pending': '待筛（含跳过）',
-  'reading.filter_results': '显示 {0} / {1} 篇',
+  'desk.count': '{0} / {1} 篇',
   'reading.filter_year': '发表年份', 'reading.filter_journal': '刊名 / 出版物',
   'reading.filter_authors': '作者', 'reading.filter_item_type': '文献类型', 'reading.filter_doi': 'DOI',
   'reading.filter_present': '有 DOI', 'reading.filter_missing': '未提供',
@@ -219,7 +219,6 @@ async function openPage({data = SESSION_ONE(), stage2 = SESSION_TWO()} = {}) {
     el('h2', {id: 'rf-arbitration-title', tabindex: '-1'}),
     el('p', {class: 'hint', id: 'rf-arbitration-note'}),
     el('div', {class: 'row scr-status', id: 'rf-arbitration-top'},
-      el('span', {class: 'chip', id: 'rf-arbitration-position', hidden: '', text: '—'}),
       el('button', {class: 'btn b-out sm rf-reading-toggle', id: 'arbitrationQueueToggle', type: 'button', hidden: ''}),
       el('button', {class: 'btn b-out sm rf-reading-conditions-toggle', id: 'arbitrationConditionsToggle', type: 'button', hidden: ''})),
     el('div', {class: 'rf-reading-workspace'},
@@ -257,6 +256,9 @@ async function openPage({data = SESSION_ONE(), stage2 = SESSION_TWO()} = {}) {
     URL: {revokeObjectURL() {}, createObjectURL: () => 'blob:x'},
     URLSearchParams,
     api: async (url, init = {}) => {
+      if (url.endsWith('/session/personal')) {
+        return {version:init.body.version + 1};
+      }
       apiCalls.push({url, init: {...init, body: init.body ? JSON.parse(JSON.stringify(init.body)) : undefined}});
       return answers(url);
     },
@@ -277,6 +279,8 @@ async function openPage({data = SESSION_ONE(), stage2 = SESSION_TWO()} = {}) {
   vm.runInContext(workspaceScript, page, {filename: 'reading_workspace.js'});
   vm.runInContext(reader, page, {filename: 'arbitration_reader.js'});
   page.window.RFArbitrationReader.sync();
+  await flush();
+  document.getElementById('arbitrationQueueToggle').dispatchEvent({type:'click'});
   const list = () => under(body, 'ol.rf-reading-records')[0];
   const rows = () => list().children.map(row => row.children[0]);
   const rowKeys = () => rows().map(row => row.textContent.replace(/\d{4} · .*$/, ''));
@@ -321,11 +325,11 @@ async function openPage({data = SESSION_ONE(), stage2 = SESSION_TWO()} = {}) {
 
 /* ------------------------------------------------------------------ */
 
-test('the status narrowing holds the own three views, each counted on the own rows', async () => {
+test('the status narrowing holds the own four views, each counted on the own rows', async () => {
   const view = await openPage();
-  assert.deepEqual(view.statusOptions().map(([value]) => value), ['all', 'pending', 'decided']);
+  assert.deepEqual(view.statusOptions().map(([value]) => value), ['all', 'pending', 'draft', 'decided']);
   assert.deepEqual(view.statusOptions().map(([, text]) => text),
-    ['全部文献 · 5', '待裁决 · 2', '已裁决 · 3'],
+    ['全部文献 · 5', '待裁决 · 2', 'desk.draft · 0', '已裁决 · 3'],
     'the counts are the arbitrator own rows: the decided option counts include, exclude and in-effect rows');
 });
 
@@ -374,14 +378,14 @@ test('the condition groups: any value within a group, all groups together, every
   await view.pick(years, '2020');
   await view.pick(years, '2021');
   assert.equal(view.rows().length, 2, 'one hit of the group is enough');
-  assert.match(view.resultLine(), /显示 2 \/ 5/);
+  assert.match(view.resultLine(), /2 \/ 5/);
   /* Across groups every named group must match: 2020 or 2021, and BMJ. */
   await view.pick(groups['刊名 / 出版物'], 'bmj');
   assert.equal(view.rows().length, 1, 'the rows must satisfy every group at once');
   assert.deepEqual(view.rowKeys(), ['Conflict two'], 'the surviving row meets both groups');
   /* The status options recount on the narrowed scope. */
   assert.deepEqual(view.statusOptions().map(([, text]) => text),
-    ['全部文献 · 1', '待裁决 · 0', '已裁决 · 1']);
+    ['全部文献 · 1', '待裁决 · 0', 'desk.draft · 0', '已裁决 · 1']);
   /* Clearing brings everything back. */
   view.clearButton().dispatchEvent({type: 'click'});
   await flush();

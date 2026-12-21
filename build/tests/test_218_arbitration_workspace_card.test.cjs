@@ -213,7 +213,6 @@ async function openPage({
     el('h2', {id: 'rf-arbitration-title', tabindex: '-1'}),
     el('p', {class: 'hint', id: 'rf-arbitration-note'}),
     el('div', {class: 'row scr-status', id: 'rf-arbitration-top'},
-      el('span', {class: 'chip', id: 'rf-arbitration-position', hidden: '', text: '—'}),
       el('button', {class: 'btn b-out sm rf-reading-toggle', id: 'arbitrationQueueToggle', type: 'button', hidden: ''}),
       el('button', {class: 'btn b-out sm rf-reading-conditions-toggle', id: 'arbitrationConditionsToggle', type: 'button', hidden: ''})),
     el('div', {class: 'rf-reading-workspace'},
@@ -309,6 +308,10 @@ async function openPage({
       cardPieces.annotations.push({key: article.zotero_key, box});
     }},
     api: async (url, init = {}) => {
+      if (url.endsWith('/session/personal')) {
+        apiCalls.push({url,body:init.body});
+        return {version:init.body.version + 1};
+      }
       apiCalls.push({url, ...init, body: init.body ? JSON.parse(JSON.stringify(init.body)) : undefined});
       return answers(url, init.body ? {...init, body: JSON.parse(JSON.stringify(init.body))} : init);
     },
@@ -332,24 +335,16 @@ async function openPage({
   vm.runInContext(designScript, page, {filename: 'workflow-layout.js (study design part)'});
   vm.runInContext(reader, page, {filename: 'arbitration_reader.js'});
   page.window.RFArbitrationReader.sync();
+  await flush();
+  document.getElementById('arbitrationQueueToggle').dispatchEvent({type:'click'});
   const card = () => under(body, '#rf-arbitration-card')[0];
   const rows = () => under(body, 'ol.rf-reading-records')[0].children.map(row => row.children[0]);
   const authorsRow = () => card() ? (under(card(), '.scr-authors')[0] || null) : null;
   const abstractBox = () => card() ? document.getElementById('rf-arbitration-abstract') : null;
-  const noteDialog = () => under(body, 'dialog.rf-personal-note-dialog')[0];
-  const openNoteDialog = async () => {
-    const noteButton = under(card(), 'button').find(button => button.textContent === '个人笔记');
-    assert.ok(noteButton, 'the card carries the personal note button');
-    noteButton.dispatchEvent({type: 'click'});
-    await flush();
-    const dialog = noteDialog();
-    assert.ok(dialog && dialog.open, 'the note dialog opened');
-    return dialog;
-  };
   const wholePageText = () => body.textContent;
   await flush();
   return {page, S, apiCalls, cardPieces, store, body, card, rows, authorsRow, abstractBox,
-    noteDialog, openNoteDialog, wholePageText, releaseDesigns,
+    wholePageText, releaseDesigns,
     /* The window of another page tells this one that a local preference changed. */
     fireStorage: (key, newValue) => { for (const handler of windowListeners.storage || []) handler({key, newValue}); }};
 }
@@ -418,28 +413,23 @@ test('the abstract marks are stored per user, task and article on this machine',
     'the same user on another task reads no marks');
 });
 
-test('the personal note is stored per user, task and article on this machine', async () => {
+test('an inline personal note saves to the server under this task and stage, leaving local storage untouched', async () => {
   const store = new Map();
   const own = await openPage({store});
-  const dialog = await own.openNoteDialog();
-  const field = under(dialog, 'textarea')[0];
-  assert.equal(field.value, '', 'a fresh note starts empty');
-  field.value = 'This trial fits our review question.';
-  dialog.querySelector('form').dispatchEvent({type: 'submit', preventDefault() {}});
+  const field = own.card().querySelector('#rf-arbitration-personal-note');
+  assert.equal(field.value,'');
+  field.value = 'Private note';
+  field.dispatchEvent({type:'input'});
+  field.dispatchEvent({type:'blur'});
   await flush();
-  const ownKey = 'rf.personal-reading-note.v1:' + JSON.stringify([7, '裁决员', 'task-9', 'K1']);
-  assert.equal(store.get(ownKey), 'This trial fits our review question.',
-    'the note is stored under user + task + article');
-  assert.equal(dialog.open, false, 'the dialog closed after saving');
-  const other = await openPage({store, userId: 8, username: '另一位'});
-  const otherDialog = await other.openNoteDialog();
-  assert.equal(under(otherDialog, 'textarea')[0].value, '', 'another identity reads no note');
-  assert.equal(other.noteDialog().open, true);
-  other.noteDialog().close();
-  const elsewhere = await openPage({store, taskId: 'task-10'});
-  const elsewhereDialog = await elsewhere.openNoteDialog();
-  assert.equal(under(elsewhereDialog, 'textarea')[0].value, '', 'the same user on another task reads no note');
-  elsewhere.noteDialog().close();
+  const post = own.apiCalls.find(call=>call.url.endsWith('/session/personal'));
+  assert.equal(post.url,'/api/tasks/task-9/screening-arbitrations/session/personal');
+  assert.equal(post.body.stage, 'stage1');
+  assert.equal(post.body.zotero_key, 'K1');
+  assert.equal(post.body.note, 'Private note');
+  assert.ok(!Array.from(store.keys()).some(key=>key.startsWith('rf.personal-reading-note.')));
+  const other = await openPage({store, userId:8, username:'另一位'});
+  assert.equal(other.card().querySelector('#rf-arbitration-personal-note').value,'');
 });
 
 test('before a conclusion the card pieces carry nothing of the screeners', async () => {
@@ -486,8 +476,8 @@ test('with the switch on and a classification the card carries the screening pag
     'the badge is named for assistive technology');
   const meta = under(view.card(), '.rf-reader-meta')[0];
   assert.deepEqual(meta.children.map(child => child.className),
-    ['scr-authors', 'rfl-design-badge', 'chip scr-journal', 'chip scr-year', 'chip scr-type', 'chip'],
-    'the badge stands in the authors row, in front of the year and journal tags');
+    ['scr-authors','scr-year','rfl-design-badge'],
+    'the badge stands in the authors row beside the year');
   assert.equal(designAsks(view).length, 1, 'the designs are asked for once');
 });
 
@@ -530,7 +520,7 @@ test('a classification that arrives after the card joins the card on show withou
   await flush();
   assert.equal(badgeOf(view), null, 'the card is shown before the classification is there');
   /* Someone opens the reason form of this reference and starts typing. */
-  under(view.card(), 'button').find(button => button.textContent === '3 排除').dispatchEvent({type: 'click'});
+  under(view.card(), 'button').find(button => button.textContent === '排除3').dispatchEvent({type: 'click'});
   await flush();
   const select = document.getElementById('rf-arbitration-reason');
   select.value = '__custom__';

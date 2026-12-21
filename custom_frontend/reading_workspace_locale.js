@@ -75,4 +75,38 @@
   // These filter labels have a local meaning and must not replace global labels.
   const localOnly = new Set(['filter_item_type', 'filter_missing']);
   RFLang.register(rows.map(([key,...labels]) => Object.assign(labels,{aliases:['reading.' + key], aliasOnly:localOnly.has(key)})));
+  const desk = [
+    ["count","{0} / {1} 篇","{0} / {1}","{0} / {1}","{0} / {1}","{0} / {1}","{0} / {1} 件","{0} / {1}","{0} / {1}","{0} / {1}","{0} / {1}편","{0} / {1}"],
+    ["drafts","其中草稿 {0}","Drafts {0}","Brouillons {0}","Черновики {0}","Borradores {0}","下書き {0}","Rascunhos {0}","Entwürfe {0}","Нацрти {0}","임시 저장 {0}","المسودات {0}"],
+    ["draft","草稿","Draft","Brouillon","Черновик","Borrador","下書き","Rascunho","Entwurf","Нацрт","초안","مسودة"],
+    ["previous","← 上一条","← Previous","← Précédent","← Назад","← Anterior","← 前へ","← Anterior","← Zurück","← Претходни","← 이전","السابق →"],
+    ["next","下一条 →","Next →","Suivant →","Далее →","Siguiente →","次へ →","Próximo →","Weiter →","Следећи →","다음 →","← التالي"],
+    ["todo","下一条未裁决","Next pending","Suivant à trancher","Следующая без решения","Siguiente pendiente","次の未判定","Próximo pendente","Nächster offener Fall","Следећи нерешен","다음 미결 항목","التالي بانتظار الحسم"],
+    ["go","前往","Go to","Aller à","Перейти к","Ir a","移動先","Ir para","Gehe zu","Иди на","이동","انتقل إلى"],
+    ["locate","定位","Go","Aller","Перейти","Ir","移動","Ir","Los","Иди","찾기","انتقال"],
+    ["font","阅读字号","Reading size","Taille du texte","Размер текста","Tamaño del texto","文字サイズ","Tamanho do texto","Schriftgröße","Величина слова","글꼴 크기","حجم الخط"],
+    ["normal","标准字号","Standard size","Texte normal","Обычный","Normal","標準","Padrão","Standard","Стандардна","기본 크기","خط عادي"],
+    ["large","大字号","Large text","Grand texte","Крупный","Grande","大","Grande","Groß","Велика","큰 글씨","خط كبير"],
+    ["small","小字号","Small text","Petit texte","Мелкий","Pequeño","小","Pequeno","Klein","Мала","작은 글씨","خط صغير"],
+    ["judgment","你的裁决","Your decision","Votre décision","Ваше решение","Tu decisión","あなたの判定","Sua decisão","Ihre Entscheidung","Ваша одлука","내 판정","قرارك"],
+    ["filterStatus","裁决状态","Decision status","État de la décision","Статус решения","Estado de decisión","判定状況","Estado da decisão","Entscheidungsstatus","Статус одлуке","판정 상태","حالة القرار"],
+    ["optional","选填","Optional","Facultatif","Необязательно","Opcional","任意","Opcional","Optional","Опционо","선택","اختياري"],
+    ["evidence","原文依据","Supporting passages","Extraits à l’appui","Цитаты из источника","Citas del original","原文の根拠","Trechos de apoio","Textbelege","Цитати из извора","원문 근거","شواهد من النص"],
+    ["quote","引用所选片段","Quote selection","Citer la sélection","Вставить цитату","Citar selección","選択箇所を引用","Citar seleção","Auswahl zitieren","Цитирај избор","선택 영역 인용","اقتباس التحديد"],
+    ["quoteHelp","请先在题名或摘要中选中原文，再点击引用。","Select text in the title or abstract, then quote it.","Sélectionnez un passage du titre ou du résumé à citer.","Выделите текст в заголовке или аннотации для цитирования.","Selecciona texto del título o resumen para citarlo.","タイトルまたは抄録から引用する箇所を選択してください。","Selecione o texto no título ou resumo para citar.","Text im Titel oder Abstract zum Zitieren auswählen.","Изаберите текст у наслову или сажетку за цитирање.","제목이나 초록에서 인용할 부분을 선택하세요.","حدّد نصًا من العنوان أو الملخص ثم اضغط على زر الاقتباس."],
+    ["noteHelp","记录疑点，供稍后查阅。","Note questions for later.","Notez les points à revoir.","Запишите вопросы для проверки.","Anota dudas para después.","後で確認する点を記録します。","Anote dúvidas para depois.","Offene Fragen festhalten.","Забележите питања за касније.","나중에 확인할 내용을 기록하세요.","دوّن ملاحظاتك للرجوع إليها لاحقًا."],
+    ["skip","暂跳","Skip","Passer","Пропустить","Omitir","スキップ","Pular","Überspringen","Прескочи","건너뛰기","تخطّ"],
+    ["confirm","确认并继续 →","Confirm and continue →","Confirmer et continuer →","Подтвердить и далее →","Confirmar y seguir →","確定して次へ →","Confirmar e seguir →","Bestätigen und weiter →","Потврди и настави →","확인 후 계속 →","تأكيد ومتابعة ←"],
+    ["shortcuts","1 / 3 选择，Ctrl + Enter 确认。暂跳保留草稿，不计入已裁决。","Choose with 1 / 3 and confirm with Ctrl + Enter. Skipped drafts stay pending.","1 / 3 pour choisir, Ctrl + Entrée pour confirmer. Les brouillons restent en attente.","1 / 3 — выбор, Ctrl + Enter — подтвердить. Черновики остаются на рассмотрении.","Elige con 1 / 3 y confirma con Ctrl + Intro. Los borradores siguen pendientes.","1 / 3 で選択、Ctrl + Enter で確定。スキップした下書きは未判定のままです。","Escolha com 1 / 3 e confirme com Ctrl + Enter. Rascunhos ficam pendentes.","1 / 3 wählen, Strg + Enter bestätigen. Übersprungene Entwürfe bleiben offen.","Избор 1 / 3, потврда Ctrl + Enter. Прескочени нацрти остају нерешени.","1 / 3 선택, Ctrl + Enter 확인. 건너뛴 초안은 미결 상태로 유지됩니다.","اختر باستخدام 1 / 3 وأكّد باستخدام Ctrl + Enter. تبقى المسودات المتخطاة معلّقة."],
+    ["define","查定义","Definitions","Définitions","Определения","Definiciones","定義を表示","Definições","Definitionen","Дефиниције","정의 보기","التعريفات"],
+    ["definition","定义（选填）","Definition (optional)","Définition (facultatif)","Определение (необязательно)","Definición (opcional)","定義（任意）","Definição (opcional)","Definition (optional)","Дефиниција (опционо)","정의(선택)","التعريف (اختياري)"],
+    ["mode","选择方式","Selection","Sélection","Тип выбора","Selección","選択方法","Seleção","Auswahl","Избор","선택 방식","نوع الاختيار"],
+    ["create","创建并使用","Create and use","Créer et utiliser","Создать и применить","Crear y usar","作成して使用","Criar e usar","Erstellen und nutzen","Направи и користи","만들어 사용","إنشاء واستخدام"],
+    ["visibility","任务成员共用标签组及标签定义。各成员对文献的标记仅本人可见。","Tag groups and definitions are shared across the task. Your article tags are private.","Les groupes et définitions sont communs à la tâche. Vous seul voyez vos marquages.","Группы и определения меток общие для задачи. Ваши отметки видны только вам.","El equipo comparte los grupos y definiciones. Solo tú ves tus marcas.","タググループと定義はタスク内で共有され、各文献への付与は本人にのみ表示されます。","Grupos e definições são comuns à tarefa. Só você vê suas marcações.","Gruppen und Definitionen gelten für die ganze Aufgabe. Ihre Markierungen sind nur für Sie sichtbar.","Групе и дефиниције су заједничке. Само ви видите своје ознаке на радовима.","태그 그룹과 정의는 작업 내에서 공유됩니다. 문헌에 표시한 태그는 본인만 볼 수 있습니다.","يتشارك أعضاء المهمة مجموعات الوسوم وتعريفاتها. وسومك على المراجع مرئية لك وحدك."],
+    ["changed","草稿已在其他窗口更新。请复制当前内容后重新加载。","Draft changed elsewhere. Copy your text before reloading.","Brouillon modifié ailleurs. Copiez votre texte avant de recharger.","Черновик изменён. Скопируйте текст перед перезагрузкой.","Borrador modificado. Copia el texto antes de recargar.","下書きが更新されました。文章をコピーしてから再読み込みしてください。","Rascunho alterado. Copie o texto antes de recarregar.","Entwurf geändert. Text vor dem Neuladen kopieren.","Нацрт је измењен. Копирајте текст пре освежавања.","다른 창에서 수정되었습니다. 새로 고침 전에 복사하세요.","تغيّرت المسودة في نافذة أخرى. انسخ النص قبل إعادة التحميل."],
+    ["failed","个人内容未保存，请重试。","Private changes not saved. Retry.","Échec de l’enregistrement. Réessayez.","Не удалось сохранить. Повторите попытку.","No se guardó. Vuelve a intentarlo.","保存できませんでした。再試行してください。","Falha ao salvar. Tente novamente.","Speichern fehlgeschlagen. Erneut versuchen.","Чување није успело. Покушајте поново.","저장되지 않았습니다. 다시 시도하세요.","تعذّر الحفظ. حاول مجدّدًا."],
+    ["tooLong","原文依据已超出字数限制。","Quotation too long.","Citation trop longue.","Слишком длинная цитата.","Cita demasiado larga.","引用が長すぎます。","Citação muito longa.","Zitat zu lang.","Предугачак цитат.","인용문이 너무 깁니다.","الاقتباس طويل جدًا."]
+  ];
+  RFLang.register(desk.map(([key,...labels]) =>
+    Object.assign(labels,{aliases:['desk.' + key], aliasOnly:true})));
 })();

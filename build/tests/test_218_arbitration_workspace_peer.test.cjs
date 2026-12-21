@@ -305,7 +305,6 @@ async function openPage({data = OPEN(), stage2 = null, visible, library = null, 
     el('h2', {id: 'rf-arbitration-title', tabindex: '-1'}),
     el('p', {class: 'hint', id: 'rf-arbitration-note'}),
     el('div', {class: 'row scr-status', id: 'rf-arbitration-top'},
-      el('span', {class: 'chip', id: 'rf-arbitration-position', hidden: '', text: '—'}),
       el('button', {class: 'btn b-out sm rf-reading-toggle', id: 'arbitrationQueueToggle', type: 'button', hidden: ''}),
       el('button', {class: 'btn b-out sm rf-reading-conditions-toggle', id: 'arbitrationConditionsToggle', type: 'button', hidden: ''})),
     el('div', {class: 'rf-reading-workspace'},
@@ -349,6 +348,9 @@ async function openPage({data = OPEN(), stage2 = null, visible, library = null, 
     URL: {revokeObjectURL() {}, createObjectURL: () => 'blob:x'},
     URLSearchParams,
     api: async (url, init = {}) => {
+      if (url.endsWith('/session/personal')) {
+        return {version:init.body.version + 1};
+      }
       apiCalls.push({url, method: init.method || 'GET', body: init.body});
       /* The answer is what the server holds at the moment of the question. */
       const answer = answers(url, init);
@@ -371,13 +373,15 @@ async function openPage({data = OPEN(), stage2 = null, visible, library = null, 
   if (withPanel) vm.runInContext(panelFile, page, {filename: 'arbitration_pending.js'});
   vm.runInContext(reader, page, {filename: 'arbitration_reader.js'});
   page.window.RFArbitrationReader.sync();
+  await flush();
+  document.getElementById('arbitrationQueueToggle').dispatchEvent({type:'click'});
   const list = () => under(body, 'ol.rf-reading-records')[0];
   const rows = () => list().children.map(entry => entry.children[0]);
   const rowTexts = () => rows().map(row => row.textContent);
   const rowStates = () => rows().map(row => row.dataset.status);
   const statusOptions = () => under(body, '.rf-reading-filters')[0].children.find(child => child.tag === 'select')
     .options.map(option => option.textContent);
-  const progress = () => under(body, '.rf-reader-progress span')[0].textContent;
+  const progress = () => under(body, 'progress')[0].attrs['aria-label'];
   const card = () => under(body, '#rf-arbitration-card')[0] || null;
   const cardTitle = () => under(card(), '.scr-title')[0].textContent;
   const reasonBox = () => under(body, '#rf-arbitration-reason')[0] || null;
@@ -423,7 +427,7 @@ async function openPage({data = OPEN(), stage2 = null, visible, library = null, 
 test('another arbitrator makes a reference take effect: the reason being typed stays, in the same input, with the focus', async () => {
   const view = await openPage();
   assert.equal(view.cardTitle(), 'Conflict two', 'the page starts on the first reference waiting');
-  view.click(view.buttonIn(view.card(), '3 排除'));
+  view.click(view.buttonIn(view.card(), '排除3'));
   view.type(TYPED);
   const box = view.reasonBox(), card = view.card(), stageSelect = view.stageSelect();
   assert.equal(document.activeElement, box, 'the arbitrator is typing in the reason');
@@ -436,8 +440,8 @@ test('another arbitrator makes a reference take effect: the reason being typed s
   assert.equal(box.disabled, false, 'the input stays usable');
   assert.equal(document.activeElement, box, 'the focus never leaves the input');
   assert.equal(view.cardTitle(), 'Conflict two', 'the arbitrator stays on the reference they were typing for');
-  assert.equal(view.badge(), '第 3 / 3', 'the position follows the shorter list');
-  assert.equal(view.buttonIn(view.card(), '3 排除').disabled, false, 'the save can still be pressed');
+  assert.equal(view.badge(), '3 / 3', 'the position follows the shorter list');
+  assert.equal(view.card().querySelector('#rf-arbitration-confirm').disabled, false, 'the save can still be pressed');
   assert.equal(view.sessionGets(), 2, 'one question was asked, nothing else');
   assert.equal(view.apiCalls.filter(call => call.method === 'POST').length, 0, 'nothing was written');
 });
@@ -462,20 +466,20 @@ test('the row of the reference that took effect says whose doing it was; a refer
 
 test('the counts follow the new answer: the narrowing options, the progress and the position', async () => {
   const view = await openPage();
-  assert.deepEqual(view.statusOptions(), ['reading.all · 4', '待裁决 · 2', '已裁决 · 2']);
+  assert.deepEqual(view.statusOptions(), ['reading.all · 4', '待裁决 · 2', 'desk.draft · 0', '已裁决 · 2']);
   assert.equal(view.progress(), '裁决进度 2 / 4 · 剩余 2');
-  assert.equal(view.badge(), '第 3 / 4');
+  assert.equal(view.badge(), '3 / 4');
   view.state.stage1 = AFTER();
   await view.ask();
-  assert.deepEqual(view.statusOptions(), ['reading.all · 3', '待裁决 · 1', '已裁决 · 2'],
+  assert.deepEqual(view.statusOptions(), ['reading.all · 3', '待裁决 · 1', 'desk.draft · 0', '已裁决 · 2'],
     'the reference that left is not counted any more; the one in effect by someone else counts as decided');
   assert.equal(view.progress(), '裁决进度 2 / 3 · 剩余 1');
-  assert.equal(view.badge(), '第 3 / 3', 'the reference on show is now the last of three');
+  assert.equal(view.badge(), '3 / 3', 'the reference on show is now the last of three');
 });
 
 test('an answer that changed nothing touches nothing and says nothing', async () => {
   const view = await openPage();
-  view.click(view.buttonIn(view.card(), '3 排除'));
+  view.click(view.buttonIn(view.card(), '排除3'));
   view.type(TYPED);
   const card = view.card(), stageSelect = view.stageSelect();
   assert.equal(await view.ask(), false);
@@ -506,10 +510,11 @@ test('with nothing typed, a refused save reloads the page the way it did before'
   assert.equal(view.cardTitle(), 'Conflict two');
   view.state.onPost = () => { throw refusal(); };
   view.state.stage1 = GONE();
-  view.click(view.buttonIn(view.card(), '1 纳入'));
+  view.click(view.card().querySelector('#rf-arbitration-include'));
+  view.click(view.card().querySelector('#rf-arbitration-confirm'));
   await flush();
   assert.deepEqual(view.apiCalls.slice(-3).map(call => [call.method, call.url.split('/api/tasks/task-9')[1]]),
-    [['POST', '/screening-arbitrations/session/item'], ['GET', '/screening-arbitrations/session?stage=stage1'],
+    [['POST', '/screening-arbitrations/session/item'], ['GET', '/screening-arbitrations/session?stage=stage1&include_personal=true'],
       ['GET', '/screening-arbitrations/session/reveal?stage=stage1&zotero_key=K0']],
     'the refusal makes the page ask for the session again and land on a decided reference');
   assert.equal(view.alert()?.textContent, FINALIZED_NOTE, 'the refusal is shown');
@@ -521,11 +526,11 @@ test('with nothing typed, a refused save reloads the page the way it did before'
 
 test('the reference being typed on was the one that took effect and left: the text is shown, never dropped', async () => {
   const view = await openPage();
-  view.click(view.buttonIn(view.card(), '3 排除'));
+  view.click(view.buttonIn(view.card(), '排除3'));
   view.type(TYPED);
   view.state.onPost = () => { throw refusal(); };
   view.state.stage1 = GONE();
-  view.click(view.buttonIn(view.card(), '3 排除'));
+  view.click(view.card().querySelector('#rf-arbitration-confirm'));
   await flush();
   assert.equal(view.apiCalls.filter(call => call.method === 'POST').length, 1, 'the save was asked for once');
   assert.equal(view.alert()?.textContent, FINALIZED_NOTE);
@@ -549,11 +554,11 @@ test('the reference being revised was made effective with the conclusion it alre
   view.click(view.rows()[1]);
   await flush();
   view.click(view.buttonIn(view.card(), '改判'));
-  view.click(view.buttonIn(view.card(), '3 排除'));
+  view.click(view.buttonIn(view.card(), '排除3'));
   view.type(TYPED);
   view.state.onPost = () => { throw refusal(); };
   view.state.stage1 = AFTER();
-  view.click(view.buttonIn(view.card(), '3 排除'));
+  view.click(view.card().querySelector('#rf-arbitration-confirm'));
   await flush();
   assert.equal(view.cardTitle(), 'Conflict one', 'the reference is still in the list');
   assert.equal(view.rowTexts()[1], `Conflict one2020 · ${PEER_WORD}`, 'and named as made effective by someone else');
@@ -565,7 +570,7 @@ test('the reference being revised was made effective with the conclusion it alre
 
 test('with the reason library the typed reason stays chosen and written', async () => {
   const view = await openPage({library: {entries: [{id: 1, text: '研究设计不对'}]}});
-  view.click(view.buttonIn(view.card(), '3 排除'));
+  view.click(view.buttonIn(view.card(), '排除3'));
   const select = view.reasonBox();
   assert.equal(select.tag, 'select', 'the reason comes from the library');
   select.value = '__custom__';
@@ -587,7 +592,7 @@ test('a refused archive while a revision is being typed reloads the page and kee
   view.click(view.rows()[1]);
   await flush();
   view.click(view.buttonIn(view.card(), '改判'));
-  view.click(view.buttonIn(view.card(), '3 排除'));
+  view.click(view.buttonIn(view.card(), '排除3'));
   view.type(TYPED);
   const card = view.card();
   view.state.onPost = () => { throw Object.assign(new Error('still waiting'), {status: 409,
@@ -597,7 +602,7 @@ test('a refused archive while a revision is being typed reloads the page and kee
   assert.notEqual(view.card(), card, 'the page reloaded: the card is drawn again');
   assert.equal(view.cardTitle(), 'Conflict one', 'on the same reference');
   assert.equal(view.reasonBox().value, TYPED, 'the text is back in the reason input');
-  assert.equal(view.buttonIn(view.card(), '3 排除').disabled, false, 'the form is still open and can be saved');
+  assert.equal(view.card().querySelector('#rf-arbitration-confirm').disabled, false, 'the form is still open and can be saved');
   assert.equal(view.kept(), null, 'nothing had to be held back');
   assert.equal(view.alert()?.textContent, 'still waiting', 'the refusal is shown');
 });
@@ -640,7 +645,8 @@ test('an answer asked for before this page wrote something is dropped', async ()
   await flush();
   assert.equal(view.sessionGets(), 2, 'the question went out');
   /* Meanwhile the arbitrator includes the reference on show: the page writes. */
-  view.click(view.buttonIn(view.card(), '1 纳入'));
+  view.click(view.card().querySelector('#rf-arbitration-include'));
+  view.click(view.card().querySelector('#rf-arbitration-confirm'));
   await flush();
   assert.equal(view.rowTexts()[2], 'Conflict two2021 · 已裁决·纳入');
   release();
@@ -653,11 +659,11 @@ test('an answer asked for before this page wrote something is dropped', async ()
 
 test('the page does not ask while one of its own requests is in flight, and a failed ask says nothing', async () => {
   const view = await openPage();
-  view.click(view.buttonIn(view.card(), '3 排除'));
+  view.click(view.buttonIn(view.card(), '排除3'));
   view.type(TYPED);
   let release;
   view.state.holdPost = new Promise(resolve => { release = resolve; });
-  view.click(view.buttonIn(view.card(), '3 排除'));
+  view.click(view.card().querySelector('#rf-arbitration-confirm'));
   await flush();
   assert.equal(await view.ask(), false);
   assert.equal(await view.look(), false);

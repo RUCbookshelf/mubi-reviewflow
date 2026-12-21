@@ -129,11 +129,15 @@
     const input = field(T('新标签的名字'));
     input.setAttribute('data-focus', key + ':add');
     const add = el('form', {class: 'rf-tags-add-tag'}, input, el('button', {type: 'submit', class: 'btn b-out sm', text: T('添加标签')}));
+    const definition = field(T('desk.definition'), '2000');
+    if (S.page === 'arbitration') input.after(definition);
     add.addEventListener('submit', event => {
       event.preventDefault();
       /* Nothing typed: nothing asked. */
       if (!input.value.trim()) return;
-      run(() => api(root() + '/groups/' + group.group_id + '/tags', {method: 'POST', body: {name: input.value.trim()}}));
+      const body = {name:input.value.trim()};
+      if (definition.value.trim()) body.definition = definition.value;
+      run(() => api(root() + '/groups/' + group.group_id + '/tags', {method:'POST', body}));
     });
     return el('li', {class: 'rf-tags-manage-group' + (group.active ? '' : ' is-off'), 'data-group': group.group_id}, row,
       el('ul', {class: 'rf-tags-manage-tags'}, ...group.tags.map((tag, index) => tagNode(group, tag, index, group.tags.length))), add);
@@ -143,13 +147,21 @@
     const key = 't:' + tag.tag_id;
     const [up, down] = movers(key, index, count, step => run(() => api(root() + '/groups/' + group.group_id + '/tags/reorder',
       {method: 'POST', body: {tag_ids: order(group.tags, item => item.tag_id, index, step)}})));
+    const details = el('details', {class:'arb-tag-edit'});
+    if (S.page === 'arbitration') {
+      const definition = field(T('desk.definition'), '2000');
+      definition.value = tag.definition || '';
+      const save = control(T('保存'), () => run(() => api(root() + '/tags/' + tag.tag_id,
+        {method:'PATCH', body:{definition:definition.value}})), key + ':definition');
+      details.append(el('summary',{text:T('desk.definition')}), definition, save);
+    }
     return el('li', {class: 'rf-tags-manage-tag' + (tag.active ? '' : ' is-off')}, up, down,
       renaming === key ? renameForm(tag.name, value => saveName(key, () => api(root() + '/tags/' + tag.tag_id,
         {method: 'PATCH', body: {name: value.trim()}})), key) : named(tag.name),
       offWord(tag),
       control(T('改名'), () => startRename(key), key + ':rename'),
       control(switchWord(tag), () => run(() => api(root() + '/tags/' + tag.tag_id,
-        {method: 'PATCH', body: {active: !tag.active}})), key + ':switch'));
+        {method: 'PATCH', body: {active: !tag.active}})), key + ':switch'), S.page === 'arbitration' ? details : null);
   }
 
   function newGroupForm() {
@@ -166,13 +178,44 @@
       el('label', {}, el('span', {text: T('标签组的名字')}), name),
       el('label', {}, el('span', {text: T('每条文献能选几个')}), several),
       el('label', {}, el('span', {text: T('导出用的名字')}), exportName), submit);
+    const entries = el('div', {class:'arb-tag-entries'});
+    const append = () => {
+      const row = el('div', {class:'arb-tag-entry'}, field(T('新标签的名字')), field(T('desk.definition'), '2000'),
+        control('×', () => row.remove(), 'new:remove'));
+      row.lastElementChild.setAttribute('aria-label', T('移除'));
+      entries.append(row);
+    };
+    const reset = () => { entries.replaceChildren(); append(); append(); };
+    if (S.page === 'arbitration') {
+      reset();
+      exportName.parentElement.hidden = true;
+      several.previousElementSibling.textContent = T('desk.mode');
+      form.prepend(el('h3', {text:T('新建标签组')}));
+      const cancel = control(T('取消'), () => dialog.close(), 'new:cancel');
+      submit.textContent = T('desk.create');
+      submit.before(entries, control('+ ' + T('添加标签'), append, 'new:add'), cancel);
+    }
     form.addEventListener('submit', event => {
       event.preventDefault();
       /* Without an export name the server uses the display name. Nothing typed as a name: nothing asked. */
       if (!name.value.trim()) { name.focus(); return; }
       const body = {name: name.value.trim(), selection: several.value};
       if (exportName.value.trim()) body.export_name = exportName.value.trim();
-      run(() => api(root() + '/groups', {method: 'POST', body}), () => { name.value = ''; exportName.value = ''; });
+      if (S.page === 'arbitration') {
+        body.tags = [];
+        body.definitions = [];
+        for (const row of entries.children) {
+          const [tag, definition] = row.querySelectorAll('input');
+          if (!tag.value.trim() && !definition.value.trim()) continue;
+          if (!tag.value.trim()) { tag.focus(); return; }
+          body.tags.push(tag.value.trim());
+          body.definitions.push(definition.value.trim());
+        }
+      }
+      run(() => api(root() + '/groups', {method: 'POST', body}), () => {
+        name.value = ''; exportName.value = '';
+        if (S.page === 'arbitration') reset();
+      });
     });
     return form;
   }
@@ -181,7 +224,18 @@
   function draw(focus = '') {
     const key = focus || (dialog.contains(document.activeElement) ? document.activeElement.dataset.focus : '');
     const groups = tags().groups();
-    list.replaceChildren(...groups.map((group, at) => groupNode(group, at, groups.length)));
+    list.replaceChildren(...groups.map((group, at) => {
+      const item = groupNode(group, at, groups.length);
+      if (S.page === 'arbitration') {
+        const details = el('details', {}, el('summary', {}, named(group.name),
+          el('small',{text:T(group.selection === 'single' ? '单选' : '多选') + ' · ' + group.tags.length}),
+          el('span',{text:T('desk.define')})), ...Array.from(item.children));
+        details.open = !!key && (key.startsWith('g:' + group.group_id)
+          || group.tags.some(tag => key.startsWith('t:' + tag.tag_id)));
+        item.append(details);
+      }
+      return item;
+    }));
     busy = false;
     dialog.removeAttribute('aria-busy');
     refocus(key);
@@ -189,7 +243,7 @@
 
   function relabel() {
     dialog.querySelector('h2').textContent = T('管理标签组');
-    dialog.querySelector('.hint').textContent = T(hintKey);
+    dialog.querySelector('.hint').textContent = T(S.page === 'arbitration' ? 'desk.visibility' : hintKey);
     dialog.querySelector('.rf-tags-manage-close').textContent = T('关闭');
     draw();
   }
@@ -207,7 +261,11 @@
     const close = control(T('关闭'), () => dialog.close(), 'close');
     close.classList.add('rf-tags-manage-close');
     dialog.append(el('header', {}, el('h2', {id: 'rf-tags-dialog-title', text: T('管理标签组')}), close),
-      el('p', {class: 'hint'}), status, newGroupForm(), list);
+      el('p', {class:'hint'}), status, newGroupForm(), list);
+    if (S.page === 'arbitration') {
+      dialog.classList.add('arb-tag-manager');
+      dialog.querySelector('.rf-tags-new-group').before(list);
+    }
     /* Escape ends a name being changed first; while the server is asked it ends nothing. */
     dialog.addEventListener('cancel', event => {
       if (busy) { event.preventDefault(); return; }

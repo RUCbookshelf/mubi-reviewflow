@@ -75,6 +75,17 @@ class SessionDecideIn(BaseModel):
     reason: str | None = Field(default=None, max_length=100_000)
     #: 页面明说「只回这一条」时不带队列。老页面不带这个字段，照旧拿到整份会话。
     item_only: bool = False
+    personal_version: int | None = Field(default=None, ge=0)
+
+
+class SessionPersonalIn(BaseModel):
+    stage: Literal["stage1", "stage2"]
+    zotero_key: str = Field(min_length=1, max_length=300)
+    version: int = Field(ge=0)
+    choice: Literal["", "include", "exclude"]
+    reason: str = Field(max_length=100_000)
+    evidence: str = Field(max_length=20_000)
+    note: str = Field(max_length=20_000)
 
 
 class SessionStageIn(BaseModel):
@@ -209,6 +220,7 @@ def register_arbitration_session_routes(
     def get_arbitration_session(
         task_id: str,
         stage: Literal["stage1", "stage2"] = "stage1",
+        include_personal: bool = False,
         user: dict = Depends(require_user),
     ) -> dict:
         """打开/恢复逐条裁决会话（队列零泄露；已完成会话没有新冲突时冻结返回）。
@@ -255,11 +267,26 @@ def register_arbitration_session_routes(
                         task_writes.note_untouched()
                 _mark_finalized(payload,
                                 set(sealed) | set(payload["workflow"]["sealed"]))
+            if include_personal:
+                payload["personal"] = session_mod.personal_entries(
+                    store, task_id=info.task_id, stage=stage, arbitrator_id=user["user_id"])
         except HTTPException:
             raise
         except Exception as exc:  # noqa: BLE001 —— 统一结构化映射，绝不 500
             raise _session_error(exc) from exc
         return payload
+
+    @app.post(_SESSION_PATH + "/personal")
+    def save_arbitration_personal(task_id: str, body: SessionPersonalIn,
+                                  user: dict = Depends(require_user)) -> dict:
+        info, store = _context(task_id, user)
+        try:
+            return session_mod.save_personal(
+                store, task_id=info.task_id, stage=body.stage, arbitrator_id=user["user_id"],
+                zotero_key=body.zotero_key, version=body.version, choice=body.choice,
+                reason=body.reason, evidence=body.evidence, note=body.note)
+        except Exception as exc:
+            raise _session_error(exc) from exc
 
     @app.post(_SESSION_PATH + "/item")
     def decide_arbitration_session_item(
@@ -286,6 +313,7 @@ def register_arbitration_session_routes(
                 decision=body.decision,
                 reason=body.reason,
                 item_only=session_mod.list_detail_on() and body.item_only,
+                personal_version=body.personal_version,
             )
             if isinstance(payload.get("reveal"), dict):
                 payload["reveal"] = _with_screener_tags(payload["reveal"], info)

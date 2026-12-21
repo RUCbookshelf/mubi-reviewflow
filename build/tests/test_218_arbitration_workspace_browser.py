@@ -101,6 +101,14 @@ class ArbitrationWorkspaceBrowserTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("REVIEWFLOW_PLAYWRIGHT") and os.environ.get("PLAYWRIGHT_BROWSERS_PATH"),
                          "playwright runtime not configured")
     def test_arbitration_workspace_browser_acceptance(self):
+        self._run_browser(CJS, EXPECTED_CHECKS)
+
+    @unittest.skipUnless(os.environ.get("REVIEWFLOW_PLAYWRIGHT") and os.environ.get("PLAYWRIGHT_BROWSERS_PATH"),
+                         "playwright runtime not configured")
+    def test_arbitration_desk(self):
+        self._run_browser(CJS.with_name("test_218_arbitration_desk_browser.cjs"), 1)
+
+    def _run_browser(self, script, checks):
         node = _node_exe()
         if node is None:
             self.skipTest("node is not available")
@@ -123,14 +131,14 @@ class ArbitrationWorkspaceBrowserTests(unittest.TestCase):
             env = {**os.environ,
                    "REVIEWFLOW_ARBWS_URL": f"http://127.0.0.1:{port}",
                    "REVIEWFLOW_ARBWS_ARTIFACTS": str(artifacts)}
-            result = subprocess.run([node, str(CJS)], cwd=str(REPO), env=env,
+            result = subprocess.run([node, str(script)], cwd=str(REPO), env=env,
                                     capture_output=True, text=True, encoding="utf-8", errors="replace",
                                     timeout=1500)
             output = (result.stdout or "") + (result.stderr or "")
             self.assertEqual(result.returncode, 0,
                              "arbitration workspace browser acceptance failed:\n" + output[-8000:])
-            self.assertIn(f'"checks":{EXPECTED_CHECKS}', output,
-                          f"all {EXPECTED_CHECKS} browser checks must run:\n" + output[-4000:])
+            self.assertIn(f'"checks":{checks}', output,
+                          f"all {checks} browser checks must run:\n" + output[-4000:])
             self.assertIn('"failed":0', output, "no check may fail:\n" + output[-4000:])
         finally:
             _stop(server, server_log)

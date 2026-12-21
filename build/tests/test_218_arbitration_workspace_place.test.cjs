@@ -186,7 +186,7 @@ async function openPage({
       if (body2.decision === 'exclude') saved.reason = body2.reason || '';
       return {stage: data.stage, status: data.status, snapshot_id: data.snapshot_id,
         summary: {total: data.items.length, decided: 2, remaining: data.items.length - 2},
-        item: saved, reveal: revealFor(body2.zotero_key)};
+        item: saved, reveal: {zotero_key:body2.zotero_key, decision:body2.decision, screeners:[]}};
     }
     if (url.includes('/screening-arbitrations/session/reveal')) {
       const key = new URLSearchParams(url.split('?')[1]).get('zotero_key');
@@ -204,7 +204,6 @@ async function openPage({
     el('h2', {id: 'rf-arbitration-title', tabindex: '-1'}),
     el('p', {class: 'hint', id: 'rf-arbitration-note'}),
     el('div', {class: 'row scr-status', id: 'rf-arbitration-top'},
-      el('span', {class: 'chip', id: 'rf-arbitration-position', hidden: '', text: '—'}),
       el('button', {class: 'btn b-out sm rf-reading-toggle', id: 'arbitrationQueueToggle', type: 'button', hidden: ''}),
       el('button', {class: 'btn b-out sm rf-reading-conditions-toggle', id: 'arbitrationConditionsToggle', type: 'button', hidden: ''})),
     el('div', {class: 'rf-reading-workspace'},
@@ -251,6 +250,9 @@ async function openPage({
     URL: {revokeObjectURL() {}, createObjectURL: () => 'blob:x'},
     URLSearchParams,
     api: async (url, init = {}) => {
+      if (url.endsWith('/session/personal')) {
+        return {version:init.body.version + 1};
+      }
       const sent = init.body ? {...init, body: JSON.parse(JSON.stringify(init.body))} : init;
       apiCalls.push({url, ...sent});
       return answers(url, sent);
@@ -273,6 +275,8 @@ async function openPage({
   vm.runInContext(workspaceScript, page, {filename: 'reading_workspace.js'});
   vm.runInContext(reader, page, {filename: 'arbitration_reader.js'});
   page.window.RFArbitrationReader.sync();
+  await flush();
+  document.getElementById('arbitrationQueueToggle').dispatchEvent({type:'click'});
   const card = () => under(body, '#rf-arbitration-card')[0];
   const cardTitle = () => card() ? under(card(), '.scr-title-text')[0].textContent : null;
   const rows = () => under(body, 'ol.rf-reading-records')[0].children.map(row => row.children[0]);
@@ -350,13 +354,15 @@ test('the keyboard keeps 1 include, 3 exclude, left and right paging, and 2 does
   assert.equal(view.cardTitle(), 'Conflict one', 'the left arrow pages back');
   /* 1 includes the reference on the card. */
   view.pressKey('1');
+  assert.equal(view.apiCalls.some(call=>call.url.endsWith('/session/item')),false);
+  view.body.querySelector('#rf-arbitration-confirm').dispatchEvent({type:'click'});
   await flush();
   const post = view.apiCalls.find(call => call.url.includes('/screening-arbitrations/session/item'));
   assert.ok(post && post.body.decision === 'include' && post.body.zotero_key === 'K1',
     'the 1 key includes the reference on the card');
   assert.equal(view.rowTitles().filter(title => title === 'Conflict one').length, 1);
   /* 3 opens the reason UI on a pending reference, Escape closes it. */
-  view.pressKey('ArrowRight');
+  assert.equal(view.cardTitle(), 'Conflict two', 'confirmation advances to the next pending item');
   await flush();
   const before = view.apiCalls.length;
   view.pressKey('3');
@@ -402,21 +408,21 @@ const countOptions = view => under(under(view.body, '.rf-reading-filters')[0], '
 test('while the new stage is loading, the list, its counts and the position badge let go of the old stage', async () => {
   const view = await openPage({holdStage2: true});
   assert.equal(view.rows().length, 3, 'the first stage lists its references');
-  assert.equal(positionBadge(view).textContent, '第 1 / 3', 'the position badge speaks of the first stage');
+  assert.equal(positionBadge(view).textContent, '1 / 3', 'the position badge speaks of the first stage');
   const select = view.stageSelect();
   select.value = 'stage2';
   select.dispatchEvent({type: 'change'});
   await flush();
   assert.equal(view.rows().length, 0, 'the rows of the old stage are gone while the new one loads');
   assert.equal(listSentence(view), '正在载入文献队列…', 'the list says that it is loading');
-  assert.equal(positionBadge(view).hidden, true, 'the position badge of the old stage is gone');
+  assert.equal(positionBadge(view), null, 'the position badge of the old stage is gone');
   assert.ok(countOptions(view).every(text => !/ · \d+$/.test(text)),
     'the counts of the old stage are gone: ' + countOptions(view).join(' | '));
   assert.equal(view.card() || null, null, 'no card of the old stage is left');
   view.releaseStage();
   await flush();
   assert.equal(view.rows().length, 2, 'the rows of the new stage arrive');
-  assert.equal(positionBadge(view).textContent, '第 1 / 2', 'the position badge follows the new stage');
+  assert.equal(positionBadge(view).textContent, '1 / 2', 'the position badge follows the new stage');
   assert.ok(countOptions(view)[0].endsWith(' · 2'), 'the counts follow too: ' + countOptions(view)[0]);
 });
 
@@ -431,7 +437,7 @@ test('when the new stage cannot be fetched, the list says what the card says', a
   const alert = under(view.body, '.mp-error')[0];
   assert.equal(alert.textContent, '无法连接服务器，请稍后再试。', 'the card names the failure');
   assert.equal(listSentence(view), alert.textContent, 'the list names the same failure');
-  assert.equal(positionBadge(view).hidden, true, 'the position badge is gone');
+  assert.equal(positionBadge(view), null, 'the position badge is gone');
   /* The way back is the same for both. */
   assert.ok(under(view.body, 'button').some(button => button.textContent === '重新载入裁决会话'),
     'the page offers to load the session again');

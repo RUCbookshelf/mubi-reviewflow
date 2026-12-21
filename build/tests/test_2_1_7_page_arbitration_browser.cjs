@@ -393,19 +393,21 @@ async function readerDecideEvery(page) {
   for (let guard = 0; guard < 20; guard += 1) {
     if (await page.locator('#rf-arbitration-include').count()) {
       await quiet(page);
+      await page.locator('#rf-arbitration-include').click();
       const [response] = await Promise.all([
         page.waitForResponse(item => new URL(item.url()).pathname.endsWith('/screening-arbitrations/session/item')
           && item.request().method() === 'POST', { timeout: 20000 }),
-        page.locator('#rf-arbitration-include').click(),
+        page.locator('#rf-arbitration-confirm').click(),
       ]);
       assert.equal(response.status(), 200,
         `deciding an item failed: ${response.status()} ${(await response.text()).slice(0, 300)}`);
       decided.push((await response.json()).item.zotero_key);
-      await waitFor(page, () => !!document.querySelector('#rf-arbitration-reveal'), 'the original decisions are shown',
+      await waitFor(page, () => !!document.querySelector('#rf-arbitration-body[aria-busy="false"]')
+        && !!document.querySelector('#rf-arbitration-reveal, #rf-arbitration-include'), 'the next pending decision or the last reveal is ready',
         { timeout: 15000 });
       continue;
     }
-    const next = page.locator('#rf-arbitration-reader .rf-reader-pagination button', { hasText: '下一页' });
+    const next = page.locator('#rf-arbitration-next');
     if (!(await next.count()) || await next.isDisabled()) break;
     await next.click();
     await page.waitForTimeout(300);

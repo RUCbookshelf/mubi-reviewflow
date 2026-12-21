@@ -205,7 +205,6 @@ async function openPage({data = SESSION_ONE(), stage2 = SESSION_TWO()} = {}) {
     el('h2', {id: 'rf-arbitration-title', tabindex: '-1'}),
     el('p', {class: 'hint', id: 'rf-arbitration-note'}),
     el('div', {class: 'row scr-status', id: 'rf-arbitration-top'},
-      el('span', {class: 'chip', id: 'rf-arbitration-position', hidden: '', text: '—'}),
       el('button', {class: 'btn b-out sm rf-reading-toggle', id: 'arbitrationQueueToggle', type: 'button', hidden: ''}),
       el('button', {class: 'btn b-out sm rf-reading-conditions-toggle', id: 'arbitrationConditionsToggle', type: 'button', hidden: ''})),
     el('div', {class: 'rf-reading-workspace'},
@@ -244,6 +243,9 @@ async function openPage({data = SESSION_ONE(), stage2 = SESSION_TWO()} = {}) {
     URL: {revokeObjectURL() {}, createObjectURL: () => 'blob:x'},
     URLSearchParams,
     api: async (url, init = {}) => {
+      if (url.endsWith('/session/personal')) {
+        return {version:init.body.version + 1};
+      }
       apiCalls.push({url, init: {...init, body: init.body ? JSON.parse(JSON.stringify(init.body)) : undefined}});
       return answers(url);
     },
@@ -269,6 +271,8 @@ async function openPage({data = SESSION_ONE(), stage2 = SESSION_TWO()} = {}) {
   };
   vm.runInContext(reader, page, {filename: 'arbitration_reader.js'});
   page.window.RFArbitrationReader.sync();
+  await flush();
+  document.getElementById('arbitrationQueueToggle').dispatchEvent({type:'click'});
   const list = () => under(body, 'ol.rf-reading-records')[0];
   const rows = () => list().children.map(row => row.children[0]);
   const rowWords = () => rows().map(row => {
@@ -277,7 +281,7 @@ async function openPage({data = SESSION_ONE(), stage2 = SESSION_TWO()} = {}) {
   });
   const currentRow = () => rows().filter(row => row.attrs['aria-current'] === 'true');
   const badge = () => document.getElementById('rf-arbitration-position');
-  const toolbarProgress = () => under(body, '.rf-reader-progress')[0];
+  const toolbarProgress = () => under(body, '.arb-stats')[0];
   const stageSelect = () => under(body, '#rf-arbitration-stage')[0];
   const cardTitle = () => {
     const card = under(body, '#rf-arbitration-card')[0];
@@ -308,15 +312,15 @@ test('clicking a row jumps to that conflict: the card, the marking and the badge
   assert.deepEqual(view.currentRow().map(row => row.textContent), ['Conflict five2023 · 待裁决'],
     'the clicked row is the one marked as current');
   assert.equal(view.cardTitle().textContent, 'Conflict five', 'the card shows the clicked conflict');
-  assert.equal(view.badge().textContent, '第 5 / 5', 'the badge counts the position in the session');
+  assert.equal(view.badge().textContent, '5 / 5', 'the badge counts the position in the session');
   assert.equal(view.currentRow().length, 1, 'exactly one row is marked');
 });
 
 test('the top row speaks the position and the remaining count, and the stage switch speaks the two adjudication stages', async () => {
   const view = await openPage();
-  assert.equal(view.badge().textContent, '第 1 / 5');
+  assert.equal(view.badge().textContent, '1 / 5');
   assert.equal(view.badge().hidden, false);
-  assert.ok(view.toolbarProgress().textContent.includes('剩余 2'),
+  assert.ok(view.toolbarProgress().textContent.includes('待裁决 2'),
     view.toolbarProgress().textContent);
   const select = view.stageSelect();
   assert.deepEqual(select.options.map(option => option.textContent), ['初筛裁决', '复筛裁决']);
@@ -331,8 +335,8 @@ test('switching the stage loads that stage of the session: badge and rows follow
   await flush();
   assert.deepEqual(view.rows().map(row => row.textContent),
     ['Full conflict one2020 · 待裁决', 'Full conflict two2021 · 待裁决']);
-  assert.equal(view.badge().textContent, '第 1 / 2');
-  assert.ok(view.toolbarProgress().textContent.includes('剩余 2'), view.toolbarProgress().textContent);
+  assert.equal(view.badge().textContent, '1 / 2');
+  assert.ok(view.toolbarProgress().textContent.includes('待裁决 2'), view.toolbarProgress().textContent);
 });
 
 test('every row comes from the session the page already holds: no queue route, no paging, no server list', async () => {
@@ -369,10 +373,11 @@ test('after the arbitrator decides, the row, the remaining count and the summary
   const include = view.body.querySelector('#rf-arbitration-include');
   assert.ok(include, 'the pending card carries the include button');
   await include.dispatchEvent({type: 'click'});
+  view.body.querySelector('#rf-arbitration-confirm').dispatchEvent({type:'click'});
   await flush();
   const words = view.rows().map(row => row.textContent);
   assert.ok(words[0].includes('已裁决·纳入'), `the decided row kept its old word: ${words[0]}`);
-  assert.ok(view.toolbarProgress().textContent.includes('剩余 1'), view.toolbarProgress().textContent);
+  assert.ok(view.toolbarProgress().textContent.includes('待裁决 1'), view.toolbarProgress().textContent);
   for (const word of view.rowWords()) assert.ok(STATUS_WORDS.includes(word), `unknown status word: ${word}`);
 });
 
@@ -386,10 +391,10 @@ test('a workspace without the page: nothing of the arbitration page reads the sc
     'rf.conflict-view.v1:' + JSON.stringify([7, '裁决员', 'task-9', 'stage1']),
     'the list settings are remembered per user, task and stage');
   /* The fifth word (made effective by someone else while the page was open) came with
-     the peer suite; the narrowing still holds the own three views. */
+     the peer suite; the narrowing still holds the own four views. */
   assert.deepEqual({...source.statusLabels}, {pending: '待裁决', include: '已裁决·纳入',
-    exclude: '已裁决·排除', finalized: '已生效', decided: '已裁决', peer: '已由他人生效'});
-  assert.deepEqual([...source.statusOptions], ['all', 'pending', 'decided'],
-    'the status narrowing holds the own three views');
+    exclude: '已裁决·排除', finalized: '已生效', decided: '已裁决', draft:'desk.draft', peer: '已由他人生效'});
+  assert.deepEqual([...source.statusOptions], ['all', 'pending', 'draft', 'decided'],
+    'the status narrowing holds the own four views');
   assert.equal(source.ranked(), false, 'the conflicts keep their import order (judge first, show later)');
 });

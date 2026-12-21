@@ -759,7 +759,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 </style>
 <link rel="stylesheet" href="./analysis_workbench.css?v=20261217-chart-scope">
 <link rel="stylesheet" href="./workspace_shell.css?v=20261206-who-name-wrap">
-<link rel="stylesheet" href="./reader_page.css?v=20261215-arb-screener-reason">
+<link rel="stylesheet" href="./reader_page.css?v=20261221-arb-desk">
 <link rel="stylesheet" href="./pilot_review.css?v=20261121-216">
 <link rel="stylesheet" href="./navigation_hierarchy.css?v=20261127-selection">
 <link rel="stylesheet" href="./workspace_surfaces.css?v=20260929-ui3">
@@ -1300,9 +1300,8 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 <!-- ============ 合并仲裁 ============ -->
 <section class="page rf-review-reader-page" data-p="arbitration" id="rf-arbitration-reader" aria-labelledby="rf-arbitration-title">
   <h2 id="rf-arbitration-title" tabindex="-1">冲突裁决</h2>
-  <p class="hint" id="rf-arbitration-note">裁决前不显示两位筛选员的选择和理由。</p>
-  <div class="row scr-status" id="rf-arbitration-top" style="margin-top:0">
-    <span class="chip" id="rf-arbitration-position" hidden>—</span>
+  <div id="rf-arbitration-top" hidden>
+    <p class="hint" id="rf-arbitration-note">裁决前不显示两位筛选员的选择和理由。</p>
     <button class="btn b-out sm rf-reading-toggle" id="arbitrationQueueToggle" type="button" hidden></button>
     <button class="btn b-out sm rf-reading-conditions-toggle" id="arbitrationConditionsToggle" type="button" hidden></button>
   </div>
@@ -5518,7 +5517,8 @@ async function apiRequest(path, opts = {}) {
   try {
     /* 高7（F53）：opts.signal 透传给 fetch，供导入遮罩的“取消导入”中断上传/
        等待；AbortError 在下方原样抛出，保留可识别的取消语义。 */
-    resp = await fetch(API_BASE + path, { method: opts.method || 'GET', headers, body, signal: opts.signal });
+    resp = await fetch(API_BASE + path, { method: opts.method || 'GET', headers, body, signal: opts.signal,
+      ...(opts.keepalive && new Blob([body]).size < 60000 ? {keepalive:true} : {}) });
   } catch (e) {
     if (e && e.name === 'AbortError') throw e;
     if ((opts.method || 'GET').toUpperCase() !== 'GET')
@@ -12470,7 +12470,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./screening_tools_locale.js?v=20261215-srfix21"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./criteria_panel.js?v=20261129-criteria2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./daily_nudge.js?v=20261110-215-polish1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./keyword_highlight.js?v=20261121-product-audit"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./keyword_highlight.js?v=20261221-arb-desk"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./abstract_annotations.js?v=20261213-arbws4-marks"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./protocol_designer.js?v=20261210-recoverable-tasks"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./extraction_workbench.js?v=20261217-design-list-order"></script>
@@ -12480,7 +12480,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./report_split.css?v=20261126">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261215-left-task-quiet-2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=20261212-entries-followups1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261215-arb-screener-reasons"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261221-arb-desk"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening_locale.js?v=20261216-srf2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review_locale.js?v=20261216-srf12"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review.js?v=20261121-216"></script>
@@ -12557,11 +12557,11 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_fetch.js?v=20261127-workspace-queries"></script>
 <!-- W4 预置分类器（2.1.4-r8）：初筛卡研究设计徽标+排除理由预填不代存（纯本地规则端点，无联网；自带十语言词条，textContent 渲染，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=20261213-arbws8-design-shared"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261215-srfix16"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261214-tags-arb-local-2"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261214-tags-arb-rows"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags.js?v=20261216-tag-reason-sentences"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags_manage.js?v=20261213-tags-r2-manage"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261221-arb-desk"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261221-arb-desk"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261221-arb-desk"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags.js?v=20261221-arb-desk"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags_manage.js?v=20261221-arb-desk"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./library_compaction.js?v=20261215-over-takes-said-away"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./personal_catalog_ui.js?v=localized"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress.js?v=20261212-cursor-refetch"></script>

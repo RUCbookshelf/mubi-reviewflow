@@ -274,6 +274,7 @@ async function enterArbitration(browser, token, task, options = {}) {
   await waitVisible(page, '#rf-arbitration-footer', 'the adjudication page shows its footer');
   await waitVisible(page, CARD, 'the adjudication page shows its card');
   await page.waitForTimeout(700);
+  await listOpenAtRest(page);
   return page;
 }
 /* The tag block is on show the way Playwright judges visibility: a box on the layout,
@@ -344,6 +345,7 @@ async function tickOption(page, section, name, on = true) {
 /* Open the row of a report; wait until its card is on show (with its tag block, unless ``block`` says not to expect one). */
 async function openRow(page, title, { block = true } = {}) {
   await quiet(page);
+  await filterClosed(page);
   const toggle = page.locator('#arbitrationQueueToggle');
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click();
   await waitFor(page, () => document.querySelectorAll('#rf-reading-list-arbitration .rf-reading-record').length > 0, 'the list shows reports');
@@ -385,9 +387,9 @@ async function listOpenAtRest(page) {
   }, 'the list is open and at rest');
   await page.waitForTimeout(400);
 }
-/* The filter panel lies over the page below 1180 pixels: closed, so that it covers nothing. */
+/* The filter panel occupies the judgment column, or an overlay on small screens. */
 async function filterClosed(page) {
-  if (await page.locator(PANEL).isVisible()) await page.locator('#arbitrationConditionsToggle').click();
+  if (await page.locator(PANEL).isVisible()) await page.locator(PANEL + ' .rf-reading-conditions-close').click();
   await page.locator(PANEL).waitFor({ state: 'hidden', timeout: 8000 });
 }
 /* What the page sent and got when a box was ticked: ``action`` ticks (or unticks) a box. */
@@ -409,10 +411,12 @@ async function search(page, term) {
 /* Include the report on show; wait for the server's answer. */
 async function includeCurrent(page) {
   await quiet(page);
+  await filterClosed(page);
+  await page.locator('#rf-arbitration-include').click();
   const [response] = await Promise.all([
     page.waitForResponse(item => new URL(item.url()).pathname.endsWith('/screening-arbitrations/session/item')
       && item.request().method() === 'POST', { timeout: 20000 }),
-    page.locator('#rf-arbitration-include').click(),
+    page.locator('#rf-arbitration-confirm').click(),
   ]);
   assert.equal(response.status(), 200, `deciding an item failed: ${response.status()} ${(await response.text()).slice(0, 300)}`);
   const key = (await response.json()).item.zotero_key;
@@ -602,7 +606,7 @@ async function finish(browser) {
       await page.waitForTimeout(600);
     });
 
-    await check('the tag block sits on the arbitration card under the abstract, before the note row', async () => {
+    await check('the tag block sits in the judgment column before the note fields', async () => {
       await blockShown(page);
       const place = await page.evaluate(() => {
         const box = selector => {
@@ -612,8 +616,7 @@ async function finish(browser) {
           return { top: Math.round(rect.top), bottom: Math.round(rect.bottom) };
         };
         const block = document.querySelector('#rf-arbitration-card .rf-tags');
-        return { abstract: box('#rf-arbitration-card .absbox'), noAbstract: box('#rf-arbitration-card > p.hint'),
-          toggle: box('#rf-arbitration-abstract-toggle'),
+        return { side: !!block.closest('.arb-judge'), abstract: box('#rf-arbitration-card .absbox'), noAbstract: box('.arb-paper > p.hint'),
           above: block.previousElementSibling ? Math.round(block.previousElementSibling.getBoundingClientRect().bottom) : null,
           tags: box('#rf-arbitration-card .rf-tags'), note: box('#rf-arbitration-card .rf-arbitration-card-actions'),
           groups: [...document.querySelectorAll('#rf-arbitration-card .rf-tags-group-name')].map(node => node.textContent),
@@ -622,10 +625,8 @@ async function finish(browser) {
       note('where the block sits at 1280', place);
       assert.deepEqual(place.groups, [DESIGN, USE], 'the block is the one of the screening pages: every group in use');
       assert.ok(place.abstract || place.noAbstract, 'the synthetic reports have an abstract or the note that they have none');
-      /* The abstract is expanded to the card on this page (the toggle sits under it when there is an abstract). */
-      const last = place.toggle || place.abstract || place.noAbstract;
-      assert.equal(place.above, last.bottom, 'right under the abstract (or the note that there is none)');
-      assert.ok(place.tags.top >= place.above && place.tags.bottom <= place.note.top, 'before the row of the note button');
+      assert.ok(place.side && place.above != null, 'the tags follow the judgment controls');
+      assert.ok(place.tags.top >= place.above && place.tags.bottom <= place.note.top, 'before the note fields');
       assert.ok(!place.boxes.includes(HIDDEN), 'a tag out of use has no box');
     });
 
@@ -692,6 +693,7 @@ async function finish(browser) {
       await quiet(page);
       await page.evaluate(() => go('arbitration'));
       await waitFor(page, () => !!document.querySelector('#rf-arbitration-card'), 'the page is back', { timeout: 30000 });
+      await listOpenAtRest(page);
       const drawn = await readWhen(page, one => rowOf(one, CONFLICTS[1]).tags.join() === TAGS_OF_MINE[CONFLICTS[1]].join()
         && rowOf(one, CONFLICTS[2]).tags.join() === REVIEW, 'the rows come back with their tags, the saved one among them');
       note('the rows after the reload', short(drawn).rows);
@@ -720,6 +722,7 @@ async function finish(browser) {
       const design = await tagSection(page, DESIGN);
       await tickOption(page, design, REVIEW);
       assert.deepEqual((await read(page)).rows.map(row => row.title), [CONFLICTS[2]], 'narrowed to the report on show');
+      await filterClosed(page);
       const answer = await savedAfter(page, () => boxOf(page, REVIEW).click());
       note('what the server answered to the tick taken off', { status: answer.status, sent: answer.sent, after: answer.body?.after?.tag_ids });
       assert.equal(answer.status, 200, `taking the tick off failed: ${answer.status}`);
@@ -779,18 +782,28 @@ async function finish(browser) {
       await page.waitForTimeout(900);
       await filterClosed(page);
       await blockShown(page);
-      await listOpenAtRest(page);
+      const closeList = () => page.locator(LIST + ' header button[aria-label="关闭"]').click();
+      if (await page.locator('#arbitrationQueueToggle').getAttribute('aria-expanded') === 'true') {
+        await closeList();
+      }
       const answer = await savedAfter(page, () => boxOf(page, RCT).click());
       assert.equal(answer.status, 200, `saving the tick at 390 failed: ${answer.status}`);
       assert.deepEqual(answer.sent, { stage: 'arbitration', add: [ids[RCT]], remove: [] });
+      await readWhen(page, one => ticksOf(one).join() === RCT, 'the saved tag is selected on the card');
+      await shot(page, 'arb-tags-saved-390');
+      await listOpenAtRest(page);
       await readWhen(page, one => ticksOf(one).join() === RCT && rowOf(one, CONFLICTS[2]).tags.join() === RCT,
         'at 390 the card shows its tick and the row its tag');
       const seen = await read(page);
       assert.ok(seen.page <= seen.width, 'the page does not scroll sideways');
-      await shot(page, 'arb-tags-saved-390');
+      await shot(page, 'arb-tags-saved-list-390');
+      await closeList();
       const takenOff = await savedAfter(page, () => boxOf(page, RCT).click());
       assert.equal(takenOff.status, 200, `taking the tick off at 390 failed: ${takenOff.status}`);
+      await readWhen(page, unticked, 'the tag is cleared on the card');
+      await listOpenAtRest(page);
       await readWhen(page, one => unticked(one) && rowOf(one, CONFLICTS[2]).tags.length === 0, 'the tick is off again');
+      await closeList();
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.waitForTimeout(600);
     });
@@ -799,6 +812,7 @@ async function finish(browser) {
       assert.equal(page.revealRequests.length, 0, 'nothing was asked of the reveal before the conclusion');
       await openRow(page, CONFLICTS[0]);
       await includeCurrent(page);
+      await openRow(page, CONFLICTS[0]);
       await waitFor(page, () => document.querySelectorAll('#rf-arbitration-reveal li').length === 2
         && document.querySelectorAll('#rf-arbitration-reveal .chip').length === 4, 'the panel carries the tags of the screeners', { timeout: 15000 });
       const seen = await read(page);
@@ -835,8 +849,7 @@ async function finish(browser) {
         await page.waitForTimeout(900);
         /* The filter panel lies over the card at these widths: closed first, so that the panel
            of the original decisions is seen whole. */
-        if (await page.locator(PANEL).isVisible()) await page.locator('#arbitrationConditionsToggle').click();
-        await page.locator(PANEL).waitFor({ state: 'hidden', timeout: 8000 });
+        await filterClosed(page);
         const seen = await read(page);
         assert.ok(seen.reveal, 'the panel of the original decisions is on show at ' + width);
         assert.deepEqual(seen.lines.map(line => line.tags), [TAGS_OF_A[CONFLICTS[0]], TAGS_OF_B[CONFLICTS[0]]], 'each screener line carries that screener tags');
@@ -869,7 +882,7 @@ async function finish(browser) {
         await page.waitForTimeout(300);
         await shot(page, 'arb-tags-filter-' + name);
         /* The panel lies over the page at these widths: closed again before the next one. */
-        if (await page.locator(PANEL).isVisible()) await page.locator('#arbitrationConditionsToggle').click();
+        await filterClosed(page);
         await page.locator(PANEL).waitFor({ state: 'hidden', timeout: 8000 });
       }
       await page.setViewportSize({ width: 1280, height: 900 });

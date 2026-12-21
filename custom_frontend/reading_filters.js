@@ -50,8 +50,8 @@
   }
 
   function statusMatches(filter, state) {
-    return filter === 'all' || filter === state || (filter === 'pending' && state === 'skip') ||
-      (filter === 'decided' && state !== 'pending');
+    return filter === 'all' || filter === state || (filter === 'pending' && (state === 'skip' || state === 'draft')) ||
+      (filter === 'decided' && state !== 'pending' && state !== 'draft');
   }
 
   /* The tags a row of a list the page keeps in memory carries (the conflict page): the reader's
@@ -153,9 +153,22 @@
       trigger.focus({preventScroll:true});
     }, 'btn b-out sm rf-reading-clear-filters');
     let quickSearch, statusSelect;
-    bar.append(result,expression,clear);
-    panel.append(el('header',{},heading,close));
-    workspace.before(bar);
+    const desk = stage === 'arbitration';
+    const statusCopy = desk ? el('select', {class:'input', 'aria-label':T('desk.filterStatus')}) : null;
+    if (desk) {
+      bar.append(expression,clear);
+      panel.append(el('header',{},heading,result,close), bar);
+      statusCopy.addEventListener('change', () => {
+        statusSelect.value = statusCopy.value;
+        reveal();
+        statusSelect.dispatchEvent(new Event('change'));
+      });
+      panel.append(action('', () => {setPanel(false); trigger.focus();}, 'btn arb-back'));
+    } else {
+      bar.append(result,expression,clear);
+      panel.append(el('header',{},heading,close));
+      workspace.before(bar);
+    }
     workspace.append(panel);
     trigger.hidden = false;
     panel.addEventListener('keydown', event => {
@@ -190,6 +203,7 @@
     });
     /* The hint comes last; the sections are put in front of it, also the ones a page adds later. */
     const guidance = el('p',{class:'hint rf-reading-filter-hint'});
+    if (desk) panel.append(el('label', {class:'arb-status-filter'}, el('span',{}), statusCopy));
     panel.append(guidance);
     const nameSection = ({field,label,search}) => {
       label.textContent = fieldTitle(field);
@@ -253,7 +267,9 @@
     function setPanel(open) {
       panel.hidden = !open;
       trigger.setAttribute('aria-expanded',String(open));
-      bar.hidden = !open && !expression.childElementCount;
+      bar.hidden = desk ? !expression.childElementCount : !open && !expression.childElementCount;
+      const judge = desk && panel.parentElement?.querySelector('.arb-judge');
+      if (judge) judge.hidden = open;
       if (open) {
         redrawOptions();
         heading.focus({preventScroll:true});
@@ -265,6 +281,14 @@
       const name = title('panel');
       heading.textContent = name;
       triggerLabel.textContent = name;
+      if (desk) {
+        trigger.title = name;
+        panel.querySelector('.arb-back').textContent = T('desk.judgment') + '  ›';
+        panel.querySelector('.arb-status-filter').children[0].textContent = T('desk.filterStatus');
+        statusCopy.setAttribute('aria-label', T('desk.filterStatus'));
+        if (trigger.nextElementSibling?.classList.contains('rf-corner-label'))
+          trigger.nextElementSibling.textContent = name;
+      }
       close.setAttribute('aria-label',T('关闭'));
       clear.textContent = title('clear');
       bar.setAttribute('aria-label',name);
@@ -318,10 +342,15 @@
         join(wrap);
       }
       result.textContent = pendingKey ? T(pendingKey) :
-        ready ? T('reading.filter_results',count,total) : T('正在载入文献队列…');
+        ready ? T(desk ? 'desk.count' : 'reading.filter_results',count,total) : T('正在载入文献队列…');
+      if (desk) {
+        statusCopy.replaceChildren(...Array.from(status.options, option =>
+          el('option',{value:option.value,text:option.textContent})));
+        statusCopy.value = status.value;
+      }
       expression.replaceChildren(...parts);
       clear.hidden = !parts.length || (!!sourceLabel && parts.length === 1);
-      bar.hidden = panel.hidden && !parts.length;
+      bar.hidden = (desk || panel.hidden) && !parts.length;
       trigger.classList.toggle('has-filters', !clear.hidden);
     }
 
@@ -450,7 +479,7 @@
     const active = () => groups.some(field => chosen[field].size);
     const tagsActive = () => groups.some(field => isTag(field) && chosen[field].size);
     return {setRows, setFacets, setTagFacets, summarize, relabel, selection, query, active, tagsActive,
-      isOpen:()=>!panel.hidden, open:()=>setPanel(true), matches:(row,term) => matches(row,chosen,term)};
+      isOpen:()=>!panel.hidden, open:()=>setPanel(true), close:()=>setPanel(false), matches:(row,term) => matches(row,chosen,term)};
   }
 
   window.RFReadingFilters = {mount, metadata, matches, statusMatches};
