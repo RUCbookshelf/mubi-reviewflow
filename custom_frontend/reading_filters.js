@@ -58,13 +58,15 @@
      own, read with the list. null while they are not read yet. */
   const tagsOf = row => Array.isArray(row.article?.articleTags) ? row.article.articleTags : null;
 
-  function matches(row, chosen, term = '') {
+  function matches(row, chosen, term = '', inspector = false) {
     const hasText = value => row.fields.some(field => field.includes(value));
+    const hasPhrase = inspector ? value =>
+      normalize(row.article.title).includes(value) || normalize(row.article.abstract).includes(value) : hasText;
     const tags = tagsOf(row);
     /* The quick search also finds a report by the name of a tag the reader put on it. */
     if (term && !hasText(normalize(term)) && !(tags || []).some(tag => normalize(tag.name).includes(normalize(term)))) return false;
-    if (chosen.contains.size && ![...chosen.contains.keys()].some(hasText)) return false;
-    if ([...chosen.omits.keys()].some(hasText)) return false;
+    if (chosen.contains.size && ![...chosen.contains.keys()].some(hasPhrase)) return false;
+    if ([...chosen.omits.keys()].some(hasPhrase)) return false;
     /* A tag group of a list the page keeps in memory narrows its rows here: within the group "or"
        (a picked tag, or the reports without a tag of the group that is in use), from group to group
        "and", as the server narrows a list it filters. */
@@ -115,7 +117,7 @@
     return value === missing ? title('missing') : label;
   }
 
-  function mount({stage, workspace, change, reveal, glyph, opened, searchFacet, facetFields}) {
+  function mount({stage, workspace, change, reveal, showList, glyph, opened, searchFacet, facetFields}) {
     /* A page may name the extra groups its panel computes on its own rows (the
        conflict page's local ones); a page without it keeps the screening panel. */
     const fields = Array.isArray(facetFields) ? [...facets, ...facetFields]
@@ -146,6 +148,10 @@
     const close = action('×', () => {setPanel(false); trigger.focus();}, 'btn b-out sm rf-reading-conditions-close');
     const clear = action('', () => {
       for (const field of groups) chosen[field].clear();
+      if (desk) for (const entry of entries) {
+        entry.input.value = '';
+        entry.live = '';
+      }
       quickSearch.value = '';
       statusSelect.value = 'all';
       redrawOptions();
@@ -156,14 +162,15 @@
     const desk = stage === 'arbitration';
     const statusCopy = desk ? el('select', {class:'input', 'aria-label':T('desk.filterStatus')}) : null;
     if (desk) {
-      bar.append(expression,clear);
+      bar.append(expression);
       panel.append(el('header',{},heading,result,close), bar);
       statusCopy.addEventListener('change', () => {
         statusSelect.value = statusCopy.value;
         reveal();
         statusSelect.dispatchEvent(new Event('change'));
       });
-      panel.append(action('', () => {setPanel(false); trigger.focus();}, 'btn arb-back'));
+      panel.append(el('div', {class:'arb-filter-tools'},
+        action('', () => {setPanel(false); trigger.focus({preventScroll:true});}, 'btn arb-back'), clear));
     } else {
       bar.append(result,expression,clear);
       panel.append(el('header',{},heading,close));
@@ -182,11 +189,24 @@
 
     const entries = ['contains','omits'].map(field => {
       const label = el('label',{for:stage + '-filter-' + field});
-      const input = el('input',{id:stage + '-filter-' + field,type:'text',class:'input',maxlength:120});
+      const input = el('input',{id:stage + '-filter-' + field,type:desk ? 'search' : 'text',class:'input',maxlength:120});
+      const entry = {field,label,input,live:''};
+      // A phrase in progress filters immediately. The plus button keeps it for a second phrase.
+      if (desk) input.addEventListener('input', () => {
+        if (entry.live) chosen[field].delete(entry.live);
+        const value = normalize(input.value);
+        entry.live = '';
+        if (value && !chosen[field].has(value) && chosen[field].size < 20) {
+          chosen[field].set(value, input.value.trim());
+          entry.live = value;
+        }
+        change();
+      });
       const add = action('+', () => {
         const value = normalize(input.value);
         if (!value || chosen[field].size >= 20 && !chosen[field].has(value)) return;
         chosen[field].set(value,input.value.trim());
+        entry.live = '';
         input.value = '';
         reveal();
         change();
@@ -199,12 +219,48 @@
         }
       });
       panel.append(el('div',{class:'rf-reading-phrase'},label,el('div',{},input,add)));
-      return {field,label,input,add};
+      return Object.assign(entry,{add});
     });
     /* The hint comes last; the sections are put in front of it, also the ones a page adds later. */
     const guidance = el('p',{class:'hint rf-reading-filter-hint'});
     if (desk) panel.append(el('label', {class:'arb-status-filter'}, el('span',{}), statusCopy));
     panel.append(guidance);
+    if (desk) panel.append(el('div',{class:'arb-filter-foot'},
+      action('', () => { setPanel(false); showList(); }, 'btn b-inc arb-show-list')));
+    const yearSelect = desk ? el('select',{class:'input arb-years'}) : null;
+    const tagSelect = desk ? el('select',{class:'input arb-tag-filter'}) : null;
+    const tagLabel = desk ? el('label',{class:'arb-status-filter'},el('span',{}),tagSelect) : null;
+    if (desk) {
+      // Quick picks and the multi-select details below share the same maps and counts.
+      const pick = (select, fields) => {
+        for (const field of fields) chosen[field].clear();
+        if (select.value) {
+          const [field, value] = JSON.parse(select.value);
+          chosen[field].set(value, new Map(options[field]).get(value).label);
+        }
+        redrawOptions();
+        change();
+      };
+      yearSelect.addEventListener('change', () => pick(yearSelect, ['year']));
+      tagSelect.addEventListener('change', () => pick(tagSelect, fields.filter(isTag)));
+    }
+    function refreshPicks(select, names, all) {
+      const choices = [el('option',{value:'',text:T(all)})];
+      const selected = [];
+      for (const field of names) {
+        const group = isTag(field) ? el('optgroup',{label:tagName(field),'data-rf-verbatim':''}) : null;
+        if (group) choices.push(group);
+        for (const [value,entry] of options[field]) {
+          const id = JSON.stringify([field,value]);
+          const option = el('option',{value:id,text:optionLabel(field,value,entry.label),translate:'no'});
+          if (group) group.append(option); else choices.push(option);
+          if (chosen[field].has(value)) selected.push(id);
+        }
+      }
+      if (selected.length > 1) choices.push(el('option',{value:'multiple',disabled:'',text:T('desk.several')}));
+      select.replaceChildren(...choices);
+      select.value = selected.length > 1 ? 'multiple' : selected[0] || '';
+    }
     const nameSection = ({field,label,search}) => {
       label.textContent = fieldTitle(field);
       search.placeholder = title('find');
@@ -224,6 +280,7 @@
       const section = {field,details,label,search,list};
       nameSection(section);
       guidance.before(details);
+      if (desk && field === 'year') guidance.before(yearSelect,tagLabel);
       return section;
     };
     const sections = fields.map(addSection);
@@ -261,7 +318,14 @@
     }
 
     function redrawOptions() {
-      if (!panel.hidden) sections.forEach(redrawSection);
+      if (panel.hidden) return;
+      sections.forEach(redrawSection);
+      if (desk) {
+        refreshPicks(yearSelect, ['year'], 'desk.years');
+        const tags = fields.filter(isTag);
+        tagLabel.hidden = !tags.length;
+        if (tags.length) refreshPicks(tagSelect, tags, 'desk.allTags');
+      }
     }
 
     function setPanel(open) {
@@ -283,8 +347,11 @@
       triggerLabel.textContent = name;
       if (desk) {
         trigger.title = name;
-        panel.querySelector('.arb-back').textContent = T('desk.judgment') + '  ›';
+        panel.querySelector('.arb-back').textContent = T('desk.back');
+        panel.querySelector('.arb-show-list').textContent = T('desk.showList');
         panel.querySelector('.arb-status-filter').children[0].textContent = T('desk.filterStatus');
+        yearSelect.setAttribute('aria-label', title('year'));
+        tagLabel.children[0].textContent = T('desk.tags');
         statusCopy.setAttribute('aria-label', T('desk.filterStatus'));
         if (trigger.nextElementSibling?.classList.contains('rf-corner-label'))
           trigger.nextElementSibling.textContent = name;
@@ -292,10 +359,10 @@
       close.setAttribute('aria-label',T('关闭'));
       clear.textContent = title('clear');
       bar.setAttribute('aria-label',name);
-      guidance.textContent = title('logic');
+      guidance.textContent = desk ? T('desk.onlyList') : title('logic');
       for (const {field,label,input,add} of entries) {
         label.textContent = title(field);
-        input.placeholder = title('phrase');
+        input.placeholder = desk ? T('desk.term') : title('phrase');
         add.setAttribute('aria-label', title('add') + ' · ' + label.textContent);
       }
       for (const section of sections) nameSection(section);
@@ -336,7 +403,11 @@
         if (grouped) wrap.append(operator('('));
         for (const [value,label] of chosen[field]) {
           if (wrap.querySelector('button')) wrap.append(operator('OR'));
-          wrap.append(chip(negative ? '' : isTag(field) ? tagName(field) : title(field),optionLabel(field,value,label),() => chosen[field].delete(value)));
+          const entry = desk && entries.find(item => item.field === field && item.live === value);
+          wrap.append(chip(negative ? '' : isTag(field) ? tagName(field) : title(field),optionLabel(field,value,label),() => {
+            chosen[field].delete(value);
+            if (entry) { entry.live = ''; entry.input.value = ''; }
+          }));
         }
         if (grouped) wrap.append(operator(')'));
         join(wrap);
@@ -349,9 +420,11 @@
         statusCopy.value = status.value;
       }
       expression.replaceChildren(...parts);
-      clear.hidden = !parts.length || (!!sourceLabel && parts.length === 1);
+      const filtered = parts.length > (sourceLabel ? 1 : 0);
+      clear.hidden = !desk && !filtered;
+      if (desk) clear.disabled = !filtered;
       bar.hidden = (desk || panel.hidden) && !parts.length;
-      trigger.classList.toggle('has-filters', !clear.hidden);
+      trigger.classList.toggle('has-filters', filtered);
     }
 
     function setRows(rows, nextScope, saved) {
@@ -376,7 +449,7 @@
             if (typeof id==='string' && id.length<=350) chosen[field].set(normalize(id),id);
           }
         }
-        entries.forEach(({input}) => {input.value = '';});
+        entries.forEach(entry => {entry.input.value = ''; entry.live = '';});
         sections.forEach(({search}) => {search.value = '';});
         /* What was counted for the tag groups belongs to the list that is left: it goes. */
         for (const field of fields) if (isTag(field)) options[field] = [];
@@ -479,7 +552,7 @@
     const active = () => groups.some(field => chosen[field].size);
     const tagsActive = () => groups.some(field => isTag(field) && chosen[field].size);
     return {setRows, setFacets, setTagFacets, summarize, relabel, selection, query, active, tagsActive,
-      isOpen:()=>!panel.hidden, open:()=>setPanel(true), close:()=>setPanel(false), matches:(row,term) => matches(row,chosen,term)};
+      isOpen:()=>!panel.hidden, open:()=>setPanel(true), close:()=>setPanel(false), matches:(row,term) => matches(row,chosen,term,desk)};
   }
 
   window.RFReadingFilters = {mount, metadata, matches, statusMatches};

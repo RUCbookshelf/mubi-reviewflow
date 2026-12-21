@@ -12,7 +12,7 @@
   const toolbar = el('div', {class:'arb-toolbar', hidden:''});
   const parking = document.getElementById('rf-arbitration-top');
   const criteria = page.querySelector('.rf-criteria-panel');
-  const blind = document.getElementById('rf-arbitration-note');
+  // The static disclosure belongs to the introductory view. Each paper has its own status.
   const controls = ['arbitrationQueueToggle','arbitrationConditionsToggle'].map(id => document.getElementById(id));
   const workspace = page.querySelector('.rf-reading-workspace');
   (workspace || body).before(toolbar);
@@ -292,6 +292,7 @@
   };
 
   function selectItem(session, key) {
+    window.RFReadingWorkspace?.closeFilters?.('arbitration');
     return run(session, async () => {
       session.key = key;
       session.reveal = null;
@@ -354,6 +355,7 @@
       }
       restoreChoice(session);
       document.getElementById('rf-arbitration-body').scrollTop = 0;
+      if (typeof toast === 'function') toast(T(next ? 'desk.continued' : 'desk.allDone'), 'inc');
     });
   }
 
@@ -397,8 +399,11 @@
     const badge = toolbar.querySelector('#rf-arbitration-drafts');
     if (badge) badge.textContent = T('desk.drafts', count);
     const status = body.querySelector('#rf-arbitration-status');
-    if (status && currentItem(session)?.status === 'pending')
-      status.textContent = hasDraft(workingCopy(session)) ? T('desk.draft') : T('待裁决');
+    if (status && currentItem(session)?.status === 'pending') {
+      const draft = hasDraft(workingCopy(session));
+      status.textContent = draft ? T('desk.draft') : T('待裁决');
+      status.setAttribute('data-state', draft ? 'draft' : 'pending');
+    }
   }
 
   function saveMessage(session, entry) {
@@ -407,11 +412,18 @@
     if (!line) return;
     line.replaceChildren();
     if (entry.error) {
+      line.setAttribute('data-state', 'failed');
       line.append(node('span', entry.error.errorCode === 'arbitration_personal_changed'
         ? 'desk.changed' : 'desk.failed', {role:'alert'}));
       if (entry.error.errorCode !== 'arbitration_personal_changed')
         line.append(button('重试', () => flushPersonal(session)));
+      return;
     }
+    const submitted = currentItem(session)?.status === 'decided' && !session.editing;
+    const saved = submitted || entry.version > 0;
+    line.setAttribute('data-state', entry.dirty ? 'saving' : saved ? 'saved' : 'empty');
+    line.textContent = T(entry.dirty ? 'desk.saving' : submitted ? 'desk.submitted' :
+      !saved ? 'desk.waiting' : hasDraft(entry) ? 'desk.draftSaved' : 'desk.saved');
   }
 
   function flushPersonal(session) {
@@ -420,6 +432,9 @@
     clearTimeout(entry.timer);
     if (entry.saving) return entry.saving;
     if (!entry.dirty) return Promise.resolve(true);
+    if (entry.error?.errorCode === 'arbitration_personal_changed') return Promise.resolve(false);
+    entry.error = null;
+    saveMessage(session, entry);
     const stage = session.stage, key = session.key;
     entry.saving = (async () => {
       while (entry.dirty) {
@@ -454,6 +469,7 @@
     entry.timer = setTimeout(() => flushPersonal(session), 300);
     if (wasDraft !== hasDraft(entry) && !('choice' in patch)) syncWorkspace();
     updateDraftStatus(session);
+    saveMessage(session, entry);
   }
 
   window.WorkflowControls?.registerDraft?.('arbitration-personal', {
@@ -472,7 +488,8 @@
   function choose(session, choice) {
     if (session.busy) return;
     session.excluding = choice === 'exclude';
-    changePersonal(session, {choice});
+    if (!session.excluding) session.reason = '';
+    changePersonal(session, {choice, reason:session.reason});
     render(session);
     const target = session.excluding ? '#rf-arbitration-reason' : '#rf-arbitration-include';
     page.querySelector(target)?.focus({preventScroll:true});
@@ -484,20 +501,30 @@
     choose(session, '');
   }
 
-  function renderPersonal(session, panel, editable) {
+  function renderPersonal(session, panel, actions, editable) {
     const entry = workingCopy(session);
+    const folded = session.folded || (session.folded = new Set());
     const field = (id, label, value, placeholder) => {
-      const area = node('textarea', null, {id, class:'input', rows:2, maxlength:20000, dir:'auto',
-        placeholder:T(placeholder), disabled:session.busy ? '' : null});
+      const area = node('textarea', null, {id, class:'input', rows:3, maxlength:20000, dir:'auto',
+        'aria-label':T(label), placeholder:T(placeholder), disabled:session.busy ? '' : null});
       area.value = entry[value];
       area.addEventListener('input', () => changePersonal(session, {[value]:area.value}));
       area.addEventListener('blur', () => flushPersonal(session));
-      const caption = el('div', {class:'arb-caption'},
-        node('label', label, {for:id}, node('small', 'desk.optional')));
-      panel.append(caption, area);
-      return {caption, area};
+      const expand = open => {
+        area.hidden = !open;
+        fold.setAttribute('aria-expanded', String(open));
+        if (open) folded.delete(id); else folded.add(id);
+      };
+      const fold = button(null, () => expand(area.hidden));
+      fold.classList.add('arb-fold');
+      fold.setAttribute('aria-controls', id);
+      fold.append(node('strong', label), node('small', 'desk.optional'));
+      const caption = el('div', {class:'arb-caption'}, fold);
+      panel.append(el('section', {class:'arb-section arb-' + value}, caption, area));
+      expand(!folded.has(id));
+      return {caption, area, expand};
     };
-    const evidence = field('rf-arbitration-evidence', 'desk.evidence', 'evidence', 'desk.quoteHelp');
+    const evidence = field('rf-arbitration-evidence', 'desk.evidence', 'evidence', 'desk.excerpt');
     const quote = button('desk.quote', () => {
       const selection = window.getSelection();
       const range = selection?.rangeCount && selection.getRangeAt(0);
@@ -510,23 +537,44 @@
       }
       const value = [evidence.area.value, text].filter(Boolean).join('\n');
       if (value.length > evidence.area.maxLength) { toast(T('desk.tooLong'), 'warn'); return; }
+      evidence.expand(true);
       evidence.area.value = value;
       changePersonal(session, {evidence:value});
       selection.removeAllRanges();
+      evidence.area.focus();
+      evidence.area.scrollTop = evidence.area.scrollHeight;
     }, session.busy);
+    quote.classList.add('arb-quote');
     quote.addEventListener('pointerdown', e => e.preventDefault());
     evidence.caption.append(quote);
     field('rf-arbitration-personal-note', '个人笔记', 'note', 'desk.noteHelp');
-    panel.append(el('div', {id:'rf-arbitration-save-status', role:'status'}));
-    if (!editable) return;
     const next = nextPending(session);
-    const skip = button('desk.skip', () => selectItem(session, next.zotero_key), session.busy || !next);
+    const line = el('div', {id:'rf-arbitration-save-status', role:'status'});
+    const keys = editable ? el('span', {class:'arb-keys'},
+      el('bdi', {dir:'ltr'}, literal('kbd','Ctrl'), literal('span',' + '), literal('kbd','Enter')),
+      node('span','desk.finish')) : null;
+    const commit = el('div', {class:'arb-commit'});
+    actions.append(el('div', {class:'arb-save-line'}, line, keys), commit);
+    if (!editable) {
+      const revise = renderRevise(session);
+      if (revise) commit.append(revise);
+      commit.append(button(next ? 'desk.todo' : 'desk.allDone',
+        () => selectItem(session, next.zotero_key), session.busy || !next, true));
+      return;
+    }
+    const skip = button('desk.skip', async () => {
+      const message = hasDraft(entry) ? 'desk.kept' : 'desk.skipped';
+      await selectItem(session, next.zotero_key);
+      if (isCurrent(session) && !session.error && session.key === next.zotero_key && typeof toast === 'function')
+        toast(T(message), 'info');
+    }, session.busy || !next);
     skip.id = 'rf-arbitration-skip';
-    const submit = button('desk.confirm', () => decide(session, entry.choice),
+    skip.title = T('desk.shortcuts');
+    const submit = button(next ? 'desk.confirm' : 'desk.finish', () => decide(session, entry.choice),
       session.busy || !entry.choice || (session.excluding && !session.reason.trim()), true);
     submit.id = 'rf-arbitration-confirm';
-    panel.append(el('div', {class:'arb-commit'}, skip, submit),
-      node('p','desk.shortcuts',{class:'hint'}));
+    submit.setAttribute('aria-keyshortcuts', 'Control+Enter Meta+Enter');
+    commit.append(skip, submit);
   }
 
 
@@ -590,7 +638,7 @@
     setTimeout(() => box.remove(), 6360);
   }
 
-  function renderDecisions(session, card) {
+  function renderDecisions(session, card, extra) {
     const entry = workingCopy(session);
     const choice = (value, label, key) => {
       const control = button(label, () => choose(session, value), session.busy);
@@ -601,7 +649,7 @@
     };
     card.append(el('div', {class:'rf-arbitration-decisions'},
       choice('include','纳入','1'), choice('exclude','排除','3')));
-    if (session.editing) card.append(button('取消', () => {
+    if (session.editing) extra.append(button('取消', () => {
       session.editing = false;
       session.excluding = false;
       session.reason = '';
@@ -616,7 +664,7 @@
         hint.textContent = !session.reason.trim() ? RFServerMessage('team.arbitration_reason_required') : '';
         changePersonal(session, {reason:session.reason});
       };
-      const label = node('label', '仲裁理由（排除必填）', {for:'rf-arbitration-reason'});
+      const label = node('label', 'desk.reason', {for:'rf-arbitration-reason'}, node('small','desk.required'));
       const library = Array.isArray(session.reasons) ? session.reasons : null;
       if (library) {
         /* 与初筛/复筛同款（F24）：常用理由下拉 + 自定义输入 +「＋存为常用」动作项。 */
@@ -649,14 +697,14 @@
           update();
         });
         custom.addEventListener('input', () => { session.reason = custom.value; update(); });
-        card.append(label, select, custom, hint);
+        extra.append(label, select, custom, hint);
       } else {
         /* 理由库尚未载入或不可用：退回纯文本输入，不阻断裁决。 */
         const input = node('textarea', null, {id:'rf-arbitration-reason', class:'input',
           rows:'3', maxlength:'2000', required:'', disabled:session.busy ? '' : null});
         input.value = session.reason;
         input.addEventListener('input', () => { session.reason = input.value; update(); });
-        card.append(label, input, hint);
+        extra.append(label, input, hint);
       }
       if (!session.reason.trim()) hint.textContent = RFServerMessage('team.arbitration_reason_required');
     }
@@ -697,14 +745,21 @@
     if (isFinalized(session, item)) {
       /* 团队任务里已在流程里生效的裁决不能改判：原位置换成一句说明。 */
       panel.append(literal('p', RFServerMessage('team.arbitration_item_finalized'), {class:'hint', role:'status'}));
-    } else if (session.data.status === 'open') {
-      panel.append(button('改判', () => {
-        session.editing = true;
-        render(session);
-        page.querySelector('#rf-arbitration-include')?.focus();
-      }, session.busy));
     }
     card.append(panel);
+  }
+
+  function renderRevise(session) {
+    const item = currentItem(session);
+    if (item.status !== 'decided' || session.reveal?.zotero_key !== item.zotero_key ||
+        session.data.status !== 'open' || isFinalized(session, item)) return null;
+    const revise = button('desk.revise', () => {
+      session.editing = true;
+      render(session);
+      page.querySelector('#rf-arbitration-include')?.focus();
+    }, session.busy);
+    revise.id = 'rf-arbitration-revise';
+    return revise;
   }
 
   /* ---- 研究设计徽章：和初筛页是同一个开关（本机偏好，默认关）、同一个样式类、
@@ -789,7 +844,7 @@
       toggle.classList.add('sm');
       toggle.setAttribute('aria-controls', abstract.id);
       toggle.setAttribute('aria-expanded', String(session.expanded));
-      card.append(node('h3','摘要',{class:'arb-abstract-heading'}), abstract, toggle);
+      card.append(el('div', {class:'arb-abstract-heading'}, node('h3','摘要'), toggle), abstract);
     } else {
       card.append(node('p', '（无摘要）', {class:'hint'}));
     }
@@ -810,15 +865,26 @@
     }
     const editable = session.data.status === 'open' && !isFinalized(session, item)
       && (item.status === 'pending' || session.editing);
+    const submitted = item.status === 'decided' && !session.editing;
+    card.append(node('p', submitted ? 'desk.revealed' : 'desk.blind',
+      {class:'hint arb-disclosure' + (submitted ? ' is-submitted' : '')}));
     const judge = el('aside', {class:'arb-judge'},
       el('div', {class:'arb-caption'}, node('h3','desk.judgment'),
-        node('span', item.status === 'pending' ? '待裁决' : '已裁决', {id:'rf-arbitration-status'})));
-    if (editable) renderDecisions(session, judge);
-    renderReveal(session, item, judge);
+        node('span', submitted ? '已裁决' : '待裁决', {
+          id:'rf-arbitration-status', 'data-state':submitted ? 'done' : 'pending'})));
+    const extra = el('div', {class:'arb-extra'});
+    if (editable) renderDecisions(session, judge, extra);
+    if (submitted && session.reveal?.zotero_key === item.zotero_key) {
+      const result = session.reveal.decision;
+      judge.append(el('div', {class:'rf-arbitration-decisions'},
+        ...['include','exclude'].map(key => node('button', key === 'include' ? '纳入' : '排除', {
+          class:'btn', type:'button', disabled:'', 'data-choice':key, 'aria-pressed':String(key === result)}))));
+    }
+    renderReveal(session, item, extra);
     const fields = el('div', {class:'rf-arbitration-card-actions'});
-    renderPersonal(session, fields, editable);
-    judge.append(fields);
-    if (blind && item.status === 'pending') judge.append(blind);
+    const actions = el('div', {class:'arb-actions'});
+    renderPersonal(session, fields, actions, editable);
+    judge.append(el('div', {class:'arb-sections'}, extra, fields), actions);
     const filters = document.getElementById('rf-reading-conditions-arbitration');
     const side = el('div', {class:'arb-side'}, judge, filters);
     if (filters) judge.hidden = !filters.hidden;
@@ -1098,8 +1164,7 @@
       toolbar.append(navigation(session, index, total));
       if (!keepCard) {
         body.append(renderItem(session, item));
-        /* 标签区是裁决员自己的那一份（和初筛页同一个标签区）：摘要下面、决定行上面，卡片进了
-           页面以后才挂。已经生效的条目只读——没有勾选框，题名下那一行照常显示裁决员已有的标签。 */
+        // Insert private marks in the scrollable column. Sealed items show only the saved tags.
         if (!session.busy)
           window.RFArticleTags?.showCard('arbitration', item, {readOnly: isFinalized(session, item)});
         saveMessage(session, workingCopy(session));
@@ -1112,7 +1177,9 @@
       footer.append(el('span', {class:'hint', role:'status', text:T('仲裁已归档 · 记录 #{0}', data.snapshot_id)}),
         button('查看或导出仲裁记录', () => viewRecord(session), session.busy));
     } else {
-      footer.append(button('完成并归档仲裁', () => finish(session), session.busy || remaining > 0, true));
+      const archive = button('完成并归档仲裁', () => finish(session), session.busy || remaining > 0, true);
+      archive.hidden = remaining > 0;
+      footer.append(archive);
     }
     /* 团队任务：归档过但还没在团队流程里生效的裁决（个人任务的返回值没有 workflow）。
        这个数能点开——是哪些条、每条什么原因、该怎么办；面板在同目录的
@@ -1196,11 +1263,26 @@
 
   document.addEventListener('keydown', event => {
     const session = view;
-    if (!session || !isCurrent(session) || session.busy || window.RFModalActive?.() ||
+    if (!session || !isCurrent(session) || session.busy || window.RFModalActive?.() || document.querySelector('dialog[open]') ||
         event.defaultPrevented || event.isComposing || event.repeat ||
         event.altKey || event.shiftKey ||
         (!page.contains(event.target) && event.target !== document.body)) return;
-    if (document.getElementById('rf-reading-conditions-arbitration')?.hidden === false) return;
+    const filters = document.getElementById('rf-reading-conditions-arbitration');
+    if (filters?.hidden === false) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        window.RFReadingWorkspace?.closeFilters?.('arbitration');
+        controls[1]?.focus({preventScroll:true});
+      }
+      return;
+    }
+    const openList = controls[0]?.getAttribute?.('aria-expanded') === 'true';
+    if (openList && event.key === 'Escape') {
+      event.preventDefault();
+      controls[0].click();
+      return;
+    }
+    if (openList && window.matchMedia?.('(max-width:999px)').matches) return;
     if (event.ctrlKey || event.metaKey) {
       if (event.key === 'Enter') {
         event.preventDefault();

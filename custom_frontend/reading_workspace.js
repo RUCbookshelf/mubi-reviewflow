@@ -231,7 +231,7 @@
     /* A list the page keeps in memory: the report on show no longer meets the tag conditions (its
        tag was taken off on the card). The list says so, as the server says it of a filtered list;
        the card stays where it is. */
-    if (!remote && view.conditions.tagsActive?.()) {
+    if (!remote && (view.stage === 'arbitration' || view.conditions.tagsActive?.())) {
       const filtered = T('workspace.report_filtered');
       if (active && !matches.some(row => row.article.zotero_key === active)) view.notice.textContent = filtered;
       else if (view.notice.textContent === filtered) view.notice.textContent = '';
@@ -247,6 +247,8 @@
     view.conditions.summarize(matched,total,view.ready,view.search,view.filter,labels,view.source.sourceName(),
       remote && !result ? (view.queryError ? 'workspace.query_failed' : '正在载入文献队列…') : null);
     view.retry.hidden = !view.queryError || !remote || !view.open;
+    if (view.clearList) view.clearList.hidden = !view.ready ||
+      !(view.conditions.active() || term || view.filter.value !== 'all');
     if (!view.open) return;
     const pages = Math.max(1, Math.ceil(matched / pageSize));
     if (remote) view.page = Math.floor(start / pageSize);
@@ -453,7 +455,8 @@
     labelToggle(view);
     view.panelTitle.textContent=T('reading.list');
     view.panel.setAttribute('aria-label',view.panelTitle.textContent);
-    view.search.placeholder = T('reading.search');
+    view.search.placeholder = T(view.stage === 'arbitration' ? 'desk.search' : 'reading.search');
+    if (view.clearList) view.clearList.textContent = T('reading.filter_clear');
     view.search.setAttribute('aria-label',view.search.placeholder);
     view.filter.setAttribute('aria-label',T('reading.status'));
     view.prev.textContent = T('上一页');
@@ -844,6 +847,11 @@
       close.textContent = '×';
       close.setAttribute('aria-label', T('关闭'));
       view.panel.querySelector('header').append(close);
+      view.clearList = button('btn b-out sm arb-clear-list', () => {
+        document.getElementById('rf-reading-conditions-arbitration')?.querySelector('.rf-reading-clear-filters')?.click();
+        view.search.focus({preventScroll:true});
+      });
+      panelBody.append(view.clearList);
     }
     view.dock=el('div',{class:'rf-reading-dock'},view.panel);
     workspace.prepend(view.dock);
@@ -857,6 +865,10 @@
     view.conditions=RFReadingFilters.mount({stage, workspace, change:()=>reset(),
       facetFields:source.facetFields, glyph:icon('M3 4h18l-7 8v6l-4 2v-8z'),
       reveal:()=>{if (stage !== 'arbitration' || wide.matches) setOpen(view,true);},
+      showList:()=>{
+        setOpen(view,true);
+        view.panel.querySelector('input')?.focus({preventScroll:true});
+      },
       opened:()=>{
         if (stage === 'arbitration' && !wide.matches) setOpen(view,false);
         refreshList(view);

@@ -512,122 +512,330 @@ body[data-workspace="arbitration"] > .footer {
 /* Conflict adjudication. The side column keeps its width when filters replace the decision. */
 #rf-arbitration-top, #rf-arbitration-reader [hidden] {display:none!important}
 :root:not([data-theme=dark]) #rf-arbitration-reader {
-  --surface:#fffefa;--ink:#173935;--dim:#536c67;--border:#d4ded6;
-  --primary:#245e54;--primary-light:#e0eee8;--primary-dark:#114c43;
+  --surface:#fffefa;--ink:#143532;--dim:#5d706f;--border:#d6dfda;
+  --primary:#17594e;--primary-light:#e0eee8;--primary-dark:#114c43;
+  --arb-panel:#fff;--arb-rule:#e2e8e5;--arb-muted:#f6f8f7;--arb-input:#bccbc6;--arb-disabled:#dfe9e5;
 }
 :root:not([data-theme=dark]) #appMain > .view:has(> #rf-arbitration-reader.on) {
   background:var(--arb-bg,#f5f5f0);
 }
 #rf-arbitration-reader {
-  --dim:var(--muted);
-  --arb-type:clamp(18px,1.42vw,21px);
-  --arb-heading:clamp(25px,2.25vw,34px);
-  --arb-serif:Georgia,"Songti SC",SimSun,serif;
-  --arb-side:clamp(316px,26vw,366px);
-  width:100%;max-width:1550px;margin-inline:auto;
+  --dim:var(--muted);--arb-panel:var(--surface);--arb-rule:var(--border);--arb-input:var(--border);
+  --arb-muted:color-mix(in srgb,var(--ink) 5%,var(--surface));--arb-disabled:var(--primary-light);
+  --arb-type:clamp(18px,1.44vw,21px);--arb-heading:clamp(26px,2.3vw,35px);
+  --arb-serif:Georgia,"Times New Roman","SimSun",serif;--arb-side:clamp(338px,28.6vw,397px);--arb-inset:18px;
+  width:100%;max-width:1610px;margin-inline:auto;
+  --icon-list:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 5h1m-1 7h1m-1 7h1M9 5h12M9 12h12M9 19h12'/%3E%3C/svg%3E");
+  --icon-quote:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 18v-6a6 6 0 0 1 6-6M4 12h6v6H4m10 0v-6a6 6 0 0 1 6-6m-6 6h6v6h-6'/%3E%3C/svg%3E");
+  --icon-note:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 3h14a1 1 0 0 1 1 1v11l-6 6H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Zm9 18v-6h6M8 8h8M8 12h5'/%3E%3C/svg%3E");
+  --icon-tag:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4a1 1 0 0 1 1-1h7l10 10-8 8L3 11Zm5 2.5a1.5 1.5 0 1 0 .01 0Z'/%3E%3C/svg%3E");
+  --icon-undo:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 4 3 10l6 6M3 10h11a6 6 0 0 1 6 6v3'/%3E%3C/svg%3E");
+  --icon-info:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0ZM12 11v5m0-9v.6'/%3E%3C/svg%3E");
+  --icon-check:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12.5l5 5L20 6.5'/%3E%3C/svg%3E");
+  --icon-saved:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M22 12a10 10 0 1 0-20 0 10 10 0 1 0 20 0ZM7.7 12l3 3 5.8-6'/%3E%3C/svg%3E");
+  --icon-prev:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 12H4m7-7-7 7 7 7'/%3E%3C/svg%3E");
+  --icon-next:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 12h16m-7-7 7 7-7 7'/%3E%3C/svg%3E");
+  --icon-todo:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12h13m-6-6 6 6-6 6M21 5v14'/%3E%3C/svg%3E");
+  --icon-caret:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 9 7 7 7-7'/%3E%3C/svg%3E");
+  --icon-book:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 6Q8 2 2 5v14q6-3 10 1 4-4 10-1V5q-6-3-10 1v14'/%3E%3C/svg%3E");
+  --icon-lock:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Zm1 0V8a5 5 0 0 1 10 0v2m-5 5v2'/%3E%3C/svg%3E");
+  --icon-file:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6m-6 4h4'/%3E%3C/svg%3E");
 }
-#rf-arbitration-reader .arb-toolbar {margin:0 0 16px;flex:none}
+#rf-arbitration-reader .arb-toolbar {margin:0 0 17px;flex:none}
 #rf-arbitration-reader :is(.arb-summary,.arb-tools,.arb-stats,.arb-navigation,.arb-jump,.rf-reader-pagination,.arb-caption,.arb-commit) {
   display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;
 }
 #rf-arbitration-reader :is(.arb-navigation,.arb-summary,.arb-caption) {justify-content:space-between}
 #rf-arbitration-reader :is(.arb-tools,.arb-stats) {gap:18px;font-size:14px;color:var(--dim)}
 #rf-arbitration-reader .arb-stats strong {font-size:19px;color:var(--ink)}
-#rf-arbitration-reader .arb-toolbar progress {width:100%;display:block;height:7px;margin:10px 0 13px}
-#rf-arbitration-reader .arb-toolbar .input {width:auto;min-width:0;max-width:100%;font-size:14px;padding:7px 12px}
-#rf-arbitration-reader #rf-arbitration-stage {background:transparent;border-color:transparent;padding-inline:2px;color:var(--dim)}
-#rf-arbitration-reader .arb-navigation .btn {padding:8px 13px;font-size:14px;min-height:38px}
-#rf-arbitration-reader .rf-reader-pagination span {font:bold 13px/1.5 Consolas,monospace;margin:0 5px}
-#rf-arbitration-reader #rf-arbitration-jump {width:80px}
-#rf-arbitration-reader :is(.arb-caption,.arb-tools) .btn {
-  padding:0;min-height:24px;background:none;border:0;font-size:14px;color:var(--primary-dark);
-  text-decoration:underline;text-underline-offset:3px;box-shadow:none;white-space:normal;
+#rf-arbitration-reader .arb-toolbar progress {width:100%;display:block;height:6px;margin:9px 0 13px}
+#rf-arbitration-reader .arb-toolbar .input {width:auto;min-width:0;max-width:100%;font-size:14px;padding:5px 10px;min-height:36px;border-radius:7px}
+#rf-arbitration-reader #rf-arbitration-stage {background:transparent;border-color:transparent;padding:0 2px;color:var(--dim);min-height:26px}
+#rf-arbitration-reader .arb-navigation .btn {padding:6px 12px;font-size:14px;min-height:36px;gap:6px;border:1px solid var(--arb-input);border-radius:7px;color:var(--ink);background:var(--surface)}
+#rf-arbitration-reader .arb-navigation .btn:enabled:hover {background:var(--primary-light)}
+#rf-arbitration-reader :is(.arb-navigation,.rf-arbitration-decisions,.arb-commit,.arb-filter-foot) .btn {
+  display:inline-flex;align-items:center;justify-content:center;gap:7px
 }
+#rf-arbitration-reader .arb-navigation .btn {font-weight:550}
+#rf-arbitration-reader .arb-navigation label {font-size:14px;color:var(--dim)}
+#rf-arbitration-reader .arb-toolbar {margin-block-end:18px}
+#rf-arbitration-reader .arb-toolbar progress {margin-block:11px 14px}
+#rf-arbitration-reader .rf-reading-workspace {margin-block-end:12px}
+#rf-arbitration-reader .rf-reader-pagination span {font:bold 13px/1.5 Consolas,monospace;margin:0 5px}
+#rf-arbitration-reader #rf-arbitration-jump {width:70px}
 #rf-arbitration-body {container:arb-body / inline-size;scrollbar-gutter:auto}
 #rf-arbitration-body[data-arb-size=small] {--arb-type:16px;--arb-heading:24px}
 #rf-arbitration-body[data-arb-size=large] {--arb-type:24px;--arb-heading:36px}
 #rf-arbitration-card {
-  display:grid;grid-template-columns:minmax(0,1fr) var(--arb-side);gap:clamp(14px,1.55vw,24px);
+  display:grid;grid-template-columns:minmax(0,1fr) var(--arb-side);gap:18px;
   align-items:start;min-height:100%;margin:0;overflow:visible;
 }
 #rf-arbitration-card :is(.arb-paper,.arb-judge,.rf-reading-conditions) {
-  border-radius:15px;min-width:0;box-sizing:border-box;border:1px solid var(--border);
+  border-radius:13px;min-width:0;box-sizing:border-box;border:1px solid var(--border);
   background:var(--surface);color:var(--ink);overflow-wrap:anywhere;
 }
-#rf-arbitration-card .arb-paper {position:relative;padding:clamp(22px,2.3vw,38px) clamp(24px,2.65vw,44px) 34px}
+#rf-arbitration-card .arb-paper {position:relative;padding:29px clamp(28px,2.75vw,50px) 32px}
 #rf-arbitration-card .scr-meta {padding-inline:8px;margin:0;display:flex;justify-content:space-between;gap:6px;font-size:14px;flex-wrap:wrap}
 #rf-arbitration-card :is(.scr-authors,.scr-year,.scr-journal) {max-width:100%;white-space:normal;overflow:visible;display:block}
 #rf-arbitration-card .scr-year {font:bold 13px/1.6 Consolas,monospace}
 #rf-arbitration-card .scr-journal {font:italic 17px/1.55 var(--arb-serif);color:var(--dim)}
-#rf-arbitration-card .scr-title {margin:16px 0 9px;max-height:none}
+#rf-arbitration-card .scr-title {margin:14px 0 8px;max-height:none}
 #rf-arbitration-card :is(.scr-title,.scr-title-text) {
-  font:bold var(--arb-heading)/1.26 var(--arb-serif);text-wrap:pretty;white-space:normal;
+  font:bold var(--arb-heading)/1.22 var(--arb-serif);letter-spacing:-.45px;text-wrap:pretty;white-space:normal;
   overflow:visible;-webkit-line-clamp:unset;overflow-wrap:anywhere;color:var(--ink);
 }
-#rf-arbitration-card .arb-abstract-heading {margin:24px 0 9px;font:600 13px/1.5 Consolas,monospace;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
-#rf-arbitration-card #rf-arbitration-abstract {
-  font:var(--arb-type)/1.8 var(--arb-serif);white-space:pre-line;color:var(--ink);overflow-wrap:anywhere;
-  background:none;padding:0;border:0;margin:0;
+#rf-arbitration-card .arb-abstract-heading {
+  margin:22px 0 7px;display:flex;gap:8px;align-items:center;color:var(--dim);
 }
+#rf-arbitration-card .arb-abstract-heading h3 {margin:0;font:600 13px/1.5 Consolas,monospace;letter-spacing:.08em;text-transform:uppercase}
+#rf-arbitration-card #rf-arbitration-abstract-toggle {
+  min-height:24px;margin:0;padding:0 4px;border:0;background:none;color:var(--dim);font-size:12px
+}
+#rf-arbitration-card #rf-arbitration-abstract-toggle[aria-expanded=true]:not(:focus-visible):not(.arb-abstract-heading:hover *) {
+  opacity:0;
+}
+#rf-arbitration-card #rf-arbitration-abstract {
+  font:var(--arb-type)/1.73 var(--arb-serif);white-space:pre-line;color:var(--ink);overflow-wrap:anywhere;
+  background:none;padding:0;border:0;margin:0;text-wrap:pretty;
+}
+#rf-arbitration-card #rf-arbitration-abstract.is-collapsed {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
 #rf-arbitration-card #rf-arbitration-abstract:not(.is-collapsed) {max-height:none;overflow:visible;display:block}
 #rf-arbitration-card #rf-arbitration-abstract::before {content:none}
-#rf-arbitration-card #rf-arbitration-abstract-toggle {margin-top:12px;font-size:12px}
-#rf-arbitration-card .arb-side {position:sticky;top:0;min-width:0;min-height:0;max-height:100cqh;overflow:auto;overscroll-behavior:contain}
-#rf-arbitration-body {container-type:size}
-#rf-arbitration-card .arb-judge {padding:17px 20px 19px;font-size:14px}
-#rf-arbitration-card .arb-caption h3 {margin:0;font-size:17px}
-#rf-arbitration-status {border-radius:6px;background:var(--primary-light);color:var(--primary-dark);padding:4px 9px;font-size:13px}
-#rf-arbitration-card .rf-arbitration-decisions {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0 16px}
-#rf-arbitration-card .rf-arbitration-decisions .btn {min-height:51px;gap:7px;font-size:17px;border:2px solid transparent;justify-content:center;white-space:normal}
-#rf-arbitration-include {background:#e0f1e9;color:#114c43}
-#rf-arbitration-exclude {background:#f8e6df;color:#943913}
-#rf-arbitration-card .rf-arbitration-decisions .btn:is([aria-pressed=true],:hover) {border-color:currentColor}
-#rf-arbitration-card kbd {margin-inline-start:5px;font:13px/1.25 Consolas,monospace;border:1px solid;border-radius:4px;padding:0 4px}
-#rf-arbitration-card .rf-keyword-legend:empty {display:none}
-#rf-arbitration-card .arb-caption :is(label,small) {font-size:14px;font-weight:650}
-#rf-arbitration-card .arb-caption small {color:var(--dim);font-size:12px;font-weight:400;margin-inline-start:5px}
-#rf-arbitration-card .rf-arbitration-card-actions {display:block;margin:0}
-#rf-arbitration-card .rf-arbitration-card-actions .arb-caption {margin:12px 0 6px}
-#rf-arbitration-card .arb-judge :is(textarea,select) {display:block;box-sizing:border-box;min-width:0;width:100%;font:14px/1.55 var(--font-body);padding:9px 11px}
-#rf-arbitration-card .arb-judge textarea {resize:vertical;min-height:65px}
-#rf-arbitration-card .arb-commit {margin-top:16px}
-#rf-arbitration-card .arb-commit .btn {min-height:46px;padding-inline:13px;font-size:15px}
-#rf-arbitration-card #rf-arbitration-confirm {flex:1;background:var(--primary-dark);color:var(--surface);white-space:normal}
-#rf-arbitration-confirm:disabled {opacity:.8}
-#rf-arbitration-card .arb-judge .hint {font-size:13px;margin:11px 0 0;line-height:1.65}
-#rf-arbitration-note {border-top:1px solid var(--border);padding-top:11px}
-#rf-arbitration-card .rf-reading-conditions {
-  position:static;width:100%;max-height:none;margin:0;box-shadow:none;padding:6px 10px 14px;
+#rf-arbitration-card .arb-disclosure {
+  margin:26px 0 0;border-top:1px solid var(--arb-rule);padding-top:14px;
+  display:flex;gap:8px;align-items:center;color:var(--dim);font:13px/1.6 var(--font-body);
 }
-#rf-arbitration-card .rf-reading-conditions header {font-size:16px}
-#rf-arbitration-card .rf-reading-result {font-size:13px;margin-inline-end:auto;color:var(--dim)}
+#rf-arbitration-body {container-type:size}
+#rf-arbitration-card .arb-side {
+  position:sticky;top:0;min-width:0;min-height:0;max-height:100cqh;overflow:auto;overscroll-behavior:contain;
+}
+#rf-arbitration-card .arb-judge {
+  padding:0;display:flex;flex-direction:column;overflow:hidden;
+  background:var(--arb-panel);font:14px/1.5 var(--font-body);height:min(100cqh,890px);min-height:320px;
+}
+#rf-arbitration-card .arb-judge > .arb-caption {padding:16px var(--arb-inset) 0}
+#rf-arbitration-card .arb-caption h3 {margin:0;font:650 17px/1.5 var(--font-body);color:var(--ink)}
+#rf-arbitration-status {
+  display:flex;align-items:center;gap:6px;border-radius:6px;background:var(--arb-muted);color:var(--dim);
+  padding:3px 8px;font:12px/1.5 var(--font-body);
+}
+#rf-arbitration-status::before {content:"";width:6px;height:6px;background:currentColor;border-radius:50%}
+#rf-arbitration-status[data-state=draft] {background:#fdf2d8;color:#885418}
+#rf-arbitration-status[data-state=done] {background:var(--primary-light);color:var(--primary-dark)}
+#rf-arbitration-card .rf-arbitration-decisions {
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:13px var(--arb-inset) 16px;
+}
+#rf-arbitration-card .rf-arbitration-decisions .btn {
+  min-height:44px;gap:8px;padding:6px;font:600 16px/1.3 var(--font-body);justify-content:center;
+  white-space:normal;overflow-wrap:anywhere;border:1px solid var(--choice-edge);border-radius:7px;
+  background:var(--choice-bg);color:var(--choice-ink);
+}
+#rf-arbitration-card :is(#rf-arbitration-include,[data-choice=include]) {
+  --choice-bg:#eef7f3;--choice-edge:#ccdfd6;--choice-ink:#155a48;--choice-active:#d6ede3;--choice-line:#3b8370;
+}
+#rf-arbitration-card :is(#rf-arbitration-exclude,[data-choice=exclude]) {
+  --choice-bg:#fcf3ef;--choice-edge:#ecd8d1;--choice-ink:#98462c;--choice-active:#f9e2da;--choice-line:#b96749;
+}
+#rf-arbitration-card .rf-arbitration-decisions .btn:is([aria-pressed=true],:enabled:hover) {
+  border-color:var(--choice-line);background:var(--choice-active);opacity:1
+}
+#rf-arbitration-card .rf-arbitration-decisions .btn[aria-pressed=true] {box-shadow:inset 0 0 0 1px var(--choice-line)}
+#rf-arbitration-card kbd {
+  border:1px solid var(--border);border-radius:4px;padding:1px 5px;font:12px/1.3 var(--font-body);
+  background:var(--arb-panel);color:var(--dim);box-shadow:none
+}
+#rf-arbitration-card .arb-sections {
+  min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;padding:0 var(--arb-inset);
+  border-block:1px solid var(--arb-rule);
+}
+#rf-arbitration-card .arb-extra:empty,#rf-arbitration-card .hint:empty {display:none}
+#rf-arbitration-card :is(.arb-extra,.arb-section,.rf-tags) {padding:14px 0 16px;margin:0;border:0}
+#rf-arbitration-card .arb-extra:not(:empty),#rf-arbitration-card .rf-tags {border-bottom:1px solid var(--arb-rule)}
+#rf-arbitration-card .arb-extra label {display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:15px;font-weight:600}
+#rf-arbitration-card .arb-extra label small {color:var(--danger,#a43e2a);font-weight:400}
+#rf-arbitration-card .arb-extra .btn,#rf-arbitration-card #rf-arbitration-custom {margin-block:8px}
+#rf-arbitration-card #rf-arbitration-reveal {margin:0;padding:0;border:0;overflow-wrap:anywhere}
+#rf-arbitration-card .arb-section + .arb-section {border-top:1px solid var(--arb-rule)}
+#rf-arbitration-card .rf-arbitration-card-actions {display:block;margin:0}
+#rf-arbitration-card .arb-caption {gap:6px}
+#rf-arbitration-card .arb-caption small {color:var(--dim);font-size:12px;font-weight:400}
+#rf-arbitration-card .arb-judge :is(textarea,select) {
+  box-sizing:border-box;display:block;width:100%;min-width:0;font:14px/1.65 var(--font-body);
+  padding:9px 11px;border:1px solid var(--arb-input);border-radius:7px;background:var(--arb-panel);color:var(--ink);
+}
+#rf-arbitration-card .arb-judge textarea {resize:vertical;min-height:61px;height:clamp(64px,8.3vh,90px);max-height:250px;margin-top:9px}
+#rf-arbitration-card .arb-judge .hint {font-size:13px;margin:9px 0 0;line-height:1.6}
+#rf-arbitration-card :is(.rf-tags-head,.arb-filter-tools,.arb-save-line) {
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:0;
+}
+#rf-arbitration-card .arb-actions {padding:12px var(--arb-inset) 16px;background:color-mix(in srgb,var(--arb-muted) 28%,var(--arb-panel))}
+#rf-arbitration-card .arb-save-line {font-size:12px;color:var(--dim);min-height:22px;margin-bottom:10px}
+#rf-arbitration-card :is(#rf-arbitration-save-status,.arb-keys) {display:flex;gap:5px;align-items:center}
+#rf-arbitration-card .arb-keys bdi {white-space:nowrap}
+#rf-arbitration-card .arb-keys kbd {padding:1px 4px;font-size:11px}
+#rf-arbitration-save-status[data-state=saved] {color:var(--primary-dark)}
+#rf-arbitration-save-status[data-state=failed] {color:var(--danger,#a43e2a);width:100%}
+#rf-arbitration-save-status[data-state=failed] + .arb-keys {display:none}
+#rf-arbitration-card .arb-commit {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.95fr);gap:10px}
+#rf-arbitration-card .arb-commit .btn:only-child {grid-column:1/-1}
+#rf-arbitration-card .arb-commit .btn {min-height:42px;min-width:0;padding:6px;font-size:14px;white-space:normal;border-radius:7px}
+#rf-arbitration-card :is(.arb-commit .b-inc,.arb-show-list) {font-size:15px;background:var(--primary-dark);color:var(--surface)}
+#rf-arbitration-card .arb-commit .b-inc:disabled {opacity:1;background:var(--arb-disabled);border-color:transparent;color:var(--dim)}
+#rf-arbitration-reader > .rf-reader-footer:has(>button[hidden]:only-child) {
+  height:1px;min-height:0;overflow:hidden;border:0;padding:0;background:none
+}
+#rf-arbitration-card .rf-reading-conditions {
+  position:static;width:100%;height:min(100cqh,890px);max-height:none;margin:0;box-shadow:none;
+  padding:0 var(--arb-inset);overflow:auto;background:var(--arb-panel);display:block;
+}
+#rf-arbitration-card .rf-reading-conditions header {
+  display:flex;align-items:center;gap:9px;padding:14px 0;font-size:16px;border-bottom:1px solid var(--arb-rule);
+}
+#rf-arbitration-card .rf-reading-result {font-size:13px;margin-inline-end:auto;color:var(--dim);white-space:nowrap}
 #rf-arbitration-card .rf-reading-query {display:block;padding:5px;margin:6px 0}
-#rf-arbitration-card .arb-status-filter {display:block;padding:10px;font-size:14px;font-weight:bold}
-#rf-arbitration-card .arb-back {width:100%;justify-content:space-between;text-align:start;font-weight:600;padding:10px;background:var(--primary-light);color:var(--primary-dark);margin-top:8px}
+#rf-arbitration-card .arb-filter-tools {padding:12px 0}
+#rf-arbitration-card :is(.arb-status-filter,.rf-reading-phrase) {
+  display:grid;gap:6px;padding:0;margin:0 0 15px;font-size:14px;font-weight:550;
+}
+#rf-arbitration-card .rf-reading-conditions :is(input:not([type=checkbox]),select) {
+  min-width:0;width:100%;border-radius:7px;min-height:36px;font-weight:400;
+}
 #rf-arbitration-card .rf-reading-conditions summary {font-size:14px;padding-block:10px}
-#rf-arbitration-card .rf-tags {padding:0;margin:0;border:none;background:none}
-#rf-arbitration-card .rf-tags-head :is(strong,.rf-tags-manage),#rf-arbitration-card .rf-tags-head:has(.rf-tags-undo[hidden]) {display:none}
+#rf-arbitration-card .arb-filter-foot {
+  position:sticky;bottom:0;padding:13px 0;border-top:1px solid var(--arb-rule);background:var(--arb-panel);z-index:1
+}
+#rf-arbitration-card .arb-show-list {width:100%;min-height:40px}
+#rf-arbitration-card .rf-tags {background:none}
+#rf-arbitration-reader .arb-judge .rf-tags-head .rf-tags-manage {display:none}
+#rf-arbitration-card .rf-tags {border-radius:0}
+#rf-arbitration-card .rf-tags-group-name {width:auto;min-width:0;flex:none}
+#rf-arbitration-card .arb-years {margin:6px 0 15px}
+#rf-arbitration-card .rf-reading-conditions details[open] + .arb-years {display:none}
+#rf-arbitration-card .rf-reading-conditions details:has(+ .arb-years) {border:0}
+#rf-arbitration-card .rf-reading-conditions details:has(+ .arb-years) summary {padding-block:0}
+#rf-arbitration-card .rf-reading-conditions .rf-reading-conditions-close,
+#rf-arbitration-reader .rf-reading-panel-head button[aria-label] {border:0;background:transparent;font-size:18px;padding:0 6px}
+#rf-arbitration-reader .arb-clear-list {align-self:flex-start;border:0;text-decoration:underline}
+#rf-arbitration-reader .rf-reading-panel-head {padding:13px 16px}
+#rf-arbitration-reader .rf-reading-panel-title {font:600 16px/1.5 var(--font-body)}
+#rf-arbitration-card .arb-judge .arb-commit .b-inc {gap:7px;display:flex}
+#rf-arbitration-card .arb-judge .rf-arbitration-decisions .btn {gap:9px;display:flex}
+#rf-arbitration-card #rf-arbitration-reveal h3 {font:600 15px/1.5 var(--font-body);margin:0 0 6px}
 #rf-arbitration-card .rf-tags-groups {display:block;overflow:visible;max-height:none}
-#rf-arbitration-card .rf-tags-group {display:block;padding:8px 0;border-bottom:1px solid var(--border)}
-#rf-arbitration-card .rf-tags-group-name {font-size:14px;max-width:100%;white-space:normal;overflow-wrap:anywhere;font-weight:650}
-#rf-arbitration-card .rf-tags-group .arb-caption {gap:3px;justify-content:flex-start}
+#rf-arbitration-card .rf-tags-group {display:block;margin-top:12px;padding:0;border:0}
+#rf-arbitration-card .rf-tags-group + .rf-tags-group {margin-top:15px}
+#rf-arbitration-card .rf-tags-group-name {
+  font-size:14px;max-width:100%;white-space:normal;overflow-wrap:anywhere;font-weight:550;color:var(--ink)
+}
+#rf-arbitration-card .rf-tags-group .arb-caption {gap:7px;justify-content:flex-start}
 #rf-arbitration-card .rf-tags-group .arb-caption button {margin-inline-start:auto}
-#rf-arbitration-card .rf-tags-options {display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}
-#rf-arbitration-card .rf-tags-option {position:relative;display:block;padding:5px 9px;border:1px solid var(--border);border-radius:7px;color:var(--ink);font-size:13px;cursor:pointer;line-height:1.5;max-width:100%;min-height:0}
+#rf-arbitration-card .rf-tags-options {display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+#rf-arbitration-card .rf-tags-option {
+  position:relative;display:inline-flex;align-items:center;padding:4px 10px;border:1px solid var(--border);
+  border-radius:6px;background:var(--arb-muted);color:var(--ink);font:400 13px/20px var(--font-body);
+  cursor:pointer;max-width:100%;min-height:30px;overflow-wrap:anywhere;box-sizing:border-box;
+}
 #rf-arbitration-card .rf-tags-option input {position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
-#rf-arbitration-card .rf-tags-option:has(:checked) {color:var(--surface);background:var(--primary-dark)}
+#rf-arbitration-card .rf-tags-option:hover {border-color:var(--primary)}
+#rf-arbitration-card .rf-tags-option:has(:checked) {
+  color:var(--primary-dark);background:var(--primary-light);border-color:#79af9d;padding-inline:16px 4px
+}
 #rf-arbitration-card .rf-tags-option:focus-within {outline:2px solid var(--primary);outline-offset:2px}
 #rf-arbitration-reader .rf-reading-panel-head {display:flex;justify-content:space-between}
 #rf-arbitration-reader .rf-reading-panel-title {display:block}
+#rf-arbitration-reader .rf-reading-list {border-radius:13px;background:var(--arb-panel)}
+#rf-arbitration-reader .rf-reading-list li:nth-child(even) .rf-reading-record:not(:hover,[aria-current=true]) {background:var(--arb-muted)}
+#rf-arbitration-reader .rf-reading-record-title {display:flex;align-items:baseline;gap:6px;font-size:14px}
+#rf-arbitration-reader .rf-reading-record-meta {padding-inline-start:21px}
+#rf-arbitration-reader .rf-reading-record[aria-current=true] {box-shadow:inset 3px 0 var(--primary);background:var(--primary-light)}
+#rf-arbitration-reader :is(.arb-caption,.rf-tags-head,.arb-filter-tools,.arb-tools) .btn {
+  display:inline-flex;align-items:center;gap:5px;min-height:24px;padding:2px 0;background:none;
+  border:0;box-shadow:none;font:500 13px/1.5 var(--font-body);color:var(--primary-dark);white-space:normal;
+}
+#rf-arbitration-reader :is(.arb-caption,.rf-tags-head,.arb-filter-tools,.arb-tools) .btn:enabled:hover {
+  text-decoration:underline;text-underline-offset:3px
+}
+#rf-arbitration-card :is(.arb-caption,.rf-tags-head) .btn.arb-fold {
+  font-size:15px;color:var(--ink);gap:7px;text-decoration:none;text-align:start;
+}
+#rf-arbitration-card .arb-fold strong {font:600 15px/1.5 var(--font-body);display:inline-flex;align-items:center;gap:7px;color:var(--ink)}
+#rf-arbitration-card .arb-fold[aria-expanded=false]::before {transform:rotate(-90deg)}
+#rf-arbitration-reader .btn:focus-visible {outline:2px solid var(--primary);outline-offset:2px}
+#rf-arbitration-card .arb-note .arb-fold strong::before {color:#a8752c}
+#rf-arbitration-card .arb-evidence .arb-fold strong::before {color:#487797}
+#rf-arbitration-card .arb-fold::before {color:var(--dim)}
+#rf-arbitration-card .arb-fold strong::before {color:var(--primary-dark)}
+#rf-arbitration-card .rf-tags-option:has(:checked)::before {position:absolute;inset-inline-start:3px;pointer-events:none}
+@media (max-height:840px) {
+  #rf-arbitration-reader .arb-toolbar {margin-bottom:12px}
+  #rf-arbitration-reader .arb-toolbar progress {margin:6px 0 10px}
+  #rf-arbitration-card .arb-judge > .arb-caption {padding-top:12px}
+  #rf-arbitration-card .rf-arbitration-decisions {margin-block:9px 12px}
+  #rf-arbitration-card .rf-arbitration-decisions .btn {min-height:39px}
+  #rf-arbitration-card :is(.arb-extra,.arb-section,.rf-tags) {padding-block:10px}
+  #rf-arbitration-card .rf-tags-group,#rf-arbitration-card .rf-tags-group + .rf-tags-group {margin-top:7px}
+  #rf-arbitration-card .arb-actions {padding-block:9px 12px}
+  #rf-arbitration-card .arb-save-line {margin-bottom:7px}
+}
+#rf-arbitration-reader .arb-fold::before,
+#rf-arbitration-reader .arb-evidence .arb-fold strong::before,
+#rf-arbitration-reader .arb-note .arb-fold strong::before,
+#rf-arbitration-reader .rf-tags-head .arb-fold strong::before,
+#rf-arbitration-reader .rf-tags-undo::before,
+#rf-arbitration-reader .rf-tags-group .arb-caption button::before,
+#rf-arbitration-reader .arb-quote::before,
+#rf-arbitration-reader .rf-tags-option:has(:checked)::before,
+#rf-arbitration-reader .rf-arbitration-decisions .btn[aria-pressed=true]::before,
+#rf-arbitration-reader #rf-arbitration-save-status[data-state=saved]::before,
+#rf-arbitration-reader .arb-back::before,
+#rf-arbitration-reader .arb-show-list::before,
+#rf-arbitration-reader .arb-disclosure:not(.is-submitted)::before,
+#rf-arbitration-reader .arb-disclosure.is-submitted::before,
+#rf-arbitration-reader .rf-reading-record-title::before,
+#rf-arbitration-reader #rf-arbitration-manage::before,
+#rf-arbitration-reader .arb-tools .rf-criteria-panel button:first-child::before,
+#rf-arbitration-reader #rf-arbitration-prev::before,
+#rf-arbitration-reader #rf-arbitration-next::after,
+#rf-arbitration-reader .rf-reader-pagination .btn:last-child::before,
+#rf-arbitration-reader #rf-arbitration-confirm::after {
+  content:"";display:inline-block;flex:none;width:var(--sz);height:var(--sz);
+  background:currentColor;mask:var(--icon) center / contain no-repeat;
+}
+#rf-arbitration-reader .arb-fold::before {--icon:var(--icon-caret);--sz:14px}
+#rf-arbitration-reader .arb-evidence .arb-fold strong::before {--icon:var(--icon-quote);--sz:17px}
+#rf-arbitration-reader .arb-note .arb-fold strong::before {--icon:var(--icon-note);--sz:17px}
+#rf-arbitration-reader .rf-tags-head .arb-fold strong::before {--icon:var(--icon-tag);--sz:17px}
+#rf-arbitration-reader .rf-tags-undo::before {--icon:var(--icon-undo);--sz:14px}
+#rf-arbitration-reader .rf-tags-group .arb-caption button::before {--icon:var(--icon-info);--sz:14px}
+#rf-arbitration-reader .arb-quote::before {--icon:var(--icon-quote);--sz:14px}
+#rf-arbitration-reader .rf-tags-option:has(:checked)::before {--icon:var(--icon-check);--sz:12px}
+#rf-arbitration-reader .rf-arbitration-decisions .btn[aria-pressed=true]::before {--icon:var(--icon-check);--sz:16px}
+#rf-arbitration-reader #rf-arbitration-save-status[data-state=saved]::before {--icon:var(--icon-saved);--sz:15px}
+#rf-arbitration-reader .arb-back::before {--icon:var(--icon-prev);--sz:16px}
+#rf-arbitration-reader .arb-show-list::before {--icon:var(--icon-list);--sz:16px}
+#rf-arbitration-reader .arb-disclosure:not(.is-submitted)::before {--icon:var(--icon-lock);--sz:15px}
+#rf-arbitration-reader .arb-disclosure.is-submitted::before {--icon:var(--icon-saved);--sz:15px}
+#rf-arbitration-reader .rf-reading-record-title::before {--icon:var(--icon-file);--sz:15px}
+#rf-arbitration-reader #rf-arbitration-manage::before {--icon:var(--icon-tag);--sz:16px}
+#rf-arbitration-reader .arb-tools .rf-criteria-panel button:first-child::before {--icon:var(--icon-book);--sz:16px}
+#rf-arbitration-reader #rf-arbitration-prev::before {--icon:var(--icon-prev);--sz:16px}
+#rf-arbitration-reader #rf-arbitration-next::after {--icon:var(--icon-next);--sz:16px}
+#rf-arbitration-reader .rf-reader-pagination .btn:last-child::before {--icon:var(--icon-todo);--sz:16px}
+#rf-arbitration-reader #rf-arbitration-confirm::after {--icon:var(--icon-next);--sz:16px}
+:dir(rtl) #rf-arbitration-reader :is(.arb-back,#rf-arbitration-prev,.rf-reader-pagination .btn:last-child)::before,
+:dir(rtl) #rf-arbitration-reader :is(#rf-arbitration-next,#rf-arbitration-confirm)::after {transform:scaleX(-1)}
 @container arb-body (max-width:940px) {
-  #rf-arbitration-card {--arb-side:300px;gap:12px}
+  #rf-arbitration-card {--arb-side:315px;gap:12px;--arb-inset:14px}
   #rf-arbitration-card .arb-paper {padding:30px 20px}
   #rf-arbitration-card .scr-meta {padding-inline:18px}
-  #rf-arbitration-card .arb-judge {padding:13px}
+  #rf-arbitration-card .arb-commit .btn {padding-inline:4px}
 }
 @container arb-body (max-width:710px) {
   #rf-arbitration-card {grid-template-columns:minmax(0,1fr)}
   #rf-arbitration-card .arb-side {position:static;max-height:none}
+  #rf-arbitration-card .arb-judge {height:auto;min-height:0}
+  #rf-arbitration-card .arb-sections {flex:auto;overflow:visible}
+  #rf-arbitration-card .rf-reading-conditions {height:78dvh}
 }
 @media(max-width:999px) {
   #rf-arbitration-reader .rf-reading-dock {position:absolute;inset:0 auto auto 0;width:min(100%,340px);z-index:6;box-shadow:var(--shadow);max-height:75%}
@@ -710,18 +918,28 @@ body[data-workspace="arbitration"] > .footer {
 
 
 #rf-arbitration-card .rf-corner span {display:none}
-dialog.arb-tag-manager {width:min(550px,94vw);padding:22px}
+dialog.arb-tag-manager,dialog.arb-definitions {width:min(550px,94vw);padding:22px;border-radius:13px}
+.arb-tag-manager :is(h2,h3),.arb-definitions h2 {font:650 17px/1.5 var(--font-body)}
+.arb-tag-manager .rf-tags-new-group label,.arb-tag-headings strong {font:600 14px/1.5 var(--font-body);color:var(--ink)}
+.arb-tag-manager .rf-tags-new-group .btn {min-height:36px;padding-inline:12px;border-radius:7px;font-size:14px}
+.arb-tag-manager .rf-tags-new-group .btn:is([data-focus="new:add"],[data-focus="new:remove"]),
+.arb-tag-manager .rf-tags-manage-close {border:0;background:none;font-size:16px;padding:4px 8px}
+.arb-tag-manager .rf-tags-new-group .btn[data-focus="new:add"] {grid-column:1/-1;justify-self:start;font-size:14px;padding-inline:0}
+.arb-tag-manager [data-focus="new:cancel"] {grid-column:2}
+.arb-tag-manager .rf-tags-new-group .input {border-radius:7px;font-weight:400}
+.arb-tag-manager .arb-tag-headings {grid-column:1/-1;display:grid;grid-template-columns:1fr 1.45fr 30px;gap:7px}
+.arb-tag-manager .arb-tag-entries {margin-top:-10px}
 .arb-tag-manager .rf-tags-manage-list {margin:12px 0;max-height:35dvh;overflow:auto}
 .arb-tag-manager .rf-tags-manage-group {padding:8px 0;margin:0;border:0;border-radius:0;border-top:1px solid var(--border)}
 .arb-tag-manager details {width:100%}
 .arb-tag-manager summary {display:flex;align-items:center;cursor:pointer;gap:10px;overflow-wrap:anywhere}
-.arb-tag-manager summary span:last-child {margin-inline-start:auto;text-decoration:underline;color:var(--primary-dark)}
+.arb-tag-manager summary span:last-child {margin-inline-start:auto;font:500 13px/1.5 var(--font-body);color:var(--primary-dark)}
 .arb-tag-manager .rf-tags-new-group {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;background:none;border:0;padding:0}
 .arb-tag-manager .rf-tags-new-group h3,.arb-tag-entries {grid-column:1/-1;margin:0}
 .arb-tag-manager .rf-tags-new-group label:first-of-type {grid-column:span 2}
 .arb-tag-manager .rf-tags-new-group label[hidden] {display:none}
 .arb-tag-manager .rf-tags-new-group button[type=submit] {background:var(--primary-dark);color:var(--surface)}
-.arb-tag-entry {display:grid;grid-template-columns:1fr 1.45fr auto;gap:7px;margin-top:8px}
+.arb-tag-entry {display:grid;grid-template-columns:1fr 1.45fr 30px;gap:7px;margin-top:8px}
 .arb-tag-manager :is(.input,label) {min-width:0;width:100%;box-sizing:border-box}
 .arb-tag-manager .arb-tag-edit {flex:1 0 100%}
 .arb-tag-edit summary {font-size:13px}

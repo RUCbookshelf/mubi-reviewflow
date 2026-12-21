@@ -7424,6 +7424,18 @@
             "title": "Item Only",
             "type": "boolean"
           },
+          "personal_version": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personal Version"
+          },
           "reason": {
             "anyOf": [
               {
@@ -7456,6 +7468,64 @@
           "zotero_key"
         ],
         "title": "SessionDecideIn",
+        "type": "object"
+      },
+      "SessionPersonalIn": {
+        "properties": {
+          "choice": {
+            "enum": [
+              "",
+              "include",
+              "exclude"
+            ],
+            "title": "Choice",
+            "type": "string"
+          },
+          "evidence": {
+            "maxLength": 20000,
+            "title": "Evidence",
+            "type": "string"
+          },
+          "note": {
+            "maxLength": 20000,
+            "title": "Note",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 100000,
+            "title": "Reason",
+            "type": "string"
+          },
+          "stage": {
+            "enum": [
+              "stage1",
+              "stage2"
+            ],
+            "title": "Stage",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 0.0,
+            "title": "Version",
+            "type": "integer"
+          },
+          "zotero_key": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Zotero Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "zotero_key",
+          "version",
+          "choice",
+          "reason",
+          "evidence",
+          "note"
+        ],
+        "title": "SessionPersonalIn",
         "type": "object"
       },
       "SessionStageIn": {
@@ -36797,6 +36867,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "include_personal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Personal",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -36974,6 +37054,73 @@
           }
         },
         "summary": "Decide Arbitration Session Item"
+      }
+    },
+    "/api/tasks/{task_id}/screening-arbitrations/session/personal": {
+      "post": {
+        "operationId": "save_arbitration_personal_api_tasks__task_id__screening_arbitrations_session_personal_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "title": "Task Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionPersonalIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Save Arbitration Personal Api Tasks  Task Id  Screening Arbitrations Session Personal Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Arbitration Personal"
       }
     },
     "/api/tasks/{task_id}/screening-arbitrations/session/reveal": {

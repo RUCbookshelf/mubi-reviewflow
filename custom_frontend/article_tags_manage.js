@@ -180,20 +180,32 @@
       el('label', {}, el('span', {text: T('导出用的名字')}), exportName), submit);
     const entries = el('div', {class:'arb-tag-entries'});
     const append = () => {
-      const row = el('div', {class:'arb-tag-entry'}, field(T('新标签的名字')), field(T('desk.definition'), '2000'),
-        control('×', () => row.remove(), 'new:remove'));
-      row.lastElementChild.setAttribute('aria-label', T('移除'));
+      const name = field(T('desk.tagName'));
+      const meaning = field(T('desk.definition'), '2000');
+      meaning.placeholder = T('desk.tagExample');
+      const remove = control('×', () => {
+        if (entries.childElementCount > 1) row.remove();
+        else { name.value = meaning.value = ''; name.focus(); }
+      }, 'new:remove');
+      remove.setAttribute('aria-label', T('移除'));
+      const row = el('div', {class:'arb-tag-entry'}, name, meaning, remove);
       entries.append(row);
+      return name;
     };
     const reset = () => { entries.replaceChildren(); append(); append(); };
     if (S.page === 'arbitration') {
       reset();
       exportName.parentElement.hidden = true;
+      name.previousElementSibling.textContent = T('desk.group');
+      name.setAttribute('aria-label', T('desk.group'));
+      name.placeholder = T('desk.groupExample');
       several.previousElementSibling.textContent = T('desk.mode');
       form.prepend(el('h3', {text:T('新建标签组')}));
       const cancel = control(T('取消'), () => dialog.close(), 'new:cancel');
       submit.textContent = T('desk.create');
-      submit.before(entries, control('+ ' + T('添加标签'), append, 'new:add'), cancel);
+      const headings = el('div', {class:'arb-tag-headings'},
+        el('strong', {text:T('desk.tagName')}), el('strong', {text:T('desk.definition')}));
+      submit.before(headings, entries, control('+ ' + T('添加标签'), () => append().focus(), 'new:add'), cancel);
     }
     form.addEventListener('submit', event => {
       event.preventDefault();
@@ -210,6 +222,10 @@
           if (!tag.value.trim()) { tag.focus(); return; }
           body.tags.push(tag.value.trim());
           body.definitions.push(definition.value.trim());
+        }
+        if (!body.tags.length) {
+          entries.querySelector('input').focus();
+          return;
         }
       }
       run(() => api(root() + '/groups', {method: 'POST', body}), () => {
@@ -244,7 +260,9 @@
   function relabel() {
     dialog.querySelector('h2').textContent = T('管理标签组');
     dialog.querySelector('.hint').textContent = T(S.page === 'arbitration' ? 'desk.visibility' : hintKey);
-    dialog.querySelector('.rf-tags-manage-close').textContent = T('关闭');
+    const close = dialog.querySelector('.rf-tags-manage-close');
+    close.textContent = S.page === 'arbitration' ? '×' : T('关闭');
+    close.setAttribute('aria-label', T('关闭'));
     draw();
   }
 

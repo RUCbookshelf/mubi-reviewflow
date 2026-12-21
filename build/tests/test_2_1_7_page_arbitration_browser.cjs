@@ -83,7 +83,7 @@ const FINAL_NOTE_ZH = '该条目的仲裁已生效，不能改判。';
 const MERGE_CHANGED_ZH = '裁决已保存，但还没有在团队流程里生效';
 const PENDING_ZH = '条已归档的仲裁暂未在流程里生效';
 const FINAL_NOTE_EN = 'The adjudication of this reference has taken effect and cannot be revised.';
-const REVISE_ZH = '改判';
+const REVISE_ZH = '修改裁决';
 
 const failures = [];
 let checks = 0;
@@ -429,7 +429,7 @@ async function readerArchive(page) {
   return response.json();
 }
 
-const reviseButtons = page => page.locator('#rf-arbitration-reveal button', { hasText: REVISE_ZH }).count();
+const reviseButtons = page => page.locator('#rf-arbitration-card .arb-commit #rf-arbitration-revise', { hasText: REVISE_ZH }).count();
 
 async function keyedStatus(token, taskId, keys) {
   const payload = await requireOk(SERVER, `/api/tasks/${taskId}/work-items/screen/keyed`,

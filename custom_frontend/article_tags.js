@@ -28,6 +28,18 @@
   const listing = new Map();         // page → the read of those tags that is on its way
   let unreadTimer = 0;
   let lastChange = null;             // {page, key, undo}: what "undo" sends back
+  // The arbitration inspector undoes only changes made on the displayed reference.
+  // Replace the map on a context switch so late replies cannot populate a new task.
+  let tagHistory = new Map();
+  function updateUndo(state) {
+    if (state.page !== 'arbitration') {
+      state.undo.hidden = lastChange?.page !== state.page;
+      state.undo.disabled = state.busy > 0;
+      return;
+    }
+    state.undo.hidden = false;
+    state.undo.disabled = state.busy > 0 || state.failed || !tagHistory.get(state.key)?.length;
+  }
   const tagsPath = () => taskApi() + '/article-tags';
   const scopeNow = () => JSON.stringify([S.user?.user_id || '', S.task?.task_id || '']);
   const activeGroups = () => (definitions?.groups || []).filter(group => group.active);
@@ -91,16 +103,27 @@
   function block(page) {
     let state = blocks.get(page);
     if (state) return state;
-    const title = el('strong', {id: 'rf-tags-title-' + page, text: T('标签')});
+    const inspector = page === 'arbitration';
+    const title = el('strong', {id: 'rf-tags-title-' + page, text: T(inspector ? 'desk.tags' : '标签')});
     /* The way to the page that manages the groups: on show for a reader the server lets manage them. */
     const manage = el('button', {type: 'button', class: 'btn b-out sm rf-tags-manage', text: T('管理标签组'), hidden: ''});
     manage.addEventListener('click', () => window.RFArticleTagsManage?.open?.());
-    const undo = el('button', {type: 'button', class: 'btn b-out sm rf-tags-undo', text: T('撤销刚才的修改'), hidden: ''});
+    const undo = el('button', {type: 'button', class: 'btn b-out sm rf-tags-undo',
+      text: T(inspector ? 'desk.undo' : '撤销刚才的修改'), hidden: ''});
     const groups = el('div', {class: 'rf-tags-groups', 'data-rf-verbatim': ''});
+    const caption = inspector ? el('button', {type:'button', class:'btn arb-fold',
+      'aria-expanded':'true', 'aria-controls':'arb-tag-groups'}, title) : title;
+    if (inspector) {
+      groups.id = 'arb-tag-groups';
+      caption.addEventListener('click', () => {
+        groups.hidden = !groups.hidden;
+        caption.setAttribute('aria-expanded', String(!groups.hidden));
+      });
+    }
     const status = el('p', {class: 'rf-tags-status', role: 'status', hidden: ''});
     const node = el('section', {class: 'rf-tags', 'aria-labelledby': title.id, hidden: ''},
-      el('div', {class: 'rf-tags-head'}, title, manage, undo), groups, status);
-    state = {page, node, title, manage, undo, groups, status, key: '', article: null, ticket: 0,
+      el('div', {class: 'rf-tags-head'}, caption, manage, undo), groups, status);
+    state = {page, node, caption, title, manage, undo, groups, status, key: '', article: null, ticket: 0,
       marks: new Set(), built: '', chain: Promise.resolve(), busy: 0, failed: false, inputs: new Map()};
     undo.addEventListener('click', () => undoLast(state));
     /* The number keys decide and Shift with an arrow picks a reason wherever the focus is on the card.
@@ -211,8 +234,7 @@
     }
     state.node.classList.toggle('is-saving', state.busy > 0);
     state.node.setAttribute('aria-busy', String(state.busy > 0));
-    state.undo.hidden = !(lastChange && lastChange.page === state.page);
-    state.undo.disabled = state.busy > 0;
+    updateUndo(state);
     state.manage.hidden = !canManage();
     /* While the page draws the next report it switches every control of the card off and then
        puts this block back as it is: the button is switched on again here. */
@@ -267,8 +289,7 @@
   function syncMoved(state) {
     state.node.classList.toggle('is-saving', state.busy > 0);
     state.node.setAttribute('aria-busy', String(state.busy > 0));
-    state.undo.hidden = !(lastChange && lastChange.page === state.page);
-    state.undo.disabled = state.busy > 0;
+    updateUndo(state);
   }
 
   function hide(state) {
@@ -300,6 +321,7 @@
       if (!readOnly) { if (page === 'fulltext') host.prepend(state.node); else host.before(state.node); }
       return true;
     };
+    if (page === 'arbitration' && state.busy) await state.chain;
     if (!await definitionsFor() || !place()) return;
     /* A task that never had a tag group has no block and asks nothing; the way to the page that
        manages the groups is at the end of the filter panel all the same. */
@@ -350,18 +372,31 @@
   /* One change of one report. The box shows the tick at once; the server's answer is what counts:
      on a refusal the tick goes back and the block says why. */
   function send(state, key, body, {rollback, undoed} = {}) {
+    const history = state.page === 'arbitration' ? tagHistory : null;
+    const path = tagsPath() + '/marks/' + encodeURIComponent(key);
     state.busy++;
     sync(state);
     state.chain = state.chain.then(async () => {
       try {
-        const result = await api(tagsPath() + '/marks/' + encodeURIComponent(key), {method: 'PUT', body});
-        if (undoed) lastChange = null;
-        else if ((result.undo?.add || []).concat(result.undo?.remove || []).length) {
-          lastChange = {page: state.page, key, undo: result.undo};
+        if (history && history !== tagHistory) return;
+        const result = await api(path, {method: 'PUT', body});
+        if (history && history !== tagHistory) return;
+        const change = {page:state.page, key, undo:result.undo};
+        if (undoed) {
+          if (history) history.get(key)?.pop();
+          else lastChange = null;
+        } else if (result.undo?.add?.length || result.undo?.remove?.length) {
+          if (history) {
+            const stack = history.get(key) || [];
+            stack.push(change);
+            if (stack.length > 20) stack.shift();
+            history.set(key, stack);
+          } else lastChange = change;
         }
         settle(state, key, result.after?.tag_ids || []);
       } catch (error) {
-        if (undoed) lastChange = undoed;
+        if (history && history !== tagHistory) return;
+        if (undoed && !history) lastChange = undoed;
         if (error.errorCode === 'article_tags_tag_unavailable') reread();
         if (state.key !== key) return;
         rollback?.();
@@ -369,7 +404,7 @@
         state.status.hidden = false;
       } finally {
         state.busy--;
-        if (state.key === key) sync(state); else syncMoved(state);
+        if (state.key === key && (!history || history === tagHistory)) sync(state); else syncMoved(state);
       }
     });
   }
@@ -393,9 +428,14 @@
   }
 
   function undoLast(state) {
-    const change = lastChange;
-    if (!change || change.page !== state.page || state.busy) return;
-    lastChange = null;
+    const inspector = state.page === 'arbitration';
+    const change = inspector ? tagHistory.get(state.key)?.at(-1) : lastChange;
+    if (!change || change.page !== state.page || state.busy || state.failed) return;
+    if (inspector) {
+      state.groups.hidden = false;
+      state.caption.setAttribute('aria-expanded', 'true');
+      state.status.hidden = true;
+    } else lastChange = null;
     send(state, change.key, change.undo, {undoed: change});
   }
 
@@ -579,10 +619,11 @@
 
   function relabel() {
     for (const state of blocks.values()) {
-      state.title.textContent = T('标签');
+      const inspector = state.page === 'arbitration';
+      state.title.textContent = T(inspector ? 'desk.tags' : '标签');
       state.manage.textContent = T('管理标签组');
-      state.undo.textContent = T('撤销刚才的修改');
-      if (state.page === 'arbitration') state.built = '';
+      state.undo.textContent = T(inspector ? 'desk.undo' : '撤销刚才的修改');
+      if (inspector) state.built = '';
       if (!state.node.hidden) { state.status.textContent = ''; state.status.hidden = true; sync(state); }
     }
     exportOption();
@@ -629,7 +670,7 @@
       for (const page of pages) window.RFReadingWorkspace?.tagsRedefined?.(page);
       return true;
     },
-    scopeChanged() { if (lastChange) lastChange = null; }
+    scopeChanged() { lastChange = null; tagHistory = new Map(); }
   };
   document.addEventListener('reviewflow:language-changed', relabel);
   /* The number of rows a narrow card shows differs from a wide one: measure again after a turn or a resize. */
@@ -639,7 +680,8 @@
     capTimer = setTimeout(() => { for (const state of blocks.values()) if (!state.node.hidden) cap(state); }, 120);
   });
   document.addEventListener('reviewflow:task-context-changed', () => {
-    if (lastChange) lastChange = null;
-    for (const state of blocks.values()) state.undo.hidden = true;
+    lastChange = null;
+    tagHistory = new Map();
+    for (const state of blocks.values()) updateUndo(state);
   });
 })();

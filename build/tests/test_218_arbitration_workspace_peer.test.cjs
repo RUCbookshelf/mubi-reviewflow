@@ -494,13 +494,13 @@ test('with nothing being typed the page follows the answer as before: a referenc
   view.click(view.rows()[1]);
   await flush();
   assert.equal(view.cardTitle(), 'Conflict one');
-  assert.ok(view.buttonIn(view.card(), '改判'), 'a decided reference that is not in effect can be revised');
+  assert.ok(view.buttonIn(view.card(), 'desk.revise'), 'a decided reference that is not in effect can be revised');
   const card = view.card();
   view.state.stage1 = AFTER();
   await view.ask();
   assert.notEqual(view.card(), card, 'the card on show changed: it is drawn again');
   assert.equal(view.cardTitle(), 'Conflict one', 'the arbitrator stays on the same reference');
-  assert.equal(view.buttonIn(view.card(), '改判'), null, 'it cannot be revised any more');
+  assert.equal(view.buttonIn(view.card(), 'desk.revise'), null, 'it cannot be revised any more');
   assert.ok(view.card().textContent.includes(FINALIZED_NOTE), 'the card says why');
   assert.equal(view.rowTexts()[1], `Conflict one2020 · ${PEER_WORD}`);
 });
@@ -553,7 +553,7 @@ test('the reference being revised was made effective with the conclusion it alre
   const view = await openPage();
   view.click(view.rows()[1]);
   await flush();
-  view.click(view.buttonIn(view.card(), '改判'));
+  view.click(view.buttonIn(view.card(), 'desk.revise'));
   view.click(view.buttonIn(view.card(), '排除3'));
   view.type(TYPED);
   view.state.onPost = () => { throw refusal(); };
@@ -591,7 +591,7 @@ test('a refused archive while a revision is being typed reloads the page and kee
   const view = await openPage({data: READY()});
   view.click(view.rows()[1]);
   await flush();
-  view.click(view.buttonIn(view.card(), '改判'));
+  view.click(view.buttonIn(view.card(), 'desk.revise'));
   view.click(view.buttonIn(view.card(), '排除3'));
   view.type(TYPED);
   const card = view.card();
@@ -654,7 +654,7 @@ test('an answer asked for before this page wrote something is dropped', async ()
   await flush();
   assert.deepEqual(view.rowTexts(), ['Conflict zero2018 · 已生效', 'Conflict one2020 · 已裁决·纳入',
     'Conflict two2021 · 已裁决·纳入', 'Conflict three2022 · 待裁决'], 'the page keeps what it wrote');
-  assert.deepEqual(view.toasts, []);
+  assert.deepEqual(view.toasts, [['desk.continued', 'inc']], 'only the local confirmation is announced');
 });
 
 test('the page does not ask while one of its own requests is in flight, and a failed ask says nothing', async () => {
@@ -677,7 +677,7 @@ test('the page does not ask while one of its own requests is in flight, and a fa
   assert.equal(await view.ask(), false);
   assert.equal(view.card(), card);
   assert.equal(view.alert(), null, 'a failed ask is not an error on the page');
-  assert.deepEqual(view.toasts, []);
+  assert.deepEqual(view.toasts, [['desk.continued', 'inc']], 'only the local confirmation is announced');
 });
 
 test('a tab in front looks at the team every fifteen seconds and reopens the session only when another arbitrator changed something; a tab in the background does not look', async () => {
