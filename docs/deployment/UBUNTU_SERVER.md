@@ -68,6 +68,8 @@ nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launche
 
 `REVIEWFLOW_MODE=server` 开启服务器团队协作；`build_app()` 同时提供 API 和前端。进程只监听 `127.0.0.1:8613`，由 Nginx 对外提供 HTTPS。生产环境建议使用 systemd 管理服务，以便开机自启和崩溃后恢复；上面的 `nohup` 命令适合验证部署，不会自动开机启动。
 
+**任务包权限。** 服务器默认只允许任务属主导出交接包，其中包括成员已提交的判断及证据。完整备份还包含所有成员的私人笔记、个人标记、草稿和操作历史。如确需恢复用途，请在服务进程的环境中设置 `REVIEWFLOW_ALLOW_FULL_BACKUP=on` 并重启服务。此设置对该服务的所有任务生效，下载前仍须由属主确认。恢复默认限制时，移除该变量并重启服务。
+
 验证本机服务：
 
 ```bash
@@ -397,6 +399,8 @@ nohup .venv/bin/python -c "import sys; sys.path.insert(0, 'build'); from launche
 **Run one ReviewFlow backend process per data directory.** Use one Uvicorn worker and one service replica. Stop the existing process before an upgrade or manual restart.
 
 `REVIEWFLOW_MODE=server` enables team collaboration. `build_app()` serves both API and frontend. The process listens only on `127.0.0.1:8613`; Nginx provides external HTTPS access. For production, manage the service with systemd for startup and crash recovery. The `nohup` command is for deployment verification and does not start automatically after reboot.
+
+**Task package access.** By default, task owners can export handoff packages containing submitted decisions and evidence. Full backups also include every member’s private notes, marks, drafts and activity history. If required for recovery, set `REVIEWFLOW_ALLOW_FULL_BACKUP=on` in the service environment and restart the service. This applies to all tasks on the server. Each owner must still confirm the privacy notice before downloading a full backup. Remove the variable and restart the service to restore the default policy.
 
 Verify the local service:
 

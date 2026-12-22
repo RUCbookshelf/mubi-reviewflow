@@ -5123,6 +5123,11 @@
       "PackageExportIn": {
         "additionalProperties": false,
         "properties": {
+          "confirm_private_data": {
+            "default": false,
+            "title": "Confirm Private Data",
+            "type": "boolean"
+          },
           "include_pdfs": {
             "default": true,
             "title": "Include Pdfs",
@@ -5132,6 +5137,15 @@
             "default": true,
             "title": "Include Search",
             "type": "boolean"
+          },
+          "package_type": {
+            "default": "handoff",
+            "enum": [
+              "handoff",
+              "backup"
+            ],
+            "title": "Package Type",
+            "type": "string"
           }
         },
         "title": "PackageExportIn",
@@ -32379,6 +32393,20 @@
               "default": false,
               "title": "Archive Only",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "package_type",
+            "required": false,
+            "schema": {
+              "default": "handoff",
+              "enum": [
+                "handoff",
+                "backup"
+              ],
+              "title": "Package Type",
+              "type": "string"
             }
           },
           {
