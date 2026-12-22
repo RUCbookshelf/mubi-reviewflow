@@ -6,8 +6,8 @@
   coscreen/measure_registry.py 的冻结契约模式）；目录经
   ``GET /api/ai/providers`` 下发快照，前端取一次缓存。
 - base_url 均为各厂商**公开文档**所载 OpenAI 兼容/原生端点（核实于
-  2026-11-12：MiniMax 国际=api.minimax.io/v1、OpenCode-GO=opencode.ai/
-  zen/go/v1 经公开文档复核；CommandCode-GOAT=本项目 Jev 冒烟所用端点）。
+  2026-11-12：MiniMax 国际=api.minimax.io/v1。2026-12-18 按 OpenCode
+  Console 的 Base URLs 更新 Go 聊天地址。保留旧地址供关闭批量核验时使用。
   全部为公网主机，必须能通过 ai_keys 的 SSRF 闸（测试有静态复核钉）。
 - ``format`` 取值四选：openai_chat（POST {base}/chat/completions）/
   openai_responses（POST {base}/responses）/anthropic（POST {base}/v1/
@@ -23,7 +23,10 @@
 from __future__ import annotations
 
 #: 目录数据版本（发布线刷新；前端缓存键）。
-CATALOG_VERSION = "20261112.2"
+LEGACY_CATALOG_VERSION = "20261112.2"
+CATALOG_VERSION = "20261218.1"
+GO_CHAT = "https://opencode.ai/inference/go/openai/v1"
+GO_LEGACY_CHAT = "https://opencode.ai/zen/go/v1"
 
 #: wire 格式常量（与 ai_keys.KEY_FORMATS 同名同值；此处独立定义避免反向依赖）。
 FORMAT_OPENAI_CHAT = "openai_chat"
@@ -152,7 +155,7 @@ _CATALOG: tuple[dict, ...] = (
         "name_key": "ai_providers.opencode_go",
         "kinds": ["llm"],
         "formats": [
-            {"format": FORMAT_OPENAI_CHAT, "base_url": "https://opencode.ai/zen/go/v1",
+            {"format": FORMAT_OPENAI_CHAT, "base_url": GO_CHAT,
              "models": ["deepseek-v4.1-flash"]},
         ],
     },
@@ -196,9 +199,9 @@ _CATALOG: tuple[dict, ...] = (
 )
 
 
-def snapshot() -> list[dict]:
+def snapshot(*, legacy_go: bool = False) -> list[dict]:
     """目录快照（两级深拷贝——返回值可安全 JSON 化/被调用方持有）。"""
-    return [
+    result = [
         {**entry, "kinds": list(entry["kinds"]),
          "formats": [
              {**fmt, "models": list(fmt["models"])}
@@ -206,6 +209,10 @@ def snapshot() -> list[dict]:
          ]}
         for entry in _CATALOG
     ]
+    if legacy_go:
+        entry = next(p for p in result if p["id"] == "opencode_go")
+        entry["formats"][0]["base_url"] = GO_LEGACY_CHAT
+    return result
 
 
 def format_ids() -> tuple[str, ...]:

@@ -13,13 +13,61 @@ const RFImportAIConfidence = (() => {
       yield actions.slice(offset, offset + 100);
     }
   }
-  return {confidenceGrade, bulkChunks};
+  function reviewIdentity(ref) {
+    return JSON.stringify([ref.batch_id,ref.kind,ref.item_id]);
+  }
+
+  function providerFailure(row) {
+    return row?.warnings?.some(key=>['provider_error','provider_unavailable','provider_response_not_json'].includes(key));
+  }
+
+  // Keep the server's limit per request. Each item may itself make a paid model call.
+  async function runBatches(refs,{size,valid,send,receive}) {
+    const width=Math.max(1,Math.min(20,Math.floor(size)||1));
+    for(let start=0;start<refs.length;start+=width){
+      if(!valid())return 'stopped';
+      const items=refs.slice(start,start+width);
+      const result=await send(items);
+      if(!valid())return 'stopped';
+      const rows=result?.suggestions;
+      if(result?.read_only!==true||!Array.isArray(rows)||rows.length!==items.length||
+         rows.some((row,i)=>!row||reviewIdentity(row)!==reviewIdentity(items[i])))return 'invalid';
+      receive(rows);
+      if(rows.some(providerFailure))return 'provider';
+    }
+    return 'complete';
+  }
+
+  function reviewGroups(entries) {
+    const groups={manual:[],duplicate:[],fill:[],keep:[]},seen=new Set(),overlap=new Set();
+    for(const {row} of entries){
+      for(const ref of row?.batch_review?.touches||[]){
+        if(seen.has(ref))overlap.add(ref);
+        seen.add(ref);
+      }
+    }
+    for(const entry of entries){
+      const {ref,row}=entry,plan=row?.batch_review,action=plan?.action;
+      const duplicate=plan?.operation==='duplicate';
+      const safe=plan?.eligible===true&&confidenceGrade(row)==='green'&&row.confidence<=1&&
+        !row.warnings?.length&&reviewIdentity(row)===reviewIdentity(ref)&&
+        (duplicate||plan.operation==='fill'||plan.operation==='keep')&&
+        ref.kind===(duplicate?'duplicate_group':'metadata_diff')&&
+        action?.kind===(duplicate?'candidate':'metadata')&&action.id===ref.item_id&&
+        Number.isInteger(row.audit_id)&&action.ai_suggestion_id===String(row.audit_id)&&
+        /^[0-9a-f]{64}$/.test(action.ai_preview_digest)&&
+        Array.isArray(plan.touches)&&plan.touches.length>0&&!plan.touches.some(key=>overlap.has(key));
+      groups[safe?plan.operation:'manual'].push(entry);
+    }
+    return groups;
+  }
+  return {confidenceGrade,bulkChunks,runBatches,reviewGroups,providerFailure};
 })();
 if (typeof module === 'object' && module.exports) module.exports = RFImportAIConfidence;
 (function () {
   'use strict';
   if (typeof window === 'undefined') return;
-  const {confidenceGrade,bulkChunks}=RFImportAIConfidence;
+  const {confidenceGrade,bulkChunks,runBatches,reviewGroups,providerFailure}=RFImportAIConfidence;
   const U=ImportExportWorkspace,W=WorkflowControls,n=U.node,l=U.literal,b=U.button;
   const apiPath=()=>taskApi()+'/import-review/ai-assist';
   const ui='import.review.ai.',lang='import_ai_assist.',merge='import_merge.conflict.';
@@ -33,7 +81,8 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
   const crossCheckWarnings={
     cross_check_unavailable:'第二个 AI 来源不可用。',
     cross_check_second_failed:'第二个 AI 来源调用失败。',
-    cross_check_disagree:'两个 AI 来源的判定不一致。'
+    cross_check_disagree:'两个 AI 来源的判定不一致。',
+    cross_check_weak:'请核对依据后逐条处理。'
   };
   const verdicts=new Set(['same','different','unsure']);
   let settings=null,settingsError=null,loading=null,epoch=0,submitting=false,counts=null,authDenied=false;
@@ -86,18 +135,19 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
     return request.promise;
   }
 
-  function disclosure(conflict=false){
+  function disclosure(conflict=false,batch=false){
     const keys=settings?.sent_fields||[];
     const fields=keys.filter(key=>Object.hasOwn(fieldLabels,key)).map(fieldLabel).join(' · ');
     return [
       T(lang+'disclosure.title'),
       T(lang+'disclosure.sent_fields',{fields}),
       T(lang+'disclosure.never_sent'),
-      T(lang+'disclosure.explicit_trigger'),
-      T(lang+'disclosure.'+(settings?.key_source==='shared'?'byok_shared':'byok_personal')),
+      batch?T('点击生成或继续后，系统按批次发送所选项目。'):T(lang+'disclosure.explicit_trigger'),
+      ...(batch?[T('重试可能增加费用。取消后，已发送的请求仍可能计费。')]:[]),
+      ...(batch&&settings?.key_source==='env'?[]:[T(lang+'disclosure.'+(settings?.key_source==='shared'?'byok_shared':'byok_personal'))]),
       T(lang+'disclosure.low_confidence'),
       T(lang+'disclosure.audit'),
-      T(lang+'disclosure.confirm_required'),
+      batch?T('勾选同类项并确认后才会保存。疑点需逐条处理。'):T(lang+'disclosure.confirm_required'),
       ...(conflict?[T(ui+'conflict_disclosure')]:[])
     ];
   }
@@ -119,9 +169,9 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
     return {panel,content,status,actions,lock(value){pending=value;dismiss.disabled=value;},close(){panel.close();}};
   }
 
-  function showDisclosure(parent,conflict=false){
+  function showDisclosure(parent,conflict=false,batch=false){
     const list=n('ul',null,{class:'rf-import-ai-disclosure'});
-    for(const line of disclosure(conflict))list.append(l('li',line));
+    for(const line of disclosure(conflict,batch))list.append(l('li',line));
     parent.append(list);
   }
 
@@ -197,7 +247,11 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
       }
       await request(view,generate,refs,result=>{
         for(const ref of refs)selected.delete(identity(ref));
-        for(const row of result.suggestions||[])requestedKeepers.set(row,keepers.get(identity(row)));
+        const originals=new Map(allItems.map(([item,ref])=>[identity(ref),item]));
+        for(const row of result.suggestions||[]){
+          requestedKeepers.set(row,keepers.get(identity(row)));
+          if(row.batch_review)rememberReview(originals.get(identity(row)),row);
+        }
         counts={batchId,values:result.counts};
       },redraw,refresh,!crossCheck.disabled&&crossCheck.checked);
       if(view.panel.open)crossCheck.disabled=!selectedRefs().some(ref=>ref.kind==='duplicate_group');
@@ -269,7 +323,8 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
 
   function rowSuggestion(batchId,item){
     const ref=reference(batchId,item);
-    return ref?suggestions.get(identity(ref)):null;
+    const row=ref?suggestions.get(identity(ref)):null;
+    return row&&snapshots.has(row)&&snapshots.get(row)!==batchSnapshot(item)?null:row;
   }
 
   function badge(batchId,item){
@@ -278,6 +333,9 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
       ref?.kind==='duplicate_group'&&entry.row.batch_id===batchId&&entry.row.item_id===ref.item_id&&
       entry.fingerprint===JSON.stringify(item.members))?.row;
     if(!row)return null;
+    if(row.batch_review&&!row.batch_review.eligible&&confidenceGrade(row)==='green'){
+      return l('span',T('逐条核验'),{class:'badge rf-import-ai-badge amber'});
+    }
     const grade=confidenceGrade(row)||(row.verdict==='different'?'neutral':'amber');
     const label={green:'高置信（≥0.90）',amber:'待复核（置信度 ≥0.60 且 <0.90，或判定为不确定）',gray:'已降级'}[grade];
     const text=[verdicts.has(row.verdict)?T(lang+'verdict.'+row.verdict):T('待复核'),typeof row.confidence==='number'?row.confidence.toFixed(2):'',grade==='green'?T('高置信（≥0.90）'):grade==='amber'?T('待复核'):grade==='gray'?T('已降级'):''].filter(Boolean).join(' · ');
@@ -646,7 +704,299 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
     view.panel.addEventListener('close',()=>{if(scope===scopeKey()&&(applied||failed))void refresh();},{once:true});
   }
 
+  let batchSwitch=false;
+  const snapshots=new WeakMap();
+  const batchLabels={
+    manual:'逐条核验',duplicate:'确认重复',fill:'仅补空白字段',keep:'保留现有值'
+  };
+  function reviewSource(item){
+    if(item.members)return item.members.map(member=>member.article||member.record?.article||{});
+    return [item.metadata?.current||item.metadata?.before||{},item.metadata?.incoming||{}];
+  }
+  function batchSnapshot(item){
+    return JSON.stringify([settings?.version,settings?.batch_profile,settings?.model,settings?.key_source,
+      item.members?.map(m=>[m.ref_type,m.ref_id]),item.metadata?.canonical_key,
+      reviewSource(item).map(article=>Object.keys(fieldLabels).map(key=>article[key]))]);
+  }
+  function rememberReview(item,row){
+    if(item&&row.batch_review)snapshots.set(row,batchSnapshot(item));
+    if(row.audit_id!=null)audits.set(row.audit_id,row);
+    suggestions.set(identity(row),row);
+  }
+  function batchRows(batchId,items){
+    const entries=[],added=new Set();
+    for(const item of items){
+      const ref=reference(batchId,item,true);
+      if(!ref||!ref.item_id||added.has(identity(ref)))continue;
+      added.add(identity(ref));
+      const cached=suggestions.get(identity(ref));
+      const row=cached&&snapshots.get(cached)===batchSnapshot(item)?cached:null;
+      entries.push({ref,item,row});
+    }
+    return entries;
+  }
+  function batchDetails({item,row}){
+    const plan=row.batch_review;
+    const sources=plan?.sources||reviewSource(item).map(article=>({article}));
+    const details=n('details',null,{class:'rf-batch-evidence'});
+    details.append(n('summary','核对原始题录'));
+    const grid=n('div',null,{class:'rf-batch-sources'});
+    const keys=Object.keys(fieldLabels).filter(key=>sources.some(s=>s.article[key]));
+    const different=new Set(keys.filter(key=>new Set(sources.map(s=>String(s.article[key]??''))).size>1));
+    keys.sort((a,b)=>Number(different.has(b))-Number(different.has(a)));
+    for(const [index,source] of sources.entries()){
+      const name=item.members?T('题录 {0}',index+1):T(index?'导入的题录':'库中题录');
+      const block=n('div');
+      block.append(l('strong',source.retain?name+' · '+T('保留此条'):name));
+      for(const key of keys){
+        const line=n('p',null,{class:different.has(key)?'rf-batch-diff':''});
+        line.append(l('strong',fieldLabel(key)+' '),l('span',String(source.article[key]??'')||'—',{dir:'auto'}));
+        block.append(line);
+      }
+      grid.append(block);
+    }
+    details.append(grid);
+    return details;
+  }
+
+  function cachedDecisionRows(batchId,items){
+    const cached=batchRows(batchId,items).filter(entry=>entry.row);
+    return reviewGroups(cached).duplicate;
+  }
+
+  function reviewDialog({host,batchId,items,canManage,redraw,refresh,openReviewItem,cachedOnly=false}){
+    const scope=scopeKey(),path=batchPath(batchId),version=W.version();
+    const profile=settings.batch_profile;
+    const view=dialog(host,'AI 批量核验');
+    view.panel.setAttribute('data-ai-batch','true');
+    const entries=cachedOnly?cachedDecisionRows(batchId,items):batchRows(batchId,items);
+    if(!entries.length){view.close();return;}
+    const valid=()=>scope===scopeKey()&&view.panel.open&&view.panel.isConnected!==false&&S.page==='import';
+    const intro=n('div',null,{class:'rf-batch-intro'}),results=n('div',null,{class:'rf-batch-results'});
+    const privacy=n('details'),progress=l('p','',{role:'status'}),filter=n('div',null,{class:'rf-batch-tools'});
+    const sourceKeys=new Map(),checks=new Set();
+    let group=null,offset=0,busy=false,failed=false,leaving=false,controller=null;
+    const step=(label,action,name,style)=>{
+      const button=b(label,action,style);
+      button.setAttribute('data-ai-step',name);
+      return button;
+    };
+    privacy.append(n('summary','将发送哪些信息？'));
+    showDisclosure(privacy,false,true);
+    for(const [kind,key] of [['duplicate_group','重复组'],['metadata_diff','题录差异']]){
+      const total=entries.filter(entry=>entry.ref.kind===kind).length;
+      if(!total)continue;
+      const box=n('input',null,{type:'checkbox',checked:true});
+      const label=n('label');
+      label.append(box,l('span',T(key)+' · '+total));filter.append(label);
+      sourceKeys.set(kind,box);
+      box.onchange=()=>{group=null;offset=0;checks.clear();updatePreview();};
+    }
+    intro.append(l('strong',settings.model||''));
+    if(!cachedOnly)intro.append(filter,progress,privacy);
+    view.content.append(intro,results);
+    const chosen=()=>entries.filter(entry=>sourceKeys.get(entry.ref.kind)?.checked);
+    const pending=()=>cachedOnly?[]:chosen().filter(entry=>!entry.row||providerFailure(entry.row));
+    const closeAndRefresh=()=>{leaving=true;view.close();void refresh();};
+    const retry=step('Refresh',closeAndRefresh,'refresh');
+    const generate=step('生成核验建议',async()=>{
+      if(busy||failed||submitting||!valid()||!available())return;
+      const todo=pending();
+      if(!todo.length)return;
+      const index=new Map(todo.map(entry=>[identity(entry.ref),entry]));
+      const request=new AbortController();
+      controller=activeRequest=request;
+      busy=submitting=true;group=null;offset=0;checks.clear();
+      view.status.textContent='';
+      updatePreview();
+      const stillHere=()=>valid()&&!request.signal.aborted;
+      try{
+        const state=await runBatches(todo.map(entry=>entry.ref),{
+          size:Math.min(5,maxItems()),valid:stillHere,
+          send:items=>api(apiPath(),{method:'POST',signal:request.signal,body:{items,cross_check:false,batch_profile:profile}}),
+          receive:rows=>{
+            for(const row of rows){
+              const entry=index.get(identity(row));
+              entry.row=row;rememberReview(entry.item,row);
+              selected.delete(identity(row));
+            }
+            updatePreview();
+          }
+        });
+        if(!stillHere())return;
+        if(state==='invalid')failed=true;
+        view.status.textContent=state==='provider'?T('服务异常，已暂停。继续时只发送失败和未完成的项目。'):
+          failed?T('请刷新批次后重新预览。'):'';
+      }catch(error){
+        if(!stillHere())return;
+        failed=[400,403,404,409,422].includes(error.status);
+        view.status.textContent=message(error)+' '+T(failed?'请刷新批次后重新预览。':
+          '服务异常，已暂停。继续时只发送失败和未完成的项目。');
+      }finally{
+        if(activeRequest===request)activeRequest=null;
+        if(controller===request)controller=null;
+        if(scope===scopeKey()){
+          busy=submitting=false;
+          if(valid())updatePreview();else if(!leaving&&S.page==='import'&&host.isConnected!==false)redraw();
+        }
+      }
+    },'generate','primary');
+    const stop=step('取消等待',()=>{
+      controller?.abort();
+      view.status.textContent=T('可取消等待；已发送的请求仍可能在服务端完成并记入审计。');
+    },'stop');
+    const apply=step('Confirm bulk review',async()=>{
+      if(!valid()||busy||failed||submitting||!canManage||group==='manual'||!checks.size||checks.size>100)return;
+      const safe=reviewGroups(chosen().filter(entry=>entry.row))[group]||[];
+      const targets=safe.filter(entry=>checks.has(entry));
+      if(targets.length!==checks.size)return;
+      busy=submitting=true;view.lock(true);apply.disabled=true;
+      view.status.textContent=T('Saving…');
+      updatePreview();
+      try{
+        const result=await api(path+'/bulk-review',{method:'POST',body:{
+          expected_policy_version:version,actions:targets.map(entry=>entry.row.batch_review.action)
+        }});
+        if(scope!==scopeKey())return;
+        W.acceptImportVersion(result.policy_version,W.scope());
+        appliedByBatch.set(batchId,{applied:targets.length,steps:1,policyVersion:result.policy_version});
+        for(const entry of targets)suggestions.delete(identity(entry.ref));
+        checks.clear();
+        closeAndRefresh();
+      }catch(error){
+        if(!valid())return;
+        failed=true;checks.clear();
+        for(const entry of targets)suggestions.delete(identity(entry.ref));
+        view.status.textContent=message(error)+' '+T('请刷新批次后重新预览。');
+      }finally{
+        if(scope===scopeKey()){
+          busy=submitting=false;view.lock(false);
+          if(valid())updatePreview();
+        }
+      }
+    },'apply','primary');
+    function updateSubmit(){
+      apply.disabled=busy||failed||!checks.size||checks.size>100;
+      apply.textContent=T('确认所选 {0} 项',checks.size);
+    }
+    function reviewCards(list,rows,pageBox){
+      const page=rows.slice(offset,offset+20);
+      const syncPageBox=()=>{
+        if(!pageBox)return;
+        const count=page.filter(item=>checks.has(item)).length;
+        pageBox.checked=count===page.length;
+        pageBox.indeterminate=count>0&&count<page.length;
+      };
+      syncPageBox();
+      for(const entry of page){
+        const {row,ref,item}=entry,plan=row.batch_review;
+        const card=n('section',null,{class:'rf-batch-card'});
+        const head=n('div',null,{class:'rf-batch-head'});
+        const title=reviewSource(item).find(a=>a.title)?.title||T('Untitled record');
+        const label=l('strong',title,{dir:'auto'});
+        if(group!=='manual'&&canManage){
+          const box=n('input',null,{type:'checkbox',checked:checks.has(entry),'data-ai-id':ref.item_id});
+          const select=n('label');
+          box.disabled=busy||failed;
+          box.onchange=()=>{
+            if(box.checked&&checks.size>=100){box.checked=false;view.status.textContent=T('一次最多确认 100 项。');return;}
+            if(box.checked)checks.add(entry);else checks.delete(entry);
+            syncPageBox();updateSubmit();
+          };
+          select.append(box,label);head.append(select);
+        }else head.append(label);
+        const open=b('逐条核验',()=>{
+          if(busy||!valid())return;
+          leaving=true;view.close();openReviewItem(item);
+        });
+        open.setAttribute('data-ai-open',ref.item_id);
+        open.disabled=busy||failed;head.append(open);
+        card.append(head);
+        if(group==='manual'){
+          const caution=plan?.reason==='conflict'?'题录有冲突，需逐条核验。':
+            plan?.eligible?'与其他建议涉及同一条记录，需逐条核验。':'请核对依据后逐条处理。';
+          card.append(n('p',caution,{class:'rf-batch-caution'}));
+        }else{
+          const keeper=plan.sources?.findIndex(source=>source.retain);
+          if(group==='duplicate'&&keeper>=0)card.append(l('p',T('保留第 {0} 条，其余标为重复。',keeper+1)));
+          for(const [key,value] of Object.entries(plan.fills||{})){
+            card.append(l('p',fieldLabel(key)+'  — → '+String(value),{class:'rf-batch-fill',dir:'auto'}));
+          }
+        }
+        card.append(summary(row,false),batchDetails(entry));
+        list.append(card);
+      }
+    }
+    function updatePreview(){
+      const pool=chosen(),remaining=pending().length;
+      for(const box of sourceKeys.values())box.disabled=busy||failed;
+      progress.textContent=T('已核验 {0}/{1} 项，预计还需 {2} 次模型调用。',pool.length-remaining,pool.length,remaining);
+      results.replaceChildren();
+      view.actions.replaceChildren();
+      if(failed)view.actions.append(retry);
+      else if(controller){
+        view.actions.append(stop);
+        results.append(n('p','可取消等待；已发送的请求仍可能在服务端完成并记入审计。',{class:'hint'}));
+        return;
+      }else if(remaining){
+        generate.disabled=busy;
+        generate.textContent=T(pool.some(entry=>entry.row)?'继续核验剩余项目':'生成核验建议');
+        view.actions.append(generate);
+      }
+      const groups=reviewGroups(pool.filter(entry=>entry.row));
+      const keys=Object.keys(groups).filter(key=>groups[key].length);
+      if(!keys.length)return;
+      if(!keys.includes(group)){group=keys[0];offset=0;}
+      const tabs=n('div',null,{class:'rf-batch-tools'});
+      for(const key of keys){
+        const button=b(batchLabels[key],()=>{
+          if(group===key)return;
+          group=key;offset=0;checks.clear();updatePreview();
+        });
+        button.textContent=T(batchLabels[key])+' · '+groups[key].length;
+        button.setAttribute('aria-pressed',String(key===group));button.setAttribute('data-ai-group',key);
+        button.disabled=busy||failed;tabs.append(button);
+      }
+      results.append(tabs);
+      const rows=groups[group],list=n('div',null,{class:'rf-batch-list'});
+      let pageBox;
+      if(group!=='manual'&&canManage){
+        const select=n('input',null,{type:'checkbox'});
+        pageBox=select;
+        const label=n('label');
+        select.disabled=busy||failed;
+        select.onchange=()=>{
+          const page=rows.slice(offset,offset+20);
+          if(select.checked&&new Set([...checks,...page]).size>100){
+            select.checked=false;select.indeterminate=page.some(entry=>checks.has(entry));
+            view.status.textContent=T('一次最多确认 100 项。');return;
+          }
+          for(const entry of page){if(select.checked)checks.add(entry);else checks.delete(entry);}
+          updatePreview();
+        };
+        label.append(select,n('span','勾选本页同类项'));
+        results.append(label,n('p','每次提交最多 100 项。分块提交时只能撤销最后成功的一块。',{class:'hint'}));
+        updateSubmit();view.actions.append(apply);
+      }
+      reviewCards(list,rows,pageBox);results.append(list);
+      if(rows.length>20){
+        const nav=n('div',null,{class:'rf-batch-tools'});
+        const prev=b('Previous page',()=>{offset-=20;updatePreview();});
+        const next=b('Next page',()=>{offset+=20;updatePreview();});
+        prev.disabled=busy||failed||!offset;next.disabled=busy||failed||offset+20>=rows.length;
+        nav.append(prev,l('span',(offset+1)+'–'+Math.min(rows.length,offset+20)+' / '+rows.length),next);
+        results.append(nav);
+      }
+    }
+    view.panel.addEventListener('close',()=>{
+      controller?.abort();
+      if(!leaving&&!controller&&scope===scopeKey())redraw();
+    },{once:true});
+    updatePreview();
+  }
+
   function toolbar({host,batchId,visible,busy,redraw,refresh,candidates=visible,canManage=false,undoAvailable=false,batchName='',
+    batchItems=[],readyForReview=false,canStartBatchReview=()=>true,openReviewItem,
     currentKeeper=item=>keeperId(item.suggested_keeper)}){
     if(authDenied){
       if(!host.querySelector('.rf-import-ai-denied')){
@@ -661,17 +1011,48 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
     if(settings?.can_manage)tools.append(b(ui+'settings',()=>settingsDialog(host,redraw)));
     if(settings)tools.append(b(ui+'keys',()=>keyDialog(host,redraw)));
     const hasPending=visible.some(item=>reference(batchId,item,true));
+    if(batchSwitch&&settings?.batch_review&&settings.batch_profile&&settings.key_kind==='llm'&&available()&&batchItems.length){
+      const start=b('AI 批量核验',()=>{
+        if(!canStartBatchReview()){toast(T('请先保存当前修改。'),'warn');return;}
+        reviewDialog({host,batchId,items:batchItems,canManage,redraw,refresh,openReviewItem});
+      },'primary');
+      start.setAttribute('data-ai-step','start');
+      start.disabled=busy||submitting||!readyForReview;
+      start.title=T(readyForReview?'跨页核验本批次的重复组和题录差异。':'正在加载，请稍候。');
+      tools.append(start);
+    }
     if(available()&&hasPending){
-      const choose=b('选择本页项目生成 AI 建议',()=>selectionDialog(host,batchId,visible,false,redraw,refresh,currentKeeper,candidates));
-      const page=b('为本页全部项目生成 AI 建议',()=>selectionDialog(host,batchId,visible,true,redraw,refresh,currentKeeper,candidates));
+      const choose=b('选择本页项目生成 AI 建议',()=>selectionDialog(host,batchId,visible,false,redraw,refresh,currentKeeper,settings.batch_review?batchItems:candidates));
+      const page=b('为本页全部项目生成 AI 建议',()=>selectionDialog(host,batchId,visible,true,redraw,refresh,currentKeeper,settings.batch_review?batchItems:candidates));
       choose.title=page.title=disclosure().join('\n');
       choose.disabled=page.disabled=busy||submitting;
       tools.append(choose,page);
     }
-    if(settings&&!available())tools.append(n('p',!settings.enabled?'AI 建议未开启。':'尚未配置可用的 API Key。',{class:'hint',role:'status'}));
+    if(settings&&!available()){
+      const notice=settings.enabled?'尚未配置可用的 API Key。':'AI 建议未开启。';
+      if(batchSwitch&&settings.batch_review&&batchItems.length&&settings.key_kind!=='decision'){
+        const next=settings.enabled?ui+'keys':settings.can_manage?ui+'settings':null;
+        const title=[T('AI 批量核验'),next&&T(next)].filter(Boolean).join(' · ');
+        tools.append(l('p',title+' — '+T(notice),{class:'hint',role:'status','data-ai-step':'setup'}));
+      }else tools.append(n('p',notice,{class:'hint',role:'status'}));
+    }
     else if(settings&&!hasPending)tools.append(n('p','本页没有可生成 AI 建议的待核验项目。',{class:'hint',role:'status'}));
     if(settings)tools.append(b('导出 AI 使用报告',()=>reportDialog(host,batchId,batchName)),scorecard());
-    const eligible=canManage?bulkCandidates(batchId,candidates):[];
+    if(batchSwitch&&canManage&&settings?.batch_review&&settings.key_kind==='decision'&&available()){
+      // Preserve the existing confirmation for previously requested duplicate decisions.
+      const count=cachedDecisionRows(batchId,batchItems).length;
+      if(count){
+        const button=b('应用 {0} 条高置信建议',()=>{
+          if(!canStartBatchReview()){toast(T('请先保存当前修改。'),'warn');return;}
+          reviewDialog({host,batchId,items:batchItems,canManage,redraw,refresh,openReviewItem,cachedOnly:true});
+        });
+        button.textContent=T('应用 {0} 条高置信建议',count);
+        button.setAttribute('data-ai-step','cached');
+        button.disabled=busy||submitting||!readyForReview;
+        tools.append(button);
+      }
+    }
+    const eligible=canManage&&!settings?.batch_review?bulkCandidates(batchId,candidates):[];
     if(eligible.length){
       const apply=b('应用 {0} 条高置信建议',()=>bulkPreview(host,batchId,eligible,refresh,currentKeeper));
       apply.textContent=T('应用 {0} 条高置信建议',eligible.length);
@@ -704,6 +1085,7 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
 
   window.ImportReviewAI={
     load,toolbar,badge,suggestion:rowSuggestion,summary,conflict,
+    setBatchSwitch(value){batchSwitch=value===true;},
     reset(){activeRequest?.abort();activeRequest=null;scorecardCache=null;keyDrafts.clear();detailState.clear();selectedTitles.clear();epoch++;settings=null;settingsError=null;loading=null;submitting=false;counts=null;authDenied=false;suggestions.clear();audits.clear();selected.clear();conflicts.clear();appliedByBatch.clear();}
   };
 })();

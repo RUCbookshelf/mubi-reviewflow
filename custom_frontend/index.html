@@ -5386,7 +5386,7 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261222-tag-messages"></script>
+<script src="./arabic_locale.js?v=20261222-import-ai"></script>
 <script src="./analysis_locale.js?v=20261220-live-analysis"></script>
 <script src="./interface_locale.js?v=20261216-srf10"></script>
 <script src="./research_trace_locale.js?v=20261215-srfix18"></script>
@@ -12230,6 +12230,7 @@ async function enterApp() {
   if (AUTH_TOKEN !== loginToken) return;
   S.user = user;
   clearAuthMessage();
+  let importBatchReview = false;
   try {
     const runtime = await api('/api/runtime');
     runtimeMode = runtime.mode; restartSupported = runtime.restart_supported === true;
@@ -12249,7 +12250,9 @@ async function enterApp() {
        或者读不到时照显示。 */
     globalThis.AnalysisRobShared?.setSwitch(runtime.team_rob_page !== false);
     globalThis.RFArbitrationHub?.setSwitch(runtime.arbitration_hub === true);
+    importBatchReview = runtime.import_ai_batch_review === true;
   } catch (_) { runtimeMode = 'desktop'; restartSupported = false; saveInBackground = false; decisionBatchSubmit = false; }
+  globalThis.ImportReviewAI?.setBatchSwitch?.(importBatchReview);
   $('#rf-restart-button').hidden = !restartSupported;
   /* 先问一次导入提醒（所有任务页上方那一小块）：不等任务列表、进度、团队那些读完。 */
   if (typeof refreshImportNotices === 'function') refreshImportNotices().catch(() => {});
@@ -12501,10 +12504,10 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_updates.js?v=20261126-irl-corrections-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_quality_locale.js?v=20261216-srf3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./ai_providers_locale.js?v=20261216-srf8"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_aiux_locale.js?v=20261112-ui-polish"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_aiux_locale.js?v=20261222-import-review-terms"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./ai_providers_catalog.js?v=20261112-ui-polish"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_ai.js?v=20261212-entries-followups1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./unified_import_workspace.js?v=20261206-arabic-progress-units"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_ai.js?v=20261222-review-setup"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./unified_import_workspace.js?v=20261218-batch-queue"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_library_locale.js?v=20261215-srfix10"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_library.js?v=20261127-import-dock"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./team_prisma_locale.js?v=20261207-draft-source"></script>
@@ -12550,7 +12553,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./disclosure_controls.css?v=20261013-svg2-polish1">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_motion.js?v=2.1.2.2"></script>
 <link rel="stylesheet" href="import_export_workspace.css?v=20261206-checklist-inline-end">
-<link rel="stylesheet" href="import_review_refined.css?v=20261129-task-duplicates">
+<link rel="stylesheet" href="import_review_refined.css?v=20261218-batch-preview">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence_locale.js?v=20261215-srfix31"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence.js?v=20261217-evidence-signout"></script>
 <!-- AI 抽取建议（BYOK）：建议卡+逐条确认流+设置页（任务 B7；追加式接入，自带十语言词条，独立容错） -->

@@ -85,6 +85,7 @@ from fastapi import Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from coscreen import review_imports as store
+from coscreen import runtime_switches
 from coscreen import review_workflow as workflow
 from coscreen import tasks as tasks_mod
 from coscreen.dedup import _norm_doi, is_journal_pattern_doi
@@ -95,6 +96,7 @@ from custom_backend.ai_suggest_api import (
     ProviderError,
     _FALLBACK_MODEL,
     _atomic_write_json,
+    _go_request_session,
     _call_provider,
     _load_json_defaults,
     _load_prefs,
@@ -785,6 +787,14 @@ def parse_reply(content: Any, kind: str) -> dict:
     verdict = str(parsed.get("verdict") or "").strip().lower()
     rationale = _clip(parsed.get("rationale_zh"), MAX_RATIONALE_CHARS)
     confidence = _confidence(parsed.get("confidence"))
+    if runtime_switches.IMPORT_AI_BATCH_REVIEW:
+        raw_score = parsed.get("confidence")
+        if type(raw_score) not in (int, float) or not 0 <= raw_score <= 1:
+            confidence = None
+        if not rationale or not isinstance(parsed.get("rationale_zh"), str):
+            warnings.append("reason_missing")
+        if kind == "duplicate_group" and parsed.get("field_picks"):
+            warnings.append("field_picks_invalid")
 
     if verdict not in ("same", "different", "unsure"):
         verdict, degraded = "unsure", True
@@ -1015,6 +1025,8 @@ class AssistIn(BaseModel):
     # 钥匙 provider+base_url 须不同）同题出站并合成结论。decision 钥匙单源
     # 体系，开关被忽略（不警告）。
     cross_check: bool = False
+    # Consecutive automatic requests must retain the route chosen when the preview opened.
+    batch_profile: str | None = Field(default=None, min_length=64, max_length=64)
 
 
 class AssistSettingsIn(BaseModel):
@@ -1063,9 +1075,33 @@ def register_import_ai_assist_routes(app, require_user, task_lookup, data_dir) -
         model = ((credentials or {}).get("model") or "").strip() or fallback
         return credentials, key_source, model, model_kind
 
+    def _review_profile(info, user, *, resolved=None, settings=None):
+        settings = settings or load_settings(info)
+        credentials, source, model, kind = resolved or _credentials(info, user)
+        if not settings["enabled"] or not credentials:
+            return None
+        return {"actor": str(user["user_id"]), "version": settings["version"], "kind": kind,
+                "source": source, "provider": credentials.get("provider") or "", "model": model,
+                "task": str(info.task_id), "endpoint": credentials.get("base_url") or "",
+                "format": ai_keys.format_of(credentials)}
+
+    app.state.import_ai_review_profile = _review_profile
+
+    def _profile_tag(profile):
+        # Fingerprint the routing fields only. Never serialize the key or its usage counters.
+        return hashlib.sha256(json.dumps(profile, sort_keys=True).encode()).hexdigest() if profile else None
+
     def _settings_view(info, user: dict, ctx, settings: dict) -> dict:
-        credentials, key_source, model, model_kind = _credentials(info, user)
+        resolved = _credentials(info, user)
+        credentials, key_source, model, model_kind = resolved
+        batch = {}
+        if runtime_switches.IMPORT_AI_BATCH_REVIEW:
+            batch["batch_review"] = True
+            profile = _review_profile(info, user, resolved=resolved, settings=settings)
+            if profile and model_kind == ai_keys.KIND_LLM:
+                batch["batch_profile"] = _profile_tag(profile)
         return {
+            **batch,
             "enabled": bool(settings.get("enabled")),
             "version": int(settings.get("version") or 0),
             "can_manage": bool(ctx.can_manage),
@@ -1164,6 +1200,14 @@ def register_import_ai_assist_routes(app, require_user, task_lookup, data_dir) -
                 404, "import_ai_assist_key_missing", "import_ai_assist.key_missing", {},
                 "尚未配置可用的 AI 钥匙。",
                 guidance="请先配置个人 AI 钥匙，或由任务负责人配置任务共享钥匙后再试。")
+        if body.batch_profile is not None:
+            profile = _review_profile(info, user, settings=settings,
+                                      resolved=(credentials, key_source, model, model_kind))
+            if (not runtime_switches.IMPORT_AI_BATCH_REVIEW or body.cross_check or model_kind != ai_keys.KIND_LLM
+                    or any(item.kind == "merge_conflict" for item in body.items)
+                    or len({item.batch_id for item in body.items}) != 1
+                    or body.batch_profile != _profile_tag(profile)):
+                raise _item_unavailable("请刷新批次后重新预览。")
         try:  # 存量钥匙记录的非法 base_url 映射 422，不冒泡 500。
             if model_kind == ai_keys.KIND_DECISION:
                 base_url = decision_model.decision_base_url_of(credentials)
@@ -1217,10 +1261,11 @@ def register_import_ai_assist_routes(app, require_user, task_lookup, data_dir) -
                 ai_keys.record_outcome(path, ok=False)
 
         def _call(system: str, message: str) -> dict:
-            return _call_provider(system, message, api_key=credentials["key"],
-                                  base_url=base_url, model=model,
-                                  timeout=OUTBOUND_TIMEOUT_SECONDS,
-                                  format=ai_keys.format_of(credentials))
+            with _go_request_session(info.task_id, str(user["user_id"]), ref.batch_id):
+                return _call_provider(system, message, api_key=credentials["key"],
+                                      base_url=base_url, model=model,
+                                      timeout=OUTBOUND_TIMEOUT_SECONDS,
+                                      format=ai_keys.format_of(credentials))
 
         def _call_decision(body_out: dict) -> dict:
             return decision_model.call_decision(
@@ -1276,6 +1321,11 @@ def register_import_ai_assist_routes(app, require_user, task_lookup, data_dir) -
                 confidences = [value for value in (suggestion["confidence"],
                                                    second["confidence"])
                                if value is not None]
+                # Retain the existing combined score. The audit must also prevent a weak source
+                # from qualifying a suggestion for bulk confirmation after the score was raised.
+                if runtime_switches.IMPORT_AI_BATCH_REVIEW and any(
+                        row["warnings"] or (row.get("confidence") or 0) < .9 for row in (suggestion, second)):
+                    suggestion["audit_warnings"] = [*suggestion["warnings"], "cross_check_weak"]
                 suggestion["confidence"] = min(
                     1.0, (max(confidences) if confidences else 0.0) + 0.1)
                 return
@@ -1429,7 +1479,7 @@ def register_import_ai_assist_routes(app, require_user, task_lookup, data_dir) -
                     reply = _call(_SYSTEM_PROMPT, user_message)
                     suggestion = parse_reply(reply.get("content"), ref.kind)
                     consecutive_failures = 0
-                    _touch_key()
+                    _touch_key(reply.get("usage") if runtime_switches.IMPORT_AI_BATCH_REVIEW else None)
                 except ProviderError:
                     suggestion = _unsure("模型调用失败，无法判断。", ["provider_error"])
                     consecutive_failures += 1
@@ -1472,12 +1522,19 @@ def register_import_ai_assist_routes(app, require_user, task_lookup, data_dir) -
                         entry["prompt_version"], entry["request_digest"],
                         entry["verdict"] or MERGE_VERDICT,
                         entry["confidence"], entry["rationale_zh"], stored_json,
-                        json.dumps(entry["warnings"], ensure_ascii=False), status,
+                        json.dumps(entry.get("audit_warnings", entry["warnings"]), ensure_ascii=False), status,
                         now, now))
                     audit_row = conn.execute(_AUDIT_LOOKUP, (
                         info.task_id, entry["batch_id"], entry["kind"], entry["item_id"],
                         entry["request_digest"])).fetchone()
                     entry["audit_id"] = int(audit_row[0])
+                    if runtime_switches.IMPORT_AI_BATCH_REVIEW and entry["kind"] != "merge_conflict":
+                        from custom_backend.import_ai_batch import describe_review
+                        profile = _review_profile(info, user, settings=settings,
+                                                  resolved=(credentials, key_source, model, model_kind))
+                        entry["batch_review"] = describe_review(
+                            conn, info.task_id, entry["batch_id"], entry["kind"],
+                            entry["item_id"], entry["audit_id"], profile)
         except (sqlite3.Error, OSError) as exc:
             # 终审 #32（场景 C）：出站后的审计写未收敛——撞锁时 500 且这一次
             # 已消耗额度的建议整批丢失。映射 503（诚实告知"请稍后重试"，
@@ -1567,6 +1624,8 @@ def _suggestion_view(entry: dict) -> dict:
         "field_picks": entry["field_picks"], "degraded": entry["degraded"],
         "warnings": entry["warnings"], "audit_id": entry["audit_id"],
     }
+    if "batch_review" in entry:
+        view["batch_review"] = entry["batch_review"]
     if entry["kind"] == "merge_conflict":
         view["keeper"] = entry.get("keeper")
         view["fields"] = entry.get("fields")

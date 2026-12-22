@@ -25,7 +25,9 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from contextlib import closing
+import uuid
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -35,6 +37,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from coscreen import research_trace
+from coscreen import runtime_switches
 from coscreen import tasks as tasks_mod
 from coscreen import fulltext as fulltext_mod
 from custom_backend import ai_keys
@@ -406,6 +409,24 @@ def _provider_generate(system: str, user: str, *, api_key: str, base_url: str,
         _OUTBOUND_SEMAPHORE.release()
 
 
+_GO_NAMESPACE = uuid.uuid4()
+_go_session = ContextVar("import_go_session", default=None)
+
+
+@contextmanager
+def _go_request_session(task, actor, batch):
+    """Use one opaque routing ID across the pages of the same import in this server process."""
+    if not runtime_switches.IMPORT_AI_BATCH_REVIEW:
+        yield
+        return
+    session = uuid.uuid5(_GO_NAMESPACE, json.dumps([task, actor, batch])).hex
+    token = _go_session.set(session)
+    try:
+        yield
+    finally:
+        _go_session.reset(token)
+
+
 def _wire_request(format: str, base_url: str, system: str, user: str,
                   model: str, api_key: str) -> tuple[str, bytes, dict[str, str]]:
     """aiux ②（2026-11-12 用户裁定补齐双协议）：按 ``format`` 组装 ``(url, body, headers)``。
@@ -416,6 +437,9 @@ def _wire_request(format: str, base_url: str, system: str, user: str,
     """
     common = {"Content-Type": "application/json",
               "Accept": "application/json", "User-Agent": USER_AGENT}
+    if (runtime_switches.IMPORT_AI_BATCH_REVIEW and format == ai_keys.FORMAT_OPENAI_CHAT
+            and base_url.rstrip("/") in (ai_providers.GO_CHAT, ai_providers.GO_LEGACY_CHAT)):
+        common["x-opencode-session"] = _go_session.get() or uuid.uuid4().hex
     if format == ai_keys.FORMAT_OPENAI_RESPONSES:
         url = f"{base_url.rstrip('/')}/responses"
         payload = json.dumps({
@@ -1068,8 +1092,9 @@ def register_ai_suggest_routes(app, require_user, task_lookup, screener_db, data
         """厂商目录（aiux ②）：内置静态快照 + 本版后端支持的 wire 格式声明——
         前端向导据此做 厂商∩后端 格式门控（未支持的格式置灰并注明）。"""
         return {
-            "providers": ai_providers.snapshot(),
-            "version": ai_providers.CATALOG_VERSION,
+            "providers": ai_providers.snapshot(legacy_go=not runtime_switches.IMPORT_AI_BATCH_REVIEW),
+            "version": (ai_providers.CATALOG_VERSION if runtime_switches.IMPORT_AI_BATCH_REVIEW
+                        else ai_providers.LEGACY_CATALOG_VERSION),
             "supported_formats": {
                 ai_keys.FORMAT_OPENAI_CHAT: True,
                 ai_keys.FORMAT_OPENAI_RESPONSES: True,

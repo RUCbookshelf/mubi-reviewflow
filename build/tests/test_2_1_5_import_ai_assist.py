@@ -270,6 +270,409 @@ class ImportAIAssistApiTests(unittest.TestCase):
             return [dict(row) for row in conn.execute(
                 "SELECT * FROM import_ai_suggestions ORDER BY id")]
 
+    def seed_batch_review(self, *, journal="", incoming="J Review", conflict=False):
+        self.seed()
+        self.save_key("http://127.0.0.1:1/v1")
+        self.enable()
+        self.batch_path = f"/api/tasks/{self.task}/import-batches/b"
+        db_mod.upsert_articles(self.db, [Article(
+            zotero_key="EXIST", title="Reference for a synthetic trial",
+            authors="Doe J", year=2024, journal=journal, doi="10.1234/meta")], [])
+        with closing(wf.connect(self.db)) as conn, conn:
+            for key in ("r1", "r2"):
+                record = _article(key, title="Clinical trial of the same therapy",
+                                  doi="10.1234/trial", year=2025 if conflict and key == "r2" else 2024)
+                conn.execute("UPDATE workflow_source_records SET article_json=?,original_json=? WHERE id=?",
+                             (json.dumps(record), json.dumps(record), key))
+            original = store.metadata(dict(conn.execute(
+                "SELECT * FROM articles WHERE zotero_key='EXIST'").fetchone()))
+            offered = {**original, "journal": incoming}
+            conn.execute("UPDATE workflow_import_metadata SET before_json=?,incoming_json=? WHERE record_id='m1'",
+                         (json.dumps(original), json.dumps(offered)))
+            conn.execute("UPDATE workflow_source_records SET article_json=?,original_json=? WHERE id='m1'",
+                         (json.dumps(offered), json.dumps(offered)))
+
+    def batch_state(self):
+        with closing(wf.connect(self.db, read_only=True)) as conn:
+            return {
+                "version": conn.execute("SELECT version FROM workflow_state WHERE singleton=1").fetchone()[0],
+                "decision": conn.execute("SELECT status FROM workflow_import_candidates WHERE id='c1'").fetchone()[0],
+                "journal": conn.execute("SELECT journal FROM articles WHERE zotero_key='EXIST'").fetchone()[0],
+                "metadata": conn.execute("SELECT action FROM workflow_import_metadata WHERE record_id='m1'").fetchone()[0],
+                "sources": [tuple(row) for row in conn.execute(
+                    "SELECT id,original_json,state FROM workflow_source_records ORDER BY id")],
+            }
+
+    def preview_for_batch(self, *pairs):
+        answers = [{"content": json.dumps(answer)} for _, answer in pairs]
+        with mock.patch.object(import_ai_assist_api, "_call_provider", side_effect=answers) as model:
+            result = self.ask([ref for ref, _ in pairs])
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(model.call_count, len(pairs))
+        self.assertTrue(result.json()["read_only"])
+        rows = result.json()["suggestions"]
+        for row in rows:
+            self.assertIn("batch_review", row, "the server must say whether a suggestion is safe to confirm")
+        return [row["batch_review"] for row in rows]
+
+    def submit_batch_review(self, actions, *, version="current", user_index=0):
+        if version == "current":
+            version = self.batch_state()["version"]
+        return self.client.post(self.batch_path + "/bulk-review", headers=self._auth(user_index),
+                                json={"expected_policy_version": version, "actions": actions})
+
+    def test_batch_review_previews_only_safe_duplicates_and_blank_fields(self):
+        self.seed_batch_review()
+        state = self.batch_state()
+        same = json.loads(REPLY_SAME)
+        duplicate, fill = self.preview_for_batch(
+            (self.duplicate_item(), same),
+            (self.metadata_item(), {**same, "field_picks": {"journal": "right"}}))
+        self.assertEqual(self.batch_state(), state)
+        self.assertEqual(duplicate["operation"], "duplicate")
+        self.assertIn(duplicate["action"]["keeper_record_id"], ("r1", "r2"))
+        self.assertNotIn("conflict_picks", duplicate["action"])
+        self.assertEqual(fill["operation"], "fill")
+        self.assertEqual(fill["fills"], {"journal": "J Review"})
+        self.assertEqual(fill["action"]["kind"], "metadata")
+        self.assertEqual(len(fill["action"]["ai_preview_digest"]), 64)
+        self.assertEqual(len(self.audit_rows()), 2)
+        for internal in (SECRET_FULLTEXT, SECRET_DECISION, SECRET_NOTES, FAKE_KEY):
+            self.assertNotIn(internal, json.dumps([duplicate, fill]))
+
+    def test_batch_review_rejects_uncertain_conflicting_or_forged_rows(self):
+        self.seed_batch_review()
+        state = self.batch_state()
+        for update in ({"confidence": .89}, {"verdict": "different"}, {"verdict": "unsure"}):
+            proposal, = self.preview_for_batch((self.duplicate_item(), {**json.loads(REPLY_SAME), **update}))
+            self.assertFalse(proposal["eligible"])
+            self.assertNotIn("action", proposal)
+            forged = {"id": "c1", "kind": "candidate", "keeper_record_id": "r1",
+                      "ai_suggestion_id": str(self.audit_rows()[0]["id"]), "ai_preview_digest": "0" * 64}
+            self.assertEqual(self.submit_batch_review([forged]).status_code, 409)
+        plan, = self.preview_for_batch((self.duplicate_item(), json.loads(REPLY_SAME)))
+        action = plan["action"]
+        for replacement in ({"ai_suggestion_id": "999999"}, {"ai_preview_digest": None},
+                            {"ai_preview_digest": "f" * 64}, {"conflict_picks": {"title": "r1"}},
+                            {"keeper_record_id": "someone-else"}):
+            self.assertEqual(self.submit_batch_review([{**action, **replacement}]).status_code, 409)
+        self.assertEqual(self.submit_batch_review([action], version=None).status_code, 409)
+        self.assertEqual(self.batch_state(), state)
+
+    def test_batch_review_checks_current_snapshot_and_task_permissions(self):
+        self.seed_batch_review()
+        plan, = self.preview_for_batch((self.duplicate_item(), json.loads(REPLY_SAME)))
+        action = plan["action"]
+        state = self.batch_state()
+        denied = self.submit_batch_review([action], user_index=2)
+        self.assertIn(denied.status_code, (403, 404))
+        self.assertEqual(self.submit_batch_review([action], version=state["version"] + 1).status_code, 409)
+        self.preview_for_batch((self.duplicate_item(), {**json.loads(REPLY_SAME), "confidence": .2}))
+        self.assertEqual(self.submit_batch_review([action]).status_code, 409)
+        self.assertEqual(self.batch_state(), state)
+        plan, = self.preview_for_batch((self.duplicate_item(), json.loads(REPLY_SAME)))
+        with closing(wf.connect(self.db)) as conn, conn:
+            record = _article("r2", title="An entirely different paper", doi="10.1234/trial")
+            conn.execute("UPDATE workflow_source_records SET article_json=? WHERE id='r2'", (json.dumps(record),))
+        self.assertEqual(self.submit_batch_review([plan["action"]]).status_code, 409)
+        self.assertEqual(self.batch_state(), state)
+
+    def test_batch_review_is_atomic_and_undoable(self):
+        self.seed_batch_review()
+        same = json.loads(REPLY_SAME)
+        state = self.batch_state()
+        dup, meta = self.preview_for_batch(
+            (self.duplicate_item(), same),
+            (self.metadata_item(), {**same, "field_picks": {"journal": "right"}}))
+        mixed = self.submit_batch_review([dup["action"], meta["action"]])
+        self.assertEqual(mixed.status_code, 409)
+        self.assertEqual(self.batch_state(), state)
+        for item in (dup, meta):
+            response = self.submit_batch_review([item["action"]])
+            self.assertEqual(response.status_code, 200, response.text)
+            after = self.batch_state()
+            self.assertEqual(after["version"], state["version"] + 1)
+            self.assertEqual(after["sources"], state["sources"])
+            if item is dup:
+                self.assertEqual(after["decision"], "duplicate")
+            else:
+                self.assertEqual(after["metadata"], "field_picks")
+                self.assertEqual(after["journal"], "J Review")
+            self.assertEqual(self.submit_batch_review([item["action"]]).status_code, 409)
+            restored = self.client.post(self.batch_path + "/undo", headers=self._auth(),
+                                        json={"expected_policy_version": after["version"]})
+            self.assertEqual(restored.status_code, 200, restored.text)
+            state["version"] = after["version"] + 1
+            self.assertEqual(self.batch_state(), state)
+
+    def test_batch_review_rejects_overwrite_and_unseen_fields(self):
+        self.seed_batch_review(journal="J Original", conflict=True)
+        same = json.loads(REPLY_SAME)
+        dup, meta = self.preview_for_batch(
+            (self.duplicate_item(), same),
+            (self.metadata_item(), {**same, "field_picks": {"journal": "right"}}))
+        for result in (dup, meta):
+            self.assertFalse(result["eligible"])
+            self.assertEqual(result["reason"], "conflict")
+        self.assertEqual(self.batch_state()["journal"], "J Original")
+        with closing(wf.connect(self.db)) as conn, conn:
+            initial = json.loads(conn.execute("SELECT before_json FROM workflow_import_metadata").fetchone()[0])
+            incoming = {**initial, "url": "https://example.test/paper"}
+            conn.execute("UPDATE workflow_import_metadata SET incoming_json=?", (json.dumps(incoming),))
+        unknown, = self.preview_for_batch((self.metadata_item(), same))
+        self.assertFalse(unknown["eligible"])
+
+    def test_batch_review_switch_restores_old_api(self):
+        from coscreen import runtime_switches
+        self.seed_batch_review()
+        self.assertTrue(self.client.get("/api/runtime").json()["import_ai_batch_review"])
+        self.assertTrue(self.client.get(self.base + "/settings", headers=self._auth()).json()["batch_review"])
+        plan, = self.preview_for_batch((self.duplicate_item(), json.loads(REPLY_SAME)))
+        with mock.patch.object(runtime_switches, "IMPORT_AI_BATCH_REVIEW", False):
+            self.assertNotIn("import_ai_batch_review", self.client.get("/api/runtime").json())
+            self.assertNotIn("batch_review", self.client.get(self.base + "/settings", headers=self._auth()).json())
+            with mock.patch.object(import_ai_assist_api, "_call_provider", return_value={"content": REPLY_SAME}):
+                self.assertNotIn("batch_review", self.ask([self.duplicate_item()]).json()["suggestions"][0])
+            self.assertEqual(self.submit_batch_review([plan["action"]]).status_code, 409)
+
+    def test_batch_review_rejects_overlapping_records(self):
+        self.seed_batch_review()
+        with closing(wf.connect(self.db)) as conn, conn:
+            conn.execute("INSERT INTO workflow_import_candidates(id,signature,kind,status,created_at,updated_at) "
+                         "VALUES('c2','second','title','pending','now','now')")
+            for key in ("r1", "r2"):
+                conn.execute("INSERT INTO workflow_import_candidate_members VALUES('c2','record',?)", (key,))
+        plans = self.preview_for_batch(*[(self.duplicate_item(k), json.loads(REPLY_SAME)) for k in ("c1", "c2")])
+        state = self.batch_state()
+        self.assertEqual(self.submit_batch_review([row["action"] for row in plans]).status_code, 409)
+        self.assertEqual(self.batch_state(), state)
+
+    def test_batch_review_rejects_invalid_confidence(self):
+        self.seed_batch_review()
+        for value in (1.4, True, "0.99", None):
+            plan, = self.preview_for_batch((self.duplicate_item(), {**json.loads(REPLY_SAME), "confidence": value}))
+            self.assertFalse(plan["eligible"])
+
+    def seed_more_metadata(self, *, keep_first=False):
+        if keep_first:
+            self.seed_batch_review(journal="J Retained", incoming="")
+        else:
+            self.seed_batch_review()
+        more = [Article(zotero_key=f"EXIST{i}", title=f"Another synthetic experiment {i}",
+                        authors="Doe J", year=2024, journal="", doi=f"10.1234/extra{i}") for i in (2, 3)]
+        db_mod.upsert_articles(self.db, more, [])
+        with closing(wf.connect(self.db)) as conn, conn:
+            for i in (2, 3):
+                rid, key = f"m{i}", f"EXIST{i}"
+                before = store.metadata(dict(conn.execute(
+                    "SELECT * FROM articles WHERE zotero_key=?", (key,)).fetchone()))
+                offer = json.dumps({**before, "journal": f"Journal {i}"})
+                conn.execute("INSERT INTO workflow_source_records VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                             (rid, "s", rid, 2+i, "01-Wiley.ris", offer, offer, rid, rid, key, None,
+                              "new", "staged", "now"))
+                conn.execute("INSERT INTO workflow_import_members VALUES(?,?,?)", ("b", rid, 0))
+                conn.execute("INSERT INTO workflow_import_metadata(record_id,canonical_key,before_json,incoming_json) "
+                             "VALUES(?,?,?,?)", (rid, key, json.dumps(before), offer))
+        answer = {**json.loads(REPLY_SAME), "field_picks": {"journal": "right"}}
+        first = {**answer, "field_picks": {"journal": "left"}} if keep_first else answer
+        return self.preview_for_batch((self.metadata_item("m1"), first), (self.metadata_item("m2"), answer),
+                                      (self.metadata_item("m3"), answer))
+
+    def test_batch_review_never_mixes_keep_and_fill(self):
+        keep, fill, _ = self.seed_more_metadata(keep_first=True)
+        self.assertEqual((keep["operation"], fill["operation"]), ("keep", "fill"))
+        original = self.batch_state()
+        with mock.patch.object(store, "decide_metadata", wraps=store.decide_metadata) as write:
+            for left, right in ((keep, fill), (fill, keep)):
+                response = self.submit_batch_review([left["action"], right["action"]])
+                self.assertEqual(response.status_code, 409, response.text)
+                write.assert_not_called()
+        self.assertEqual(self.batch_state(), original)
+        with closing(wf.connect(self.db, read_only=True)) as conn:
+            self.assertEqual(conn.execute("SELECT journal FROM articles WHERE zotero_key='EXIST2'").fetchone()[0], "")
+            self.assertIsNone(conn.execute(
+                "SELECT action FROM workflow_import_metadata WHERE record_id='m2'").fetchone()[0])
+
+    def test_batch_review_many_selected_and_untouched(self):
+        first, second, third = self.seed_more_metadata()
+        original = self.batch_state()
+        actions = [first["action"], third["action"]]
+        changed = self.submit_batch_review(actions)
+        self.assertEqual(changed.status_code, 200, changed.text)
+        self.assertEqual(changed.json()["policy_version"], original["version"] + 1)
+        with closing(wf.connect(self.db, read_only=True)) as conn:
+            live = dict(conn.execute("SELECT zotero_key,journal FROM articles"))
+            self.assertEqual([live[key] for key in ("EXIST", "EXIST2", "EXIST3")], ["J Review", "", "Journal 3"])
+            self.assertEqual(dict(conn.execute("SELECT record_id,action FROM workflow_import_metadata")),
+                             {"m1": "field_picks", "m2": None, "m3": "field_picks"})
+        undo = self.client.post(self.batch_path + "/undo", headers=self._auth(),
+                                json={"expected_policy_version": changed.json()["policy_version"]})
+        self.assertEqual(undo.status_code, 200, undo.text)
+        original["version"] += 2
+        self.assertEqual(self.batch_state(), original)
+        with closing(wf.connect(self.db, read_only=True)) as conn:
+            self.assertEqual(conn.execute("SELECT journal FROM articles WHERE zotero_key='EXIST3'").fetchone()[0], "")
+
+    def test_batch_review_blocks_stale_sources_or_disabled_settings(self):
+        first, second, third = self.seed_more_metadata()
+        original = self.batch_state()
+        with closing(wf.connect(self.db)) as conn, conn:
+            conn.execute("UPDATE articles SET journal='Independent edit' WHERE zotero_key='EXIST2'")
+        with mock.patch.object(store, "decide_metadata", wraps=store.decide_metadata) as write:
+            self.assertEqual(self.submit_batch_review([first["action"], second["action"]]).status_code, 409)
+            write.assert_not_called()
+        with closing(wf.connect(self.db, read_only=True)) as conn:
+            self.assertEqual(conn.execute(
+                "SELECT journal FROM articles WHERE zotero_key='EXIST2'").fetchone()[0], "Independent edit")
+        self.assertEqual(self.submit_batch_review([first["action"], first["action"]]).status_code, 409)
+        self.assertEqual(self.batch_state(), original)
+        ai_keys.delete_personal_key(self.users[0]["user_id"], DATA_ROOT)
+        self.assertEqual(self.submit_batch_review([first["action"]]).status_code, 409)
+        self.save_key("http://127.0.0.1:1/v1")
+        settings = self.client.get(self.base + "/settings", headers=self._auth()).json()
+        disabled = self.client.put(self.base + "/settings", headers=self._auth(),
+                                   json={"enabled": False, "expected_version": settings["version"]})
+        self.assertEqual(disabled.status_code, 200)
+        self.assertEqual(self.submit_batch_review([first["action"]]).status_code, 409)
+        self.assertEqual(self.batch_state(), original)
+
+    def test_batch_review_review_existing_and_preserve_placeholder(self):
+        self.seed_batch_review(journal="J Retained", incoming="")
+        answer = {**json.loads(REPLY_SAME), "field_picks": {"journal": "left"}}
+        keep, = self.preview_for_batch((self.metadata_item(), answer))
+        self.assertEqual(keep["operation"], "keep")
+        result = self.submit_batch_review([keep["action"]])
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(self.batch_state()["journal"], "J Retained")
+        self.assertEqual(self.batch_state()["metadata"], "keep_existing")
+
+    def test_batch_review_declines_a_skipped_update(self):
+        first, second, third = self.seed_more_metadata()
+        original = self.batch_state()
+        real = store.decide_metadata
+        def collision(*args, **kwargs):
+            result = real(*args, **kwargs)
+            return {"doi_collision": ["occupied"]} if args[2] == "m3" else result
+        with mock.patch.object(store, "decide_metadata", side_effect=collision):
+            result = self.submit_batch_review([first["action"], third["action"]])
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(self.batch_state(), original)
+
+    def test_batch_review_stale_or_missing_audit_table(self):
+        self.seed_batch_review()
+        state = self.batch_state()
+        forged = {"id": "c1", "kind": "candidate", "keeper_record_id": "r1",
+                  "ai_suggestion_id": "1", "ai_preview_digest": "0" * 64}
+        self.assertEqual(self.submit_batch_review([forged]).status_code, 409)
+        self.assertEqual(self.batch_state(), state)
+        self.assertEqual(self.audit_rows(), [])
+
+    def test_batch_review_treats_hidden_conflicts_as_manual(self):
+        self.seed_batch_review(journal="N/A", incoming="J Confirmed")
+        answer = {**json.loads(REPLY_SAME), "field_picks": {"journal": "right"}}
+        result, = self.preview_for_batch((self.metadata_item(), answer))
+        self.assertFalse(result["eligible"])
+        with closing(wf.connect(self.db)) as conn, conn:
+            original = json.loads(conn.execute(
+                "SELECT article_json FROM workflow_source_records WHERE id='r2'").fetchone()[0])
+            original["abstract"] = "A" * 2400
+            for key in ("r1", "r2"):
+                original["abstract"] = original["abstract"][:2400] + key
+                conn.execute("UPDATE workflow_source_records SET article_json=? WHERE id=?",
+                             (json.dumps(original), key))
+        result, = self.preview_for_batch((self.duplicate_item(), json.loads(REPLY_SAME)))
+        self.assertFalse(result["eligible"])
+
+    def test_batch_review_validates_previously_requested_duplicate_decisions(self):
+        self.seed_batch_review()
+        state = self.batch_state()
+        local = {"provider": "typesafe", "model": "local-stub", "kind": "decision",
+                 "base_url": "http://127.0.0.1:1", "key": FAKE_KEY}
+        answer = {"answers": {"duplicate_verdict": {"choice": "duplicate", "confidence": .96}}}
+        with mock.patch.object(import_ai_assist_api, "resolve_task_credentials", return_value=(local, "env")), \
+                mock.patch.object(import_ai_assist_api.decision_model, "call_decision", return_value=answer) as send, \
+                mock.patch.object(import_ai_assist_api, "_call_provider") as chat:
+            # Existing decision suggestions are reviewed locally. They cannot opt into automatic calls.
+            view = self.client.get(self.base + "/settings", headers=self._auth()).json()
+            self.assertNotIn("batch_profile", view)
+            initial = self.ask([self.duplicate_item(), self.metadata_item()])
+            self.assertEqual(initial.status_code, 200, initial.text)
+            duplicate, metadata = initial.json()["suggestions"]
+            self.assertIs(duplicate["batch_review"]["eligible"], True)
+            self.assertIs(metadata["batch_review"]["eligible"], False)
+            self.assertEqual(self.batch_state(), state)
+            action = duplicate["batch_review"]["action"]
+            self.assertEqual(self.submit_batch_review([{**action, "ai_preview_digest": None}]).status_code, 409)
+            wrong = "r2" if action["keeper_record_id"] == "r1" else "r1"
+            self.assertEqual(self.submit_batch_review([{**action, "keeper_record_id": wrong}]).status_code, 409)
+            self.assertEqual(self.batch_state(), state)
+            applied = self.submit_batch_review([action])
+            self.assertEqual(applied.status_code, 200, applied.text)
+            self.assertEqual(self.batch_state()["decision"], "duplicate")
+            self.assertEqual(send.call_count, 1)
+            chat.assert_not_called()
+
+    def test_batch_review_stops_before_sending_to_a_different_target(self):
+        self.seed_batch_review()
+        view = self.client.get(self.base + "/settings", headers=self._auth()).json()
+        self.assertNotIn(FAKE_KEY, json.dumps(view))
+        self.assertNotIn("127.0.0.1", json.dumps(view))
+        token = view["batch_profile"]
+        self.assertRegex(token, r"^[0-9a-f]{64}$")
+        body = {"items": [self.duplicate_item()], "batch_profile": token}
+        with mock.patch.object(import_ai_assist_api, "_call_provider",
+                               return_value={"content": REPLY_SAME}) as model:
+            first = self.client.post(self.base, json=body, headers=self._auth())
+            self.assertEqual(first.status_code, 200, first.text)
+            action = first.json()["suggestions"][0]["batch_review"]["action"]
+            self.assertEqual(model.call_count, 1)
+            model.reset_mock()
+            self.assertEqual(self.client.get(self.base + "/settings",
+                                             headers=self._auth()).json()["batch_profile"], token)
+            original = self.batch_state()
+            audits = self.audit_rows()
+            credentials = ai_keys.load_personal_key(self.users[0]["user_id"], DATA_ROOT, kind="llm")
+            for update, source in (({"base_url": "http://127.0.0.1:2/v1"}, view["key_source"]),
+                                   ({"model": "second-local-stub"}, view["key_source"]),
+                                   ({}, "shared")):
+                with self.subTest(change=list(update), source=source), mock.patch.object(
+                        import_ai_assist_api, "resolve_task_credentials",
+                        return_value=({**credentials, **update}, source)):
+                    stopped = self.client.post(self.base, json=body, headers=self._auth())
+                    self.assertEqual(stopped.status_code, 409, stopped.text)
+                    self.assertEqual(self.submit_batch_review([action]).status_code, 409)
+            with mock.patch.object(import_ai_assist_api.runtime_switches, "IMPORT_AI_BATCH_REVIEW", False):
+                self.assertEqual(self.client.post(self.base, json=body, headers=self._auth()).status_code, 409)
+            self.assertEqual(self.audit_rows(), audits)
+            self.assertEqual(self.batch_state(), original)
+            model.assert_not_called()
+
+    def test_batch_review_keeps_weak_cross_checks_manual(self):
+        self.seed_batch_review()
+        ai_keys.save_shared_key(self.task, provider="local-second", key=FAKE_KEY,
+                                base_url="http://127.0.0.1:2/v1", model="probe-model",
+                                kind="llm", data_root=DATA_ROOT)
+        for scores, expected in (((.61, .99), False), ((.99, .61), False), ((.95, .99), True)):
+            answers = [{"content": json.dumps({**json.loads(REPLY_SAME), "confidence": score})}
+                       for score in scores]
+            with self.subTest(scores=scores), mock.patch.object(
+                    import_ai_assist_api, "_call_provider", side_effect=answers) as model:
+                response = self.client.post(self.base, headers=self._auth(),
+                                            json={"items": [self.duplicate_item()], "cross_check": True})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(model.call_count, 2)
+                row = response.json()["suggestions"][0]
+                self.assertEqual(row["confidence"], 1)
+                self.assertIs(row["batch_review"]["eligible"], expected)
+                if not expected:
+                    self.assertNotIn("action", row["batch_review"])
+
+    def test_batch_review_manual_fallback_when_audit_has_no_reason(self):
+        self.seed_batch_review()
+        for update in ({"rationale_zh": ""}, {"field_picks": {"journal": "unsure"}}):
+            item, = self.preview_for_batch((self.duplicate_item(), {**json.loads(REPLY_SAME), **update}))
+            self.assertFalse(item["eligible"])
+
     # -- 1/2. 无钥匙 / 开关 ------------------------------------------------
 
     def test_key_missing_is_404_and_zero_outbound(self):

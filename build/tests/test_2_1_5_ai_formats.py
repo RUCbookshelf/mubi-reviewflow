@@ -285,6 +285,37 @@ class WireTests(_AiFormatsTestBase):
                         "chat wire 必须携带 Authorization Bearer 钥匙（失败时不回显值）")
 
 
+    def test_go_wire_identifies_only_official_sessions(self):
+        from coscreen import runtime_switches
+        def wire(url):
+            dest, data, headers = ai_suggest_api._wire_request(
+                ai_keys.FORMAT_OPENAI_CHAT, url, "synthetic", "{}", "deepseek-v4.1-flash", FAKE_KEY)
+            self.assertEqual(json.loads(data)["model"], "deepseek-v4.1-flash")
+            self.assertEqual(dest, url + "/chat/completions")
+            self.assertNotIn(FAKE_KEY, str(data))
+            self.assertTrue(headers["User-Agent"].startswith("ReviewFlow"))
+            return {key.lower(): value for key, value in headers.items()}
+
+        for url in ("https://opencode.ai/inference/go/openai/v1", "https://opencode.ai/zen/go/v1"):
+            headers = wire(url)
+            self.assertRegex(headers["x-opencode-session"], r"^[a-f0-9]{32}$")
+            self.assertNotIn(FAKE_KEY, headers["x-opencode-session"])
+            with ai_suggest_api._go_request_session("task", "user", "batch"):
+                session = wire(url)["x-opencode-session"]
+                self.assertEqual(session, wire(url)["x-opencode-session"])
+            with ai_suggest_api._go_request_session("task", "user", "batch"):
+                self.assertEqual(session, wire(url)["x-opencode-session"])
+            with ai_suggest_api._go_request_session("task", "user2", "batch"):
+                self.assertNotEqual(session, wire(url)["x-opencode-session"])
+            with ai_suggest_api._go_request_session("task", "user", "other"):
+                self.assertNotEqual(session, wire(url)["x-opencode-session"])
+            with mock.patch.object(runtime_switches, "IMPORT_AI_BATCH_REVIEW", False):
+                self.assertNotIn("x-opencode-session", wire(url))
+        for url in ("https://opencode.ai.other.test/inference/go/openai/v1", "https://opencode.ai/zen/v1",
+                    "http://opencode.ai/inference/go/openai/v1", "https://example.test/v1"):
+            self.assertNotIn("x-opencode-session", wire(url))
+
+
 class FormatShapeTests(_AiFormatsTestBase):
     """format 字段的校验/缺省/持久化 + _wire_parse 坏形状映射。"""
 
@@ -550,6 +581,15 @@ class CatalogTests(_AiFormatsTestBase):
                 self.assertIn(fmt["format"], flattened,
                               f"{entry['id']}: format 取值必须合法")
                 self.assertTrue(fmt["models"], f"{entry['id']}: models 建议清单非空")
+
+    def test_go_catalog_uses_only_the_requested_model(self):
+        from coscreen import runtime_switches
+        for enabled, url in ((True, "https://opencode.ai/inference/go/openai/v1"), (False, "https://opencode.ai/zen/go/v1")):
+            with mock.patch.object(runtime_switches, "IMPORT_AI_BATCH_REVIEW", enabled):
+                data = self.client.get("/api/ai/providers", headers=self.auth(0)).json()
+                entry, = [p for p in data["providers"] if p["id"] == "opencode_go"]
+                self.assertEqual(entry["formats"], [{"format": "openai_chat", "base_url": url,
+                                                     "models": ["deepseek-v4.1-flash"]}])
 
     def test_providers_endpoint_shape(self):
         response = self.client.get("/api/ai/providers", headers=self.auth(0))

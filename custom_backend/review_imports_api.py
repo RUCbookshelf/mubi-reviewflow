@@ -133,6 +133,7 @@ class BulkItem(BaseModel):
     keeper_record_id: str | None = None
     conflict_picks: dict[str, str] | None = None
     ai_suggestion_id: str | None = None
+    ai_preview_digest: str | None = Field(default=None, max_length=64)
 
 
 class BulkBody(VersionBody):
@@ -1107,7 +1108,18 @@ def register_review_import_routes(app, require_user, **dependencies):
     @app.post('/api/tasks/{task_id}/import-batches/{batch_id}/bulk-review')
     def bulk_review(task_id: str,batch_id: str,body: BulkBody,user: dict=Depends(require_user)):
         from custom_backend.import_review_actions import apply_bulk, bulk_subject
-        actions = [a.model_dump() for a in body.actions]
+        is_preview = any(a.ai_preview_digest is not None or
+                         (runtime_switches.IMPORT_AI_BATCH_REVIEW and a.ai_suggestion_id is not None)
+                         for a in body.actions)
+        if is_preview:
+            from custom_backend.import_ai_batch import apply_review_batch
+            actions = [a.model_dump() for a in body.actions]
+            return mutate(task_id, batch_id, user, body,
+                          lambda conn, ctx: apply_review_batch(
+                              conn, ctx, batch_id, actions, user, body.expected_policy_version,
+                              app.state.import_ai_review_profile),
+                          'import-bulk-reviewed', 'bulk', bulk_subject(actions))
+        actions = [a.model_dump(exclude={'ai_preview_digest'}) for a in body.actions]
         return mutate(task_id,batch_id,user,body,lambda conn,ctx:apply_bulk(conn,batch_id,actions,str(user['user_id'])),
                       'import-bulk-reviewed','bulk',bulk_subject(actions))
 

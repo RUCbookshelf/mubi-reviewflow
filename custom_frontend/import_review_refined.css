@@ -112,6 +112,32 @@
 #wf-import-review .rf-import-ai-dialog-body{min-height:0;overflow:auto;overscroll-behavior:contain}
 #wf-import-review .rf-import-ai-dialog .buttons{flex-wrap:wrap;margin-top:12px}
 #wf-import-review .rf-import-ai-dialog .buttons:empty{display:none}
+#wf-import-review dialog[data-ai-batch]{max-inline-size:860px;max-width:860px;max-block-size:min(90dvh,960px);box-sizing:border-box;overflow-wrap:anywhere}
+#wf-import-review dialog[data-ai-batch] :is(button,summary,label){white-space:normal;overflow-wrap:anywhere;min-inline-size:0;max-inline-size:100%}
+#wf-import-review dialog[data-ai-batch] :is(label,summary){cursor:pointer}
+#wf-import-review dialog[data-ai-batch] label{display:inline-flex;align-items:flex-start;gap:8px}
+#wf-import-review dialog[data-ai-batch] input[type=checkbox]{flex:0 0 auto;inline-size:17px;block-size:17px;accent-color:var(--accent);margin-block:2px}
+#wf-import-review .rf-batch-intro{padding:12px 14px;background:var(--soft,var(--bg));border:1px solid var(--border);border-radius:12px}
+#wf-import-review .rf-batch-intro p{margin-block:8px}
+#wf-import-review .rf-batch-tools,#wf-import-review .rf-batch-head{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+#wf-import-review .rf-batch-tools{margin-block:12px}
+#wf-import-review .rf-batch-tools button[aria-pressed=true]{background:var(--ink,#193532);color:var(--surface,#fff);border-color:transparent}
+#wf-import-review .rf-batch-list{display:grid;gap:12px;margin-block-start:8px}
+#wf-import-review .rf-batch-card{padding:14px;border:1px solid var(--border);border-radius:10px;min-inline-size:0}
+#wf-import-review .rf-batch-card p{margin-block:6px;font-size:.87rem;line-height:1.55}
+#wf-import-review .rf-batch-head{justify-content:space-between}
+#wf-import-review .rf-batch-head>:first-child{flex:1 1 220px;min-inline-size:0}
+#wf-import-review .rf-batch-head strong{overflow-wrap:anywhere}
+#wf-import-review .rf-batch-evidence{margin-block-start:8px}
+#wf-import-review .rf-batch-sources{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin-block-start:10px}
+#wf-import-review .rf-batch-sources>div{border-block-start:1px solid var(--border);padding-block-start:8px}
+#wf-import-review .rf-batch-diff,#wf-import-review .rf-batch-caution{padding-inline-start:9px;border-inline-start:3px solid #c18726}
+#wf-import-review .rf-batch-fill{padding-inline-start:9px;border-inline-start:3px solid #168267}
+@media(max-width:600px){
+  #wf-import-review dialog[data-ai-batch]{padding:12px;max-block-size:96dvh;width:calc(100vw - 12px)}
+  #wf-import-review .rf-batch-card{padding:10px}
+  #wf-import-review dialog[data-ai-batch] .buttons>button{flex:1 1 120px}
+}
 #wf-import-review .rf-import-ai-disclosure{padding-inline-start:1.25em;margin:6px 0;overflow-wrap:anywhere;font-size:.82rem}
 #wf-import-review .rf-import-ai-selection{max-height:220px;overflow:auto}
 #wf-import-review .rf-import-ai-selection label,

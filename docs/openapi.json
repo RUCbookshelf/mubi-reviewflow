@@ -332,6 +332,19 @@
       "AssistIn": {
         "additionalProperties": false,
         "properties": {
+          "batch_profile": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Profile"
+          },
           "cross_check": {
             "default": false,
             "title": "Cross Check",
@@ -1195,6 +1208,18 @@
       },
       "BulkItem": {
         "properties": {
+          "ai_preview_digest": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Preview Digest"
+          },
           "ai_suggestion_id": {
             "anyOf": [
               {

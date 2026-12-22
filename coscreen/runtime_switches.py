@@ -212,3 +212,6 @@ TEAM_ROB_PAGE = _switch("TEAM_ROB_PAGE")
 
 #: Combined arbitration overview, reading session and private archive views.
 ARBITRATION_HUB = _switch("ARBITRATION_HUB")
+
+# Require a checked, current preview before applying AI suggestions to an import.
+IMPORT_AI_BATCH_REVIEW = _switch("IMPORT_AI_BATCH_REVIEW")

@@ -242,6 +242,19 @@
    renderMergeFeedback(mergeFeedback);
    if(active&&AI)AI.toolbar({
      host,batchId:active,batchName:batchLabel(batch),visible:visible.slice(page*20,page*20+20),candidates:groups,
+     batchItems:all.filter(item=>!item.legacy&&(item.members
+       ?item.kind!=='identity_conflict'&&['pending','undecided'].includes(item.status)
+       :M.reason(item)==='metadata'&&item.metadata&&item.metadata.action==null)),
+     readyForReview:loadState?.phase==='complete',
+     canStartBatchReview:()=>!dirty&&!busy&&loadState?.phase==='complete',
+     openReviewItem(item){
+       const old=view();tab=category(item);selected=id(item);
+       const matching=items().filter(row=>category(row)===tab);
+       const ordered=tab==='later'?laterOrdered(matching):matching;
+       page=Math.max(0,Math.floor(ordered.findIndex(row=>id(row)===selected)/20));
+       render();position(old);
+       host.querySelector('.queue-item[aria-current="true"]')?.focus({preventScroll:true});
+     },
      canManage:batch.can_manage,undoAvailable:batch.undo?.available,
      currentKeeper:defaultKeeper, /* review67 L-34：AI 建议与人工复核共用保留者默认值。 */
      busy,redraw,refresh:()=>I.open(active,true)
