@@ -18,7 +18,7 @@
     ["agree","意见一致","Agreed","Accord","Согласие","Acuerdo","一致","Concordância","Übereinstimmend","Сагласно","일치","اتفاق"],
     ["conflict","存在冲突","Conflicting","Désaccord","Расхождения","Conflicto","不一致","Conflitos","Konflikte","Неслагања","불일치","خلاف"],
     ["waiting","尚未完成","Incomplete","Incomplet","Не завершено","Incompleto","未完了","Incompleto","Unvollständig","Недовршено","미완료","غير مكتمل"],
-    ["progress","裁决进度","Adjudication progress","Avancement","Ход рассмотрения","Progreso","裁定の進捗","Progresso","Fortschritt","Напредак","판정 진행률","تقدّم الحسم"],
+    ["progress","裁决进度","Adjudication progress","Avancement","Ход рассмотрения","Progreso","裁定の進捗","Progresso","Fortschritt","Напредак одлучивања","판정 진행률","تقدّم الحسم"],
     ["articles","{0} 篇","{0} articles","{0} articles","Статей: {0}","{0} artículos","{0} 件","{0} artigos","{0} Artikel","Радови: {0}","{0}편","المقالات: {0}"],
     ["drafts","其中草稿 {0} 篇","Drafts: {0}","Brouillons : {0}","Черновики: {0}","Borradores: {0}","うち下書き {0} 件","Rascunhos: {0}","Davon Entwürfe: {0}","Нацрти: {0}","초안 {0}편","منها مسودات: {0}"],
     ["aggregate","仅可查看汇总","Summary only","Synthèse seule","Только сводка","Solo resumen","集計のみ","Apenas resumo","Nur Übersicht","Само сажетак","요약만 표시","الملخص فقط"],
@@ -65,8 +65,8 @@
     ["effective","当前生效结果","Current decision","Décision en vigueur","Текущее решение","Decisión vigente","現在の判定","Decisão vigente","Gültige Entscheidung","Важећа одлука","현재 유효한 판정","القرار الساري"],
     ["readOnly","此记录仅供查看。","This record is read-only.","Lecture seule.","Только для чтения.","Solo lectura.","読み取り専用です。","Somente leitura.","Schreibgeschützt.","Само за читање.","읽기 전용입니다.","للقراءة فقط."],
     ["correct","更正裁决","Correct decision","Rectifier la décision","Исправить решение","Corregir decisión","裁定を訂正","Corrigir decisão","Entscheidung korrigieren","Исправи одлуку","판정 정정","تصحيح القرار"],
-    ["reason","更正理由（必填）","Reason for correction (required)","Motif obligatoire","Причина (обязательно)","Motivo obligatorio","訂正理由（必須）","Motivo obrigatório","Grund (Pflichtfeld)","Разлог (обавезно)","정정 사유(필수)","سبب التصحيح (مطلوب)"],
-    ["submitCorrection","确认更正","Confirm correction","Confirmer","Подтвердить","Confirmar","訂正を確定","Confirmar","Bestätigen","Потврди","정정 확인","تأكيد التصحيح"],
+    ["reason","更正理由（必填）","Reason for correction (required)","Motif obligatoire","Причина (обязательно)","Motivo obligatorio","訂正理由（必須）","Motivo obrigatório","Grund (Pflichtfeld)","Разлог исправке (обавезно)","정정 사유(필수)","سبب التصحيح (مطلوب)"],
+    ["submitCorrection","确认更正","Confirm correction","Confirmer","Подтвердить","Confirmar","訂正を確定","Confirmar","Bestätigen","Потврди исправку","정정 확인","تأكيد التصحيح"],
     ["corrected","裁决已更正。","Decision corrected.","Décision rectifiée.","Решение исправлено.","Decisión corregida.","訂正しました。","Decisão corrigida.","Entscheidung korrigiert.","Одлука је исправљена.","판정이 정정되었습니다.","تم تصحيح القرار."],
     ["impact","相关后续记录共 {0} 条。请核对后再确认。","Related downstream records: {0}. Check before confirming.","Enregistrements liés : {0}. Vérifiez avant de confirmer.","Связанных записей: {0}. Проверьте перед подтверждением.","Registros relacionados: {0}. Verifique antes de confirmar.","関連する後続記録は {0} 件です。確認してください。","Registros relacionados: {0}. Verifique antes de confirmar.","Betroffene Folgedatensätze: {0}. Vor Bestätigung prüfen.","Повезани записи: {0}. Проверите пре потврде.","관련 후속 기록 {0}건을 확인한 후 확정하세요.","السجلات اللاحقة ذات الصلة: {0}. راجعها قبل التأكيد."]
   ];

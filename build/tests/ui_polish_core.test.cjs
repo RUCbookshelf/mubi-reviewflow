@@ -18,7 +18,7 @@ test('owner role is rendered from the saved assignment when the screening roster
   const data = {owner_user_id:7, can_manage:true, members:[{user_id:7,username:'owner'}],
     grants:[], active_screeners_status:'not_applicable'};
   let role = 'coder';
-  const context = {runtimeMode:'server', S:{task:{task_id:'task'}}, teamVersion:0, teamMutationTaskId:null,
+  const context = {window:{}, runtimeMode:'server', S:{task:{task_id:'task'}}, teamVersion:0, teamMutationTaskId:null,
     document:{documentElement:{lang:'zh-CN'}}, taskApi:() => '/api/tasks/task',
     $:selector => ({'#teamPanel':panel,'#teamList':list}[selector] || {replaceChildren(){}, append(){}}),
     api:async route => route.endsWith('/team-progress') ? data : {roles:[{user_id:7,role}]},

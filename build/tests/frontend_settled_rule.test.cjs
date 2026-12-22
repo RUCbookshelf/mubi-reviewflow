@@ -226,7 +226,7 @@ async function openPanel(mode) {
     $: selector => nodes[selector], S: {task: {task_id: 'task-9'}}, teamMutationTaskId: null,
     teamVersion: 0, runtimeMode: mode, taskApi: () => '/api/tasks/task-9',
     document: {documentElement: {lang: 'en'}}, renderTeamRepair: () => {}, teamMemberRow: () => el('div'),
-    renderOwnerRegistration: () => {},
+    renderOwnerRegistration: () => {}, window: {}, refreshArbitrationReadiness() {},
     RFConfirm: async () => true,
     api: async (url, init = {}) => {
       calls.push({url, init});
