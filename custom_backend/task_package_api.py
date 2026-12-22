@@ -340,12 +340,12 @@ def _sweep_stale_package_temp(tasks_root: Path | None = None, *,
     return removed
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-_SLUG_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+_SLUG_RE = re.compile(r"^[A-Za-z0-9._\u4e00-\u9fff-]{1,100}$")
 _TASK_ID_KEY_RE = re.compile(r"^[^/\\\x00]{1,300}$")
 _ARCHIVE_NAME_RE = re.compile(r"^[^/\\\x00]{1,255}\.pdf$")
 _MEMBER_NAME_RE = re.compile(
     r"^(?:manifest\.json|task\.sanitized\.json|collaboration\.db|"
-    r"import-history\.sqlite3|search/(?:search_strategies\.sqlite3|living_review\.json(?:\.bak)?)|db/[A-Za-z0-9._-]{1,100}\.db|"
+    r"import-history\.sqlite3|search/(?:search_strategies\.sqlite3|living_review\.json(?:\.bak)?)|db/[A-Za-z0-9._\u4e00-\u9fff-]{1,100}\.db|"
     r"fulltext/[^/\\\x00]{1,255})$"
 )
 _JWT_RE = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
@@ -1995,12 +1995,19 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
 
         # 2.1.5-sec29（发现 3）：协作库改绑前置条件在预检层即成立——改绑会
         # 失败/可被绕过的包，导入侧将被结构化拒绝，预检不得放行（不假 200）。
+        handoff_source = None
         if "collaboration.db" in actual:
             collab_dir = Path(tempfile.mkdtemp(prefix="rf-package-preflight-"))
             try:
-                _check_collaboration_member_rewritable(archive, collab_dir)
+                origin = _check_collaboration_member_rewritable(archive, collab_dir)
+                if manifest.get("package_type") == "handoff" and origin:
+                    handoff_source = tasks_mod.slugify_screener(origin)
             finally:
                 shutil.rmtree(collab_dir, ignore_errors=True)
+
+        elif manifest.get("package_type") == "handoff" and len(db_members) == 1:
+            # The sole library is the owner in a standalone task without a collaboration store.
+            handoff_source = PurePosixPath(db_members[0]).stem
 
         fulltexts = manifest.get("fulltexts") or []
         if not isinstance(fulltexts, list):
@@ -2065,6 +2072,7 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
         "manifest": manifest,
         "task_payload": task_payload,
         "db_members": db_members,
+        "handoff_source": handoff_source,
         "members": [
             {"path": name, "size": expected[name]["size"]}
             for name in sorted(expected)
@@ -2101,6 +2109,40 @@ def _slug_map_for(db_members: Iterable[str]) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 # 导入落地
 # ---------------------------------------------------------------------------
+
+def _import_libraries(parsed: Mapping[str, Any], username: str) -> dict[str, str]:
+    """Use the same one-to-one library mapping for the preview and extraction.
+
+    A handoff moves the validated sender's working library, including its ledger,
+    instead of registering an empty owner library or duplicating the sender's votes.
+    A recipient who was a screener keeps that distinct submission in the package.
+    Backups and older archives preserve the file-based identities verbatim.
+    """
+    mapping = _slug_map_for(parsed["db_members"])
+    sender = parsed.get("handoff_source")
+    if not sender or sender not in mapping:
+        return mapping
+    recipient = tasks_mod.slugify_screener(username)
+    if not _SLUG_RE.fullmatch(recipient) or recipient.casefold() == "collaboration":
+        raise TaskPackageError("package_invalid", params={"reason": "slug_invalid"})
+    if sender == recipient and mapping[sender] == recipient:
+        return mapping
+    used = {name.casefold() for name in (*mapping, *mapping.values())}
+    for source, target in mapping.items():
+        if source == sender or target.casefold() != recipient.casefold():
+            continue
+        index = 1
+        while True:
+            suffix = "-imported" if index == 1 else f"-imported-{index}"
+            retained = target[:64-len(suffix)] + suffix
+            if retained.casefold() not in used:
+                mapping[source] = retained
+                used.add(retained.casefold())
+                break
+            index += 1
+    mapping[sender] = recipient
+    return mapping
+
 
 def _atomic_write_task_json(task_dir: Path, payload: Mapping[str, Any]) -> None:
     target = _contained(task_dir, "task.json")
@@ -2195,7 +2237,7 @@ def _history_scope_map(slug_map: Mapping[str, str], *, importer: str) -> dict[st
 
 
 def _member_registry_names(screeners: object, slug_map: Mapping[str, str],
-                           scope_map: Mapping[str, str]) -> list[str]:
+                           scope_map: Mapping[str, str], *, recipient: str = "") -> list[str]:
     """恢复后 ``task.json`` 的 ``screeners``：登记名是账号身份（展示名），不是库文件名。
 
     注册表的读写方一律按用户名比对（成员名单、打卡、团队存储准备）；旧版恢复
@@ -2214,6 +2256,8 @@ def _member_registry_names(screeners: object, slug_map: Mapping[str, str],
         name = target
         if display is not None and target == source and display.replace("@", "") == source:
             name = display
+        if recipient and target == tasks_mod.slugify_screener(recipient):
+            name = recipient
         names.append(scope_map.get(name, name))
     return names
 
@@ -2490,7 +2534,7 @@ def _collaboration_schema_hostile(conn: sqlite3.Connection) -> bool:
 
 
 def _check_collaboration_member_rewritable(archive: zipfile.ZipFile,
-                                           base: Path) -> None:
+                                           base: Path) -> str | None:
     """预检/导入共用：包内 ``collaboration.db`` 必须可安全改绑到导入者。
 
     2.1.5-sec29 发现 3：修复前改绑失败（返回 False）被静默 unlink 换空库
@@ -2531,14 +2575,15 @@ def _check_collaboration_member_rewritable(archive: zipfile.ZipFile,
             if not _COLLABORATION_TASK_COLUMNS <= columns:
                 raise _collaboration_rewrite_error()
             row = conn.execute(
-                "SELECT COUNT(*) FROM collaboration_task WHERE singleton=1"
+                "SELECT owner_username FROM collaboration_task WHERE singleton=1"
             ).fetchone()
-            if row is None or int(row[0]) < 1:
+            if row is None:
                 raise _collaboration_rewrite_error()
             sof_columns = {str(row[1]).lower() for row in conn.execute(
                 "PRAGMA table_info(sof_judgments)")}
             if sof_columns and not {"decided_by", "prev_json"} <= sof_columns:
                 raise _collaboration_rewrite_error()
+            return row[0] if isinstance(row[0], str) and row[0].strip() else None
     except sqlite3.DatabaseError as exc:
         # 头 16 字节是 SQLite 但库体损坏/不可读：改绑必然失败，同口径拒绝。
         raise _collaboration_rewrite_error() from exc
@@ -3241,7 +3286,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
         new_id = tasks_mod.new_task_id(display_name)
     final_dir = _contained(tasks_root, new_id)
 
-    slug_map = _slug_map_for(parsed["db_members"])
+    slug_map = _import_libraries(parsed, str(user["username"]))
     # 导入历史的 screener 列是**账号身份**（写入侧存任务属主的完整用户名，
     # 读取按完整用户名精确匹配），与库文件用的 slug 是两回事：恢复不把身份
     # 改写成文件名，只把旧版恢复改坏的导入者本人键还原（见 _history_scope_map）。
@@ -3451,11 +3496,23 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
             "display_name": display_name,
             "description": str(task_payload.get("description") or ""),
             "screeners": _member_registry_names(
-                task_payload.get("screeners"), slug_map, screener_map),
+                task_payload.get("screeners"), slug_map, screener_map,
+                recipient=owner_name if parsed.get("handoff_source") in slug_map else ""),
             "created_at": _local_now(),
             "last_used_at": _local_now(),
             "archived": False,
         })
+        sender = parsed.get("handoff_source")
+        if sender and sender in slug_map and slug_map[sender] != sender:
+            # The library file now belongs to its custodian. Keep the original
+            # submission identity and archive fingerprint across subsequent moves.
+            history = task_payload.get("handoff_history")
+            if not isinstance(history, list):
+                history = []
+            task_payload["handoff_history"] = [*history, {
+                "source": sender, "member_slug_map": slug_map,
+                "package_sha256": parsed["package_sha256"], "received_at": _utc_now(),
+            }]
         _atomic_write_task_json(temp_dir, task_payload)
         if old_task_id and old_task_id != new_id:
             # review67 增补 F2：成员库内嵌轨迹表的 task_id 旧→新重写——
@@ -3881,6 +3938,7 @@ def register_task_package_routes(
             upload_path = await _read_upload_bounded(
                 package, MAX_PACKAGE_BYTES + _UPLOAD_SLACK_BYTES)
             parsed = await run_in_threadpool(validate_import_package, upload_path)
+            slug_map = _import_libraries(parsed, str(user["username"]))
         except TaskPackageError as exc:
             raise _error(exc) from exc
         finally:
@@ -3897,7 +3955,7 @@ def register_task_package_routes(
             "coding_images": parsed["coding_images"],
             "source_task": manifest.get("source_task") or {},
             "members": parsed["members"],
-            "slug_map": _slug_map_for(parsed["db_members"]),
+            "slug_map": slug_map,
             "fulltexts": {
                 "count": len(parsed["fulltexts"]),
                 "skipped": len(parsed.get("skipped_fulltexts") or []),

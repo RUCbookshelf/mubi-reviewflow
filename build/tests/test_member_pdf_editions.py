@@ -35,7 +35,7 @@ def read(case, actor):
 
 
 def row(db):
-    with closing(sqlite3.connect(db)) as conn:
+    with closing(sqlite3.connect(Path(db).resolve().as_uri() + "?mode=ro", uri=True)) as conn:
         return conn.execute("SELECT path,sha256 FROM fulltexts WHERE zotero_key='K1'").fetchone()
 
 
@@ -52,13 +52,20 @@ def original_files(case):
 
 
 def restore(case, result):
-    _import_preview(case, result.content)
+    preview = _import_preview(case, result.content)
     opened = case.client.post("/api/tasks/import-package", headers=case.auth(3),
                               files={"package": ("study.zip", result.content, "application/zip")},
                               data={"preview_sha256": result.headers["x-package-sha256"]})
     assert opened.status_code == 200, opened.text
     dest = fx.tasks_mod.find_task(opened.json()["task_id"], fx.DATA_DIR).dir
-    return [dest / (member["slug"] + ".db") for member in case.users[:3]]
+    original = [member["slug"] for member in case.users[:3]]
+    expected = original.copy()
+    if result.headers["x-package-type"] == "handoff":
+        expected[0] = case.users[3]["slug"]
+    assert opened.json()["member_slug_map"] == preview["slug_map"] == dict(zip(original, expected))
+    paths = [dest / (slug + ".db") for slug in expected]
+    assert all(db.is_file() for db in paths)
+    return paths
 
 
 def test_upload_replaces_only_the_requesting_library(task):

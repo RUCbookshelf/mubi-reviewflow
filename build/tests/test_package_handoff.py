@@ -214,3 +214,96 @@ def test_handoff_clears_deleted_pages_and_history_but_keeps_shared_report(task):
         assert leaked.encode() not in raw
         assert b"confirmed-public" in raw
     assert leaked.encode() in task.owner_db.read_bytes()
+
+
+@pytest.mark.parametrize("actor", [3, 1])
+def test_handoff_recipient_can_continue_without_overwriting_other_screeners(task, actor):
+    """The recipient may be new, or may already have submitted different decisions."""
+    nonce, _ = _seed_private(task)
+    package = _export(task)
+    headers = task.auth(actor)
+    files = {"package": ("handoff.zip", package.content, "application/zip")}
+    preview = task.client.post("/api/tasks/import-package/preflight", headers=headers, files=files)
+    assert preview.status_code == 200, preview.text
+    result = task.client.post("/api/tasks/import-package", headers=headers, files=files,
+                              data={"preview_sha256": preview.json()["package_sha256"]})
+    assert result.status_code == 200, result.text
+    restored = result.json()
+    base = "/api/tasks/" + restored["task_id"]
+    articles = task.client.get(base + "/articles", headers=headers)
+    assert articles.status_code == 200, articles.text
+    assert {item["zotero_key"] for item in articles.json()["articles"]} == {"K1", "K2", "K3"}
+    personal = task.client.get(base + "/reading-personal/screen?zotero_key=K1", headers=headers)
+    assert personal.status_code == 200 and not personal.json()["note"] and nonce not in personal.text
+    mapping = restored["member_slug_map"]
+    assert preview.json()["slug_map"] == mapping
+    assert mapping[task.users[0]["slug"]] == task.users[actor]["slug"]
+    assert len({name.casefold() for name in mapping.values()}) == len(mapping) == 3
+    info = fx.tasks_mod.find_task(restored["task_id"], fx.DATA_DIR)
+    assert task.users[actor]["username"] in info.screeners
+    receipt = json.loads((info.dir / "task.json").read_text(encoding="utf8"))["handoff_history"][-1]
+    assert receipt["member_slug_map"] == mapping
+    assert receipt["source"] == task.users[0]["slug"]
+    assert receipt["package_sha256"] == preview.json()["package_sha256"]
+    assert nonce not in json.dumps(receipt)
+    for i, original in enumerate((("include", "exclude"), ("include", "include"),
+                                  ("exclude", "exclude"))):
+        path = info.dir / (mapping[task.users[i]["slug"]] + ".db")
+        assert path.is_file()
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            decisions = db.execute("SELECT decision FROM decisions ORDER BY zotero_key").fetchall()
+            assert [row[0] for row in decisions] == [*original, "include"]
+    with closing(sqlite3.connect(task.owner_db.as_uri() + "?mode=ro", uri=True)) as db:
+        assert db.execute("SELECT count(*) FROM decisions").fetchone() == (3,)
+
+
+def test_handoff_image_evidence_survives_han_username_and_second_transfer(task):
+    from PIL import Image
+    from coscreen import coding, db, review_workflow
+
+    client = task.client
+    owner = task.auth()
+    first = client.post("/api/tasks", headers=owner, json={"name": "Evidence " + uuid.uuid4().hex[:8]})
+    assert first.status_code == 201, first.text
+    tid = first.json()["task_id"]
+    base = "/api/tasks/" + tid
+    path = fx.tasks_mod.find_task(tid, fx.DATA_DIR).dir / (task.users[0]["slug"] + ".db")
+    db.init_db(path)
+    review_workflow.migrate(path)
+    db.upsert_articles(path, fx.ARTICLES[:1], [])
+    dim = str(coding.add_dimension(path, "Reported sample", "text", []))
+    decision = client.post(base + "/decisions", headers=owner,
+                           json={"zotero_key": "K1", "decision": "include"})
+    assert decision.status_code == 200, decision.text
+    image = io.BytesIO()
+    Image.new("RGB", (4, 4), (11, 45, 28)).save(image, format="PNG")
+    upload = client.post(base + "/coding/evidence/uploads", headers=owner,
+                         files={"file": ("evidence.png", image.getvalue(), "image/png")},
+                         data={"zotero_key": "K1", "dim_id": dim})
+    assert upload.status_code == 200, upload.text
+    submitted = client.post(base + "/coding/values-batch", headers=owner, json={
+        "zotero_key": "K1", "values": {dim: "72"}, "notes": {dim: "n = 72"},
+        "evidence": {dim: {"upload_ids": [upload.json()["upload_id"]]}}})
+    assert submitted.status_code == 200, submitted.text
+    user = fx.auth_mod.create_user("交接人" + uuid.uuid4().hex[:12], "Transfer-2026-Test")
+    token = fx.auth_mod.create_access_token(user["id"], user["username"])
+    chinese = {"Authorization": "Bearer " + token}
+    for sender, recipient in ((owner, chinese), (chinese, task.auth(3))):
+        package = client.post(base + "/package/export", headers=sender, json={"include_pdfs": False})
+        assert package.status_code == 200, package.status_code
+        files = {"package": ("copy.zip", package.content, "application/zip")}
+        preview = client.post("/api/tasks/import-package/preflight", headers=recipient, files=files)
+        assert preview.status_code == 200, preview.text
+        restored = client.post("/api/tasks/import-package", headers=recipient, files=files,
+                               data={"preview_sha256": preview.json()["package_sha256"]})
+        assert restored.status_code == 200, restored.text
+        base = "/api/tasks/" + restored.json()["task_id"]
+        loaded = client.get(base + "/work-items/coding/K1", headers=recipient)
+        assert loaded.status_code == 200, loaded.text
+        data = loaded.json()
+        values = client.get(base + "/coding/values/K1", headers=recipient)
+        assert values.status_code == 200, values.text
+        assert values.json()["values"][dim] == "72"
+        assert data["evidence"][dim]["text"] == "n = 72"
+        picture = data["evidence"][dim]["images"][0]
+        assert client.get(picture["url"], headers=recipient).content == image.getvalue()

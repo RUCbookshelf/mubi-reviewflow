@@ -12,7 +12,7 @@ from coscreen import coding_evidence
 
 
 FEATURE = "coding_images"
-MEMBER_RE = re.compile(r"coding-images/[A-Za-z0-9._-]{1,100}/[1-9][0-9]{0,18}\.(?:png|jpg|webp)")
+MEMBER_RE = re.compile(r"coding-images/[A-Za-z0-9._\u4e00-\u9fff-]{1,100}/[1-9][0-9]{0,18}\.(?:png|jpg|webp)")
 MAX_BYTES = coding_evidence.MAX_UPLOAD_BYTES
 _MAX_ROWS_PER_LIBRARY = 20_000
 

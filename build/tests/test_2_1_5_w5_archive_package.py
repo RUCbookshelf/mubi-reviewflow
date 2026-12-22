@@ -523,8 +523,9 @@ class PackagePins(_ApiBase):
 
         new_info = tasks_mod.find_task(result["task_id"], DATA_DIR)
         self.assertIsNotNone(new_info)
-        new_name = tasks_mod.slugify_screener(self.users[0]["username"])
-        self.assertEqual(result["member_slug_map"], {new_name: new_name})
+        previous = tasks_mod.slugify_screener(self.users[0]["username"])
+        new_name = tasks_mod.slugify_screener(self.users[2]["username"])
+        self.assertEqual(result["member_slug_map"], {previous: new_name})
         new_db = new_info.dir / f"{new_name}.db"
 
         from coscreen.db import list_decisions
@@ -553,12 +554,11 @@ class PackagePins(_ApiBase):
         self.assertEqual(owner["owner_user_id"], self.users[2]["user_id"])
         self.assertEqual(owner["owner_username"], self.users[2]["username"])
 
-        # 历史键与成员登记名都是账号身份（属主的完整用户名），不是库文件名
-        # slug：读取按完整用户名精确匹配，改写成 slug 属主就读不到自己的历史。
+        # 导入记录仍署原账号，接手账号接续研究库。两处登记都保留完整用户名。
         with closing(sqlite3.connect(str(new_info.dir / "import_history.sqlite3"))) as conn:
             history = conn.execute("SELECT task_id, screener FROM imports").fetchall()
         self.assertEqual(history, [(result["task_id"], self.users[0]["username"])])
-        self.assertEqual(new_info.screeners, [self.users[0]["username"]])
+        self.assertEqual(new_info.screeners, [self.users[2]["username"]])
         # 恢复后以属主身份读历史：与读取路由同一作用域口径（任务 + 属主用户名）。
         history_db = new_info.dir / "import_history.sqlite3"
         rows, _next = import_history.list_imports(
@@ -615,7 +615,10 @@ class PackagePins(_ApiBase):
         result = imported.json()
         self.assertEqual(result["fulltexts_restored"], 2)
         new_info = tasks_mod.find_task(result["task_id"], DATA_DIR)
-        new_db = new_info.dir / f"{tasks_mod.slugify_screener(self.users[0]['username'])}.db"
+        source = tasks_mod.slugify_screener(self.users[0]["username"])
+        target = tasks_mod.slugify_screener(self.users[2]["username"])
+        self.assertEqual(result["member_slug_map"][source], target)
+        new_db = new_info.dir / f"{target}.db"
         with closing(sqlite3.connect(str(new_db))) as conn:
             rows = {row[0]: row for row in conn.execute(
                 "SELECT zotero_key, filename, path FROM fulltexts").fetchall()}
@@ -643,7 +646,10 @@ class PackagePins(_ApiBase):
         self.assertEqual(result["fulltexts_restored"], 0)
 
         new_info = tasks_mod.find_task(result["task_id"], DATA_DIR)
-        new_db = new_info.dir / f"{tasks_mod.slugify_screener(self.users[0]['username'])}.db"
+        source = tasks_mod.slugify_screener(self.users[0]["username"])
+        target = tasks_mod.slugify_screener(self.users[2]["username"])
+        self.assertEqual(result["member_slug_map"][source], target)
+        new_db = new_info.dir / f"{target}.db"
         with closing(sqlite3.connect(str(new_db))) as conn:
             rows = conn.execute(
                 "SELECT zotero_key, filename, sha256, n_pages FROM fulltexts "
@@ -1955,7 +1961,10 @@ class RelativePackagePathPins(_ApiBase):
         result = imported.json()
         self.assertEqual(result["fulltexts_restored"], 2)
         new_info = tasks_mod.find_task(result["task_id"], DATA_DIR)
-        new_db = new_info.dir / f"{tasks_mod.slugify_screener(self.users[0]['username'])}.db"
+        source = tasks_mod.slugify_screener(self.users[0]["username"])
+        target = tasks_mod.slugify_screener(self.users[2]["username"])
+        self.assertEqual(result["member_slug_map"][source], target)
+        new_db = new_info.dir / f"{target}.db"
         with closing(sqlite3.connect(str(new_db))) as conn:
             for key, path in conn.execute(
                     "SELECT zotero_key, path FROM fulltexts").fetchall():

@@ -56,6 +56,20 @@ _RIS = (
 _RIS_SHA256 = hashlib.sha256(_RIS).hexdigest()
 
 
+def _untyped_archive(package: bytes) -> bytes:
+    """Simulate an older package that did not request a transfer of custody."""
+    data = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(package)) as source, zipfile.ZipFile(data, "w") as result:
+        for name in source.namelist():
+            content = source.read(name)
+            if name == "manifest.json":
+                manifest = json.loads(content)
+                assert manifest.pop("package_type") == "handoff"
+                content = json.dumps(manifest).encode("utf-8")
+            result.writestr(name, content)
+    return data.getvalue()
+
+
 class _PackageHistoryBase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -257,15 +271,22 @@ class SlugKeyedHistoryFromOlderRestores(_PackageHistoryBase):
         self.assert_history_readable(OWNER, again, self.import_id)
 
     def test_other_importer_leaves_unproven_keys_untouched_and_reports(self):
-        with self.assertLogs(task_package_api.__name__, level="WARNING") as logs:
-            restored = self.restore(OTHER, self.package)
-        new_task = restored["task_id"]
-        self.assertEqual(self.history_rows(new_task), [(new_task, OWNER_SLUG)])
-        self.assertEqual(self.registered_screeners(new_task), [OWNER_SLUG])
-        listed = self.client.get(f"/api/tasks/{new_task}/import-history", headers=self.auth(OTHER))
-        self.assertEqual(listed.status_code, 200, listed.text)
-        self.assertEqual(listed.json()["imports"], [])
-        self.assertTrue(any(OWNER_SLUG in line for line in logs.output), logs.output)
+        for package, registered in ((_untyped_archive(self.package), OWNER_SLUG),
+                                    (self.package, OTHER)):
+            with self.subTest(registered=registered):
+                with self.assertLogs(task_package_api.__name__, level="WARNING") as logs:
+                    restored = self.restore(OTHER, package)
+                new_task = restored["task_id"]
+                self.assertEqual(self.history_rows(new_task), [(new_task, OWNER_SLUG)])
+                self.assertEqual(self.registered_screeners(new_task), [registered])
+                listed = self.client.get(f"/api/tasks/{new_task}/import-history", headers=self.auth(OTHER))
+                self.assertEqual(listed.status_code, 200, listed.text)
+                self.assertEqual(listed.json()["imports"], [])
+                self.assertTrue(any(OWNER_SLUG in line for line in logs.output), logs.output)
+                downloaded = self.client.get(f"/api/tasks/{new_task}/import-history/{self.import_id}/files/0",
+                                             headers=self.auth(OTHER))
+                self.assertEqual(downloaded.status_code, 404, downloaded.text[:200])
+                self.assertEqual(self.history_rows(new_task), [(new_task, OWNER_SLUG)])
 
 
 class ReadTimeHealOfSlugKeyedHistory(_PackageHistoryBase):
@@ -422,7 +443,7 @@ class HealOnlyAfterAuthorization(_PackageHistoryBase):
         payload["screeners"] = [OWNER_SLUG]
         (task_dir / "task.json").write_bytes(
             (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
-        return self.export(OWNER, restored), import_id
+        return _untyped_archive(self.export(OWNER, restored)), import_id
 
     def setUp(self):
         package, self.import_id = self.slug_keyed_package()
