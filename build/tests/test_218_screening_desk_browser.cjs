@@ -100,6 +100,43 @@ async function checkCompletedCard(browser,token) {
   } finally { await page.context().close(); }
 }
 
+async function checkAbstractTools(page) {
+  const prose = page.locator('#scrBody .absbox > [translate=no]').last();
+  const popup = page.locator('.rf-abstract-popup');
+  for (const [type,name] of [['underline','下划线'],['highlight','高亮']]) {
+    if (type==='highlight') await page.evaluate(()=>{RFThemeSuites.select('nord',false); setTheme('dark');});
+    const anchor = await prose.evaluate(node=>{
+      const text = document.createTreeWalker(node,NodeFilter.SHOW_TEXT).nextNode();
+      const range = document.createRange();
+      range.setStart(text,0);
+      range.setEnd(text,Math.min(17,text.length));
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+      node.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));
+      return range.getBoundingClientRect().toJSON();
+    });
+    await popup.waitFor();
+    const bar = await popup.boundingBox();
+    assert.ok(bar.y+bar.height <= anchor.top || bar.y >= anchor.bottom,'the selection stays visible');
+    assert.ok(bar.height <= 48 && bar.x >= 7 && bar.x+bar.width <= page.viewportSize().width-7,
+      'compact desktop toolbar within the viewport: '+JSON.stringify(bar));
+    const card = await page.locator('#scrBody .sd-paper').boundingBox();
+    assert.ok(bar.x>=card.x && bar.x+bar.width<=card.x+card.width,'toolbar stays inside the reading column');
+    assert.equal(await popup.locator('small').innerText(),'仅保存在此浏览器');
+    assert.equal(await popup.locator('button svg[aria-hidden=true]').count(),2);
+    await shot(page,'abstract-tools-'+type);
+    await popup.getByRole('button',{name,exact:true}).click();
+    const mark = prose.locator('.rf-abstract-'+type).first();
+    await mark.click();
+    await popup.waitFor();
+    if (type==='highlight') await shot(page,'abstract-tools-remove');
+    await popup.getByRole('button',{name:'移除此标记',exact:true}).click();
+    await mark.waitFor({state:'detached'});
+    await popup.waitFor({state:'detached'});
+  }
+  await page.evaluate(()=>{RFThemeSuites.select('default',false); setTheme('light');});
+}
+
 async function screeningDesk() {
   const {token,user_id:ownerId} = await register('screenreader');
   const {task_id:id} = await must('/api/tasks', {method:'POST',token,body:{name:'Reading practice'}});
@@ -256,6 +293,7 @@ async function screeningDesk() {
     };
     await visible('#rf-screen-note:enabled');
     await shot(page,'screen');
+    await checkAbstractTools(page);
     await checkHeader('screen');
     await quoteFrom('screen',at('.sd-paper .absbox'));
     const excerpt = await at('#rf-screen-evidence').inputValue();
