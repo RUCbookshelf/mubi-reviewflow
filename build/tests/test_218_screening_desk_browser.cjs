@@ -109,8 +109,20 @@ async function screeningDesk() {
       const manager = at('dialog.rf-tags-dialog');
       await manager.waitFor({state:'visible'});
       assert.equal(await manager.locator('.rf-tags-new-group select').count(),0);
+      const dismiss = manager.locator('.rf-tags-manage-close');
+      assert.equal(await dismiss.innerText(),'×');
+      assert.equal(await dismiss.getAttribute('aria-label'),'关闭');
+      assert.equal(await dismiss.getAttribute('title'),'关闭');
+      assert.ok((await dismiss.boundingBox()).width >= 32);
+      const create = manager.getByRole('button',{name:'新建标签组',exact:true});
+      const fieldBox = await manager.locator('.rf-tags-new-group input').first().boundingBox();
+      const createBox = await create.boundingBox();
+      assert.ok(createBox.height >= 36 && Math.abs(fieldBox.height-createBox.height) < 1);
+      assert.ok(Math.abs(fieldBox.y-createBox.y) < 1);
+      assert.notEqual(await create.evaluate(el => getComputedStyle(el).backgroundColor),
+        await manager.evaluate(el => getComputedStyle(el).backgroundColor));
       await shot(page,stage+'-tag-manager');
-      await manager.locator('.rf-tags-manage-close').click();
+      await dismiss.click();
       const tags = at(section+' .rf-tags-group').nth(1).locator('input');
       const saveMark = async (index,checked) => {
         const sent = page.waitForResponse(r=>r.url().includes('/article-tags/marks/') && r.request().method()==='PUT');

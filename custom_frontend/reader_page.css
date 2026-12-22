@@ -511,7 +511,7 @@ body[data-workspace="arbitration"] > .footer {
 
 /* Conflict adjudication. The side column keeps its width when filters replace the decision. */
 #rf-arbitration-top, #rf-arbitration-reader [hidden] {display:none!important}
-:root:not([data-theme=dark]) :is(#rf-arbitration-reader,.rf-screening-desk) {
+:root:not([data-theme=dark]) :is(#rf-arbitration-reader,.rf-screening-desk,.rf-tags-dialog:not(.arb-tag-manager)) {
   --surface:#fffefa;--ink:#143532;--dim:#5d706f;--border:#d6dfda;
   --primary:#17594e;--primary-light:#e0eee8;--primary-dark:#114c43;
   --arb-panel:#fff;--arb-rule:#e2e8e5;--arb-muted:#f6f8f7;--arb-input:#bccbc6;--arb-disabled:#dfe9e5;
@@ -918,6 +918,32 @@ body[data-workspace="arbitration"] > .footer {
 
 
 :is(#rf-arbitration-card,.rf-screening-desk) .rf-corner span {display:none}
+/* Screening and full-text review share the same tag manager outside the reading pane. */
+.rf-tags-dialog:not(.arb-tag-manager) .rf-tags-manage-close {
+  display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;
+  border:0;border-radius:7px;background:transparent;color:var(--ink);font:400 22px/1 var(--font-body)
+}
+.rf-tags-dialog:not(.arb-tag-manager) .rf-tags-manage-close:enabled:hover {
+  background:var(--primary-light);color:var(--primary-dark)
+}
+.rf-tags-dialog:not(.arb-tag-manager) .rf-tags-new-group :is(.input,button[type=submit]) {
+  min-height:38px;border-radius:7px;font-size:14px;box-sizing:border-box
+}
+.rf-tags-dialog:not(.arb-tag-manager) .rf-tags-new-group button[type=submit] {
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:6px 14px;
+  background:var(--primary);color:var(--surface);border:0;max-width:100%;overflow-wrap:anywhere
+}
+.rf-tags-dialog:not(.arb-tag-manager) .rf-tags-new-group button[type=submit]::before {
+  content:"";flex:none;width:14px;height:14px;
+  background:linear-gradient(currentColor 0 0) center/12px 2px no-repeat,
+             linear-gradient(currentColor 0 0) center/2px 12px no-repeat
+}
+.rf-tags-dialog:not(.arb-tag-manager) .rf-tags-new-group button[type=submit]:enabled:hover {
+  background:var(--primary-dark);filter:none
+}
+@media (max-width:540px) {
+  .rf-tags-dialog:not(.arb-tag-manager) .rf-tags-new-group > :is(label,button) {flex-basis:100%}
+}
 dialog.arb-tag-manager,dialog.arb-definitions {width:min(550px,94vw);padding:22px;border-radius:13px}
 .arb-tag-manager :is(h2,h3),.arb-definitions h2 {font:650 17px/1.5 var(--font-body)}
 .arb-tag-manager .rf-tags-new-group label,.arb-tag-headings strong {font:600 14px/1.5 var(--font-body);color:var(--ink)}

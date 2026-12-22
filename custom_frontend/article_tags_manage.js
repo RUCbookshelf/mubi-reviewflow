@@ -256,8 +256,9 @@
     dialog.querySelector('h2').textContent = T('管理标签组');
     dialog.querySelector('.hint').textContent = T(S.page === 'arbitration' ? 'desk.visibility' : hintKey);
     const close = dialog.querySelector('.rf-tags-manage-close');
-    close.textContent = S.page === 'arbitration' ? '×' : T('关闭');
-    close.setAttribute('aria-label', T('关闭'));
+    close.textContent = '×';
+    close.title = T('关闭');
+    close.setAttribute('aria-label', close.title);
     draw();
   }
 
