@@ -22,8 +22,20 @@
     #rf-task-transfer-exports>.row{margin:0}
     #rf-task-transfer-exports>p:empty{display:none}
     #rf-task-transfer-exports>p{margin:8px 0 0}
+    #rf-task-transfer-dialog[open]{display:flex;flex-direction:column}
+    #rf-task-transfer-dialog>.rf-task-content{min-height:0;overflow:auto;
+      grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;overscroll-behavior:contain;
+      padding:3px;scroll-padding:6px}
+    #rf-task-transfer-dialog>.rf-dialog-actions{flex:none}
+    #rf-task-transfer-dialog>p[role=status]{max-height:18dvh;overflow:auto}
     #rf-task-transfer-dialog .rf-task-transfer-field{display:grid;gap:6px}
     #rf-task-transfer-dialog .rf-task-transfer-check{display:flex;align-items:baseline;gap:8px;cursor:pointer}
+    #rf-task-transfer-dialog .rf-transfer-privacy{display:grid;gap:8px;margin-block:0 14px}
+    #rf-task-transfer-dialog .rf-transfer-privacy p{margin:0;line-height:1.6;color:var(--ink)}
+    #rf-task-transfer-dialog .rf-transfer-privacy select{min-width:0;width:100%;font:inherit}
+    #rf-task-transfer-dialog .rf-transfer-privacy select:disabled{opacity:1;cursor:default}
+    #rf-task-transfer-dialog .rf-transfer-consent{margin-block:12px 0;font-weight:600}
+    #rf-task-transfer-dialog .rf-task-transfer-check[hidden]{display:none}
     #rf-task-transfer-dialog input[type=checkbox]{accent-color:var(--primary)}
     #rf-task-transfer-dialog input[type=file]::file-selector-button{font:inherit;
       margin-inline-end:8px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;
@@ -132,6 +144,17 @@
     include.checked = true;
     const includeSearch = el('input', {type:'checkbox'});
     includeSearch.checked = true;
+    const backupOption = copy('option', 'package.backup', null, {value:'backup'});
+    backupOption.hidden = backupOption.disabled = true;
+    const kind = el('select', {id:'rf-package-type', class:'input', 'aria-describedby':'rf-package-privacy'},
+      copy('option', 'package.handoff', null, {value:'handoff'}), backupOption);
+    kind.value = 'handoff';
+    const privacy = el('p', {role:'status', id:'rf-package-privacy'});
+    const consent = el('input', {id:'rf-confirm-backup', type:'checkbox'});
+    const confirmRow = el('label', {class:'rf-task-transfer-check rf-transfer-consent'},
+      consent, copy('span', 'package.confirmPrivate'));
+    const isBackup = () => !archive && kind.value === 'backup';
+    let canBackup = false;
     const preflight = el('div', {class:'rf-task-section'});
     const summary = el('div', {class:'rf-task-section', role:'status'});
     const retryNoPdfs = entry('package.retryWithoutPdfs', () => {
@@ -149,8 +172,11 @@
         ? el('div', {class:'rf-task-transfer-field'}, el('label', {for:scope.id}, t('archive.scope.label')), scope,
           copy('p', 'archive.nameExample', {name:'AB12CD34-王-2022.pdf'}, hint))
         : el('div', {},
+          el('div', {class:'rf-transfer-privacy'},
+            copy('label', 'package.type', null, {for:'rf-package-type'}), kind, privacy),
           el('label', {class:'rf-task-transfer-check'}, include, el('span', {text:t('package.includePdfs')})),
-          el('label', {class:'rf-task-transfer-check'}, includeSearch, el('span', {text:t('package.includeSearch')}))),
+          el('label', {class:'rf-task-transfer-check'}, includeSearch, el('span', {text:t('package.includeSearch')})),
+          confirmRow),
       preflight, summary);
 
     let limits = null;
@@ -159,13 +185,18 @@
       ui.setBusy(value);
       include.disabled = value;
       includeSearch.disabled = value;
+      kind.disabled = value || (!canBackup && !isBackup());
+      consent.disabled = value || !isBackup() || !canBackup || !limits;
       scope.disabled = value;
       retryNoPdfs.disabled = value;
       retryPreflight.disabled = value;
       action.disabled = value || !limits || (!archive && (limits.over_limit || mustExcludePdfs))
+        || (isBackup() && (!canBackup || !consent.checked))
         || (archive && scope.value === 'all' && limits.archive_export?.over_limit === true);
     }
     scope.addEventListener('change', () => setBusy(false));
+    kind.addEventListener('change', () => loadPreflight());
+    consent.addEventListener('change', () => setBusy(false));
     include.addEventListener('change', () => loadPreflight());
     includeSearch.addEventListener('change', () => loadPreflight());
 
@@ -173,6 +204,9 @@
       if (!active() || ui.busy) return;
       limits = null;
       mustExcludePdfs = false;
+      consent.checked = false;
+      confirmRow.hidden = !isBackup();
+      privacy.textContent = t(isBackup() ? 'package.backupNotice' : 'package.handoffNotice');
       setBusy(true);
       retryNoPdfs.hidden = retryPreflight.hidden = true;
       summary.replaceChildren();
@@ -181,8 +215,16 @@
       try {
         limits = await api(taskPath(taskId) + '/package/preflight?include_pdfs=' + String(include.checked)
           + '&include_search=' + String(!archive && includeSearch.checked)
-          + (archive ? '&archive_only=true' : ''));
+          + (archive ? '&archive_only=true' : '&package_type=' + kind.value));
         if (!active()) return;
+        if (!archive) {
+          canBackup = limits.full_backup_allowed === true;
+          if (limits.package_type !== kind.value || (isBackup() && !canBackup)) {
+            limits = null;
+            throw new Error(t('package.unsupported'));
+          }
+          backupOption.hidden = backupOption.disabled = !canBackup;
+        }
         ui.status.textContent = '';
         if (archive) {
           const estimate = limits.archive_export;
@@ -221,6 +263,7 @@
 
     async function runExport() {
       if (!active() || action.disabled) return;
+      if (!archive && (limits?.package_type !== kind.value || (isBackup() && !consent.checked))) return;
       const includePdfs = include.checked;
       const includeSearchData = includeSearch.checked;
       const path = archive ? '/fulltext/archive-export' : '/package/export';
@@ -229,9 +272,15 @@
       setBusy(true);
       try {
         const response = await api(taskPath(taskId) + path, {
-          method:'POST', body:archive ? {scope:scope.value} : {include_pdfs:includePdfs, include_search:includeSearchData}, response:true
+          method:'POST', body:archive ? {scope:scope.value} : {
+            include_pdfs:includePdfs, include_search:includeSearchData, package_type:kind.value,
+            confirm_private_data:isBackup() && consent.checked
+          }, response:true
         });
-        await download(response, archive ? 'fulltext_archive.zip' : 'task_package.zip', active);
+        if (!archive && response.headers.get('x-package-type') !== kind.value) {
+          throw new Error(t('package.unsupported'));
+        }
+        await download(response, archive ? 'fulltext_archive.zip' : 'task_' + kind.value + '.zip', active);
         if (!active()) return;
         ui.status.textContent = '';
         summary.replaceChildren(...(archive ? archiveSummary(response.headers) : packageSummary(response.headers)));
@@ -244,6 +293,7 @@
           summary.replaceChildren(copy('p', 'package.tooLarge', null, hint));
         }
       } finally {
+        consent.checked = false;
         if (active()) setBusy(false);
       }
     }
@@ -305,6 +355,9 @@
         checked = {file, sha256:data.package_sha256};
         const parts = [
           copy('h3', 'import.sourceTask', {name:data.source_task?.display_name || data.source_task?.task_id || '—'}),
+          data.package_type === 'handoff' ? copy('p', 'package.handoffNotice')
+            : data.package_type === 'backup' ? copy('p', 'package.backupNotice')
+            : copy('p', 'import.legacyPrivacy'),
           copy('p', 'package.members', {n:fmt(data.members?.length)}, hint),
           copy('p', 'package.totalBytes', {bytes:bytes(data.total_bytes)}, hint),
           copy('p', 'package.fulltexts', {n:fmt(data.fulltexts?.count), skipped:fmt(data.fulltexts?.skipped)}, hint),

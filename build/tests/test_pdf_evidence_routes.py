@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import sqlite3
 import uuid
+import zipfile
 from contextlib import closing
 
 import pytest
@@ -99,8 +100,26 @@ def test_package_without_pdf_preserves_note_image_and_origin(team, monkeypatch):
     first = client.post(url, headers=headers, json={"zotero_key": key, "notes": {dim: "Kept"},
                         "evidence": {dim: {"upload_ids": [staged.json()["upload_id"]]}}})
     assert first.status_code == 200, first.text
+    def handoff_contains_image():
+        result = client.post(root + "/package/export", json={"include_pdfs": False}, headers=headers)
+        assert result.status_code == 200, result.content[:160]
+        with zipfile.ZipFile(io.BytesIO(result.content)) as archive:
+            return any(png in archive.read(member) for member in archive.namelist())
+
+    assert not handoff_contains_image()  # A note alone does not complete a coding form.
+    filled = {"zotero_key": key, "values": {dim: "80"}}
+    draft = client.post(url, headers=headers, json={**filled, "draft": True})
+    assert draft.status_code == 200 and draft.json()["draft"] is True
+    assert not handoff_contains_image()  # All fields filled, explicitly saved as a draft.
+    submitted = client.post(url, headers=headers, json=filled)
+    assert submitted.status_code == 200 and not submitted.json()["draft"]
+    assert handoff_contains_image()
+    current = client.get(root + "/undo/coding", headers=headers).json()["latest"]
+    undo = client.post(root + "/undo/coding", headers=headers, json={"entry_id": current["entry_id"]})
+    assert undo.status_code == 200, undo.text
+    assert not handoff_contains_image()
     note = "Kept\n[PDF 1] 80"
-    saved = client.post(url, headers=headers, json={"zotero_key": key, "notes": {dim: note},
+    saved = client.post(url, headers=headers, json={**filled, "notes": {dim: note},
                         "evidence": {dim: {"pdf_quotes": [q]}}})
     assert saved.status_code == 200, saved.text
     assert len(saved.json()["evidence"][dim]["images"]) == 1

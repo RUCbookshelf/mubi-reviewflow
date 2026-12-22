@@ -807,8 +807,20 @@ class ArticleTagTests(unittest.TestCase):
         keys = self.keys(self.owner, task_id, 2)
         self.put_marks(self.owner, task_id, keys[0],
                        add=[design["tags"][0]["tag_id"], use["tags"][0]["tag_id"]])
-        exported = self.call(self.owner, "POST", f"/api/tasks/{task_id}/package/export",
-                             json_body={"include_pdfs": False})
+        handed = self.call(self.owner, "POST", f"/api/tasks/{task_id}/package/export",
+                           json_body={"include_pdfs": False})
+        self.assertEqual(handed.status_code, 200, handed.content[:150])
+        restored = self.call(self.owner, "POST", "/api/tasks/import-package",
+                             files={"package": ("transfer.zip", handed.content, "application/zip")})
+        self.assertEqual(restored.status_code, 200, restored.text[:300])
+        target = restored.json()["task_id"]
+        self.assertEqual(self.definitions(self.owner, target)["groups"],
+                         self.definitions(self.owner, task_id)["groups"])
+        self.assertEqual(self.marks(self.owner, target, keys[0])["tags"], [])
+        with mock.patch.dict(os.environ, {"REVIEWFLOW_ALLOW_FULL_BACKUP": "on"}):
+            exported = self.call(self.owner, "POST", f"/api/tasks/{task_id}/package/export",
+                                 json_body={"include_pdfs": False, "package_type": "backup",
+                                            "confirm_private_data": True})
         self.assertEqual(exported.status_code, 200, exported.text[:300])
         imported = self.call(self.owner, "POST", "/api/tasks/import-package",
                              files={"package": ("pkg.zip", exported.content, "application/zip")})

@@ -232,6 +232,12 @@ class _ApiBase(unittest.TestCase):
             f"/api/tasks/{task or self.task}/fulltext/archive-export",
             json={"scope": scope}, headers=self.auth(index))
 
+    def confirmed_backup(self, *, include_pdfs: bool = True):
+        with mock.patch.dict(os.environ, {"REVIEWFLOW_ALLOW_FULL_BACKUP": "on"}):
+            return self.client.post(f"/api/tasks/{self.task}/package/export", headers=self.auth(),
+                                    json={"include_pdfs": include_pdfs, "package_type": "backup",
+                                          "confirm_private_data": True})
+
     def package(self, *, include_pdfs: bool = True, index: int = 0,
                 task: str | None = None):
         return self.client.post(
@@ -423,7 +429,12 @@ class PackagePins(_ApiBase):
             retire_field_lifecycle(c, context, "12")
             active_uuid = field_lifecycle(c, context, "12", {"name": "Replacement field"})
             c.commit()
-        payload, _headers = self._export()
+        handoff, _headers = self._export()
+        with zipfile.ZipFile(io.BytesIO(handoff)) as archive:
+            self.assertNotIn(b"K-TRACE-R67-F2", archive.read(f"db/{owner_slug}.db"))
+        saved = self.confirmed_backup()
+        self.assertEqual(saved.status_code, 200, saved.content[:150])
+        payload = saved.content
         # 同账号整包恢复（反馈复现口径）：导入者=导出任务属主本人——
         # 其个人库经 slug_map 映射到位，轨迹按新任务号可查。
         imported = self.client.post(

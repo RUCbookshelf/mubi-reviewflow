@@ -123,12 +123,24 @@ def snapshot(conn: sqlite3.Connection, stage: str, key: str,
         definition = conn.execute(_SEMANTIC_DEFINITION_SQL, (dim,)).fetchone()
         definitions[str(dim)] = _definition_view(list(definition)) if definition else None
     result = {"values": values, "definitions": definitions}
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone() and \
+            conn.execute("SELECT 1 FROM meta WHERE key=?", ("coding_draft:" + key,)).fetchone():
+        result["explicit_draft"] = True
     if evidence:
         result['evidence'] = evidence_snapshot(conn, key, dimensions)
         from coscreen.review_workflow import has_table
         result['stable_fields'] = [list(r) for r in conn.execute('SELECT * FROM workflow_coding_fields ORDER BY dimension_id')
                                    if r[0] in (dimensions or [])] if has_table(conn, 'workflow_coding_fields') else []
     return result
+
+
+def set_coding_draft(conn: sqlite3.Connection, key: str, draft: bool) -> None:
+    """Record an explicit draft even when every dimension is already filled."""
+    marker = "coding_draft:" + key
+    if draft:
+        conn.execute("INSERT OR REPLACE INTO meta(key,value) VALUES (?, '1')", (marker,))
+    else:
+        conn.execute("DELETE FROM meta WHERE key=?", (marker,))
 
 
 def evidence_snapshot(conn: sqlite3.Connection, key: str, dimensions: list[int] | None = None,
@@ -309,6 +321,8 @@ def snapshot_matches(conn: sqlite3.Connection, stage: str, key: str, before: dic
         for field in ('criteria_reference', 'fulltext_criteria_reference'):
             if field not in after and current.get(field) is not None:
                 return False
+    if stage == 'coding' and current.get('explicit_draft') != after.get('explicit_draft'):
+        return False
     if stage == 'coding' and is_submission_evidence(before, after):
         current['access_context'] = SUBMISSION_EVIDENCE
     # Historical entries only protect the state they actually captured.
@@ -696,6 +710,8 @@ def _undo_in_conn(db: str | Path, conn: sqlite3.Connection, context: TraceContex
                     capture_event(conn, context, stage='coding', action='coding_evidence_undone', subject_id=key,
                                   before=public(after['evidence'][dim]), after=public(state),
                                   field=_trace_dimension(conn, context, _require_dimension(conn, int(dim))) if recording else None)
+        if stage == "coding" and before.get("explicit_draft") != after.get("explicit_draft"):
+            set_coding_draft(conn, key, bool(before.get("explicit_draft")))
         conn.execute("UPDATE workspace_undo SET undone=1 WHERE id=?", (entry_id,))
         # 同请求重试必须重新执行保存，而不是命中幂等摘要返回撤销前的旧结果（U3-P4）。
         if request_id:

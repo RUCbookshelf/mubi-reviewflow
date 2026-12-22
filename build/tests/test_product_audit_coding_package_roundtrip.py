@@ -34,7 +34,7 @@ class CodingPackageRoundtrip(_ApiBase):
         self.assertEqual(staged.status_code, 200, staged.text)
         saved = self.client.post(
             coding_url + '/values-batch',
-            json={'zotero_key': 'K01',
+            json={'zotero_key': 'K01', 'values': {str(dimension): 'Confirmed'},
                   'evidence': {str(dimension): {'upload_ids': [staged.json()['upload_id']]}}},
             headers=self.auth())
         self.assertEqual(saved.status_code, 200, saved.text)
@@ -95,7 +95,7 @@ class CodingPackageRoundtrip(_ApiBase):
             history = conn.execute("SELECT COUNT(*) FROM workspace_undo").fetchone()[0]
         self.assertEqual([attached for _, attached in rows], [0, 1])
 
-        exported = self.package(include_pdfs=False)
+        exported = self.confirmed_backup(include_pdfs=False)
         self.assertEqual(exported.status_code, 200, exported.text)
         with zipfile.ZipFile(BytesIO(exported.content)) as archive:
             packed_db = archive.read(f'db/{self.owner_db.stem}.db')
@@ -128,7 +128,7 @@ class CodingPackageRoundtrip(_ApiBase):
         self.assertEqual(detached.status_code, 200, detached.text)
         # The former writer kept upload tickets and snapshot paths even if no file was attached.
         with patch.object(coding_image_package, 'strip_local_coding_state'):
-            exported = self.package(include_pdfs=False)
+            exported = self.confirmed_backup(include_pdfs=False)
         self.assertEqual(exported.status_code, 200, exported.text)
         upload = {'package': ('legacy.zip', exported.content, 'application/zip')}
         preview = self.client.post('/api/tasks/import-package/preflight', files=upload, headers=self.auth())
@@ -241,6 +241,7 @@ class CodingPackageRoundtrip(_ApiBase):
         originals = {}
         for database, color in ((self.owner_db, (40, 30, 20)), (self.member_db, (20, 30, 40))):
             dim = coding.add_dimension(database, 'Image evidence', 'text', [])
+            coding.save_coding_value(database, dim, 'K01', 'Confirmed')
             note = coding.save_coding_note(database, dim, 'K01', 'With legacy flat-folder evidence')
             buffer = BytesIO()
             Image.new('RGB', (3, 3), color).save(buffer, format='PNG')

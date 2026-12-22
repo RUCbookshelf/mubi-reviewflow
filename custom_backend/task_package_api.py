@@ -88,7 +88,7 @@ from urllib.parse import quote
 import anyio
 from fastapi import Body, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StrictBool
 from starlette.concurrency import run_in_threadpool
 
 from coscreen import analysis_storage
@@ -103,6 +103,7 @@ from coscreen import tasks as tasks_mod
 from coscreen.fulltext_archive import archive_filename
 from coscreen.screening_arbitration import decision_arbitration_rows, record_voters
 from custom_backend import library_unreadable
+from coscreen import package_handoff
 from custom_backend import search_package
 
 __all__ = [
@@ -384,6 +385,8 @@ class PackageExportIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     include_pdfs: bool = True
     include_search: bool = True
+    package_type: Literal["handoff", "backup"] = "handoff"
+    confirm_private_data: StrictBool = False
 
 
 def _error(exc: TaskPackageError) -> HTTPException:
@@ -982,7 +985,8 @@ def _ensure_libraries_readable(info: Any) -> None:
 
 def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool,
                              workdir: Path, include_search: bool,
-                             snapshot_lock: AbstractContextManager[Any]) -> dict[str, Any]:
+                             snapshot_lock: AbstractContextManager[Any],
+                             package_type: str = "handoff") -> dict[str, Any]:
     """把整包成员落到 ``workdir`` 并返回成员清单（大小/路径/全文映射）。"""
     # 先认库再动任何文件：带进包里的每间筛选员库都必须是读得出来的健康库。
     _ensure_libraries_readable(info)
@@ -1009,6 +1013,9 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
                 raise TaskPackageError("package_member_invalid", params={"member": search_package.DB_MEMBER, "reason": "member_too_large"})
             try:
                 search_package.validate_database(search_snapshot, _strict_search_json)
+                if package_type != "backup":
+                    package_handoff.sanitize_search(search_snapshot)
+                    search_package.validate_database(search_snapshot, _strict_search_json)
             except ValueError as exc:
                 raise TaskPackageError("package_member_invalid", params={"member": search_package.DB_MEMBER, "reason": str(exc)}) from exc
             sources.append({"arcname": search_package.DB_MEMBER, "path": search_snapshot, "size": search_snapshot.stat().st_size})
@@ -1064,6 +1071,21 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
                 history, workdir, "import-history.sqlite3", allowed_roots=task_roots)
             sources.append({"arcname": "import-history.sqlite3", "path": snapshot,
                             "size": snapshot.stat().st_size})
+
+    if package_type != "backup":
+        # Operate only on closed, staged copies. Resolve evidence before collecting
+        # image bytes or computing sizes, hashes and the export inventory.
+        try:
+            package_handoff.sanitize_snapshots(
+                [(live, member["path"]) for live, member in member_snapshots],
+                _package_owner_slug(info),
+                [source["path"] for source in sources
+                 if source["arcname"] in ("collaboration.db", "import-history.sqlite3")])
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            raise TaskPackageError("package_member_invalid", params={
+                "member": "db", "reason": "handoff_sanitization_failed"}) from exc
+        for source in sources:
+            source["size"] = source["path"].stat().st_size
 
     coding_image_count = 0
     coding_images_missing = 0
@@ -1344,10 +1366,11 @@ def _record_package_export(info: Any, summary: Mapping[str, Any]) -> None:
 
 def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
                        workdir: Path, include_search: bool,
-                       snapshot_lock: AbstractContextManager[Any]) -> tuple[Path, dict[str, Any]]:
+                       snapshot_lock: AbstractContextManager[Any],
+                       package_type: str = "handoff") -> tuple[Path, dict[str, Any]]:
     """生成整包 zip 到 ``workdir/package.zip`` 并返回 (路径, 摘要)。"""
     collected = _collect_package_sources(
-        info, data_dir, include_pdfs, workdir, include_search, snapshot_lock)
+        info, data_dir, include_pdfs, workdir, include_search, snapshot_lock, package_type)
     schema, features = _schema_and_features(collected)
     pdf_bytes = sum(entry["size"] for entry in collected["fulltexts"])
     if collected["total_bytes"] > MAX_PACKAGE_BYTES:
@@ -1386,6 +1409,7 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
         versioning = _package_version_fields(info, collected)
         manifest = {
             "schema": schema,
+            "package_type": package_type,
             "created_at": _utc_now(),
             "source_task": {
                 "task_id": info.task_id,
@@ -1414,9 +1438,8 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
             "skipped_fulltexts": collected["skipped_fulltexts"],
             "redacted_fields": collected["redacted_fields"],
             "notes": {
-                # 轨迹事件与设置存放在 {slug}.db / collaboration.db 内部，
-                # 已随成员原样携带；不重复打包 trace/ 以免包体翻倍。
-                "trace_members": "embedded_in_db_members",
+                "trace_members": ("embedded_in_db_members" if package_type == "backup"
+                                  else "omitted"),
                 # 终审 #43（2.1.5-sec7 起）：db 成员内 fulltexts.path 一律任务
                 # 目录相对（pdfs/<名>.pdf）；旧版包可能携带源机器绝对路径，
                 # 导入侧两种格式都兼容（覆盖 key 重写、其余清空）。
@@ -1460,12 +1483,12 @@ def _archive_inventory(info: Any, data_dir: str | Path) -> dict[str, Any]:
 
 def _package_inventory(info: Any, data_dir: str | Path, include_pdfs: bool,
                        include_search: bool, snapshot_lock: AbstractContextManager[Any],
-                       ) -> dict[str, Any]:
+                       package_type: str = "handoff") -> dict[str, Any]:
     """导出前体检：不生成 zip，只算成员与体积（SQLite 快照落临时目录后删除）。"""
     workdir = Path(tempfile.mkdtemp(prefix="rf-package-preflight-"))
     try:
         collected = _collect_package_sources(
-            info, data_dir, include_pdfs, workdir, include_search, snapshot_lock)
+            info, data_dir, include_pdfs, workdir, include_search, snapshot_lock, package_type)
         versioning = _package_version_fields(info, collected)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
@@ -1766,6 +1789,8 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
         if not isinstance(manifest, dict) or manifest.get("schema") not in (
                 PACKAGE_SCHEMA, PACKAGE_SCHEMA_V2, PACKAGE_SCHEMA_V3):
             raise TaskPackageError("package_invalid", params={"reason": "schema_unsupported"})
+        if "package_type" in manifest and manifest["package_type"] not in ("handoff", "backup"):
+            raise TaskPackageError("package_invalid", params={"reason": "package_type_invalid"})
         features = manifest.get("features", [])
         includes_search = bool(set(names) & search_package.MEMBERS)
         includes_images = manifest["schema"] == PACKAGE_SCHEMA_V3
@@ -3078,6 +3103,38 @@ def _prepare_imported_team_storage(task_dir: Path, task_id: str,
     return prepared
 
 
+def _restore_owner_private_work(base: Path, old_id: str, new_id: str, owner_id: int,
+                                owner_name: str, slug_map: Mapping[str, str]) -> None:
+    """Reconnect only a matching original owner's notes before replacing ownership.
+
+    Other members' records retain their original identity. Local numeric IDs
+    alone do not establish the same account on a different installation.
+    """
+    if not old_id or old_id == new_id:
+        return
+    try:
+        with closing(_open_rw(base, "collaboration.db")) as shared, shared:
+            shared.execute("BEGIN IMMEDIATE")
+            match = shared.execute(
+                "SELECT 1 FROM collaboration_task WHERE singleton=1 AND task_id=? "
+                "AND owner_user_id=? AND owner_username=?", (old_id, owner_id, owner_name)).fetchone()
+            if not match:
+                return
+            if shared.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                              "AND name='arbitration_personal'").fetchone():
+                shared.execute("UPDATE arbitration_personal SET task_id=? "
+                               "WHERE task_id=? AND arbitrator_id=?", (new_id, old_id, str(owner_id)))
+        target = slug_map.get(tasks_mod.slugify_screener(owner_name))
+        if target:
+            with closing(_open_rw(base, target + ".db")) as member, member:
+                if member.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                  "AND name='reading_personal'").fetchone():
+                    member.execute("UPDATE reading_personal SET task_id=? WHERE task_id=? AND user_id=?",
+                                   (new_id, old_id, owner_id))
+    except sqlite3.Error as exc:
+        raise TaskPackageError("package_invalid", params={"reason": "private_restore_failed"}) from exc
+
+
 def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                   user: Mapping[str, Any], data_dir: str | Path,
                   _prepare_invited_member_storage: Callable[[Any, dict], dict]) -> dict[str, Any]:
@@ -3172,6 +3229,9 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
             owner_id = int(user["user_id"])
             owner_name = str(user["username"])
             if collab_target.is_file():
+                if parsed["manifest"].get("package_type") == "backup":
+                    _restore_owner_private_work(temp_dir, str(task_payload.get("task_id") or ""),
+                                                new_id, owner_id, owner_name, slug_map)
                 # 2.1.5-sec29（发现 3，对齐 fulltexts 对抗口径）：包内协作库
                 # 改绑失败 = 该包无效——结构化拒绝并清场，绝不静默 unlink 换
                 # 空库假 200（那会丢包内判定/设置且无迹可查）。前置条件已在
@@ -3607,12 +3667,20 @@ def register_task_package_routes(
                             finally_hook=_PACKAGE_OP_LOCK.release)
 
     # ---- 整包导出体检 ----------------------------------------------------
+    def _backup_allowed() -> bool:
+        return ((server_mode is not None and not server_mode())
+                or os.environ.get("REVIEWFLOW_ALLOW_FULL_BACKUP", "").strip().lower() == "on")
+
     @app.get("/api/tasks/{task_id}/package/preflight")
     async def package_preflight(task_id: str, include_pdfs: bool = Query(default=True),
                                 include_search: bool = Query(default=True),
                                 archive_only: bool = Query(default=False),
+                                package_type: Literal["handoff", "backup"] = Query(default="handoff"),
                                 user: dict = Depends(require_user)) -> dict:
         info = _manage_info(task_id, user)
+        allowed = _backup_allowed()
+        if package_type == "backup" and not allowed:
+            raise _error(TaskPackageError("write_forbidden", status=403))
         _sweep_stale_package_temp(Path(tasks_mod.tasks_root(data_dir)))
         # 全局整包操作互斥（2.1.5-sec29 发现 1 与 review67 L-29 同裁定）：
         # 体检对全部成员库做 SQLite backup 快照（rf-package-preflight- 工作
@@ -3623,8 +3691,10 @@ def register_task_package_routes(
         try:
             if archive_only:
                 return {"archive_export": await _run_or_error(_archive_inventory, info, data_dir)}
-            return await _run_or_error(_package_inventory, info, data_dir,
-                                       include_pdfs, include_search, task_lock(info.task_id))
+            inventory = await _run_or_error(_package_inventory, info, data_dir,
+                                            include_pdfs, include_search, task_lock(info.task_id),
+                                            package_type)
+            return dict(inventory, package_type=package_type, full_backup_allowed=allowed)
         finally:
             _PACKAGE_OP_LOCK.release()
 
@@ -3633,15 +3703,23 @@ def register_task_package_routes(
     async def package_export(task_id: str, body: PackageExportIn | None = Body(default=None),
                              user: dict = Depends(require_user)):
         info = _manage_info(task_id, user)
-        include_pdfs = True if body is None else bool(body.include_pdfs)
-        include_search = True if body is None else bool(body.include_search)
+        options = body or PackageExportIn()
+        package_type = options.package_type
+        if package_type == "backup":
+            if not _backup_allowed():
+                raise _error(TaskPackageError("write_forbidden", status=403))
+            if not options.confirm_private_data:
+                raise _error(TaskPackageError("backup_confirmation_required", status=422))
+        include_pdfs = options.include_pdfs
+        include_search = options.include_search
         _sweep_stale_package_temp(Path(tasks_mod.tasks_root(data_dir)))
 
         def _build() -> tuple[Path, dict[str, Any], Path]:
             workdir = Path(tempfile.mkdtemp(prefix="rf-package-export-"))
             try:
                 zip_path, summary = _build_package_zip(
-                    info, data_dir, include_pdfs, workdir, include_search, task_lock(info.task_id))
+                    info, data_dir, include_pdfs, workdir, include_search, task_lock(info.task_id),
+                    package_type)
             except Exception:
                 shutil.rmtree(workdir, ignore_errors=True)
                 raise
@@ -3660,11 +3738,12 @@ def register_task_package_routes(
         except BaseException:
             _PACKAGE_OP_LOCK.release()
             raise
-        filename = _ascii_filename(f"task_package_{info.task_id}.zip", "task_package.zip")
+        filename = _ascii_filename(f"task_{package_type}_{info.task_id}.zip", f"task_{package_type}.zip")
         headers = {
             "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "no-store",
             "X-Package-Sha256": digest,
+            "X-Package-Type": package_type,
             "X-Package-Members": str(summary["summary"]["members"]),
             "X-Package-Pdfs": str(summary["summary"]["pdf_exported"]),
             "X-Package-Pdfs-Skipped": str(summary["summary"]["pdf_skipped"]),
@@ -3710,6 +3789,7 @@ def register_task_package_routes(
         return {
             "package_sha256": parsed["package_sha256"],
             "schema": manifest.get("schema"),
+            "package_type": manifest.get("package_type", "legacy"),
             "features": manifest.get("features", []) if manifest.get("schema") != PACKAGE_SCHEMA else [],
             "search_backup": parsed["search_backup"],
             "coding_images": parsed["coding_images"],

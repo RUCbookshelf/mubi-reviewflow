@@ -8105,7 +8105,7 @@ def save_coding_value(task_id: str, body: CodingValueIn, screener: str | None = 
                     raise HTTPException(503, "Undo is unavailable. Please try again.")
                 coding_evidence.save_form(ctx.actor_db, body.zotero_key,
                     {body.dim_id: body.value}, notes=None, evidence=None,
-                    trace_context=context, conn=conn)
+                    trace_context=context, draft=body.draft, conn=conn)
                 return runtime.coding_result(ctx, body.zotero_key, body.draft)
             # P24：信封感知接线（unknown→409、锁外 SSE、S3 头）。
             result, member_headers = _member_mutate_notified(
@@ -8125,7 +8125,7 @@ def save_coding_value(task_id: str, body: CodingValueIn, screener: str | None = 
                 context = _trace_context(info, user)
                 if context is None:
                     raise HTTPException(503, "Undo is unavailable. Please try again.")
-                coding_evidence.save_form(db, body.zotero_key, {body.dim_id: body.value}, notes=None, evidence=None, trace_context=context)
+                coding_evidence.save_form(db, body.zotero_key, {body.dim_id: body.value}, notes=None, evidence=None, trace_context=context, draft=body.draft)
                 result = runtime.coding_result(ctx, body.zotero_key, body.draft)
     except ValueError as exc:
         raise _bad(str(exc)) from exc

@@ -31,7 +31,14 @@ class SearchPackageRoundtrip(_ApiBase):
             core.update_draft(db, row["id"], {"query_text": "reading[tiab]"})
             core.finalize_strategy(db, row["id"])
             revision = core.revise_strategy(db, row["id"], actor="revising author")
-        exported = self.package(include_pdfs=False)
+            core.update_draft(db, revision["id"], {"query_text": "private_draft[tiab]"})
+        handoff = self.package(include_pdfs=False)
+        self.assertEqual(handoff.status_code, 200, handoff.content[:150])
+        with zipfile.ZipFile(io.BytesIO(handoff.content)) as archive:
+            staged = archive.read(search_package.DB_MEMBER)
+            self.assertIn(b"reading[tiab]", staged)
+            self.assertNotIn(b"private_draft", staged)
+        exported = self.confirmed_backup(include_pdfs=False)
         self.assertEqual(exported.status_code, 200, exported.text)
         omitted = self.client.post(f'/api/tasks/{self.task}/package/export',
                                    json={'include_pdfs': False, 'include_search': False}, headers=self.auth())
@@ -153,7 +160,7 @@ class SearchPackageRoundtrip(_ApiBase):
             old.executescript(fixture.read_text(encoding='utf-8'))
             old.execute("INSERT INTO search_strategies(title,database,query_text,created_at,updated_at) VALUES('Saved','pubmed','a[tiab]','2024','2024')")
         before = hashlib.sha256(source.read_bytes()).hexdigest()
-        exported = self.package(include_pdfs=False)
+        exported = self.confirmed_backup(include_pdfs=False)
         self.assertEqual(exported.status_code, 200, exported.text)
         self.assertEqual(hashlib.sha256(source.read_bytes()).hexdigest(), before)
         files = {"package": ("task.zip", exported.content, "application/zip")}

@@ -387,7 +387,7 @@ def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, 
                     coding_evidence.save_form(ctx.actor_db, body.zotero_key, {},
                         notes=body.notes,
                         evidence=_evidence_intents(body.evidence),
-                        trace_context=context, submission_evidence=True,
+                        trace_context=context, draft=body.draft, submission_evidence=True,
                         conn=conn)
                     result = runtime.coding_result(ctx, body.zotero_key, body.draft)
                     result['access_context'] = workspace_undo.SUBMISSION_EVIDENCE
@@ -415,7 +415,7 @@ def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, 
                         raise HTTPException(503, SAVE_NOT_SAVED_503)
                     coding_evidence.save_form(ctx.actor_db, body.zotero_key, {}, notes=body.notes,
                         evidence=_evidence_intents(body.evidence),
-                        trace_context=context, submission_evidence=True)
+                        trace_context=context, draft=body.draft, submission_evidence=True)
                     result = runtime.coding_result(ctx, body.zotero_key, body.draft)
                     result['access_context'] = workspace_undo.SUBMISSION_EVIDENCE
                     result['submission_evidence'] = runtime.submission_evidence_capability(ctx)
@@ -636,7 +636,7 @@ def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, 
                     coding_evidence.save_form(ctx.actor_db, body.zotero_key, body.values,
                         notes=body.notes,
                         evidence=_evidence_intents(body.evidence),
-                        trace_context=context, conn=conn)
+                        trace_context=context, draft=body.draft, conn=conn)
                     return runtime.coding_result(ctx, body.zotero_key, body.draft)
                 result, member_headers = member_mutate_notified(
                     runtime, info, user, op_name="member_coding",
@@ -653,7 +653,7 @@ def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, 
                         raise HTTPException(403, 'Coding evidence is limited to your own workspace.')
                     coding_evidence.save_form(db, body.zotero_key, body.values, notes=body.notes,
                         evidence=_evidence_intents(body.evidence),
-                        trace_context=context)
+                        trace_context=context, draft=body.draft)
                     result = runtime.coding_result(ctx, body.zotero_key, body.draft)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc

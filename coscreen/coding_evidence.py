@@ -886,6 +886,7 @@ def _prune_form_requests(conn: sqlite3.Connection, task_id: str, actor_id: str) 
 
 def save_form(db: str | Path, key: str, values: dict[int, str], *, notes: dict[int, str] | None,
               evidence: dict[int, dict] | None, trace_context, submission_evidence: bool = False,
+              draft: bool = False,
               conn: sqlite3.Connection | None = None) -> None:
     from coscreen import workspace_undo as undo, research_trace as trace
     if submission_evidence and values:
@@ -902,6 +903,8 @@ def save_form(db: str | Path, key: str, values: dict[int, str], *, notes: dict[i
         undo.begin_save(conn, prepared=borrowed)
         trace.begin_capture_transaction(conn, context, 'coding', prepared=borrowed)
         payload = {'key': key, 'values': values, 'notes': notes, 'evidence': evidence}
+        if draft:
+            payload['draft'] = True
         if submission_evidence:
             payload['access_context'] = undo.SUBMISSION_EVIDENCE
         digest = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
@@ -1011,6 +1014,8 @@ def save_form(db: str | Path, key: str, values: dict[int, str], *, notes: dict[i
                     conn.execute('UPDATE workflow_evidence_uploads SET attached=1 WHERE id=?', (uid,))
                     trace.capture_event(conn, context, stage='coding', action='coding_note_image_added', subject_id=key,
                         before=None, after={'id': cur.lastrowid, 'sha256': upload[1]}, field=field)
+        if bool(before.get('explicit_draft')) != draft:
+            undo.set_coding_draft(conn, key, draft)
         after = undo.snapshot(conn, 'coding', key, dims, evidence=True)
         if submission_evidence:
             before['access_context'] = after['access_context'] = undo.SUBMISSION_EVIDENCE
