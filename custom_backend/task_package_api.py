@@ -143,6 +143,10 @@ PACKAGE_READER_VERSION = 3
 
 PACKAGE_SCHEMA_V2 = "reviewflow.task-package/2"
 PACKAGE_SCHEMA_V3 = "reviewflow.task-package/3"
+# Older readers merge all PDFs for a reference key. Only use the new envelope
+# when the databases disagree on the document registered for that key.
+PACKAGE_SCHEMA_V4 = "reviewflow.task-package/4"
+MEMBER_PDF_FEATURE = "member_pdf_editions"
 #: 整包单 zip 上限（设计 §二.B.4 / task_package v1.0 §三）。
 MAX_PACKAGE_BYTES = 2 * 1024 * 1024 * 1024
 #: 解压总量上限（终审 #41 收紧为与单包 2GB 同额）：zip 在解压完成前仍在盘，
@@ -638,68 +642,112 @@ def _safe_fulltext_path(info: Any, data_dir: str | Path, raw: str, db_file: Path
                                           allowed_roots=tuple(_fulltext_allowed_roots(info)))
 
 
-def _fulltext_entries(info: Any, data_dir: str | Path) -> dict[str, dict[str, Any]]:
-    """枚举任务内全部全文登记（按 key 去重；首个可解析且路径安全的胜出）。"""
-    entries: dict[str, dict[str, Any]] = {}
-    for db_file in info.db_files:
-        for row in _fulltext_rows(db_file):
+def _pdf_file_digest(path: Path) -> str:
+    checksum = hashlib.sha256()
+    size = 0
+    with open(path, "rb") as handle:
+        while chunk := handle.read(_CHUNK):
+            size += len(chunk)
+            if size > MAX_PDF_BYTES:
+                raise TaskPackageError("package_invalid", params={"reason": "pdf_too_large"})
+            checksum.update(chunk)
+    return checksum.hexdigest()
+
+
+def _bind_legacy_pdf_copies(snapshot: Path, info: Any, data_dir: str | Path,
+                            library: Path) -> None:
+    """Fill missing identities in a temporary snapshot only, never the live library."""
+    updates = []
+    for key, _, raw, digest in _fulltext_rows(snapshot):
+        if not key or digest or not raw:
+            continue
+        path = _safe_fulltext_path(info, data_dir, str(raw), library)
+        if path is None:
+            continue
+        try:
+            updates.append((_pdf_file_digest(path), key))
+        except OSError:
+            continue
+    if not updates:
+        return
+    with closing(_open_rw(snapshot.parent, snapshot.name)) as conn, conn:
+        if _fulltexts_schema_hostile(conn):
+            raise TaskPackageError("package_member_invalid", params={
+                "member": snapshot.name, "reason": "fulltexts_invalid"})
+        for digest, key in updates:
+            changed = conn.execute(
+                "UPDATE fulltexts SET sha256=? WHERE zotero_key=? AND coalesce(sha256, '')=''",
+                (digest, key))
+            if changed.rowcount != 1:
+                raise TaskPackageError("package_member_invalid", params={
+                    "member": snapshot.name, "reason": "fulltexts_invalid"})
+
+
+def _fulltext_entries(info: Any, data_dir: str | Path, *,
+                      snapshots: Mapping[Path, Path] | None = None
+                      ) -> dict[tuple[str, str], list[tuple[str, Path | None]]]:
+    """Use the library snapshot's content identity, not just the reference key."""
+    entries: dict[tuple[str, str], list[tuple[str, Path | None]]] = {}
+    databases = snapshots if snapshots is not None else {p: p for p in info.db_files}
+    for db_file, source in databases.items():
+        for row in _fulltext_rows(source):
             if not row or not row[0]:
                 continue
             key = str(row[0])
-            entry = entries.setdefault(key, {
-                "filename": str(row[1] or ""),
-                "path": str(row[2] or ""),
-                "sha256": str(row[3] or ""),
-                "resolved": None,
-            })
-            if entry["resolved"] is None and row[2]:
-                entry["resolved"] = _safe_fulltext_path(
-                    info, data_dir, str(row[2]), db_file)
+            digest = str(row[3] or "").lower()
+            path = _safe_fulltext_path(info, data_dir, str(row[2]), db_file) if row[2] else None
+            if not digest and path is not None and snapshots is None:
+                try:
+                    digest = _pdf_file_digest(path)
+                except OSError:
+                    path = None
+            entries.setdefault((key, digest), []).append((str(row[1] or ""), path))
     return entries
 
 
-def _archive_candidates(info: Any, data_dir: str | Path, scope: str
+def _registered_pdf(paths: list[tuple[str, Path | None]], digest: str,
+                    roots: list[Path]) -> tuple[str, Path | None, str]:
+    """Select a readable copy of this edition without exporting another edition."""
+    reason = "missing_file"
+    for filename, resolved in paths:
+        if resolved is None:
+            continue
+        actual = Path(resolved).resolve()
+        if not any(actual.is_relative_to(root) for root in roots) or not actual.is_file():
+            continue
+        try:
+            if not digest or _pdf_file_digest(actual) != digest:
+                reason = "unreadable"
+                continue
+        except OSError:
+            reason = "unreadable"
+            continue
+        return filename, actual, ""
+    return "", None, reason
+
+
+def _archive_candidates(info: Any, data_dir: str | Path, scope: str, *,
+                        snapshots: Mapping[Path, Path] | None = None
                         ) -> tuple[list[dict[str, Any]], list[str], dict[str, int]]:
-    """按 scope 生成归档条目（排序确定；范围外条目不计入跳过数）。"""
-    entries = _fulltext_entries(info, data_dir)
+    """Deduplicate identical copies, retaining each distinct edition of a reference."""
+    entries = _fulltext_entries(info, data_dir, snapshots=snapshots)
     articles = _article_meta(info)
     keys = sorted(entries)
     if scope != "all":
         stage = "stage1" if scope == "stage1_include" else "stage2"
         effective = _effective_decisions(info, stage)
-        keys = [key for key in keys if effective.get(key) == "include"]
+        keys = [pair for pair in keys if effective.get(pair[0]) == "include"]
 
     items: list[dict[str, Any]] = []
     skipped: list[str] = []
     reasons: dict[str, int] = {"missing_file": 0, "unreadable": 0}
     taken: set[str] = set()
-    allowed_roots = _fulltext_allowed_roots(info)   # 仅任务目录（终审 #39 r2）
-    for key in keys:
-        entry = entries[key]
-        resolved = entry.get("resolved")
-        if resolved is None:
+    allowed_roots = _fulltext_allowed_roots(info)
+    for key, digest in keys:
+        filename, actual, reason = _registered_pdf(entries[key, digest], digest, allowed_roots)
+        if actual is None:
             skipped.append(key)
-            reasons["missing_file"] += 1
-            continue
-        actual = Path(resolved).resolve()
-        allowed = False
-        for root in allowed_roots:
-            try:
-                actual.relative_to(root)
-                allowed = True
-                break
-            except ValueError:
-                continue
-        if not allowed or not actual.is_file():
-            skipped.append(key)
-            reasons["missing_file"] += 1
-            continue
-        try:
-            with open(actual, "rb") as probe:
-                probe.read(1)
-        except OSError:
-            skipped.append(key)
-            reasons["unreadable"] += 1
+            reasons[reason] += 1
             continue
         meta = articles.get(key) or {}
         name = archive_filename(
@@ -715,8 +763,8 @@ def _archive_candidates(info: Any, data_dir: str | Path, scope: str
             "key": key,
             "archive_name": name,
             "path": actual,
-            "original_filename": entry["filename"],
-            "sha256": entry["sha256"],
+            "original_filename": filename,
+            "sha256": digest,
         })
     return items, skipped, reasons
 
@@ -1095,6 +1143,8 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
             coding_image_package.strip_local_coding_state(db_source["path"])
             from coscreen.personal_catalog import strip_from_package_snapshot
             strip_from_package_snapshot(db_source["path"])
+            if include_pdfs:
+                _bind_legacy_pdf_copies(db_source["path"], info, data_dir, live_db)
             db_source["size"] = db_source["path"].stat().st_size
         except (OSError, sqlite3.Error, ValueError) as exc:
             raise TaskPackageError("package_member_invalid", params={
@@ -1112,11 +1162,14 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
     pdf_entries: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     if include_pdfs:
-        items, skipped_keys, reasons = _archive_candidates(info, data_dir, "all")
+        items, skipped_keys, reasons = _archive_candidates(
+            info, data_dir, "all",
+            snapshots={live: source["path"] for live, source in member_snapshots})
         for item in items:
             arcname = f"fulltext/{item['archive_name']}"
             size = item["path"].stat().st_size
-            sources.append({"arcname": arcname, "path": item["path"], "size": size})
+            sources.append({"arcname": arcname, "path": item["path"], "size": size,
+                            "pdf_sha256": item["sha256"]})
             pdf_entries.append({
                 "zotero_key": item["key"],
                 "original_filename": item["original_filename"],
@@ -1145,7 +1198,12 @@ def _schema_and_features(collected: Mapping[str, Any]) -> tuple[str, list[str]]:
     features = [search_package.FEATURE] if collected["search_members"] else []
     images = collected["coding_images"]
     if images["count"] or images["skipped"]:
-        return PACKAGE_SCHEMA_V3, [*features, coding_image_package.FEATURE]
+        features.append(coding_image_package.FEATURE)
+    keys = [item["zotero_key"] for item in collected["fulltexts"] + collected["skipped_fulltexts"]]
+    if len(set(keys)) != len(keys):
+        return PACKAGE_SCHEMA_V4, [*features, MEMBER_PDF_FEATURE]
+    if coding_image_package.FEATURE in features:
+        return PACKAGE_SCHEMA_V3, features
     return (PACKAGE_SCHEMA_V2 if features else PACKAGE_SCHEMA), features
 
 
@@ -1352,7 +1410,7 @@ def _record_package_export(info: Any, summary: Mapping[str, Any]) -> None:
     try:
         package_exports.migrate(owner_db)
         package_exports.record_export(
-            owner_db, package_schema=PACKAGE_SCHEMA,
+            owner_db, package_schema=summary.get("schema") or PACKAGE_SCHEMA,
             data_version=int(summary.get("data_version") or 1),
             min_reader=int(summary.get("min_reader") or 1),
             snapshot_ids=summary.get("snapshot_ids") or {})
@@ -1391,6 +1449,9 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
             digest, size = _add_file_to_zip(
                 archive, source["arcname"], source["path"], allowed_roots=permitted_roots,
                 expected_size=source["size"] if image_digest else None)
+            if source.get("pdf_sha256") and digest != source["pdf_sha256"]:
+                raise TaskPackageError("package_member_invalid", params={
+                    "member": source["arcname"], "reason": "pdf_changed"})
             if image_digest and (digest != image_digest or size != source["size"]):
                 raise TaskPackageError("package_member_invalid", params={
                     "member": source["arcname"], "reason": "coding_image_changed"})
@@ -1461,11 +1522,12 @@ def _build_package_zip(info: Any, data_dir: str | Path, include_pdfs: bool,
             manifest["features"] = features
         if search_package.FEATURE in features:
             manifest["search_backup"] = collected["search_backup"]
-        if schema == PACKAGE_SCHEMA_V3:
+        if coding_image_package.FEATURE in features:
             manifest["coding_images"] = collected["coding_images"]
         archive.writestr(_zip_info("manifest.json"), _json_bytes(manifest))
 
-    return zip_path, {"summary": manifest["summary"], "total_bytes": written_total,
+    return zip_path, {"schema": schema, "summary": manifest["summary"],
+                      "total_bytes": written_total,
                       "snapshot_ids": manifest.get("snapshot_ids") or {},
                       "data_version": manifest["data_version"],
                       "min_reader": manifest["min_reader"]}
@@ -1787,13 +1849,15 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
         manifest = _strict_json(_read_member_bounded(
             archive, manifest_info, MAX_MANIFEST_BYTES, reason="manifest_too_large"))
         if not isinstance(manifest, dict) or manifest.get("schema") not in (
-                PACKAGE_SCHEMA, PACKAGE_SCHEMA_V2, PACKAGE_SCHEMA_V3):
+                PACKAGE_SCHEMA, PACKAGE_SCHEMA_V2, PACKAGE_SCHEMA_V3, PACKAGE_SCHEMA_V4):
             raise TaskPackageError("package_invalid", params={"reason": "schema_unsupported"})
         if "package_type" in manifest and manifest["package_type"] not in ("handoff", "backup"):
             raise TaskPackageError("package_invalid", params={"reason": "package_type_invalid"})
         features = manifest.get("features", [])
         includes_search = bool(set(names) & search_package.MEMBERS)
-        includes_images = manifest["schema"] == PACKAGE_SCHEMA_V3
+        editions = manifest["schema"] == PACKAGE_SCHEMA_V4
+        includes_images = manifest["schema"] == PACKAGE_SCHEMA_V3 or (
+            editions and "coding_images" in manifest)
         if not includes_images and any(coding_image_package.MEMBER_RE.fullmatch(name) for name in names):
             raise TaskPackageError("package_invalid", params={"reason": "feature_unsupported"})
         if manifest["schema"] == PACKAGE_SCHEMA:
@@ -1801,9 +1865,13 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
                 raise TaskPackageError("package_invalid", params={"reason": "schema_unsupported"})
         elif manifest["schema"] == PACKAGE_SCHEMA_V2 and features != [search_package.FEATURE]:
             raise TaskPackageError("package_invalid", params={"reason": "feature_unsupported"})
-        elif includes_images:
+        elif includes_images or editions:
             expected_features = [search_package.FEATURE] if includes_search else []
-            if features != [*expected_features, coding_image_package.FEATURE]:
+            if includes_images:
+                expected_features.append(coding_image_package.FEATURE)
+            if editions:
+                expected_features.append(MEMBER_PDF_FEATURE)
+            if features != expected_features:
                 raise TaskPackageError("package_invalid", params={"reason": "feature_unsupported"})
 
         # B4-P（D1-12）：清单声明的数据版本与最低读取器在 schema 校验之后、
@@ -1937,7 +2005,7 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
         fulltexts = manifest.get("fulltexts") or []
         if not isinstance(fulltexts, list):
             raise TaskPackageError("package_invalid", params={"reason": "fulltexts_invalid"})
-        pdf_keys: set[str] = set()
+        pdf_keys: set[tuple[str, str]] = set()
         pdf_names: set[str] = set()
         for item in fulltexts:
             if not isinstance(item, dict):
@@ -1946,7 +2014,7 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
             archive_path = item.get("archive_path")
             digest = item.get("sha256")
             size = item.get("size")
-            if not isinstance(key, str) or not _TASK_ID_KEY_RE.match(key) or key in pdf_keys:
+            if not isinstance(key, str) or not _TASK_ID_KEY_RE.match(key):
                 raise TaskPackageError("package_invalid", params={"reason": "fulltexts_invalid"})
             if not isinstance(archive_path, str) or not archive_path.startswith("fulltext/"):
                 raise TaskPackageError("package_invalid", params={"reason": "fulltexts_invalid"})
@@ -1970,8 +2038,23 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
                 raise TaskPackageError("package_invalid",
                                        params={"reason": "pdf_size_mismatch",
                                                "member": archive_path})
-            pdf_keys.add(key)
+            identity = (key, digest if editions else "")
+            if identity in pdf_keys:
+                raise TaskPackageError("package_invalid", params={"reason": "fulltexts_invalid"})
+            pdf_keys.add(identity)
             pdf_names.add(archive_name)
+
+        if editions:
+            registered: set[tuple[str, str]] = set()
+            for name in db_members:
+                with tempfile.TemporaryDirectory(prefix="rf-edition-preflight-") as directory:
+                    db = _extract_member(archive, name, Path(directory), "library.db")
+                    registered.update((str(row[0]), str(row[3] or "").lower())
+                                      for row in _fulltext_rows(db) if row[0])
+            if (not pdf_keys.issubset(registered) or
+                    {f"fulltext/{name}" for name in pdf_names} !=
+                    {name for name in actual if name.startswith("fulltext/")}):
+                raise TaskPackageError("package_invalid", params={"reason": "fulltexts_invalid"})
 
         skipped = manifest.get("skipped_fulltexts") or []
         if not isinstance(skipped, list):
@@ -1989,6 +2072,8 @@ def validate_import_package(path: str | Path, *, package_sha256: str | None = No
         "search_backup": search_backup_status,
         "coding_images": image_summary,
         "coding_image_bindings": image_bindings,
+        "includes_images": includes_images,
+        "editions": editions,
         "fulltexts": fulltexts,
         "skipped_fulltexts": skipped,
         "total_bytes": path.stat().st_size,
@@ -2217,17 +2302,19 @@ def heal_import_history_owner(info: Any, user: Mapping[str, Any]) -> int:
     return rebound
 
 
-def _fulltext_rows_by_key(base: Path, names: Iterable[str]) -> dict[str, list[str]]:
-    rows: dict[str, list[str]] = {}
+def _fulltext_rows_by_key(base: Path, names: Iterable[str]) -> dict[str, dict[str, str]]:
+    rows: dict[str, dict[str, str]] = {}
     for name in names:
         target = _contained(base, name)
         try:
             target.relative_to(Path(base).resolve())
         except ValueError:
             raise TaskPackageError("import_failed", params={"reason": "db_path"}) from None
-        for row in _fulltext_key_rows(target):
+        registered = _fulltext_rows(target)
+        for row in registered or _fulltext_key_rows(target):
             if row and row[0]:
-                rows.setdefault(str(row[0]), []).append(name)
+                digest = str(row[3] or "").lower() if len(row) > 3 else ""
+                rows.setdefault(str(row[0]), {})[name] = digest
     return rows
 
 
@@ -2460,7 +2547,7 @@ def _check_collaboration_member_rewritable(archive: zipfile.ZipFile,
 
 
 def _neutralize_unrestored_fulltexts(base: Path, names: Iterable[str],
-                                     covered_paths: Mapping[str, str]) -> int:
+                                     covered_paths: Mapping[str, Mapping[str, str]]) -> int:
     """终审 #39：manifest 未覆盖的 fulltexts 行 ``path`` 一律清空。
 
     导入的库成员可能携带指向共享 ``{data_dir}/pdfs`` 池（或其他本机路径）的
@@ -2479,9 +2566,9 @@ def _neutralize_unrestored_fulltexts(base: Path, names: Iterable[str],
       ``fulltext_rewrite``），由 _apply_import 的异常路径清场。绝不给
       「假 200 + 行保留」。
     """
-    covered = {str(key): str(path) for key, path in covered_paths.items()}
     cleared = 0
     for name in names:
+        covered = covered_paths.get(name, {})
         try:
             with closing(_open_rw(base, name)) as conn:
                 try:
@@ -3185,7 +3272,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                 db_names.append(target_name)
                 try:
                     coding_image_package.strip_local_coding_state(
-                        target_db, legacy=parsed["manifest"]["schema"] != PACKAGE_SCHEMA_V3)
+                        target_db, legacy=not parsed["includes_images"])
                 except (OSError, sqlite3.Error, ValueError) as exc:
                     raise TaskPackageError("package_invalid", params={
                         "member": name, "reason": "coding_local_state_invalid"}) from exc
@@ -3262,7 +3349,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                     _prepare_invited_member_storage=_prepare_invited_member_storage)
 
             restored = 0
-            covered_paths: dict[str, str] = {}
+            covered_paths: dict[str, dict[str, str]] = {}
             if parsed["fulltexts"]:
                 rows_by_key = _fulltext_rows_by_key(temp_dir, db_names)
                 for restore_index, entry in enumerate(parsed["fulltexts"]):
@@ -3273,7 +3360,10 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                         raise TaskPackageError("package_invalid",
                                                params={"reason": "member_name_invalid"})
                     _validate_member_name(archive_path)
-                    targets = rows_by_key.get(key)
+                    targets = [
+                        name for name, digest in rows_by_key.get(key, {}).items()
+                        if digest == entry["sha256"] or (not digest and not parsed["editions"])
+                    ]
                     if not targets:
                         raise TaskPackageError("package_invalid", params={
                             "reason": "fulltext_key_missing", "zotero_key": key})
@@ -3318,7 +3408,16 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                     # 成功即删中转文件（temp_dir 稍后整体改名为任务目录；
                     # 异常路径由外层 rmtree(temp_dir) 清场，见上）。
                     scratch.unlink(missing_ok=True)
-                    final_path = str(final_dir / "pdfs" / Path(meta.path).name)
+                    restored_pdf = Path(meta.path)
+                    if len(targets) > 1:
+                        # A shared copy must never be a member's next upload target.
+                        shared = _contained(temp_dir / "pdfs", f"restored-{restore_index}.pdf")
+                        if shared.exists():
+                            raise TaskPackageError("package_invalid", params={
+                                "reason": "fulltexts_invalid"})
+                        restored_pdf.rename(shared)
+                        restored_pdf = shared
+                    final_path = str(final_dir / "pdfs" / restored_pdf.name)
                     # filename 列是**展示名**：优先还原 manifest 记录的原名
                     # （旧库可能保留自定义展示名）；磁盘路径始终是 save_pdf
                     # 的安全单射名。
@@ -3329,7 +3428,7 @@ def _apply_import(parsed: Mapping[str, Any], package_path: Path, *,
                             temp_dir, db_name, key=key, path=final_path,
                             filename=display_filename, sha256=meta.sha256,
                             n_pages=meta.n_pages)
-                    covered_paths[key] = final_path
+                        covered_paths.setdefault(db_name, {})[key] = final_path
                     restored += 1
 
             # 终审 #39：manifest 未覆盖的 fulltexts 行（含指向共享 pdfs 池的
@@ -3622,6 +3721,9 @@ def register_task_package_routes(
                         _digest, size = _add_file_to_zip(
                             archive, item["archive_name"], item["path"],
                             allowed_roots=allowed_roots)
+                        if item["sha256"] and item["sha256"] != _digest:
+                            raise TaskPackageError("package_member_invalid", params={
+                                "member": item["archive_name"], "reason": "pdf_changed"})
                         written_total += size
                         # 流中复核（预检后文件仍在长大/被替换的兜底）：超限即刻
                         # 中止并清场（上方 except 分支删 workdir）。

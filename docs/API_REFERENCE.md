@@ -180,11 +180,11 @@ The filter request may carry an optional `tags` condition: `{"groups": [{"group_
 
 | Method and path | Contract |
 | --- | --- |
-| `GET /api/tasks/{task_id}/fulltext/{zotero_key}` | Serves the stored PDF inline (`application/pdf`, UTF-8 encoded filename). 404 when no PDF was uploaded or the file moved; 400 for malformed keys. |
+| `GET /api/tasks/{task_id}/fulltext/{zotero_key}` | Returns the PDF inline with the registered `X-PDF-SHA256` when available. A missing file returns 404, an invalid key returns 400 and a mismatch with the registered edition returns 409 (`fulltext_source_mismatch`). |
 | `POST /api/tasks/{task_id}/fulltext/pdf-matches` | JSON `{filenames, source_id?}` with 1–50 bare filenames. Previews matches within the authenticated user's full-text queue and optional source. Each result gives its matching method, total candidate count and up to 20 candidates. Tied candidates are retained for confirmation. The preview does not upload or attach files. |
 | `POST /api/tasks/{task_id}/fulltext/{zotero_key}/upload` | `multipart/form-data` `file`; PDF magic bytes and ≤100 MB enforced. Returns `{zotero_key, filename, sha256, n_pages, added_at}`. With `matched=true` and optional `source_id`, verifies the filename candidate and current review scope at save time, saves to the authenticated reviewer's library, and returns 409 for stale matches, protected reports or existing attachments. |
-| `GET /api/tasks/{task_id}/highlights/{zotero_key}` | Highlight events with rectangles for one article: `{highlights}`. |
-| `POST /api/tasks/{task_id}/highlights` | Body `{zotero_key, events (1–500)}`; every `rects` entry must have exactly 4 float components (`[x0, y0, x1, y1]`) — other lengths answer 400 rather than being stored silently. Returns `{saved, highlights}`. |
+| `GET /api/tasks/{task_id}/highlights/{zotero_key}` | Returns `{highlights}`. A highlight from another edition keeps the passage, note and original page with `source_changed` set to true and an empty `rects` list. Restoring the original PDF restores the position. |
+| `POST /api/tasks/{task_id}/highlights` | Send `{zotero_key, events, source_sha256?}` with 1–500 events. Each `rects` entry needs four numbers `[x0, y0, x1, y1]`. Other lengths return 400. Pass the digest from the displayed PDF to reject a concurrent replacement with 409. Returns `{saved, highlights}`. |
 | `DELETE /api/tasks/{task_id}/highlights/{highlight_id}` | Deletes one highlight; 404 when already gone. |
 
 ## Exports

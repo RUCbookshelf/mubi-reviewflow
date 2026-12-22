@@ -184,7 +184,7 @@ _PDF_DISK_STEM_MAX = 96
 _PDF_DISK_DIGEST_CHARS = 12
 
 
-def _pdf_disk_filename(key: str) -> str:
+def _pdf_disk_filename(key: str, *, library: str = "") -> str:
     """PDF **落盘**文件名（单射，MM-07）。
 
     ``_safe_pdf_stem`` 是删除式清洗，天然非单射：'AB:123' / 'AB123' /
@@ -195,7 +195,13 @@ def _pdf_disk_filename(key: str) -> str:
     展示名（fulltexts.filename 列 / 下载 Content-Disposition）仍用
     ``_safe_pdf_stem``，外部契约不变。
     """
-    stem = _safe_pdf_stem(key)[:_PDF_DISK_STEM_MAX]
+    # Member databases live beside one another and share the same PDF folder.
+    # Keep the short name and transaction guard per key, and never expose an
+    # account name in a file path. Older rows continue to resolve as stored.
+    namespace = ""
+    if library:
+        namespace = hashlib.sha256(library.encode("utf-8")).hexdigest()[:24] + "-"
+    stem = namespace + _safe_pdf_stem(key)[:_PDF_DISK_STEM_MAX - len(namespace)]
     digest = hashlib.sha256((key or "").encode("utf-8")).hexdigest()[
         :_PDF_DISK_DIGEST_CHARS
     ]
@@ -279,7 +285,7 @@ def save_pdf(
       （polyglot 可伪造文件头），真正打开过一遍的解析结果是最低门槛；
     - 字节写入 ``{pdfs_dir}/{单射化的安全 key}.pdf``（目录不存在自动创建，
       MM-07：截断清洗主干 + sha256(key) 短后缀——不同键不互相覆盖；超长键
-      截断后仍可保存），同一 key 重复保存为覆盖（幂等更新）；key 先过
+      截断后仍可保存），按成员库名隔离；同库同一 key 更新现有副本。key 先过
       safe_path 越界校验（安全加固 §4：书目数据攻击者可控），目标路径已被
       **其他键**登记时 ValueError 拒绝而非静默覆盖；
     - 文件替换发生在 SQLite 事务提交**之前**（轨迹/非轨迹两条分支同口径，
@@ -331,7 +337,7 @@ def save_pdf(
     # 清洗主干不变；落盘路径用单射名（截断主干 + sha256(key) 短后缀），
     # 不同键的 PDF 不再互相覆盖。
     filename = f"{_safe_pdf_stem(key)}.pdf"
-    path = safe_path(directory, _pdf_disk_filename(key))
+    path = safe_path(directory, _pdf_disk_filename(key, library=Path(db_path).name))
     # Same-directory staging keeps replacement atomic. Both traced and
     # untraced saves replace the file before SQLite commit (MM3-02) and
     # restore the previous file if commit/capture fails.
@@ -398,6 +404,13 @@ def save_pdf(
             ).fetchone()
             if create_only and old is not None:
                 raise FileExistsError("A PDF is already attached to this report.")
+            if old is not None and str(old[0] or "").lower() != meta.sha256:
+                # Before switching files, bind unversioned annotations to the
+                # previous source. They can be located again if it is restored.
+                conn.execute(
+                    "UPDATE highlights SET source_sha256=? WHERE zotero_key=? AND source_sha256=''",
+                    (str(old[0] or "unknown").lower(), meta.zotero_key),
+                )
             conn.execute(
                 _INSERT_FULLTEXT,
                 (
@@ -765,8 +778,8 @@ def edit_highlight_note(db_path: StrPath, highlight_id: int, note: str) -> bool:
 
 _INSERT_HIGHLIGHT_RECTS = (
     "INSERT INTO highlights "
-    "(zotero_key, page, text, color, note, rects_json, created_at) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?)"
+    "(zotero_key, page, text, color, note, rects_json, created_at, source_sha256) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
 )
 
 #: 组件事件类型（kind）合法值
@@ -786,10 +799,19 @@ def _ensure_rects_column(conn) -> None:
         conn, "highlights", "rects_json",
         "ALTER TABLE highlights ADD COLUMN rects_json TEXT DEFAULT ''",
     )
+    _add_column_if_missing(
+        conn, "highlights", "source_sha256",
+        "ALTER TABLE highlights ADD COLUMN source_sha256 TEXT NOT NULL DEFAULT ''",
+    )
+
+
+class HighlightSourceChanged(ValueError):
+    """The file shown to this user has been replaced since it was opened."""
 
 
 def add_highlight_rects(db_path: StrPath, zotero_key: str, events: list,
-                        *, conn: sqlite3.Connection | None = None) -> int:
+                        *, conn: sqlite3.Connection | None = None,
+                        source_sha256: str | None = None) -> int:
     """批量入库 PDF 页面级标注事件（SPEC §16），返回实际新增/更新条数。
 
     events 元素为组件回传的 dict：
@@ -800,7 +822,7 @@ def add_highlight_rects(db_path: StrPath, zotero_key: str, events: list,
       该页最近一条高亮的 note 字段（Zotero 语义：批注挂在标记上）；该页
       没有任何高亮时降级为新行（text=note=批注文本），保证批注不丢。
 
-    幂等：kind=highlight 且 (page, text, color) 已存在时跳过——组件重发或
+    幂等：同一版全文内 kind=highlight 且 (page, text, color) 已存在时跳过——组件重发或
     重复「导入备注」不产生重复行，复筛备注不会被重复追加。
     校验失败（kind/颜色/页码/空文本/某个事件不是对象/rects 不是矩形列表）
     抛 ValueError（中文提示）；zotero_key 不在 articles 表时因外键约束抛
@@ -851,12 +873,18 @@ def add_highlight_rects(db_path: StrPath, zotero_key: str, events: list,
             stack.enter_context(conn)
             # 幂等判定与写入同处写事务；借用时由外层持有该事务。
             conn.execute("BEGIN IMMEDIATE")
+        active = conn.execute(
+            "SELECT sha256 FROM fulltexts WHERE zotero_key=?", (zotero_key,)
+        ).fetchone()
+        digest = str(active[0] or "").lower() if active else ""
+        if source_sha256 is not None and digest != source_sha256:
+            raise HighlightSourceChanged("The attached PDF has changed.")
         for kind, page, text, color, note, rects in normalized:
             if kind == "highlight":
                 if conn.execute(
                     "SELECT 1 FROM highlights WHERE zotero_key = ? AND page = ? "
-                    "AND text = ? AND color = ? LIMIT 1",
-                    (zotero_key, page, text, color),
+                    "AND text = ? AND color = ? AND source_sha256 IN ('', ?) LIMIT 1",
+                    (zotero_key, page, text, color, digest),
                 ).fetchone():
                     continue  # 幂等：组件重发 / 重复导入 / 并发先到者已写入
                 rects_json = json.dumps(
@@ -864,18 +892,18 @@ def add_highlight_rects(db_path: StrPath, zotero_key: str, events: list,
                 )
                 conn.execute(
                     _INSERT_HIGHLIGHT_RECTS,
-                    (zotero_key, page, text, color, note, rects_json, _now()),
+                    (zotero_key, page, text, color, note, rects_json, _now(), digest),
                 )
             else:  # note：附着到该页最近一条高亮（子查询按 id 降序取最新）
                 prev = conn.execute(
                     "SELECT id, note FROM highlights WHERE zotero_key = ? AND page = ?"
-                    " ORDER BY id DESC LIMIT 1",
-                    (zotero_key, page),
+                    " AND source_sha256 IN ('', ?) ORDER BY id DESC LIMIT 1",
+                    (zotero_key, page, digest),
                 ).fetchone()
                 if prev is None:  # 该页尚无高亮：降级为新行，批注不丢
                     conn.execute(
                         _INSERT_HIGHLIGHT_RECTS,
-                        (zotero_key, page, text, color, text, "[]", _now()),
+                        (zotero_key, page, text, color, text, "[]", _now(), digest),
                     )
                 elif (prev[1] or "") == text:
                     continue  # 幂等：同批注重复导入不重复计数/追加
@@ -895,16 +923,24 @@ def get_highlights_with_rects(db_path: StrPath, zotero_key: str) -> list[dict]:
     重绘）；旧行（rects_json 为空）或损坏 JSON 一律解析为 []，绝不抛异常。
     """
     sql = (
-        "SELECT id, zotero_key, page, text, color, note, created_at, rects_json "
-        "FROM highlights WHERE zotero_key = ? ORDER BY page, id"
+        "SELECT h.id, h.zotero_key, h.page, h.text, h.color, h.note, h.created_at, "
+        "h.rects_json, h.source_sha256, f.sha256 FROM highlights AS h "
+        "LEFT JOIN fulltexts AS f ON f.zotero_key=h.zotero_key "
+        "WHERE h.zotero_key = ? ORDER BY h.page, h.id"
     )
     with closing(_connect(db_path)) as conn:
         rows = conn.execute(sql, (zotero_key,)).fetchall()
 
     out: list[dict] = []
     for r in rows:
-        d = dict(zip(_HIGHLIGHT_COLUMNS, r[:-1]))
-        raw = r[-1]
+        d = dict(zip(_HIGHLIGHT_COLUMNS, r[:-3]))
+        raw, recorded, attached = r[-3:]
+        current = str(attached or "").lower()
+        if recorded and recorded != current:
+            d["source_changed"] = True
+            raw = ""
+        elif current and re.fullmatch(r"[0-9a-f]{64}", current):
+            d["source_sha256"] = current
         try:
             rects = json.loads(raw) if raw else []
         except (ValueError, TypeError):

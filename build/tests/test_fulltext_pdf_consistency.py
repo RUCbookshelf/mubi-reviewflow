@@ -97,7 +97,7 @@ class FulltextPdfConsistencyTests(unittest.TestCase):
             self.db, [Article(zotero_key=key, title="Long key", doi="10.x/long")], [],
         )
         first, replacement = _pdf(1, "first"), _pdf(2, "second")
-        target = self.pdfs / fulltext._pdf_disk_filename(key)
+        target = self.pdfs / fulltext._pdf_disk_filename(key, library=self.db.name)
         opened = []
         stage = tempfile.NamedTemporaryFile
         backup = tempfile.mkstemp

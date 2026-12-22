@@ -1317,6 +1317,7 @@ class UncoveredFulltextsPins(_ApiBase):
         victim.write_bytes(victim_bytes)
         self.addCleanup(lambda: victim.unlink(missing_ok=True))
 
+        legit = make_pdf("A1")
         db_path = Path(self.info.dir) / "sec2-attacker.db"
         db_mod.init_db(db_path)
         with closing(sqlite3.connect(db_path)) as conn, conn:
@@ -1331,13 +1332,13 @@ class UncoveredFulltextsPins(_ApiBase):
                 conn.execute(
                     "INSERT INTO fulltexts (zotero_key, filename, path, sha256, "
                     "n_pages, added_at) VALUES (?, ?, ?, ?, 1, '2026-01-01')",
-                    (key, key + ".pdf", path, "0" * 64))
+                    (key, key + ".pdf", path,
+                     hashlib.sha256(legit if key == "A1" else victim_bytes).hexdigest()))
             ft("A1", "pdfs/placeholder.pdf")
             # VICTIM 用绝对路径（存储层 fulltexts.path 的真实形态，#43 证实），
             # GHOST 用 data/pdfs 相对写法——两种历史形态都要被中和。
             ft("VICTIM", str(victim))
             ft("GHOST", f"data/pdfs/missing_{victim_name}")
-        legit = make_pdf("A1")
         members = {
             "task.sanitized.json": json.dumps(
                 {"task_id": "src", "display_name": "s"}).encode(),
@@ -1429,6 +1430,7 @@ class HostileSchemaAndExportRootPins(_ApiBase):
     """终审 #39 r2（对抗复核）：自造库 trigger/view/BLOB 对抗 + 导出根收窄。"""
 
     def _hostile_package(self, mode, *, cover=False):
+        legit = make_pdf("A1")
         db_path = Path(self.info.dir) / f"sec2-{mode}-{int(cover)}.db"
         db_mod.init_db(db_path)
         with closing(sqlite3.connect(db_path)) as conn, conn:
@@ -1436,7 +1438,7 @@ class HostileSchemaAndExportRootPins(_ApiBase):
                 "INSERT INTO articles (zotero_key, title, authors, year) "
                 "VALUES (?, 't', 'Victim, V', 2019)", ("VICTIM",))
             row = ("VICTIM", "V.pdf", "data/pdfs/legacy_sec2_hostile.pdf",
-                   "0" * 64, 1, "2026-01-01")
+                   hashlib.sha256(legit).hexdigest(), 1, "2026-01-01")
             if mode in ("plain", "trigger"):
                 conn.execute(
                     "INSERT INTO fulltexts (zotero_key, filename, path, sha256, "
@@ -1462,7 +1464,6 @@ class HostileSchemaAndExportRootPins(_ApiBase):
         }
         fulltexts = []
         if cover:
-            legit = make_pdf("A1")
             members["fulltext/A1.pdf"] = legit
             fulltexts = [{"zotero_key": "VICTIM",
                           "archive_path": "fulltext/A1.pdf",
@@ -1563,7 +1564,7 @@ class HostileSchemaAndExportRootPins(_ApiBase):
             conn.execute(
                 "INSERT INTO fulltexts (zotero_key, filename, path, sha256, "
                 "n_pages, added_at) VALUES ('POOLX', 'POOLX.pdf', ?, ?, 1, "
-                "'2026-01-01')", (str(victim), "0" * 64))
+                "'2026-01-01')", (str(victim), hashlib.sha256(secret).hexdigest()))
         for path, kwargs in (
                 (f"/api/tasks/{self.task}/fulltext/archive-export",
                  {"json": {"scope": "all"}}),
@@ -1640,7 +1641,7 @@ class HostileSchemaAndExportRootPins(_ApiBase):
             conn.execute(
                 "INSERT INTO fulltexts (zotero_key, filename, path, sha256, "
                 "n_pages, added_at) VALUES ('POOLX', 'POOLX.pdf', ?, ?, 1, "
-                "'2026-01-01')", (str(victim), "0" * 64))
+                "'2026-01-01')", (str(victim), hashlib.sha256(secret).hexdigest()))
 
         def widened(info):
             return [Path(info.dir).resolve(), pool.resolve()]
@@ -1782,7 +1783,7 @@ class AfterTriggerAndGetLeakPins(_ApiBase):
             conn.execute(
                 "INSERT INTO fulltexts (zotero_key, filename, path, sha256, "
                 "n_pages, added_at) VALUES ('POOLK', 'P.pdf', ?, ?, 1, "
-                "'2026-01-01')", (str(victim), "0" * 64))
+                "'2026-01-01')", (str(victim), hashlib.sha256(secret).hexdigest()))
         absolute = self.client.get(f"/api/tasks/{self.task}/fulltext/POOLK",
                                    headers=self.auth())
         self.assertEqual(absolute.status_code, 404, absolute.text)
@@ -1817,7 +1818,7 @@ class AfterTriggerAndGetLeakPins(_ApiBase):
             conn.execute(
                 "INSERT INTO fulltexts (zotero_key, filename, path, sha256, "
                 "n_pages, added_at) VALUES ('POOLK', 'P.pdf', ?, ?, 1, "
-                "'2026-01-01')", (str(victim), "0" * 64))
+                "'2026-01-01')", (str(victim), hashlib.sha256(secret).hexdigest()))
         with mock.patch.object(main_mod, "is_within", lambda child, root: True):
             response = self.client.get(f"/api/tasks/{self.task}/fulltext/POOLK",
                                        headers=self.auth())
@@ -2225,6 +2226,7 @@ class MalformedPackagePins(_ApiBase):
         # （导入日志可见该 SQL 错误）；现按坏包拒绝，且清场原子。
         self.new_task()
         with tempfile.TemporaryDirectory(prefix="rf_sec8_old_schema_") as tmp:
+            legit = make_pdf("SEC8")
             old_db = Path(tmp) / "old.db"
             db_mod.init_db(old_db)
             with closing(sqlite3.connect(old_db)) as conn, conn:
@@ -2235,10 +2237,10 @@ class MalformedPackagePins(_ApiBase):
                 conn.execute(
                     "INSERT INTO fulltexts (zotero_key, filename, path, sha256, "
                     "n_pages, added_at) VALUES ('OLD1', 'A.pdf', "
-                    "'data/pdfs/legacy.pdf', '" + "0" * 64 + "', 1, '2026-01-01')")
+                    "'data/pdfs/legacy.pdf', ?, 1, '2026-01-01')",
+                    (hashlib.sha256(legit).hexdigest(),))
                 conn.execute("ALTER TABLE fulltexts DROP COLUMN n_pages")
                 conn.execute("ALTER TABLE fulltexts DROP COLUMN added_at")
-            legit = make_pdf("SEC8")
             package = _build_raw_package(
                 {
                     "task.sanitized.json": json.dumps(
@@ -2555,7 +2557,9 @@ class SavePdfStreamPins(unittest.TestCase):
             source.write_bytes(blob)
             metas = []
             for index in (1, 2):
-                db = tmp / f"s{index}.db"
+                # Compare the two input methods using the same member identity.
+                db = tmp / f"task{index}" / "member.db"
+                db.parent.mkdir()
                 db_mod.init_db(db)
                 db_mod.upsert_articles(db, [
                     Article(zotero_key="K01", title="Stream pin",
@@ -2573,7 +2577,7 @@ class SavePdfStreamPins(unittest.TestCase):
             self.assertEqual(first.filename, second.filename)
             self.assertEqual(Path(first.path).name, Path(second.path).name)
             self.assertEqual(Path(second.path).read_bytes(), blob)
-            with closing(sqlite3.connect(str(tmp / "s2.db"))) as conn:
+            with closing(sqlite3.connect(str(tmp / "task2" / "member.db"))) as conn:
                 row = conn.execute(
                     "SELECT filename, path, sha256, n_pages FROM fulltexts"
                 ).fetchone()

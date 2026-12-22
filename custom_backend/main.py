@@ -104,6 +104,7 @@ from coscreen.export import (
     load_decisions_csv,
 )
 from coscreen.fulltext import (
+    HighlightSourceChanged,
     get_fulltext,
     get_highlights_with_rects,
     get_stage2_progress,
@@ -1745,6 +1746,7 @@ class HighlightEventIn(BaseModel):
 class HighlightsIn(BaseModel):
     zotero_key: str = Field(min_length=1, max_length=300)
     events: list[HighlightEventIn] = Field(min_length=1, max_length=500)
+    source_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 class HighlightNoteUpdateIn(BaseModel):
@@ -10326,6 +10328,14 @@ def fulltext_pdf(task_id: str, zotero_key: str, screener: str | None = None,
     data = load_pdf_bytes(replace(meta, path=str(resolved)))
     if data is None:
         raise _bad("PDF 文件不存在或已移动。", 404)
+    # A legacy task could point several libraries to one mutable file. Do not
+    # let a replacement masquerade as the original research evidence.
+    source = str(meta.sha256 or "").lower()
+    if source and hashlib.sha256(data).hexdigest() != source:
+        raise HTTPException(409, detail={
+            "code": "fulltext_source_mismatch",
+            "message": "PDF does not match the registered source. Please upload the original again.",
+        })
     # U5-P6：inline PDF 的文件名同样走「ASCII 回退 + 百分号编码 UTF-8」双写
     # （对齐 download_import_file 的既有正确写法），中文文献键不再 500。
     display_name = clean_upload_name(meta.filename, "document.pdf")
@@ -10334,6 +10344,7 @@ def fulltext_pdf(task_id: str, zotero_key: str, screener: str | None = None,
         content=data,
         media_type="application/pdf",
         headers={
+            "X-PDF-SHA256": source,
             "Content-Disposition": (
                 f"inline; filename=\"{ascii_name}\"; "
                 f"filename*=UTF-8''{quote(display_name, safe='')}"
@@ -10495,7 +10506,7 @@ def add_highlights(task_id: str, body: HighlightsIn, screener: str | None = None
         db = _screener_db(info, screener or user["username"], ensure=False)
         payload_id, payload_sha = member_request_fingerprint(
             x_request_id, {"task_id": info.task_id, "stage": "fulltext",
-                           "route": "highlights-add", "body": body.model_dump()})
+                           "route": "highlights-add", "body": body.model_dump(exclude_none=True)})
 
         def writer(ctx):
             conn = borrowed_target_conn(ctx)
@@ -10504,8 +10515,11 @@ def add_highlights(task_id: str, body: HighlightsIn, screener: str | None = None
             from coscreen.fulltext import add_highlight_rects
 
             try:
-                count = add_highlight_rects(ctx.actor_db, body.zotero_key,
-                                            events, conn=conn)
+                count = add_highlight_rects(ctx.actor_db, body.zotero_key, events,
+                                            conn=conn, source_sha256=body.source_sha256)
+            except HighlightSourceChanged as exc:
+                raise HTTPException(409, detail={
+                    "code": "fulltext_source_mismatch", "message": str(exc)}) from exc
             except ValueError as exc:
                 raise _bad(exc) from exc
             except sqlite3.IntegrityError as exc:
@@ -10537,7 +10551,11 @@ def add_highlights(task_id: str, body: HighlightsIn, screener: str | None = None
         try:
             from coscreen.fulltext import add_highlight_rects
 
-            count = add_highlight_rects(db, body.zotero_key, events)
+            count = add_highlight_rects(db, body.zotero_key, events,
+                                        source_sha256=body.source_sha256)
+        except HighlightSourceChanged as exc:
+            raise HTTPException(409, detail={
+                "code": "fulltext_source_mismatch", "message": str(exc)}) from exc
         except ValueError as exc:
             raise _bad(exc) from exc
         except sqlite3.IntegrityError as exc:
