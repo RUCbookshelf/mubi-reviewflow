@@ -511,12 +511,12 @@ body[data-workspace="arbitration"] > .footer {
 
 /* Conflict adjudication. The side column keeps its width when filters replace the decision. */
 #rf-arbitration-top, #rf-arbitration-reader [hidden] {display:none!important}
-:root:not([data-theme=dark]) :is(#rf-arbitration-reader,.rf-screening-desk,.rf-tags-dialog:not(.arb-tag-manager)) {
+:root:not([data-theme=dark]):not([data-rf-theme]) :is(#rf-arbitration-reader,.rf-screening-desk,.rf-tags-dialog:not(.arb-tag-manager)) {
   --surface:#fffefa;--ink:#143532;--dim:#5d706f;--border:#d6dfda;
   --primary:#17594e;--primary-light:#e0eee8;--primary-dark:#114c43;
   --arb-panel:#fff;--arb-rule:#e2e8e5;--arb-muted:#f6f8f7;--arb-input:#bccbc6;--arb-disabled:#dfe9e5;
 }
-:root:not([data-theme=dark]) #appMain > .view:has(> :is(#rf-arbitration-reader,.rf-screening-desk).on) {
+:root:not([data-theme=dark]):not([data-rf-theme]) #appMain > .view:has(> :is(#rf-arbitration-reader,.rf-screening-desk).on) {
   background:var(--arb-bg,#f5f5f0);
 }
 :is(#rf-arbitration-reader,.rf-screening-desk) {
@@ -887,13 +887,12 @@ body[data-workspace="arbitration"] > .footer {
 }
 :is(#arbitrationQueueToggle,.sd-corners .rf-reading-toggle) svg { left: 8px; }
 :is(#arbitrationConditionsToggle,.sd-corners .rf-reading-conditions-toggle) svg { right: 8px; }
-:is(#rf-arbitration-card,.rf-screening-desk) .rf-corner.has-filters {background:var(--primary);color:var(--surface)}
 :is(#rf-arbitration-card,.rf-screening-desk) .rf-corner:hover {
   background: color-mix(in srgb, var(--primary) 22%, var(--surface));
 }
-:is(#rf-arbitration-card,.rf-screening-desk) .rf-corner[aria-expanded="true"] {
+:is(#rf-arbitration-card,.rf-screening-desk) .rf-corner:is(.has-filters,[aria-expanded="true"]) {
   background: var(--primary);
-  color: var(--surface);
+  color: var(--on-primary,var(--surface));
 }
 :is(#rf-arbitration-card,.rf-screening-desk) .rf-corner:focus-visible {
   outline: none;
@@ -931,7 +930,7 @@ body[data-workspace="arbitration"] > .footer {
 }
 .rf-tags-dialog:not(.arb-tag-manager) .rf-tags-new-group button[type=submit] {
   display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:6px 14px;
-  background:var(--primary);color:var(--surface);border:0;max-width:100%;overflow-wrap:anywhere
+  background:var(--primary);color:var(--on-primary,var(--surface));border:0;max-width:100%;overflow-wrap:anywhere
 }
 .rf-tags-dialog:not(.arb-tag-manager) .rf-tags-new-group button[type=submit]::before {
   content:"";flex:none;width:14px;height:14px;

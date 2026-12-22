@@ -4,6 +4,102 @@ const {chromium} = require(process.env.REVIEWFLOW_PLAYWRIGHT || 'playwright');
 const {register, inviteCoders, businessRole, importReferences, articleKeys, decideAll, must, http, nav, openAs, pickTask, shot, pageErrors} =
   require('./test_218_arbitration_workspace_browser.cjs');
 
+async function checkReaderThemes(page,stage) {
+  const mismatches = await page.evaluate(async stage => {
+    const root = document.documentElement;
+    const original = [root.dataset.theme,RFThemeSuites.selected];
+    const corner = document.querySelector('#'+stage+'ConditionsToggle');
+    const submit = document.querySelector('.rf-tags-new-group button[type=submit]');
+    const errors = [];
+    for (const {id} of RFThemeSuites.themes) for (const mode of ['light','dark']) {
+      RFThemeSuites.select(id,false);
+      setTheme(mode);
+      const palette = getComputedStyle(id==='default' ? corner : root);
+      const swatch = document.createElement('span').style;
+      const expect = (node,property,name) => {
+        swatch.color = palette.getPropertyValue(name);
+        const value = getComputedStyle(node)[property];
+        if (value !== swatch.color) errors.push({id,mode,property,name,value,expected:swatch.color});
+      };
+      // A suite change can replace an in-flight color transition on the next frame.
+      await new Promise(requestAnimationFrame);
+      for (const node of [corner,submit,submit.closest('dialog')]) {
+        for (const animation of node.getAnimations()) if (animation instanceof CSSTransition) animation.finish();
+      }
+      expect(corner,'backgroundColor','--primary-light');
+      expect(corner,'color','--primary-dark');
+      expect(submit,'backgroundColor','--primary');
+      expect(submit,'color','--on-primary');
+      expect(submit.closest('dialog'),'backgroundColor','--surface');
+    }
+    RFThemeSuites.select(original[1],false);
+    setTheme(original[0]);
+    return errors;
+  },stage);
+  assert.deepEqual(mismatches,[]);
+}
+
+async function checkCompletedCard(browser,token) {
+  const {task_id:id} = await must('/api/tasks',{method:'POST',token,body:{name:'Last paper'}});
+  await importReferences(token,id,'TY  - JOUR\nTI  - Last paper\nPY  - 2025\nER  -\n','last.ris');
+  const page = await openAs(browser,token,{viewport:{width:1530,height:989}});
+  try {
+    await pickTask(page,id);
+    await nav(page,'screen');
+    const list = page.locator('#rf-reading-list-screen');
+    const funnel = page.locator('#screenConditionsToggle');
+    const checkCorner = async selector => {
+      const card = await page.locator(selector).boundingBox();
+      const button = await funnel.boundingBox();
+      assert.ok(Math.abs(card.y-button.y)<2 && Math.abs(card.x+card.width-button.x-button.width)<2,
+        selector+' funnel should meet the top right corner: '+JSON.stringify({card,button}));
+    };
+    await page.locator('#btnInc:enabled').waitFor();
+    if (!await list.isVisible()) await page.locator('#screenQueueToggle').click();
+    await list.waitFor();
+    await checkCorner('#scrBody .sd-paper');
+    await page.locator('#btnInc').click();
+    await page.locator('#scrBody > h3').waitFor();
+    await page.locator('#toasts .toast').first().waitFor({state:'hidden'});
+    await shot(page,'screen-complete');
+    await checkCorner('#scrBody');
+    const checkCompletionTheme = async expanded => {
+      await page.waitForFunction(()=>Array.from(document.querySelectorAll('#scrCard .rf-corner'))
+        .every(node=>!node.getAnimations().length));
+      const colors = await funnel.evaluate((button,open)=>{
+        const root = getComputedStyle(document.documentElement);
+        const swatch = document.createElement('span').style;
+        const rgb = name => { swatch.color = root.getPropertyValue(name); return swatch.color; };
+        const style = getComputedStyle(button);
+        return {
+          actual:[getComputedStyle(document.querySelector('#scrBody')).backgroundColor,style.backgroundColor,style.color],
+          expected:[rgb('--surface'),rgb(open?'--primary':'--primary-light'),rgb(open?'--on-primary':'--primary-dark')]
+        };
+      },expanded);
+      assert.deepEqual(colors.actual,colors.expected);
+    };
+    await page.evaluate(()=>RFThemeSuites.select('minimal',false));
+    await checkCompletionTheme(false);
+    await shot(page,'screen-complete-minimal');
+    await funnel.click();
+    await page.locator('#rf-reading-conditions-screen').waitFor();
+    await checkCorner('#scrBody');
+    await page.evaluate(()=>setTheme('dark'));
+    await checkCompletionTheme(true);
+    await shot(page,'screen-complete-dark-filters');
+    await page.locator('#rf-reading-conditions-screen .arb-back').click();
+    await list.locator('.sd-close-list').click();
+    await list.waitFor({state:'hidden'});
+    await checkCorner('#scrBody');
+    await page.setViewportSize({width:1024,height:720});
+    await checkCorner('#scrBody');
+    await page.locator('#screenQueueToggle').click();
+    await list.locator('.rf-reading-record').first().click();
+    await page.locator('#scrBody .sd-inspector').waitFor();
+    await checkCorner('#scrBody .sd-paper');
+  } finally { await page.context().close(); }
+}
+
 async function screeningDesk() {
   const {token,user_id:ownerId} = await register('screenreader');
   const {task_id:id} = await must('/api/tasks', {method:'POST',token,body:{name:'Reading practice'}});
@@ -54,6 +150,7 @@ async function screeningDesk() {
     await must(task+'/article-tags/groups',{method:'POST',token,body:group});
   const browser = await chromium.launch();
   try {
+    await checkCompletedCard(browser,token);
     const page = await openAs(browser,token,{viewport:{width:1285,height:989}});
     page.setDefaultTimeout(6000);
     await pickTask(page,id);
@@ -121,6 +218,7 @@ async function screeningDesk() {
       assert.ok(Math.abs(fieldBox.y-createBox.y) < 1);
       assert.notEqual(await create.evaluate(el => getComputedStyle(el).backgroundColor),
         await manager.evaluate(el => getComputedStyle(el).backgroundColor));
+      await checkReaderThemes(page,stage);
       await shot(page,stage+'-tag-manager');
       await dismiss.click();
       const tags = at(section+' .rf-tags-group').nth(1).locator('input');

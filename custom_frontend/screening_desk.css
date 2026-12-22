@@ -133,6 +133,8 @@ body:not(.rf-screen-focus) #appMain .rf-screening-desk .rf-reading-workspace:has
 #appMain .rf-screening-desk #scrScreeningNotice:not([hidden]) ~ #scrBody > .sd-inspector {
   position:absolute;inset-block:0;inset-inline-end:0;inline-size:var(--sd-rail);
 }
+/* Completion and empty cards fill the space normally shared with the inspector. */
+#appMain .rf-screening-desk #scrCard:not(:has(.sd-inspector)) {--sd-reserve:0px}
 #appMain .rf-screening-desk #scrBody:not(:has(.sd-paper)) {
   display:flex;flex-direction:column;align-items:center;justify-content:center;
   padding:44px 30px;background:var(--surface);border:1px solid var(--border);border-radius:13px
