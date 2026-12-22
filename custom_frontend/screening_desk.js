@@ -41,9 +41,12 @@
     close.textContent = '×';
     const back = button('arb-back', () => { view.conditions.close(); filterToggle.focus(); });
     const actions = el('div',{class:'sd-back'},back);
-    const title = el('strong'), waiting = el('span'), skipped = el('span');
-    const stats = el('div',{class:'arb-stats',role:'status'},title,waiting,skipped);
-    const progress = el('progress',{});
+    const title = el('strong',{class:'sd-own'}), team = el('strong',{class:'sd-team',hidden:''});
+    const waiting = el('span'), skipped = el('span');
+    const stats = el('div',{class:'arb-stats',role:'status'},title,team,waiting,skipped);
+    const progress = el('progress',{class:'sd-own'});
+    const teamProgress = el('progress',{class:'sd-team',hidden:''});
+    const track = el('div',{class:'sd-track'},progress,teamProgress);
     const position = el('span',{'aria-live':'polite',dir:'ltr'});
     const status = el('span',{class:'sd-state'});
     const caption = el('div',{class:'arb-caption sd-heading'},el('h3',{}),status);
@@ -103,7 +106,7 @@
       size.addEventListener('change', () => { page.dataset.arbSize = size.value; });
     }
     const toolbar = el('div',{class:'arb-toolbar sd-summary'},
-      el('div',{class:'arb-summary'},stats,extras),progress);
+      el('div',{class:'arb-summary'},stats,extras),track);
     const command = el('div',{class:'arb-navigation sd-command'},nav);
     function move(node, target, before = null) {
       if (!node || !node.parentNode) return;
@@ -125,6 +128,31 @@
       }
     }
 
+    function renderProgress() {
+      const total = rows.length;
+      const shared = WorkflowControls.settings()?.task_kind === 'team';
+      const counts = view.ready && view.scope === source.scope() && WorkflowControls.screeningProgress(stage);
+      // Team settlement alone does not mean this reader submitted a decision.
+      const done = rows.filter(row=>shared ? row.state==='include' || row.state==='exclude' : !pending(row)).length;
+      label(title,T(shared ? 'desk.personalCount' : 'desk.screenDone',done,total));
+      progress.max = total || 1;
+      progress.value = done;
+      progress.setAttribute('aria-label',title.textContent);
+      const paired = !!(shared && counts);
+      toolbar.classList.toggle('sd-counted',!!counts);
+      toolbar.classList.toggle('sd-paired',paired);
+      team.hidden = teamProgress.hidden = !paired;
+      if (paired) {
+        label(team,T('desk.teamCount',counts.completed,counts.total));
+        teamProgress.max = counts.total || 1;
+        teamProgress.value = counts.completed;
+        teamProgress.setAttribute('aria-label',team.textContent);
+      }
+    }
+    document.addEventListener('reviewflow:screening-progress',event=>{
+      if (active && event.detail.stage === stage) renderProgress();
+    });
+
     function update() {
       if (!active) return;
       keyLabels();
@@ -136,12 +164,9 @@
       next = rows.findIndex((row,i) => i > index && pending(row));
       if (next < 0) next = rows.findIndex((row,i) => i < index && pending(row));
       const total = rows.length, left = rows.filter(pending).length;
-      label(title,T('desk.screenDone',total-left,total));
+      renderProgress();
       label(waiting,T('desk.screenPending',left));
       label(skipped,T('desk.screenSkipped',rows.filter(row => row.state==='skip').length));
-      progress.max = total || 1;
-      progress.value = total-left;
-      progress.setAttribute('aria-label',title.textContent);
       label(position,(index < 0 ? '–' : index+1)+' / '+total);
       const state = rows[index]?.state;
       label(status,T(({skip:'reading.skipped', include:'纳入', exclude:'排除', completed:'已完成'})[state] || 'desk.screenWaiting'));
@@ -266,6 +291,7 @@
         const inspector = find('.ft-decide');
         inspector.prepend(caption);
         inspector.append(footer);
+        move(find('#ftScreeningNotice'),reading,reading.firstChild);
         move(find('#ftDocTitle'),reference);
         reference.prepend(corners);
         find('.ft-layout').prepend(reference);

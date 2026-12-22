@@ -644,10 +644,21 @@
     if(stage!=='coding')placeQueueScopes();
     return host;
   }
-  function queueIndicator(host, selector) {
+  // Only accepted queue/count responses reach this point. Loading, errors and
+  // task switches clear the desktop counts, while a local skip only updates its hint.
+  W.screeningProgress = stage => {
+    const entry = headerScopes.get(stage)?.progress;
+    return entry && entry.scope === scope() && entry.source === selected[stage] &&
+      entry.ticket === progressApplied[stage] ? entry.counts : null;
+  };
+  function queueIndicator(host, selector, counts = null) {
+    const stage = host.dataset.stage, header = headerScopes.get(stage);
+    if (header && selector === '.wf-scope-progress') {
+      header.progress = counts && {scope:scope(), source:selected[stage], ticket:progressApplied[stage], counts};
+      document.dispatchEvent(new CustomEvent('reviewflow:screening-progress',{detail:{stage}}));
+    }
     // The desktop screening layout can move these indicators into Decision History.
-    return headerScopes.get(host.dataset.stage)?.controls.querySelector(selector) ||
-      host.closest('section[data-p]').querySelector(selector);
+    return header?.controls.querySelector(selector) || host.closest('section[data-p]').querySelector(selector);
   }
   function showSkipPending(stage, host, result) {
     const hint = queueIndicator(host, '.wf-skip-pending');
@@ -693,7 +704,7 @@
       if(progressTicket>=progressApplied[stage]&&progressModeCurrent(stage,evidenceOnly)){
         progressApplied[stage]=progressTicket;
         // 团队任务的范围行数的是全队已封存的篇数，与本人的进度标签不同口径，文案写明「全队」。
-        const p=result.scope_progress;queueIndicator(host, '.wf-scope-progress').textContent=T(evidenceOnly?'Evidence scope: {0} / {1} requirements complete':policy.task_kind==='team'?'Scope: team complete {0} / {1}':'Scope: {0} / {1} complete',p.completed,p.total);
+        const p=result.scope_progress;queueIndicator(host, '.wf-scope-progress',p).textContent=T(evidenceOnly?'Evidence scope: {0} / {1} requirements complete':policy.task_kind==='team'?'Scope: team complete {0} / {1}':'Scope: {0} / {1} complete',p.completed,p.total);
         showSkipPending(stage,host,result);
       }
       host.querySelector('.wf-readonly').textContent=result.paused?T('Paused — saved work is read-only.'):'';
@@ -724,7 +735,7 @@
     if(current!==scope()||source!==selected[stage]||ticket<progressApplied[stage]||!progressModeCurrent(stage,false))return;
     progressApplied[stage]=ticket;
     const host=tools(stage),p=result.scope_progress;
-    queueIndicator(host, '.wf-scope-progress').textContent=T(settings?.task_kind==='team'?'Scope: team complete {0} / {1}':'Scope: {0} / {1} complete',p.completed,p.total);
+    queueIndicator(host, '.wf-scope-progress',p).textContent=T(settings?.task_kind==='team'?'Scope: team complete {0} / {1}':'Scope: {0} / {1} complete',p.completed,p.total);
     showSkipPending(stage,host,result);
   };
   W.decorateStage=stage=>{

@@ -1,11 +1,11 @@
 'use strict';
 const assert = require('node:assert/strict');
 const {chromium} = require(process.env.REVIEWFLOW_PLAYWRIGHT || 'playwright');
-const {register, inviteCoders, importReferences, articleKeys, decideAll, must, http, nav, openAs, pickTask, shot, pageErrors} =
+const {register, inviteCoders, businessRole, importReferences, articleKeys, decideAll, must, http, nav, openAs, pickTask, shot, pageErrors} =
   require('./test_218_arbitration_workspace_browser.cjs');
 
 async function screeningDesk() {
-  const {token} = await register('screenreader');
+  const {token,user_id:ownerId} = await register('screenreader');
   const {task_id:id} = await must('/api/tasks', {method:'POST',token,body:{name:'Reading practice'}});
   const task = '/api/tasks/' + id;
   const records = ['Spaced retrieval and delayed word recall in online tutorials',
@@ -34,12 +34,15 @@ async function screeningDesk() {
   assert.equal((await put(probe,'evidence','',1)).status,200);
   assert.equal((await put(probe,'note','Old browser data',0)).status,409);
   const team = await must('/api/tasks',{method:'POST',token,body:{name:'Private annotations'}});
-  await importReferences(token,team.task_id,'TY  - JOUR\nTI  - Individual readings\nER  -\n','team.ris');
-  const [teamKey] = await articleKeys(token,team.task_id,1);
+  await importReferences(token,team.task_id,records.map(title=>'TY  - JOUR\nTI  - '+title+'\nER  -\n').join('\n'),'team.ris');
+  const teamKeys = await articleKeys(token,team.task_id,4);
+  const [teamKey] = teamKeys;
   const personalPath = '/api/tasks/'+team.task_id+'/reading-personal/screen?zotero_key='+encodeURIComponent(teamKey);
   assert.equal((await put(personalPath,'note','owner only',0)).status,200);
   assert.equal((await put(personalPath,'evidence','owner quote',0)).status,200);
-  await inviteCoders(token,team.task_id,[other]);
+  const colleague = await register('colleague');
+  await businessRole(token,team.task_id,ownerId,'reconciler');
+  await inviteCoders(token,team.task_id,[other,colleague]);
   const member = {token:other.token};
   assert.deepEqual(await must(personalPath,member),{note:'',evidence:'',note_version:0,evidence_version:0});
   await must(personalPath,{...member,method:'PUT',body:{field:'note',text:'reader only',version:0}});
@@ -129,9 +132,9 @@ async function screeningDesk() {
     assert.ok(await at('#rf-screen-note').isHidden());
     await click('#scrBody .arb-note .arb-fold');
     assert.equal(await at('#rf-screen-note').inputValue(),'First reader note');
-    const checkPanelAlignment = async (selector, expected = null) => {
+    const checkPanelAlignment = async (selector, expected = null, pageName = 'screen') => {
       const panel = await box(selector);
-      const left = await box('#rf-reading-list-screen');
+      const left = await box('#rf-reading-list-'+pageName);
       assert.ok(Math.abs(left.y-panel.y)<1 && Math.abs(left.height-panel.height)<1,
         selector+' must match the list: '+JSON.stringify({left,panel}));
       if (expected) for (const key of ['x','y','width','height'])
@@ -192,7 +195,8 @@ async function screeningDesk() {
     assert.equal(await title(),second,'the keyboard and the toolbar follow the same queue');
     await click(screen+'.sd-prev');
     await page.waitForFunction(t => document.querySelector('#scrBody .scr-title-text')?.textContent === t, current);
-    assert.equal(await at(screen+'.arb-stats strong').innerText(),'已筛选 2 / 4');
+    assert.equal(await at(screen+'.sd-summary progress:visible').count(),1);
+    assert.equal(await at(screen+'.arb-stats strong.sd-own').innerText(),'已筛选 2 / 4');
     await visible('#rf-screen-note:enabled');
     assert.equal(await at('#rf-screen-note').inputValue(),'First reader note');
     assert.equal(await at('#rf-screen-evidence').inputValue(),excerpt);
@@ -211,11 +215,11 @@ async function screeningDesk() {
     await checked('/work-queue/screen/skip',()=>page.keyboard.press('2'));
     await page.waitForFunction(first => document.querySelector('#scrBody .scr-title-text')?.textContent !== first &&
       !!document.querySelector('#btnSkip:not(:disabled)'), current);
-    assert.equal(await at(screen+'.arb-stats strong').innerText(),'已筛选 2 / 4');
+    assert.equal(await at(screen+'.arb-stats strong.sd-own').innerText(),'已筛选 2 / 4');
     assert.match(await at(screen+'.arb-stats').innerText(),/其中跳过 1/);
     await checked('/work-queue/screen/skip',()=>click('#btnSkip'));
     await page.waitForFunction(() => S.screenSkippedKeys.size === 2 && !document.querySelector('#scrBody[aria-busy=true]'));
-    assert.equal(await at(screen+'.arb-stats strong').innerText(),'已筛选 2 / 4');
+    assert.equal(await at(screen+'.arb-stats strong.sd-own').innerText(),'已筛选 2 / 4');
     const list = '#rf-reading-list-screen';
     if (!(await at(list).isVisible())) await click('#screenQueueToggle');
     await at(list+' select').first().selectOption('skip');
@@ -267,19 +271,36 @@ async function screeningDesk() {
     await at('#toasts .toast').first().waitFor({state:'hidden'});
     await visible('#rf-fulltext-note:enabled');
     await shot(page,'fulltext');
+    assert.equal(await page.locator('.wf-scope-progress:visible').count(),0);
     await checkHeader('fulltext');
+    const normalTitle = await box(full+'.sd-reference');
+    const fullInspector = await checkPanelAlignment(full+'.ft-decide',null,'fulltext');
+    assert.ok(Math.abs(normalTitle.y-fullInspector.y)<1,'no space is reserved for a hidden notice');
+    await page.evaluate(()=>{ S.screeningEnabled = false; syncScreeningNotices(); });
+    const fullNotice = await box('#ftScreeningNotice');
+    const fullTitle = await box(full+'.sd-reference');
+    assert.ok(Math.abs(fullNotice.x-fullTitle.x)<1 && Math.abs(fullNotice.width-fullTitle.width)<1,
+      'the full-text notice belongs above the title only: '+JSON.stringify({fullNotice,fullTitle}));
+    assert.ok(Math.abs(fullNotice.y-fullInspector.y)<1);
+    assert.ok(Math.abs((fullTitle.y-fullNotice.y)-(corner.y-notice.y))<1,'both stages keep the same notice spacing');
+    await checkPanelAlignment(full+'.ft-decide',fullInspector,'fulltext');
+    await shot(page,'fulltext-notice');
     await click('#pdfNext');
     await page.waitForFunction(()=>document.querySelector('#pdfPageNum').textContent.trim() === '2 / 2');
     const zoom = await at('#pdfZoomLevel').innerText();
     await shot(page,'pdf');
     await click('#ftSideToggle');
     await visible('#ftSide');
+    await checkPanelAlignment('#ftSide',fullInspector,'fulltext');
     await sameWidth('#pdfStage',stage.width);
     assert.ok(await at('#ftSkip').isHidden());
     await at('#toasts .toast').first().waitFor({state:'hidden'});
     await shot(page,'annotations');
     await click('#fulltextConditionsToggle');
     await visible('#rf-reading-conditions-fulltext');
+    await checkPanelAlignment('#rf-reading-conditions-fulltext',fullInspector,'fulltext');
+    assert.ok(Math.abs((await box('#ftScreeningNotice')).x-fullNotice.x)<1);
+    await shot(page,'fulltext-notice-filters');
     await at('#ftSide').waitFor({state:'hidden'});
     await sameWidth('#pdfStage',stage.width);
     await click('#rf-reading-conditions-fulltext .arb-back');
@@ -287,6 +308,8 @@ async function screeningDesk() {
     await sameWidth('#pdfStage',stage.width);
     assert.equal((await at('#pdfPageNum').innerText()).trim(),'2 / 2');
     assert.equal(await at('#pdfZoomLevel').innerText(),zoom);
+    await page.evaluate(enabled=>{ S.screeningEnabled = enabled; syncScreeningNotices(); },restoreAccess);
+    assert.ok(Math.abs((await box(full+'.sd-reference')).y-normalTitle.y)<1);
     await click('#pdfPrev');
     await page.waitForFunction(()=>document.querySelector('#pdfPageNum').textContent.trim() === '1 / 2');
     await shot(page,'pdf-return');
@@ -319,13 +342,13 @@ async function screeningDesk() {
     await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(t=>document.querySelector('#ftDocTitle').innerText === t,firstFull);
     await visible('#pdfViewerEl .page[data-page-number="1"] canvas');
-    assert.equal(await at(full+'.arb-stats strong').innerText(),'已筛选 0 / 2');
+    assert.equal(await at(full+'.arb-stats strong.sd-own').innerText(),'已筛选 0 / 2');
     await visible('#rf-fulltext-note:enabled');
     assert.equal(await at('#rf-fulltext-note').inputValue(),sharedNote);
     assert.match(await at('#rf-fulltext-evidence').inputValue(),/Language learning/);
     await checked('/work-queue/fulltext/skip',()=>click('#ftSkip'));
     await page.waitForFunction(()=>S.ftSkippedKeys.size === 1);
-    assert.equal(await at(full+'.arb-stats strong').innerText(),'已筛选 0 / 2');
+    assert.equal(await at(full+'.arb-stats strong.sd-own').innerText(),'已筛选 0 / 2');
     await page.setViewportSize({width:800,height:900});
     await at(full+'.sd-command').waitFor({state:'detached'});
     await visible('#ftInc');
@@ -375,6 +398,66 @@ async function screeningDesk() {
       if (lang === 'en') assert.equal(await at('#btnInc').getAttribute('aria-label'),'1 Include');
       await shot(page,'screen-'+lang);
     }
+    // Two readers agree on two papers, while only one has read the third.
+    await decideAll(other.token,team.task_id,teamKeys.slice(0,3),'/decisions','include');
+    await decideAll(colleague.token,team.task_id,teamKeys.slice(0,2),'/decisions','include');
+    const teamPage = await openAs(browser,other.token,{viewport:{width:1285,height:989}});
+    teamPage.setDefaultTimeout(6000);
+    await pickTask(teamPage,team.task_id);
+    const headers = new Map();
+    const checkTeamProgress = async (stage,own,total) => {
+      const root = teamPage.locator('section[data-p="'+stage+'"] .sd-summary');
+      const queue = await must('/api/tasks/'+team.task_id+'/work-queue/'+stage+'?view=counts',member);
+      const settled = queue.scope_progress;
+      assert.equal(settled.total,total);
+      await root.locator('strong.sd-team').filter({hasText:'全队 '+settled.completed+' / '+total}).waitFor({state:'visible'});
+      assert.equal(await root.locator('strong.sd-own').innerText(),'个人 '+own+' / '+total);
+      assert.equal(await root.locator('strong.sd-team').innerText(),'全队 '+settled.completed+' / '+total);
+      const bands = await root.locator('progress:visible').evaluateAll(nodes=>nodes.map(node=>{
+        const {x,y,width,height} = node.getBoundingClientRect();
+        return {x,y,width,height,value:node.value,max:node.max,color:getComputedStyle(node).getPropertyValue('--sd-fill')};
+      }));
+      assert.equal(bands.length,2);
+      const [mine,all] = bands;
+      assert.deepEqual([mine.value,mine.max,all.value,all.max],[own,total,settled.completed,total]);
+      assert.equal(mine.x,all.x);
+      assert.equal(mine.width,all.width);
+      assert.ok(all.y>=mine.y+mine.height && all.y-mine.y-mine.height<=1);
+      assert.notEqual(mine.color,all.color);
+      assert.equal(await teamPage.locator('.wf-scope-progress:visible').count(),0);
+      const layout = await root.evaluate(node => {
+        const page = node.closest('section[data-p]');
+        return ['.arb-summary','.sd-track','.sd-prev','.sd-next','.sd-pending'].map(selector=>{
+          const {x,y,width,height} = page.querySelector(selector).getBoundingClientRect();
+          return [x,y,width,height].map(Math.round);
+        });
+      });
+      const width = teamPage.viewportSize().width;
+      if (!headers.has(width)) headers.set(width,layout);
+      assert.deepEqual(layout,headers.get(width),'both stages align status, progress and pagination at '+width);
+      return settled.completed;
+    };
+    await nav(teamPage,'screen');
+    assert.equal(await checkTeamProgress('screen',3,4),2);
+    await shot(teamPage,'team-screen');
+    await teamPage.setViewportSize({width:1024,height:720});
+    await teamPage.locator('section[data-p=screen] .wf-screen-scope').waitFor({state:'visible'});
+    assert.equal(await checkTeamProgress('screen',3,4),2);
+    await shot(teamPage,'team-screen-1024');
+    await teamPage.setViewportSize({width:1285,height:989});
+    await teamPage.locator('.top .wf-screen-scope').waitFor({state:'visible'});
+    await decideAll(colleague.token,team.task_id,[teamKeys[2]],'/decisions','include');
+    await teamPage.evaluate(()=>WorkflowControls.updateProgress('screen'));
+    assert.equal(await checkTeamProgress('screen',3,4),3);
+    await decideAll(other.token,team.task_id,[teamKeys[0]],'/stage2/decisions','include');
+    await nav(teamPage,'fulltext');
+    assert.equal(await checkTeamProgress('fulltext',1,3),0);
+    await shot(teamPage,'team-fulltext');
+    await teamPage.setViewportSize({width:1024,height:720});
+    await teamPage.locator('section[data-p=fulltext] .wf-screen-scope').waitFor({state:'visible'});
+    assert.equal(await checkTeamProgress('fulltext',1,3),0);
+    await shot(teamPage,'team-fulltext-1024');
+    await teamPage.close();
     assert.deepEqual(pageErrors,[]);
     console.log(JSON.stringify({checks:1,failed:0}));
   } finally { await browser.close(); }
