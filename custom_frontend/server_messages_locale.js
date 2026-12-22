@@ -1860,12 +1860,12 @@
          'Исти таг не може истовремено да се стави и скине.', '같은 태그를 동시에 달고 지울 수는 없습니다.']},
 
     {keys: ['article_tags.selection_invalid'],
-     ev: 'custom_backend/article_tags_api.py:333-334',
-     s: ['建组时请选择多选或单选。', 'Choose multi-select or single-select when creating a tag group.',
-         'Choisissez choix multiple ou choix unique à la création d’un groupe d’étiquettes.', 'При создании группы тегов выберите множественный или одиночный выбор.',
-         'Al crear un grupo de etiquetas, elija selección múltiple o única.', 'タググループを作成するときは、複数選択か単一選択を選んでください。',
-         'Ao criar um grupo de etiquetas, escolha seleção múltipla ou única.', 'Wählen Sie beim Erstellen einer Tag-Gruppe Mehrfach- oder Einfachauswahl.',
-         'При прављењу групе тагова изаберите вишеструки или једноструки избор.', '태그 그룹을 만들 때는 다중 선택 또는 단일 선택을 고르세요.']},
+     ev: 'custom_backend/article_tags_api.py:643-644',
+     s: ['标签组设置无效。', 'Invalid tag group settings.',
+         'Les paramètres du groupe d’étiquettes sont incorrects.', 'Недопустимые настройки группы тегов.',
+         'La configuración del grupo de etiquetas no es válida.', 'タググループの設定が無効です。',
+         'As configurações do grupo de etiquetas são inválidas.', 'Die Einstellungen der Tag-Gruppe sind ungültig.',
+         'Подешавања групе тагова нису важећа.', '태그 그룹 설정이 올바르지 않습니다.']},
 
     {keys: ['article_tags.group_name_invalid'], aliasOnly: true,
      ev: 'custom_backend/article_tags_api.py:346-348（f-string 渲染，params.max_chars）',
@@ -1962,14 +1962,6 @@
          'Algunas etiquetas no se pueden aplicar ahora: pueden estar desactivadas o no pertenecer a esta tarea.', '一部のタグは今つけられません。無効になっているか、このタスクに属していない可能性があります。',
          'Algumas etiquetas não podem ser aplicadas agora: podem estar desativadas ou não pertencer a esta tarefa.', 'Einige Tags lassen sich gerade nicht anwenden: Sie sind vielleicht deaktiviert oder gehören nicht zu dieser Aufgabe.',
          'Неке тагове тренутно није могуће поставити: могу бити искључени или не припадају овом задатку.', '일부 태그는 지금 달 수 없습니다. 비활성화되었거나 이 작업에 속하지 않았을 수 있습니다.']},
-
-    {keys: ['article_tags.single_conflict'],
-     ev: 'custom_backend/article_tags_api.py:763-766',
-     s: ['单选的标签组一次只能打一个标签。', 'A single-select tag group can hold only one tag at a time.',
-         'Un groupe d’étiquettes à choix unique ne peut recevoir qu’une seule étiquette à la fois.', 'В группу тегов с одиночным выбором можно поставить только один тег за раз.',
-         'Un grupo de etiquetas de selección única solo puede llevar una etiqueta a la vez.', '単一選択のタググループには、一度に 1 つのタグしかつけられません。',
-         'Um grupo de etiquetas de seleção única só pode receber uma etiqueta de cada vez.', 'Eine Tag-Gruppe mit Einfachauswahl kann jeweils nur einen Tag erhalten.',
-         'У групу тагова са једноструким избором може се поставити само један таг одједном.', '단일 선택 태그 그룹에는 한 번에 하나의 태그만 달 수 있습니다.']},
 
     /* ======== 团队裁决与更正已生效裁决：清点接口（correction-inventory）
        在接口清理中保留，会发下面四个键；其余 team.arbitration_* 闸门键只给
