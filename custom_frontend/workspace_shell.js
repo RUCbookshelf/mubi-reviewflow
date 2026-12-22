@@ -144,7 +144,8 @@
        才追上。把 stageLast 快照并入渲染键，阶段记忆一变就重画。 */
     const arbitrationAvailable=window.RFArbitrationReader?.available() === true;
     if(!arbitrationAvailable&&stageLast.screening==='arbitration')delete stageLast.screening;
-    const key=JSON.stringify([route,RFLang.get(),stageLast]);
+    const joined=window.RFArbitrationHub?.enabled()===true;
+    const key=JSON.stringify([route,RFLang.get(),stageLast,joined]);
     const teamAvailable=window.AnalysisRobShared?.teamEntry?.() === true;
     if(key===lastRenderKey&&arbitrationAvailable===lastArbitrationAvailable&&teamAvailable===lastTeamAvailable)return;
     lastTeamAvailable=teamAvailable;
@@ -157,7 +158,8 @@
         return {label:item.label,route:{page:target.id},current:item.id===stage.id,title:T('将前往：{0}',T(target.label))};
       })});
     }
-    const siblings=page.stage?registry.siblings(page.id).filter(item=>item.id!=='arbitration'||arbitrationAvailable):[];
+    const siblings=page.stage?registry.siblings(page.id).filter(item=>
+      (!joined||item.id!=='merge')&&(item.id!=='arbitration'||arbitrationAvailable)):[];
     makeLevel({id:'page',label:page.label,route:{page:page.id},current:!route.group,menuLabel:'切换同级页面',items:siblings.length>1?siblings.map(item=>({label:item.label,route:{page:item.id},current:item.id===page.id})):null});
     if(page.id==='analysis'&&route.group){
       const group=registry.group(route.group);
@@ -175,6 +177,10 @@
     if(!candidate?.page)return;
     const parsed=registry.parse(registry.href(candidate));if(!parsed)return;
     const route={...parsed,...(candidate.anchor?{anchor:candidate.anchor}:{})};
+    if(route.page==='merge'&&window.RFArbitrationHub?.enabled()){
+      route.page='arbitration';
+      if(options.history===false)history.replaceState({workspace:route.page},'',registry.href(route));
+    }
     if(route.page==='arbitration'&&!window.RFArbitrationReader?.canEnter()){
       if(options.history===false)history.replaceState({workspace:S.page},'',registry.href(currentRoute()));
       return;

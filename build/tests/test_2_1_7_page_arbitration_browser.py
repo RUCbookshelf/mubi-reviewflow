@@ -66,7 +66,8 @@ class PageArbitrationBrowserTests(unittest.TestCase):
         # The port is claimed for this gate alone (no other process can bind it) and the bound
         # socket is the one the instance serves on: the instance answered here is our own.
         sock, port = _gate_instance.claim_port(SERVER_PORT)
-        server = _gate_instance.spawn(REPO, sock, data_dir)
+        # This suite explicitly compares the two 2.1.7 pages. The combined flow has its own gate.
+        server = _gate_instance.spawn(REPO, sock, data_dir, {"REVIEWFLOW_ARBITRATION_HUB": "off"})
         try:
             try:
                 _gate_instance.wait_healthy(server, port, READY_TIMEOUT)

@@ -77,6 +77,8 @@ def _healthy(port: int) -> bool:
 
 def _spawn(port: int, data_dir: Path, mode: str | None):
     env = {**os.environ, "COBOOKSHELF_DATA_DIR": str(data_dir), "PYTHONDONTWRITEBYTECODE": "1"}
+    # Exercise the original merge table and its locking contract with the unified page off.
+    env["REVIEWFLOW_ARBITRATION_HUB"] = "off"
     if mode:
         env["REVIEWFLOW_MODE"] = mode
     else:

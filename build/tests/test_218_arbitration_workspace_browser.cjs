@@ -484,7 +484,14 @@ async function nav(page, destination) {
         const node = document.querySelector(`#appMain section.page[data-p="${section}"]`);
         return !!(node && node.classList.contains('on'));
       }, `target page visible (${destination})`, { timeout: 5000, arg: destination }).catch(() => false);
-      if (shown) return;
+      if (shown) {
+        if (destination === 'arbitration' && await page.evaluate(() => window.RFArbitrationHub?.enabled())) {
+          await page.locator('#rf-arbitration-stage:enabled').waitFor({timeout:30000});
+          const tab = page.locator('[data-hub-tab=reader]:enabled');
+          if (await tab.count() && await tab.getAttribute('aria-current') !== 'page') await tab.click();
+        }
+        return;
+      }
     }
     await page.waitForTimeout(200);
   }
@@ -825,6 +832,11 @@ if (require.main === module) (async () => {
       const refetch = requests.slice(postIndex + 1).find(request =>
         request.method === 'GET' && request.url.includes('/screening-arbitrations/session?'));
       assert.ok(!refetch, 'no whole session was fetched again after the save');
+      // After the last decision the hub shows the overview for the archive check.
+      if (await page.locator('[data-hub-tab=overview][aria-current=page]').isVisible()) {
+        assert.equal(await page.locator('.ah-entry .ah-exclude').innerText(), '排除');
+        await page.locator('[data-hub-tab=reader]').click();
+      }
       /* The own reason shows up in the reasons group and filters to its row. */
       await page.locator('#arbitrationConditionsToggle').click();
       await waitFor(page, () => !!document.querySelector('#rf-reading-conditions-arbitration:not([hidden])'),

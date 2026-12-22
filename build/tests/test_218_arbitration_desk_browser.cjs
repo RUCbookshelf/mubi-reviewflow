@@ -37,6 +37,8 @@ async function desk() {
     page.setDefaultTimeout(6000);
     await pickTask(page,id);
     await nav(page,'arbitration');
+    if (await page.evaluate(()=>window.RFArbitrationHub?.enabled()))
+      await page.locator('[data-hub-tab=reader]:enabled').click();
     const at = s => page.locator(s);
     const click = s => at(s).click();
     const chosen = '#rf-arbitration-include';
@@ -168,6 +170,9 @@ async function desk() {
     assert.equal((await http(url+'/item',{method:'POST',token,body:{
       personal_version:0,stage:'stage1',zotero_key:key,decision:'include'}})).status,409);
     await page.reload();
+    const restored=at('#rf-arbitration-prev:visible, [data-hub-tab=reader]:enabled');
+    await restored.first().waitFor();
+    if(!await at('#rf-arbitration-prev').isVisible())await click('[data-hub-tab=reader]');
     await at('#rf-arbitration-prev').waitFor();
     await click('#rf-arbitration-prev');
     await at('#rf-arbitration-custom').waitFor();

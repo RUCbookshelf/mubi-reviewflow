@@ -1,4 +1,4 @@
-/* Conflict adjudication keeps the merge-table workflow separate from the reading session. */
+/* Conflict adjudication reader shared by online and uploaded decisions. */
 (function () {
   'use strict';
 
@@ -35,11 +35,12 @@
 
   let view = null;
   let wasAvailable = false;
+  const hub = window.RFArbitrationHub;
   const taskKind = () => window.WorkflowControls?.settings()?.task_kind;
-  const canEnter = () => runtimeMode === 'server' && !!S.task && !!S.user
+  const canEnter = () => hub?.enabled() ? !!S.task && !!S.user : runtimeMode === 'server' && !!S.task && !!S.user
     && (taskKind() == null || taskKind() === 'team');
-  const available = () => canEnter() && taskKind() === 'team';
-  const isCurrent = session => view === session && S.page === 'arbitration' && available()
+  const available = () => canEnter() && (hub?.enabled() ? hub.visible() : taskKind() === 'team');
+  const isCurrent = session => view === session && S.page === 'arbitration' && (session.hub ? canEnter() : available())
     && session.taskId === S.task?.task_id && session.userId === S.user?.user_id;
   const paramsFor = (stage, key) => new URLSearchParams(
     key ? {stage, zotero_key:key} : {stage});
@@ -89,7 +90,7 @@
     look() { return view ? watch(view) : Promise.resolve(false); },
     sync() {
       const ready = available();
-      launch.hidden = !ready;
+      launch.hidden = !ready || !!hub?.enabled();
       launch.disabled = !S.task || mergeBusy;
       for (const entry of document.querySelectorAll('[data-nav="arbitration"],[data-rfma-route="arbitration"]')) {
         entry.hidden = !ready;
@@ -141,6 +142,10 @@
   async function readReveal(session) {
     const item = currentItem(session);
     if (item?.status !== 'decided') return;
+    if (session.external) {
+      session.reveal = {...item, screeners:[]};
+      return;
+    }
     const reveal = await request(session, '/reveal?' + paramsFor(session.stage, item.zotero_key));
     if (isCurrent(session) && reveal.zotero_key === session.key) session.reveal = reveal;
   }
@@ -188,6 +193,12 @@
   async function load(session, key = null, held = null) {
     session.reveal = null;
     clearPdf(session);
+    if (session.hub) {
+      if (!await session.hub.online()) return;
+      // Permission is resolved after askAgain starts. Take the baseline before opening
+      // the online session so an early team decision is seen on the next interval.
+      if (session.seen === undefined) void watch(session, true).catch(() => {});
+    }
     const data = await request(session, '?' + paramsFor(session.stage) + '&include_personal=true');
     if (!isCurrent(session)) return;
     session.personal = new Map(Object.entries(data.personal || {}));
@@ -211,6 +222,7 @@
      一条没变就不重画卡片——输入框、光标、输入法里的字都不受影响。打不开不出声
      （下一次操作照常会报）。 */
   async function refresh(session) {
+    if (session.external || session.hub?.summaryOnly || session.hub?.inactive) return false;
     if (!isCurrent(session) || session.busy || session.asking || !session.data) return false;
     session.asked = Date.now();
     const writes = session.writes;
@@ -255,6 +267,7 @@
     .map(member => [member.username, member.arbitration]));
     /* first：页面刚打开时的那一次只记下起点，不比（它和第一份会话同时在路上）。 */
   async function watch(session, first = false) {
+    if (session.external || session.hub?.summaryOnly || session.hub?.inactive) return false;
     if (!isCurrent(session) || session.asking || (!first && (session.busy || !session.data))) return false;
     const writes = session.writes;
     session.asking = true;
@@ -319,7 +332,8 @@
       if (decision === 'exclude') body.reason = reason;
       let result;
       try {
-        result = await request(session, '/item', {method:'POST', body});
+        result = session.external ? session.hub.record(item, body) :
+          await request(session, '/item', {method:'POST', body});
       } catch (error) {
         /* 条目在裁决期间被别的裁决员生效：重新载入。正在输入的理由跟着回来——
            这一条还能裁就原样留着；不能了（多半是它自己被生效了）字亮在页面上。 */
@@ -355,6 +369,7 @@
       }
       restoreChoice(session);
       document.getElementById('rf-arbitration-body').scrollTop = 0;
+      if (!next && session.hub) session.hub.completed();
       if (typeof toast === 'function') toast(T(next ? 'desk.continued' : 'desk.allDone'), 'inc');
     });
   }
@@ -422,6 +437,7 @@
     const submitted = currentItem(session)?.status === 'decided' && !session.editing;
     const saved = submitted || entry.version > 0;
     line.setAttribute('data-state', entry.dirty ? 'saving' : saved ? 'saved' : 'empty');
+    if (session.external) { line.textContent = T('hub.temporary'); return; }
     line.textContent = T(entry.dirty ? 'desk.saving' : submitted ? 'desk.submitted' :
       !saved ? 'desk.waiting' : hasDraft(entry) ? 'desk.draftSaved' : 'desk.saved');
   }
@@ -431,6 +447,7 @@
     const entry = workingCopy(session);
     clearTimeout(entry.timer);
     if (entry.saving) return entry.saving;
+    if (session.external) { entry.dirty = false; return Promise.resolve(true); }
     if (!entry.dirty) return Promise.resolve(true);
     if (entry.error?.errorCode === 'arbitration_personal_changed') return Promise.resolve(false);
     entry.error = null;
@@ -739,7 +756,7 @@
     const reveal = session.reveal;
     if (item.status !== 'decided' || reveal?.zotero_key !== item.zotero_key || session.editing) return;
     const panel = el('section', {id:'rf-arbitration-reveal'},
-      node('h3', '原筛选决定'),
+      node('h3', session.external ? 'hub.result' : '原筛选决定'),
       literal('p', [decisionLabel(reveal.decision), reveal.reason, clockText(reveal.decided_at)].filter(Boolean).join(' · ')),
       el('ul', {}, (reveal.screeners || []).map(screener => screenerLine(screener))));
     if (isFinalized(session, item)) {
@@ -868,10 +885,12 @@
     const submitted = item.status === 'decided' && !session.editing;
     card.append(node('p', submitted ? 'desk.revealed' : 'desk.blind',
       {class:'hint arb-disclosure' + (submitted ? ' is-submitted' : '')}));
+    const resultKey = submitted && session.hub && (item.decision || session.reveal?.decision);
     const judge = el('aside', {class:'arb-judge'},
       el('div', {class:'arb-caption'}, node('h3','desk.judgment'),
-        node('span', submitted ? '已裁决' : '待裁决', {
-          id:'rf-arbitration-status', 'data-state':submitted ? 'done' : 'pending'})));
+        node('span', resultKey === 'include' ? '纳入' : resultKey === 'exclude' ? '排除' :
+          submitted ? '已裁决' : '待裁决', {
+          id:'rf-arbitration-status', 'data-state':submitted ? 'done' : 'pending', 'data-result':resultKey || null})));
     const extra = el('div', {class:'arb-extra'});
     if (editable) renderDecisions(session, judge, extra);
     if (submitted && session.reveal?.zotero_key === item.zotero_key) {
@@ -898,10 +917,12 @@
   function finish(session) {
     run(session, async () => {
       try {
-        const data = await request(session, '/finish', {method:'POST', body:{stage:session.stage}});
+        const data = session.external ? await session.hub.archive() :
+          await request(session, '/finish', {method:'POST', body:{stage:session.stage}});
         if (isCurrent(session)) {
           session.data = data;
           rememberFinalized(session, data);
+          session.hub?.archived(data);
         }
       } catch (error) {
         if (!RELOAD_ON_FINISH.has(error.errorCode)) throw error;
@@ -912,6 +933,7 @@
   }
 
   function viewRecord(session) {
+    if (session.hub) return session.hub.history(session.data.snapshot_id);
     run(session, async () => {
       const record = await api(session.taskPath + '/screening-arbitrations/' +
         encodeURIComponent(session.data.snapshot_id), {signal:session.controller.signal});
@@ -978,7 +1000,7 @@
          没登录或没选任务就不记。 */
       scope: () => (S.user?.user_id && S.task?.task_id
         ? 'rf.conflict-view.v1:' + JSON.stringify([S.user.user_id, S.user.username,
-            S.task.task_id, view ? view.stage : mergeStage.value]) : ''),
+            S.task.task_id, view ? view.stage : mergeStage.value, ...(view?.external ? ['csv'] : [])]) : ''),
       sourceId: () => '', sourceName: () => '',
       order: () => 'import', ranked: () => false, shuffled: () => false,
       canEditRetrieval: () => false,
@@ -1093,9 +1115,10 @@
         stage.disabled = false;
         return;
       }
+      session.hub?.changeStage();
       session.stage = selected;
       session.key = null;
-      session.personal.clear();
+      session.personal = new Map();
       window.RFReadingWorkspace?.closeFilters?.('arbitration');
       mergeStage.value = stage.value;   /* 重进页面回到这一阶段（位置记忆按阶段记）。 */
       rememberStage(session.stage);     /* 整页刷新以后也回到这一阶段。 */
@@ -1115,6 +1138,7 @@
     const summary = el('div', {class:'arb-summary'}, tools);
     toolbar.replaceChildren(summary);
     toolbar.hidden = false;
+    session.hub?.paint(stage);
     if (!keepCard) {
       if (session.error) {
         if (isPauseRefusal(session.error)) body.append(renderPauseGuide(session, session.error));
@@ -1177,7 +1201,8 @@
       footer.append(el('span', {class:'hint', role:'status', text:T('仲裁已归档 · 记录 #{0}', data.snapshot_id)}),
         button('查看或导出仲裁记录', () => viewRecord(session), session.busy));
     } else {
-      const archive = button('完成并归档仲裁', () => finish(session), session.busy || remaining > 0, true);
+      const archive = button('完成并归档仲裁', () => session.hub ? session.hub.confirmArchive() : finish(session),
+        session.busy || remaining > 0, true);
       archive.hidden = remaining > 0;
       footer.append(archive);
     }
@@ -1201,6 +1226,7 @@
   function dispose() {
     stopAsking();
     if (view) {
+      view.hub?.dispose();
       for (const entry of view.personal.values()) clearTimeout(entry.timer);
       view.controller.abort();
       clearPdf(view);
@@ -1239,7 +1265,7 @@
       if (S.user) void go('home', {guarded:true});
       return;
     }
-    if (!available()) {
+    if (!available() && !hub?.enabled()) {
       if (!body.firstChild) body.append(node('p', '正在载入当前保存的工作…', {role:'status'}));
       return;
     }
@@ -1251,6 +1277,12 @@
       path:taskPath + '/screening-arbitrations/session', taskId:S.task.task_id,
       stage, userId:S.user.user_id, busy:false, reason:'', personal:new Map(),
       reasonRequest:0, reasons:null, canManage:false, navigate:null, expanded:true};
+    if (hub?.enabled()) {
+      session.hub = hub.open(session, {
+        page, toolbar, criteria, body, isCurrent, selectItem, flushPersonal, restoreChoice, hasDraft,
+        finish, render, clearPdf, load, run, readReveal, place, errorText, dispose
+      });
+    }
     heading.focus({preventScroll:true});
     loadReasons(session);
     askAgain(session);
@@ -1263,6 +1295,7 @@
 
   document.addEventListener('keydown', event => {
     const session = view;
+    if (session?.hub && !session.hub.reading()) return;
     if (!session || !isCurrent(session) || session.busy || window.RFModalActive?.() || document.querySelector('dialog[open]') ||
         event.defaultPrevented || event.isComposing || event.repeat ||
         event.altKey || event.shiftKey ||

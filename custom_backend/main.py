@@ -2156,7 +2156,7 @@ def runtime() -> dict:
             # the button of the appraisal workspace)? Off: none of them, and the address of the
             # review leads to the personal tool. An answer without the item (an older server), or
             # none that can be read: the page shows them.
-            "team_rob_page": runtime_switches.TEAM_ROB_PAGE}
+            "team_rob_page": runtime_switches.TEAM_ROB_PAGE, **({"arbitration_hub": True} if runtime_switches.ARBITRATION_HUB else {})}
 
 
 _desktop_restart_callback = None
@@ -13616,3 +13616,12 @@ register_workspace_overview_routes(
 
 from custom_backend.reading_personal_api import register_reading_personal_routes
 register_reading_personal_routes(app, require_user, app.state.review_workflow)
+
+from custom_backend.arbitration_hub import register_arbitration_hub
+register_arbitration_hub(
+    app, require_user=require_user, read_store=_arbitration_read_store, write_store=_arbitration_store,
+    task_lookup=_task_or_404, server_mode=_server_mode, team_task=_task_is_team, owner_db=_coding_owner_db,
+    server_merge=server_merge_screening_arbitration, merge_csv=merge_decisions_ep,
+    collaboration=collaboration_mod, check_blind=_arbitration_double_blind_guard,
+    fulltext_db=lambda info, user: _screener_db(info, user["username"], ensure=False),
+)

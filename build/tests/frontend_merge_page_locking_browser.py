@@ -81,6 +81,8 @@ def _healthy(port: int) -> bool:
 def _spawn(port: int, data_dir: Path) -> subprocess.Popen:
     env = {**os.environ, "COBOOKSHELF_DATA_DIR": str(data_dir),
            "REVIEWFLOW_MODE": "server", "PYTHONDONTWRITEBYTECODE": "1"}
+    # Exercise the original merge table and its locking contract with the unified page off.
+    env["REVIEWFLOW_ARBITRATION_HUB"] = "off"
     launch = (
         "import sys; sys.path.insert(0, %r)\n"
         "import uvicorn\n"

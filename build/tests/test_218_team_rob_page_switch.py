@@ -32,7 +32,8 @@ from custom_backend import main as main_mod  # noqa: E402
 
 RUNTIME_ITEMS = ("version", "mode", "storage", "restart_supported", "instance_id",
                  "decision_save_in_background", "decision_batch_submit", "activated_copies_not_stored",
-                 "article_tags", "library_compaction", "coding_review_page", "team_rob_page")
+                 "article_tags", "library_compaction", "coding_review_page", "team_rob_page") + (
+                     ("arbitration_hub",) if main_mod.runtime_switches.ARBITRATION_HUB else ())
 
 
 class TeamRobPageSwitchTests(unittest.TestCase):

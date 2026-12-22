@@ -209,3 +209,6 @@ CODING_REVIEW_PAGE = _switch("CODING_REVIEW_PAGE")
 #: 本身照常能调。/api/runtime 的回答里报告这个开关（custom_backend.main.runtime）；
 #: 老服务器的回答里没有这一项时页面照显示。
 TEAM_ROB_PAGE = _switch("TEAM_ROB_PAGE")
+
+#: Combined arbitration overview, reading session and private archive views.
+ARBITRATION_HUB = _switch("ARBITRATION_HUB")
