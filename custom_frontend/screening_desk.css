@@ -88,6 +88,12 @@ body:not(.rf-screen-focus) #appMain .rf-screening-desk .rf-reading-workspace:has
 #appMain .rf-screening-desk .sd-corners {
   position:absolute;inset:0;inset-inline-end:var(--sd-reserve);height:0;z-index:4;pointer-events:none;
 }
+/* The permission and focus strips can add height above the paper. */
+#appMain .rf-screening-desk #scrCard > .sd-corners {
+  position:relative;inset:auto;width:calc(100% - var(--sd-reserve));align-self:flex-start;flex:none;
+}
+#appMain .rf-screening-desk:has(:is(#scrScreeningNotice,#ftScreeningNotice):not([hidden])) .sd-saved,
+#appMain .rf-screening-desk :is(.sd-inspector,.ft-decide):has([data-sd-key]):not(:has([data-sd-key]:enabled)) .sd-saved {display:none}
 #appMain .rf-screening-desk .sd-corners .rf-corner {
   display:block;pointer-events:auto;min-width:0;max-width:none;min-height:0;max-height:none;
   width:52px;height:52px;padding:0;margin:0;border:0;

@@ -48,6 +48,21 @@ async function screeningDesk() {
     await visible(screen+'.sd-inspector');
     for (const sel of ['#btnInc','#btnSkip','#btnExc']) assert.ok((await box(sel)).x > (await box('.sd-paper')).x);
     await shot(page,'screen');
+    // A non-screening arbitrator sees a permission notice above the card.
+    const restoreAccess = await page.evaluate(() => {
+      const enabled = S.screeningEnabled;
+      S.screeningEnabled = false;
+      syncScreeningNotices();
+      return enabled;
+    });
+    const notice = await box('#scrScreeningNotice');
+    const corner = await box('#screenQueueToggle');
+    assert.ok(corner.y >= notice.y+notice.height-1, 'the list toggle must not cover the permission notice');
+    assert.ok(Math.abs(corner.y-(await box('.sd-paper')).y)<2);
+    assert.ok(await at(screen+'.sd-saved').isHidden());
+    await shot(page,'screen-notice');
+    await page.evaluate(enabled => { S.screeningEnabled = enabled; syncScreeningNotices(); },restoreAccess);
+    await visible(screen+'.sd-saved');
     const more = screen+'.sd-more';
     await click(more+' > summary');
     await at(more+' .rfl-group-body button:visible').first().waitFor();
