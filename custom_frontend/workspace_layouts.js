@@ -148,7 +148,9 @@
       pdfFrame = 0;
       for (const [workspace,stage] of [['fulltext',FtPdf],['bench',CbPdf]]) {
         if (S.page !== workspace) continue;
-        const viewer = stage.viewer(); if (!viewer) continue;
+        const viewer = stage.viewer();
+        // Hidden panes have no usable page width. Their next visible resize will refit.
+        if (!viewer?.container?.clientWidth || !viewer.container.clientHeight) continue;
         try {
           const scale = viewer.currentScaleValue;
           if (['page-width','page-fit','auto'].includes(scale)) viewer.currentScaleValue = scale;

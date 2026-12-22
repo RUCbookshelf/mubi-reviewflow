@@ -60,7 +60,7 @@ async function run(browser, task, name, action) {
   const fallback = name === 'fallback';
   const log = {name,network:[],errors:[],console:[],blocked:[],external:0};
   result.runs.push(log);
-  const compact = name === 'compact';
+  const compact = name === 'compact' || name === 'touch';
   const context = await browser.newContext({viewport:compact?{width:390,height:920}:{width:1440,height:1000},
     serviceWorkers:'block',hasTouch:compact,isMobile:compact});
   if (compact) await context.addInitScript(()=>localStorage.setItem('rf_lang','ar'));
@@ -709,6 +709,34 @@ async function recoverWorker(page,task,log) {
   await clickAndSave(page,'#cbSave','POST','/coding/values-batch');
 }
 
+async function touchEvidence(page,task) {
+  await nav(page,'bench');
+  const tabs=page.locator('.rfma-coding-switch button');
+  await tabs.first().waitFor();
+  const [a,b]=task.fields;
+  for (const [dim,n,text] of [[b,7,second],[a,3,first]]) {
+    assert.equal(await tabs.first().getAttribute('aria-pressed'),'true');
+    const field=page.locator('#wf-field-'+dim);
+    const note=field.locator('.wf-note');
+    if (!await note.isVisible()) await field.locator('details.wf-evidence summary').tap();
+    const target=field.locator('.wf-pdf-locate[data-page="'+n+'"]');
+    await target.waitFor();
+    const before=await note.inputValue();
+    assert.ok(before.includes(text));
+    await target.tap();
+    await page.locator('.rfma-coding-switch button:last-child[aria-pressed=true]').waitFor({timeout:4000});
+    const mark=page.locator(coding+' .page[data-page-number="'+n+'"] .rf-citation-position').first();
+    await mark.waitFor({timeout:4000});
+    const box=await mark.boundingBox(), view=await page.locator('#cbPdfContainer').boundingBox();
+    assert.ok(box.width>0 && box.height>0 && box.x<view.x+view.width && box.x+box.width>view.x &&
+      box.y<view.y+view.height && box.y+box.height>view.y,'the cited text must be visible after a tap');
+    await rendered(page,coding,n,text);
+    await shot(page,'touch-evidence-'+n);
+    await tabs.first().tap();
+    assert.equal(await note.inputValue(),before);
+  }
+}
+
 async function compactTools(page,task) {
   await nav(page,'fulltext');
   await page.locator('#ftInc:enabled').waitFor();
@@ -770,6 +798,7 @@ async function main() {
     } else {
       await run(browser,task,'screen-and-code',page=>screenAndCode(page,task));
       await run(browser,task,'reopen',page=>reopen(page,task,false));
+      await run(browser,task,'touch',page=>touchEvidence(page,task));
       await run(browser,task,'fallback',page=>reopen(page,task,true));
     }
     for (const report of task.reports) {

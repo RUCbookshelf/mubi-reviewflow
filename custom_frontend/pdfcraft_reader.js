@@ -22,7 +22,7 @@
       requestAnimationFrame(()=>{
         if (doc!==pdf || viewer.currentPageNumber!==pageNumber || viewer.currentScaleValue!=='page-width') return;
         const page=viewer.getPageView(pageNumber-1);
-        if (page && Math.abs(page.width-viewer.container.clientWidth)>2) {
+        if (page && viewer.container.clientWidth && Math.abs(page.width-viewer.container.clientWidth)>2) {
           viewer.currentScaleValue='page-width';
           // A scale change may restore the previous scroll location.
           if (viewer.currentPageNumber!==pageNumber) viewer.currentPageNumber=pageNumber;
@@ -581,6 +581,10 @@
             if (!active() || !rects.every(r=>validRect(r,vp.width,vp.height))) return false;
             dims.push(vp);
           }
+          // On compact screens the form hides the document. Reveal it only after
+          // confirming the article, source hash, page numbers and all rectangles.
+          root.dispatchEvent(new Event('reviewflow:show-evidence-page',{bubbles:true}));
+          if (!active()) return false;
           session.viewer.currentPageNumber=record.pages[0].page;
           await new Promise(resolve=>requestAnimationFrame(resolve));
           if (!active()) return false;

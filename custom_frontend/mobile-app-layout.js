@@ -89,10 +89,20 @@
     if(key==='screen'&&!q('.rfma-training-entry',sheet))group('training').append(button(tr('筛选训练'),()=>{sheet.close();q('#rfPilotEntry')?.click();},'btn b-out rfma-training-entry'));
     if(key==='bench'&&!q('.rfma-coding-switch',host)){
       const sw=node('div','rfma-coding-switch');
-      for(const [mode,index]of [['form',10],['pdf',9]])sw.append(button(text(index),()=>{attr(host,'data-rfma-coding',mode);if(mode==='pdf'){const d=q('.rf-mobile-document',host);if(d){attr(d,'open','');}}syncCoding();},'btn b-out'));
+      for(const [mode,index]of [['form',10],['pdf',9]])sw.append(button(text(index),()=>showCodingPane(host,mode),'btn b-out'));
       q('#benchLayout',host)?.before(sw);attr(host,'data-rfma-coding','form');syncCoding();
     }
   }
+  function showCodingPane(host,mode) {
+    attr(host,'data-rfma-coding',mode);
+    if(mode==='pdf')attr(q('.rf-mobile-document',host),'open','');
+    syncCoding();
+  }
+  document.addEventListener('reviewflow:show-evidence-page',event=>{
+    if(!active)return;
+    const host=page('bench');
+    if(host?.classList.contains('on')&&host.contains(event.target))showCodingPane(host,'pdf');
+  });
   function syncCoding(){const host=page('bench'),buttons=qa('.rfma-coding-switch button',host);buttons.forEach((b,i)=>b.setAttribute('aria-pressed',String(host?.dataset.rfmaCoding===(i?'pdf':'form'))));}
   function restore() {
     dismissSource();more?.close();document.body.classList.remove('rf-mobile-app-preview','rfma-compare-open','rfma-keyboard');

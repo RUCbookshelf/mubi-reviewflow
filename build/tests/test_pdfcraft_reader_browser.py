@@ -55,7 +55,7 @@ def write_report(path: Path, title: str) -> None:
 
 class PdfCraftReaderBrowserTests(unittest.TestCase):
     def test_read_cite_reopen_and_recover(self):
-        self._run_browser("reader", 3)
+        self._run_browser("reader", 4)
 
     def test_selected_highlight_and_comment(self):
         self._run_browser("highlights", 2)
