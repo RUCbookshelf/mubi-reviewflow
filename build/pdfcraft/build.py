@@ -1,6 +1,7 @@
 """Build the read-only PdfCraft worker library from verified source archives."""
 
 import argparse
+import base64
 import hashlib
 import os
 from pathlib import Path
@@ -57,6 +58,17 @@ def unpack(root, archives):
     manifest.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
+def write_loader(dist):
+    """Pair the browser loader with exactly the binary produced by this build."""
+    digest = hashlib.sha256((dist / "reader_bg.wasm").read_bytes()).digest()
+    integrity = "sha256-" + base64.b64encode(digest).decode("ascii")
+    source = (HERE / "pdfcraft.js").read_text(encoding="utf-8")
+    if source.count("__READER_INTEGRITY__") != 1:
+        raise ValueError("Reader loader must specify one integrity check")
+    (dist / "pdfcraft.js").write_text(source.replace("__READER_INTEGRITY__", integrity),
+                                     encoding="utf-8", newline="\n")
+
+
 def build(root, archives, destination):
     if subprocess.check_output(["wasm-bindgen", "--version"], text=True).strip() != "wasm-bindgen 0.2.129":
         raise RuntimeError("Install wasm-bindgen-cli 0.2.129")
@@ -85,7 +97,7 @@ def build(root, archives, destination):
          "--out-name", "reader", "--no-typescript"],
         cwd=package, env=env, check=True,
     )
-    shutil.copyfile(HERE / "pdfcraft.js", dist / "pdfcraft.js")
+    write_loader(dist)
     write_notices(package, env, TARGET, dist / "THIRD_PARTY_NOTICES.txt")
     destination.mkdir(parents=True, exist_ok=True)
     for file in sorted(dist.iterdir()):

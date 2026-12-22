@@ -20,8 +20,12 @@ function fixture(fail) {
         width:50,height:60,rgba:new Uint8Array(12000),
         words:[{text:'First ',x:2,y:10,width:11,height:6},{text:'line',x:14,y:10,width:12,height:6}]
       };
+      if(fail==='arabic' && kind==='render') result.words[0].text='ﺍﻟﻨﺘﺎﺋﺞ ';
       if(fail==='size') result.width=123456789;
-      queueMicrotask(()=>this.onmessage?.({data:{id,result,error:kind===fail}}));
+      const protocol = fail==='stale' ? 1 : req.protocol;
+      const page = fail==='page' && kind==='render' ? req.page + 1 : req.page;
+      const action = fail==='action' ? 'unknown' : kind;
+      queueMicrotask(()=>this.onmessage?.({data:{protocol,id,kind:action,page,result,error:kind===fail}}));
     }
     terminate(){terminated++;}
   }
@@ -65,8 +69,8 @@ test('Draw and text share the same offline page and source',async()=>{
   assert.equal(f.stats().originals,0);
   session.close();assert.equal(f.stats().terminated,1);
 });
-for(const fail of ['open','render','size']){
-  test('Worker failure or invalid dimensions restore native rendering: '+fail,async()=>{
+for(const fail of ['open','render','size','stale','action','page']){
+  test('Worker failure or invalid dimensions restore native rendering: '+fail,{timeout:5000},async()=>{
     const f=fixture(fail);f.api.setSwitch(true);
     const {session,page}=await mount(f);
     await f.render().promise;
@@ -76,6 +80,41 @@ for(const fail of ['open','render','size']){
     session.close();assert.equal(f.stats().terminated,1);
   });
 }
+test('Search reads offscreen pages in the renderer text order without drawing them',async()=>{
+  const f=fixture();f.api.setSwitch(true);
+  const raw=await f.doc.getPage(1);
+  raw.getTextContent=async()=>({items:[{str:'Other column'}]});
+  const {session,page}=await mount(f);
+  const search=await page.getTextContent({disableNormalization:true});
+  assert.equal(search.items.map(i=>i.str).join(''),'First line');
+  assert.equal(f.stats().painted,0);
+  assert.equal(f.stats().originals,0);
+  await f.render().promise;
+  const drawn=await page.streamTextContent().getReader().read();
+  assert.equal(drawn.value.items.map(i=>i.str).join(''),search.items.map(i=>i.str).join(''));
+  session.close();
+});
+test('Arabic presentation forms keep logical text and right-to-left selection',async()=>{
+  const f=fixture('arabic');f.api.setSwitch(true);
+  const {session,page}=await mount(f);
+  await f.render().promise;
+  const {value}=await page.streamTextContent().getReader().read();
+  assert.equal(value.items[0].dir,'rtl');
+  assert.equal(value.items[0].str,'النتائج ');
+  session.close();
+});
+test('Cancel closes a render before a new canvas can replace it',async()=>{
+  const f=fixture('delay');f.api.setSwitch(true);
+  const {session}=await mount(f);
+  const task=f.render();
+  try {
+    const result=task.promise.then(()=> 'painted',()=> 'cancelled');
+    task.cancel();
+    assert.equal(await Promise.race([result,new Promise(resolve=>setImmediate(()=>resolve('pending')))]),'cancelled');
+    assert.equal(f.stats().painted+f.stats().originals,0);
+  } finally { session.close(); }
+});
+
 test('Abandoning a pending document does not paint it or trigger fallback',async()=>{
   const f=fixture('delay');f.api.setSwitch(true);
   const {session}=await mount(f);

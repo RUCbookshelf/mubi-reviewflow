@@ -20,6 +20,9 @@ def write_notices(package, env, target, destination):
         text = "\n".join(line.rstrip() for line in raw.splitlines()).strip()
         licenses[text].append(label)
 
+    for name in ("PdfCraft", "craft-libs"):
+        add(f"{name} / NOTICE", package.parent / name.lower() / "NOTICE")
+
     for dep in metadata["packages"]:
         name = dep["name"]
         if name == "reviewflow-pdfcraft":

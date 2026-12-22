@@ -35,6 +35,17 @@ offline, populate the Cargo cache first, set `CARGO_NET_OFFLINE=true` and supply
 
 ## Runtime contract
 
+The reader is enabled by default. Set `REVIEWFLOW_PDFCRAFT=off` before launch
+to use the legacy reader. `REVIEWFLOW_FAST_PATHS=off` also disables this path.
+The app starts a dedicated worker only on opening a PDF. If the worker cannot
+render a page, PDF.js uses the original authorized bytes. Search and navigation
+remain in the host toolbar. The worker receives no credentials or file paths.
+
+Only the worker response permits WebAssembly compilation. The loader checks
+the same-origin binary's content type and the integrity value generated from
+its bytes. Rebuild and distribute the loader, worker, bindings, binary and
+notices together. The smoke test verifies the loader against the local binary.
+
 - `await open(bytes)` takes a Uint8Array or ArrayBuffer. The document has
   `numPages`, synchronous `getPage(number)` starting at 1, and idempotent `destroy()`.
 - Page width and height are displayed points after cropping, rotation and UserUnit.

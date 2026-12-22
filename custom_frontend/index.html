@@ -432,10 +432,41 @@ body.fp-screen #scrBody .absbox{flex:1;min-height:96px;max-height:none;overflow:
 #pdfFrame{width:100%;height:100%;border:none;background:#525659}
 .pdfempty{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;color:var(--muted);background:var(--bg);z-index:4}
 .pdfempty .big{font-size:2.2rem}
+.pdfempty [data-error]{display:flex;flex-direction:column;gap:12px;align-items:center;padding-inline:16px;text-align:center;overflow-wrap:anywhere;max-width:100%}
 /* ---------- pdf.js 4.x 原生阅读器（复筛全文） ---------- */
+.pdfwrap[hidden]{display:none}
 .pdfwrap{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg);z-index:1}
 .pdf-toolbar{display:flex;align-items:center;gap:3px;height:31px;box-sizing:border-box;padding:3px 8px;border-bottom:1px solid var(--border);background:var(--surface);flex-shrink:0;overflow-x:auto;scrollbar-width:none}
 .pdf-toolbar::-webkit-scrollbar{display:none}
+html[dir="rtl"] .pdf-toolbar :is(#pdfPrev,#cpPrev,#pdfNext,#cpNext){transform:scaleX(-1)}
+.pdf-toolbar .rf-pdf-command svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pdf-toolbar .rf-pdf-query{display:flex;align-items:center;flex:1 1 100%;min-width:0;gap:3px}
+.pdf-toolbar .rf-pdf-query[hidden],.pdf-toolbar .rf-pdf-jump[hidden],.pdf-toolbar .pdf-pagenum[hidden],#appMain .pdf-toolbar.rf-pdf-finding>:not(.rf-pdf-query){display:none!important}
+.pdf-toolbar input:is(.rf-pdf-search,.rf-pdf-jump){box-sizing:border-box;height:25px;min-width:0;padding:2px 6px;background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:5px;font:inherit;font-size:.83rem}
+.pdf-toolbar input.rf-pdf-search{flex:1 1 100%;width:1px}
+.pdf-toolbar input.rf-pdf-jump{width:58px;text-align:center}
+.pdf-toolbar input.rf-pdf-jump[aria-invalid=true]{border-color:var(--exc,#b34330);outline-color:var(--exc,#b34330)}
+.pdf-toolbar .pdf-pagenum[role=button]{cursor:pointer;border-radius:5px}
+.pdf-toolbar .rf-pdf-matches{font-size:.8rem;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--muted);padding-inline:4px}
+.pdf-toolbar :is(.pdfbtn,[role=button],input):focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+@media(max-width:760px){
+  #appMain .pdf-toolbar .rf-pdf-query{flex-shrink:1!important}
+  #appMain .pdf-toolbar input:is(.rf-pdf-search,.rf-pdf-jump){height:36px;font-size:16px}
+  body.rf-mobile-app-preview #appMain .pdf-toolbar .rf-pdf-jump{order:1}
+  body.rf-mobile-app-preview #appMain .pdf-toolbar :is(#pdfFind,#cpFind){order:5}
+}
+@media(max-width:580px){
+  body.rf-mobile-app-preview #appMain .pdfwrap .pdf-toolbar:has(.rf-pdf-command):not(.rf-pdf-finding){
+    display:grid;grid-template-columns:1fr minmax(62px,1.35fr) repeat(4,1fr);
+    grid-template-rows:44px 44px;gap:0 2px;height:89px!important;overflow:visible;
+  }
+  body.rf-mobile-app-preview #appMain .pdfwrap .pdf-toolbar:has(.rf-pdf-command):not(.rf-pdf-finding) + .pdf-container{top:89px!important}
+  body.rf-mobile-app-preview #appMain .pdfwrap .pdf-toolbar :is(#pdfFind,#cpFind){order:6}
+  body.rf-mobile-app-preview #appMain .pdfwrap .pdf-toolbar :is(#pdfPageNum,#cpPageNum){display:grid;place-items:center;height:44px;min-width:0;direction:ltr}
+  body.rf-mobile-app-preview #appMain .pdfwrap .pdf-toolbar .rf-pdf-jump{width:100%}
+  body.rf-mobile-app-preview #appMain .pdfwrap .pdf-toolbar .pdfbtn{width:100%;padding-inline:0}
+  body.rf-mobile-app-preview #appMain .pdfwrap .pdf-toolbar .rf-pdf-query .pdfbtn{width:44px}
+}
 .pdfbtn{border:1px solid transparent;background:transparent;color:var(--ink);border-radius:7px;min-width:26px;height:24px;padding:0 5px;font-size:.8rem;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transition:background .12s ease}
 .pdfbtn:hover{background:var(--primary-light);border-color:var(--border)}
 .pdfbtn.toggled{background:var(--primary-light);border-color:var(--primary);color:var(--primary-dark)}
@@ -1233,13 +1264,13 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
           <button class="pdfbtn" id="pdfFullscreen" title="全屏">⛶</button>
         </div>
         <div id="pdfContainer" class="pdf-container">
-          <div id="pdfViewerEl" class="pdfViewer"></div>
+          <div id="pdfViewerEl" class="pdfViewer" translate="no"></div>
         </div>
       </div>
       <iframe id="pdfFrame" title="PDF 原文" hidden></iframe>
       <div class="pdfempty" id="pdfEmpty">
         <div class="big">📄</div>
-        <div id="pdfEmptyText">该文献尚未上传 PDF</div>
+        <div id="pdfEmptyText" role="status">该文献尚未上传 PDF</div>
         <button class="btn b-out" id="pdfUploadBtn">上传 PDF（&lt;100MB）</button>
         <input type="file" id="pdfFile" accept=".pdf" hidden>
       </div>
@@ -2343,13 +2374,13 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
             <button class="pdfbtn" id="cpFullscreen" title="全屏">⛶</button>
           </div>
           <div id="cbPdfContainer" class="pdf-container">
-            <div id="cbPdfViewerEl" class="pdfViewer"></div>
+            <div id="cbPdfViewerEl" class="pdfViewer" translate="no"></div>
           </div>
         </div>
         <iframe id="cbPdfFrame" title="编码原文 PDF" hidden></iframe>
         <div class="pdfempty" id="cbPdfEmpty">
           <div class="big">📄</div>
-          <div id="cbPdfEmptyText">正在载入 PDF…</div>
+          <div id="cbPdfEmptyText" role="status">正在载入 PDF…</div>
         </div>
       </div>
     </div>
@@ -9015,7 +9046,11 @@ function createPdfStage(opt) {
     const { pdfjs, pdfjsViewer } = libs;
     const eventBus = new pdfjsViewer.EventBus();
     const linkService = new pdfjsViewer.PDFLinkService({ eventBus });
+    if (globalThis.RFPdfSelection?.enabled()) {
+      st.navigation = globalThis.RFPdfSelection.navigation(libs, opt, eventBus, linkService, () => st.viewer);
+    }
     const viewer = new pdfjsViewer.PDFViewer({
+      findController: st.navigation?.findController,
       container: opt.container,
       viewer: opt.viewerEl,
       eventBus, linkService,
@@ -9105,7 +9140,7 @@ function createPdfStage(opt) {
       if (t !== 'highlight' && t !== 9) return;
       article = opt.getArticle ? opt.getArticle() : null;
       if (!article || !st.doc || !opt.saveRow) return;
-      const scope = {base:taskApi(), query:scrQ()};
+      const scope = {base:taskApi(), query:scrQ(), source:st.source};
       const s = editor.serialize ? editor.serialize() : null;
       if (!s) return;
       const page = ((s.pageIndex != null ? s.pageIndex : editor.pageIndex) || 0) + 1;
@@ -9117,11 +9152,18 @@ function createPdfStage(opt) {
       text = (text || '').replace(/\s+/g, ' ').trim();
       if (!text) { toast('该区域未检测到文字 —— 图片区域高亮不入库', 'warn'); return; }
       const color = FT_HL_COLORS[String(editor.color || '').toUpperCase()] || 'jade';
-      await opt.saveRow(article, { kind: 'highlight', page, text, color, note: '', rects }, scope);
+      const lines = st.reader?.lineRects?.(page,vp1,text,rects) || rects;
+      await opt.saveRow(article, { kind: 'highlight', page, text, color, note: '', rects:lines }, scope);
       if (!current()) return;
       toast(T('✓ 高亮已入库（第 {0} 页 · {1}）', page, T(HL_LABEL[color] || color)), 'inc');
       if (opt.onSaved) opt.onSaved();
-    } catch (e) { if (current()) toast('高亮入库失败：' + e.message, 'warn'); }
+    } catch (e) {
+      if (!current()) return;
+      if (e.code === 'fulltext_source_mismatch') {
+        editor.remove?.();
+        toast(T('全文已更换，请核对原出处。'), 'warn');
+      } else toast('高亮入库失败：' + e.message, 'warn');
+    }
   }
   async function viewport1(page) {
     if (!st.vp1[page]) {
@@ -9196,7 +9238,9 @@ function createPdfStage(opt) {
     layer.textContent = '';
     for (const h of rows) {
       if (!Array.isArray(h.rects)) continue;
-      let addTrigger = opt.keyboardHighlights && h.id != null;
+      const selectable = opt.keyboardHighlights === 'select';
+      let addTrigger = opt.keyboardHighlights && h.id != null &&
+        (!selectable || globalThis.RFPdfSelection?.enabled());
       for (const r of h.rects) {
         if (!Array.isArray(r) || r.length !== 4) continue;
         const d = document.createElement(addTrigger ? 'button' : 'div');
@@ -9204,9 +9248,10 @@ function createPdfStage(opt) {
         if (addTrigger) {
           d.type = 'button';
           d.dataset.highlightId = String(h.id);
-          d.setAttribute('aria-haspopup', 'dialog');
+          if (selectable) d.setAttribute('aria-pressed', 'false');
+          else d.setAttribute('aria-haspopup', 'dialog');
           const name = h.text?.trim().slice(0, 100) || T('第 {0} 页', h.page);
-          d.setAttribute('aria-label', T('高亮与批注') + ' · ' + name);
+          d.setAttribute('aria-label', T(selectable ? 'desk.pdfPickHighlight' : '高亮与批注') + ' · ' + name);
           addTrigger = false;
         }
         d.style.left = (r[0] / vp1.width * 100) + '%';
@@ -9224,9 +9269,15 @@ function createPdfStage(opt) {
     if (!st.viewer || !st.doc) return;
     for (let i = 1; i <= st.doc.numPages; i++) paintOverlays(i);
   }
-  async function showDocument(blob) {
+  function alignSources(rows) {
+    return rows.map(h => h.source_sha256 && st.source && h.source_sha256 !== st.source
+      ? {...h, rects:[], source_changed:true} : h);
+  }
+  async function showDocument(blob, source = '') {
     const viewer = ensureViewer(pdfLibs);
+    st.source = source;
     const myGen = ++st.gen;
+    st.navigation?.document(null);
     st.reader?.close();
     st.reader = null;
     if (st.loadingTask) { try { Promise.resolve(st.loadingTask.destroy()).catch(() => {}); } catch (e) {} st.loadingTask = null; }
@@ -9258,6 +9309,7 @@ function createPdfStage(opt) {
     if (myGen !== st.gen) { try { doc.destroy(); } catch (x) {} return; }
     st.doc = doc;
     st.reader?.attach(doc, viewer);
+    st.navigation?.document(doc);
     /* 页面创建完成（pagesinit）后才设置缩放——官方查看器同款时序；
        过早设置会因 _pages 尚空而被静默忽略，页面尺寸永远为 0 */
     const onPagesInit = () => {
@@ -9282,6 +9334,8 @@ function createPdfStage(opt) {
   }
   function close() {
     st.gen++;
+    st.source = '';
+    st.navigation?.document(null);
     st.reader?.close();
     st.reader = null;
     if (st.loadingTask) { try { Promise.resolve(st.loadingTask.destroy()).catch(() => {}); } catch (e) {} st.loadingTask = null; }
@@ -9291,7 +9345,7 @@ function createPdfStage(opt) {
     if (opt.frame) { opt.frame.removeAttribute('src'); opt.frame.hidden = true; }
   }
   return { viewer: () => st.viewer, doc: () => st.doc, defaultColor: () => st.defaultColor,
-           ensureViewer, showDocument, open, openFallback, close, toggleHiMode, exitHiMode, zoom, paintOverlays, paintAll, viewport1 };
+           ensureViewer, showDocument, alignSources, open, openFallback, close, toggleHiMode, exitHiMode, zoom, paintOverlays, paintAll, viewport1 };
 }
 /* ---- 两个阅读器实例：复筛全文页（含批注侧栏） / 编码页（左侧同步阅读） ---- */
 const FtPdf = createPdfStage({
@@ -9306,7 +9360,9 @@ const FtPdf = createPdfStage({
   getRows: () => S.ftHl || [],
   keyboardHighlights: true,
   saveRow: async (article, row, scope) => {
-    await api(scope.base + '/highlights' + scope.query, { method: 'POST', body: { zotero_key: article.zotero_key, events: [row] } });
+    await api(scope.base + '/highlights' + scope.query, { method: 'POST', body: {
+      zotero_key: article.zotero_key, events: [row], source_sha256: scope.source || undefined
+    } });
   },
   onSaved: () => loadHighlights(),
   onPageChange: p => { const annPage = $('#annPage'); if (annPage) annPage.value = p; }
@@ -9321,8 +9377,11 @@ const CbPdf = createPdfStage({
   },
   getArticle: () => S.cbQueue[S.cbIdx] || null,
   getRows: () => S.cbHl || [],
+  keyboardHighlights: 'select',
   saveRow: async (article, row, scope) => {
-    await api(scope.base + '/highlights' + scope.query, { method: 'POST', body: { zotero_key: article.zotero_key, events: [row] } });
+    await api(scope.base + '/highlights' + scope.query, { method: 'POST', body: {
+      zotero_key: article.zotero_key, events: [row], source_sha256: scope.source || undefined
+    } });
   },
   onSaved: () => loadBenchHighlights()
 });
@@ -9344,11 +9403,47 @@ function clearPreviousFulltext(cur) {
   $('#pdfEmpty').style.display = 'flex';
   $('#pdfEmptyText').textContent = T('正在载入 PDF…');
 }
+function showPdfFailure(error,stage,wrap,frame,emptyBox,emptyText,retry) {
+  stage.close();
+  wrap.hidden = frame.hidden = true;
+  emptyBox.style.display = 'flex';
+  let reason = 'unavailable', message;
+  if (error.status === 404) {
+    reason = 'missing';
+    message = T('taskPackage.fulltext.recovery');
+  } else if (error.status === 401 || error.status === 403) {
+    reason = 'denied';
+    message = error.message;
+  } else if (error.status === 409 && error.code === 'fulltext_source_mismatch') {
+    reason = 'mismatch';
+    message = T('desk.pdfMismatch');
+  } else if (error.name === 'PasswordException') {
+    reason = 'protected';
+    message = T('desk.pdfProtected');
+  } else if (error.name === 'InvalidPDFException') {
+    reason = 'invalid';
+    message = T('desk.pdfInvalid');
+  } else if (runtimeMode === 'server' && (error.status === 0 || error.status >= 500)) {
+    message = T('desk.pdfServer');
+  } else {
+    message = T('desk.pdfUnavailable');
+  }
+  emptyText.dataset.error = reason;
+  emptyText.textContent = message;
+  if (reason !== 'denied') {
+    const id = emptyText.id.replace(/EmptyText$/, 'Retry');
+    emptyText.append(el('button',{id,type:'button',class:'btn b-out',text:T('重试'),onclick:retry}));
+  }
+}
 async function openFtPdf() {
   const cur = curFt();
   S.ftPdfOwner = cur ? {key:cur.zotero_key, version:S.taskVersion,
     screener:S.screener, task:S.task?.task_id} : null;
-  if (globalThis.RFPdfSelection?.enabled()) FtPdf.close();
+  if (globalThis.RFPdfSelection?.enabled()) {
+    FtPdf.close();
+    $('#pdfEmptyText').removeAttribute('data-error');
+  }
+  S.ftHl = [];
   const ticket = ++ftPdfOpenVersion;
   const version = S.taskVersion, token = AUTH_TOKEN, screener = S.screener;
   const current = () => ticket === ftPdfOpenVersion && version === S.taskVersion &&
@@ -9358,18 +9453,24 @@ async function openFtPdf() {
   wrap.hidden = true; frame.hidden = true; emptyBox.style.display = 'flex';
   emptyText.textContent = T('正在载入 PDF…');
   try {
-    const blob = await api(taskApi() + '/fulltext/' + encodeURIComponent(cur.zotero_key) + scrQ(), { blob: true });
+    const response = await api(taskApi() + '/fulltext/' + encodeURIComponent(cur.zotero_key) + scrQ(),
+      { blob: true, response: true });
+    if (!current()) return;
+    const source = response.headers?.get?.('X-PDF-SHA256') || '';
+    const blob = typeof response.blob === 'function' ? await response.blob() : response;
     if (!current()) return;
     const libs = await loadPdfLibs();
     if (!current()) return;
+    if (!libs && globalThis.RFPdfSelection?.enabled()) throw new Error();
     if (!libs) { FtPdf.openFallback(blob); emptyBox.style.display = 'none'; return; }
     emptyText.textContent = T('正在渲染 PDF…');
     wrap.hidden = false;   /* 先让容器有尺寸，pdf.js 依可视区域渲染 */
-    await FtPdf.showDocument(blob);
+    await FtPdf.showDocument(blob,source);
     if (!current()) return;
     emptyBox.style.display = 'none';
   } catch (e) {
     if (!current()) return;
+    if (globalThis.RFPdfSelection?.enabled()) return showPdfFailure(e,FtPdf,wrap,frame,emptyBox,emptyText,openFtPdf);
     emptyText.textContent = e.status === 404 ? T('taskPackage.fulltext.recovery') : (T('载入失败：') + e.message);
   } finally {
     if (current()) await loadHighlights();
@@ -9511,6 +9612,7 @@ async function loadHighlights() {
   try { rows = (await api(taskApi() + '/highlights/' + encodeURIComponent(cur.zotero_key) + scrQ())).highlights; }
   catch (e) { if (current()) list.append(el('div', { class: 'hint', text: T('载入高亮失败：') + e.message })); return; }
   if (!current()) return;
+  rows = FtPdf.alignSources?.(rows) || rows;
   S.ftHl = rows; FtPdf.paintAll();
   if (!rows.length) { list.append(el('div', { class: 'hint', text: T('暂无高亮 —— 左侧添加第一条。') })); return; }
   for (const h of rows) {
@@ -9518,6 +9620,7 @@ async function loadHighlights() {
       el('span', { class: 'adot adot-' + (h.color === 'jade' ? 'inc' : h.color === 'amber' ? 'may' : 'exc'), title: T(HL_LABEL[h.color] || h.color) }),
       el('span', { class: 'txt' },
         el('span', { text: T('第 {0} 页 · {1}', h.page, h.text) }),
+        h.source_changed ? el('div', { class: 'hint', text: T('全文已更换，请核对原出处。') }) : null,
         (h.note || '').trim() ? el('div', { class: 'nt', text: T('批注：{0}', h.note) }) : null),
       el('button', { class: 'del', title: '删除', text: '✕', onclick: async () => {
         try { await api(taskApi() + '/highlights/' + h.id + scrQ(), { method: 'DELETE' }); loadHighlights(); toast('已删除高亮', 'exc'); } catch (e) { toast(e.message, 'warn'); }
@@ -11278,13 +11381,16 @@ async function loadBenchHighlights() {   /* 编码页高亮回显（与复筛页
     rows = (await api(taskApi() + '/highlights/' + encodeURIComponent(cur.zotero_key) + scrQ())).highlights;
   } catch (e) { rows = []; }
   if (!current()) return;
-  S.cbHl = rows;
+  S.cbHl = CbPdf.alignSources?.(rows) || rows;
   CbPdf.paintAll();
 }
 let benchPdfOpenVersion = 0;
 async function openBenchPdf() {
   const cur = S.cbQueue[S.cbIdx];
-  if (globalThis.RFPdfSelection?.enabled()) CbPdf.close();
+  if (globalThis.RFPdfSelection?.enabled()) {
+    CbPdf.close();
+    $('#cbPdfEmptyText').removeAttribute('data-error');
+  }
   const ticket = ++benchPdfOpenVersion;
   const version = S.taskVersion, token = AUTH_TOKEN, screener = S.screener;
   const current = () => ticket === benchPdfOpenVersion && version === S.taskVersion &&
@@ -11296,19 +11402,25 @@ async function openBenchPdf() {
   wrap.hidden = true; emptyBox.style.display = 'flex';
   emptyText.textContent = T('正在载入 PDF…');
   try {
-    const blob = await api(taskApi() + '/fulltext/' + encodeURIComponent(cur.zotero_key) + scrQ(), { blob: true });
+    const response = await api(taskApi() + '/fulltext/' + encodeURIComponent(cur.zotero_key) + scrQ(),
+      { blob: true, response: true });
+    if (!current()) return;
+    const source = response.headers?.get?.('X-PDF-SHA256') || '';
+    const blob = typeof response.blob === 'function' ? await response.blob() : response;
     if (!current()) return;
     const libs = await loadPdfLibs();
     if (!current()) return;
+    if (!libs && globalThis.RFPdfSelection?.enabled()) throw new Error();
     if (!libs) { CbPdf.openFallback(blob); emptyBox.style.display = 'none'; return; }
     emptyText.textContent = T('正在渲染 PDF…');
     wrap.hidden = false;   /* 先让容器有尺寸，pdf.js 依可视区域渲染 */
-    await CbPdf.showDocument(blob);
+    await CbPdf.showDocument(blob,source);
     if (!current()) return;
     emptyBox.style.display = 'none';
     await loadBenchHighlights();
   } catch (e) {
     if (!current()) return;
+    if (globalThis.RFPdfSelection?.enabled()) return showPdfFailure(e,CbPdf,wrap,frame,emptyBox,emptyText,openBenchPdf);
     emptyText.textContent = e.status === 404
       ? T('taskPackage.fulltext.recovery')
       : (T('PDF 载入失败：') + e.message);
@@ -12536,7 +12648,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review_locale.js?v=20261216-srf12"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening.js?v=20261121-product-audit"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./pdfcraft_reader.js?v=20261223-reader"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./pdfcraft_reader.js?v=20261223-reader-labels"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_evidence.js?v=20261223-quote"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_evidence.js?v=20261223-linked-quotes"></script>
 <link rel="stylesheet" href="./import_review.css?v=20261127-selection">
@@ -12610,7 +12722,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_fetch.js?v=20261127-workspace-queries"></script>
 <!-- W4 预置分类器（2.1.4-r8）：初筛卡研究设计徽标+排除理由预填不代存（纯本地规则端点，无联网；自带十语言词条，textContent 渲染，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=20261213-arbws8-design-shared"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261222-screening-sr"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261223-member-source"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261222-screening-desk"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261222-tag-groups"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags.js?v=20261222-tag-groups"></script>
@@ -12627,7 +12739,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./evidence-layout.js?v=20261206-evidence-arabic"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./keyword-layout.js?v=20261206-keyword-editor-labels"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./home-layout.js?v=20261206-home-arabic-labels"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261128-merge"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261223-edition"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile-app-layout.js?v=arabic-controls"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace-presentation.js?v=arabic-controls"></script>
 <link rel="stylesheet" href="./theme-suites.css?v=20261127-selection">

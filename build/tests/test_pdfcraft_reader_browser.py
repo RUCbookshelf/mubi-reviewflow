@@ -36,9 +36,13 @@ def write_report(path: Path, title: str) -> None:
         text = f"{title} page {number}"
         if number in (3, 9):
             text = "80 participants enrolled"
+        elif number == 4:
+            text = "y = a + b"
         elif number == 7:
             text = "73 participants completed followup"
         page = writer.add_blank_page(width=612, height=792)
+        if number == 5:
+            page.rotate(90)
         page[NameObject("/Resources")] = DictionaryObject({
             NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
         })
@@ -56,6 +60,12 @@ class PdfCraftReaderBrowserTests(unittest.TestCase):
     def test_selected_highlight_and_comment(self):
         self._run_browser("highlights", 2)
 
+    def test_compact_arabic_tools(self):
+        self._run_browser("compact", 1)
+
+    def test_document_failure_and_engine_recovery(self):
+        self._run_browser("faults", 5)
+
     @unittest.skipUnless(os.environ.get("REVIEWFLOW_PLAYWRIGHT") and os.environ.get("PLAYWRIGHT_BROWSERS_PATH"),
                          "playwright runtime not configured")
     def _run_browser(self, scenario: str, expected: int):
@@ -63,19 +73,28 @@ class PdfCraftReaderBrowserTests(unittest.TestCase):
         if not node:
             self.skipTest("node is not available")
         keep = os.environ.get("REVIEWFLOW_PDFCRAFT_KEEP")
-        if keep and scenario == "highlights":
-            keep = str(Path(keep) / "highlights")
+        if keep and scenario != "reader":
+            keep = str(Path(keep) / scenario)
         with tempfile.TemporaryDirectory(prefix="rf_reader_") as scratch:
             root = Path(scratch)
             data = root / "server"
             data.mkdir()
             for title in ("Amber", "Indigo"):
                 write_report(root / f"{title}.pdf", title)
+            if scenario == "faults":
+                from pypdf import PdfWriter
+
+                protected = PdfWriter()
+                protected.add_blank_page(width=400, height=500)
+                protected.encrypt("synthetic")
+                with (root / "protected.pdf").open("wb") as stream:
+                    protected.write(stream)
             sock, port = _gate_instance.claim_port(19824)
             with sock:
-                server = _gate_instance.spawn(REPO, sock, data, {
-                    "REVIEWFLOW_FAST_PATHS": "on", "REVIEWFLOW_PDFCRAFT": "on",
-                })
+                switches = ({"REVIEWFLOW_FAST_PATHS": "", "REVIEWFLOW_PDFCRAFT": ""}
+                            if scenario == "faults" else
+                            {"REVIEWFLOW_FAST_PATHS": "on", "REVIEWFLOW_PDFCRAFT": "on"})
+                server = _gate_instance.spawn(REPO, sock, data, switches)
                 try:
                     _gate_instance.wait_healthy(server, port, 90)
                     env = {**os.environ,

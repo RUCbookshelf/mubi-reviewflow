@@ -3,11 +3,20 @@ import init, { Reader } from './reader.js';
 
 let initialized;
 
+async function load() {
+    const response = await fetch(new URL('reader_bg.wasm', import.meta.url), {
+        credentials: 'omit', redirect: 'error', cache: 'no-cache', integrity: '__READER_INTEGRITY__'
+    });
+    const type = (response.headers.get('Content-Type') || '').split(';', 1)[0].trim().toLowerCase();
+    if (!response.ok || type !== 'application/wasm') throw new Error('Reader module unavailable');
+    return init({module_or_path:response});
+}
+
 export async function open(bytes) {
     if (!(bytes instanceof ArrayBuffer || bytes instanceof Uint8Array) || !bytes.byteLength) {
         throw new TypeError('Expected PDF bytes');
     }
-    await (initialized ??= init().catch(error => {
+    await (initialized ??= load().catch(error => {
         initialized = undefined;
         throw error;
     }));

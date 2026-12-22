@@ -103,7 +103,7 @@
  function nativeCandidates(editor){
   const page=editor.closest('.page[data-page-number]');if(!page)return [];
   const text=(editor.getAttribute('aria-label')||'').replace(/\s+/g,' ').trim();
-  const rows=(S.ftHl||[]).filter(h=>h.page===Number(page.dataset.pageNumber));
+  const rows=(S.ftHl||[]).filter(h=>!h.source_changed&&h.page===Number(page.dataset.pageNumber));
   // Never guess between duplicated excerpts. The popup lets users choose.
   return rows.filter(h=>text&&h.text.replace(/\s+/g,' ').trim()===text);
  }
@@ -136,7 +136,7 @@
   qa('.ann-item',list).forEach((item,index)=>{
    const row=S.ftHl?.[index];if(!row||q('.rfa-item-actions',item))return;
    const actions=track(node('div','rfa-item-actions'));
-   const hasPdf=()=>FtPdf.doc()&&!q('#pdfWrap').hidden;
+   const hasPdf=()=>!row.source_changed&&FtPdf.doc()&&!q('#pdfWrap').hidden;
    const locate=button('定位原文','Go to passage',()=>{
     if(!hasPdf())return;
     FtPdf.viewer().currentPageNumber=row.page;

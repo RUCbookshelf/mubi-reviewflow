@@ -210,8 +210,8 @@ CODING_REVIEW_PAGE = _switch("CODING_REVIEW_PAGE")
 #: 老服务器的回答里没有这一项时页面照显示。
 TEAM_ROB_PAGE = _switch("TEAM_ROB_PAGE")
 
-# The embedded renderer remains opt-in until the offline builds are qualified.
-PDFCRAFT = _switch("PDFCRAFT") and os.environ.get("REVIEWFLOW_PDFCRAFT", "").strip().lower() == "on"
+# Keep the original viewer available through either the feature or master switch.
+PDFCRAFT = _switch("PDFCRAFT")
 
 #: Combined arbitration overview, reading session and private archive views.
 ARBITRATION_HUB = _switch("ARBITRATION_HUB")

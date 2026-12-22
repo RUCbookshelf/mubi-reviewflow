@@ -56,10 +56,14 @@ async function prepare() {
 }
 
 async function run(browser, task, name, action) {
+  const fault = ['bad-type','stale-module','old-worker','worker-exit'].includes(name);
   const fallback = name === 'fallback';
   const log = {name,network:[],errors:[],console:[],blocked:[],external:0};
   result.runs.push(log);
-  const context = await browser.newContext({viewport:{width:1440,height:1000},serviceWorkers:'block'});
+  const compact = name === 'compact';
+  const context = await browser.newContext({viewport:compact?{width:390,height:920}:{width:1440,height:1000},
+    serviceWorkers:'block',hasTouch:compact,isMobile:compact});
+  if (compact) await context.addInitScript(()=>localStorage.setItem('rf_lang','ar'));
   context.setDefaultTimeout(15000);
   const page = await context.newPage();
   const isModule = route => route === '/vendor/pdfcraft/reader_bg.wasm';
@@ -98,12 +102,25 @@ async function run(browser, task, name, action) {
     assert.ok(session.token && session.token !== task.token,'each context uses a fresh login');
     task.token = session.token;
     log.freshLogin = true;
-    await context.route('**/*', route => {
+    await context.route('**/*', async route => {
       const url = new URL(route.request().url());
       if (url.origin !== origin) { log.external++; return route.abort('blockedbyclient'); }
       if (fallback && isModule(url.pathname)) {
         log.blocked.push(url.pathname);
         return route.abort('failed');
+      }
+      if (fault && isModule(url.pathname) && ['bad-type','stale-module'].includes(name)) {
+        log.blocked.push(url.pathname);
+        const response = await route.fetch();
+        return route.fulfill(name==='bad-type' ? {response,contentType:'text/plain'} :
+          {response,body:Buffer.from([0,97,115,109,1,0,0,0])});
+      }
+      if (fault && url.pathname==='/pdfcraft_worker.js' && ['worker-exit','old-worker'].includes(name)) {
+        log.blocked.push(url.pathname);
+        const response = await route.fetch();
+        const body = name==='worker-exit' ? 'self.close();' :
+          'onmessage=e=>postMessage({protocol:1,id:e.data.id,ok:true})';
+        return route.fulfill({response,body});
       }
       const hold = task.pendingItem;
       if (hold && route.request().method()==='GET' && hold.matches(url)) {
@@ -142,7 +159,7 @@ async function run(browser, task, name, action) {
       assert.ok(modules.every(r => r.failed && !r.status), 'no cached or successful module response');
       assert.equal(log.network.filter(r => r.path === task.selected.url && r.method === 'GET').length,1,
         'falling back must reuse the authorized document bytes');
-    } else {
+    } else if (!fault) {
       assert.ok(log.network.some(r => isModule(r.path) && r.status === 200 && r.mime === 'application/wasm'));
     }
     assert.deepEqual(log.errors,[]);
@@ -279,6 +296,72 @@ async function switchWithPendingItem(page,task,other,passage) {
   }
 }
 
+async function verifyNavigation(page, viewer, returnPage) {
+  const prefix = viewer === full ? '#pdf' : '#cp';
+  const pageLabel = page.locator(prefix+'PageNum');
+  const find = page.locator(prefix+'Find');
+  const query = page.locator(prefix+'FindText');
+  const jump = page.locator(prefix+'PageInput');
+  const at = n => page.waitForFunction(({id,n}) =>
+    document.querySelector(id).textContent.trim() === n+' / 10',{id:prefix+'PageNum',n});
+  await find.click({timeout:4000});
+  await query.fill(first);
+  await at(3);
+  await page.waitForFunction(id => document.querySelector(id).textContent === '1 / 2',prefix+'Matches');
+  await page.locator(viewer+' .page[data-page-number="3"] .highlight.selected').first().waitFor();
+  await page.locator(prefix+'FindNext').click();
+  await at(9);
+  await page.locator(viewer+' .page[data-page-number="9"] .highlight.selected').first().waitFor();
+  await page.locator(prefix+'FindPrev').click();
+  await at(3);
+  await query.press('Escape');
+  assert.equal(await find.getAttribute('aria-expanded'),'false');
+  assert.equal(await query.inputValue(),'');
+  assert.ok(await find.evaluate(node=>document.activeElement===node));
+  await pageLabel.click();
+  await jump.fill('11');
+  await jump.press('Enter');
+  assert.equal(await jump.getAttribute('aria-invalid'),'true');
+  await at(3);
+  await jump.fill('4');
+  await jump.press('Enter');
+  await at(4);
+  await rendered(page,viewer,4,'y = a + b');
+  const fit = page.locator(prefix+'ZoomLevel');
+  const initial = await fit.innerText();
+  await page.locator(prefix+'Next').click();
+  await at(5);
+  const horizontal=await rendered(page,viewer,5,
+    (await page.locator(viewer+' .page[data-page-number="1"] .textLayer').textContent()).replace('page 1','page 5'),'pdfjs');
+  const fits=()=>horizontal.evaluate(node=>node.clientWidth<=node.closest('.pdf-container').clientWidth+2);
+  assert.ok(await fits(),'fit width follows the rotation of this page');
+  await pageLabel.click();
+  await jump.fill(String(returnPage));
+  await jump.press('Enter');
+  await at(returnPage);
+  assert.equal(await jump.isVisible(),false);
+  // The page counter updates immediately, but the width follows on the
+  // next animation frame when returning from a rotated sheet.
+  await page.waitForFunction(({viewer,returnPage,id,initial})=>{
+    const paper=document.querySelector(viewer+' .page[data-page-number="'+returnPage+'"]');
+    return paper && Math.abs(paper.getBoundingClientRect().width-paper.closest('.pdf-container').clientWidth)<=2 &&
+      document.querySelector(id).innerText===initial;
+  },{viewer,returnPage,id:prefix+'ZoomLevel',initial}).catch(async error=>{
+    const dim = await page.locator(viewer+' .page[data-page-number="'+returnPage+'"]').evaluate(paper=>({
+      page:paper.getBoundingClientRect().width,inner:paper.clientWidth,
+      container:paper.closest('.pdf-container').clientWidth
+    }));
+    throw new Error('Portrait page did not fit: '+JSON.stringify({initial,actual:await fit.innerText(),...dim}),{cause:error});
+  });
+  await page.locator(prefix+'ZoomIn').click();
+  assert.notEqual(await fit.innerText(),initial);
+  await fit.focus();
+  await fit.press('Enter');
+  await page.waitForFunction(({id,initial})=>document.querySelector(id).innerText===initial,
+    {id:prefix+'ZoomLevel',initial});
+  await shot(page,viewer===full?'fulltext-navigate':'coding-navigate');
+}
+
 async function screenAndCode(page,task) {
   await nav(page,'fulltext');
   await page.locator('#ftInc:enabled').waitFor();
@@ -287,6 +370,7 @@ async function screenAndCode(page,task) {
   assert.ok(task.selected, 'a synthetic paper is selected');
   const other = task.reports.find(r => r !== task.selected);
   await rendered(page,full,1,title+' page 1');
+  await verifyNavigation(page,full,1);
   await advance(page,full,1,3);
   const passage = await rendered(page,full,3,first);
   await page.locator('#rf-fulltext-evidence:enabled').waitFor({state:'attached'});
@@ -304,6 +388,7 @@ async function screenAndCode(page,task) {
   await shot(page,'fulltext-switched');
   await nav(page,'bench');
   await rendered(page,coding,1,title+' page 1');
+  await verifyNavigation(page,coding,1);
   const [a,b] = task.fields.map(dim => page.locator('#wf-field-'+dim));
   await a.locator('.cb-v').fill('80');
   if (!await a.locator('.wf-note').isVisible()) await a.locator('details.wf-evidence summary').click();
@@ -349,7 +434,12 @@ async function verifySaved(task) {
       assert.ok(x>=0 && x2>x && x2<=612 && y>=0 && y2>y && y2<=792);
       assert.ok(y<147 && y2>125, 'rectangle overlaps the known baseline of the passage');
     }
-    assert.ok(Math.abs(rects[0][0]-72)<2, 'rectangle begins at the known left margin');
+    // PDF standard Helvetica widths at 18 pt, measured independently of the
+    // browser's substitution font. The PDF origin is the bottom left.
+    const expected=[72,792-650-18*.8,72+(n===3 ? 186.084 : 276.12),792-650+18*.2];
+    assert.equal(rects.length,1);
+    assert.ok(expected.every((edge,i)=>Math.abs(rects[0][i]-edge)<=2),
+      'quote rectangle must match the original line '+JSON.stringify({expected,rects}));
     quotes.push({dim,quote});
   }
   if (result.quotes) assert.deepEqual(quotes,result.quotes);
@@ -423,6 +513,7 @@ async function highlightAndComment(page,task) {
     dragLine(page,passage),
   ]);
   assert.equal(created.status(),200);
+  assert.equal(created.request().postDataJSON().source_sha256,task.selected.sha256);
   assert.equal((await created.json()).saved,1);
   const row = await checkStoredHighlight(task,'');
   await passage.locator('button.hrect[data-highlight-id="'+row.id+'"]').waitFor();
@@ -487,6 +578,23 @@ async function citeFromHighlight(page,task,mark) {
   assert.equal(await note.inputValue(),'','opening a report does not select its saved highlight');
   assert.equal(await page.locator('#cbForms .wf-pdf-quote').count(),0);
 
+  // Keyboard selection is independent of the mouse's last position and does
+  // not insert anything until an explicit destination is activated.
+  assert.equal(await mark.evaluate(el=>el.tagName),'BUTTON');
+  assert.equal(await mark.getAttribute('aria-haspopup'),null);
+  await mark.focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await mark.getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('#cbForms .wf-pdf-quote').count(),0);
+  const alternate = page.locator('#wf-field-'+other);
+  await alternate.locator('.wf-pdf-cite').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await alternate.locator('.wf-note').inputValue(),'[PDF 3] '+first);
+  assert.equal(await note.inputValue(),'');
+  await alternate.locator('.wf-pdf-remove').click();
+  assert.equal(await alternate.locator('.wf-note').inputValue(),'');
+  await shot(page,'highlight-keyboard');
+
   // Text lies over the painted highlight. Click through the normal hit test
   // at its current position, without dragging or constructing a text range.
   await mark.scrollIntoViewIfNeeded();
@@ -528,12 +636,135 @@ async function citeFromHighlight(page,task,mark) {
   await shot(page,'highlight-cited');
 }
 
+async function recoverDocuments(page,task,log) {
+  let count=0, failed=true;
+  const damaged={contentType:'application/pdf',body:'%PDF-1.6\nbroken\n%%EOF'};
+  const locked={contentType:'application/pdf',body:fs.readFileSync(
+    path.join(process.env.REVIEWFLOW_PDFCRAFT_FIXTURES,'protected.pdf'))};
+  const mismatch={status:409,json:{detail:{code:'fulltext_source_mismatch'}}};
+  const faults=[damaged,locked,mismatch,{status:503,body:'Unavailable'}];
+  await page.route(url=>task.reports.some(r=>r.url===url.pathname), route=>{
+    if (route.request().method()!=='GET') return route.fallback();
+    count++;
+    if (failed) return route.fulfill(faults.shift());
+    return route.fallback();
+  });
+  for (const [stage,prefix,viewer] of [['fulltext','#pdf',full],['bench','#cbPdf',coding]]) {
+    await nav(page,stage);
+    const retry=page.locator(prefix+'Retry');
+    const field=stage==='fulltext' ? page.locator('#rf-fulltext-evidence') :
+      page.locator('#wf-field-'+task.fields[0]+' .cb-v');
+    const value=stage==='fulltext' ? 'Page 3' : '80';
+    const reasons=stage==='fulltext' ? ['invalid','protected','mismatch','unavailable'] : ['invalid','mismatch'];
+    if (stage==='fulltext') {
+      await page.locator('#ftInc:enabled').waitFor();
+      const title=(await page.locator('#ftDocTitle').innerText()).trim();
+      task.selected=task.reports.find(r=>r.title===title);
+    }
+    let previous='';
+    for (const reason of reasons) {
+      await page.locator(prefix+'EmptyText[data-error="'+reason+'"]').waitFor({timeout:6000});
+      await retry.waitFor();
+      const message=await page.locator(prefix+'EmptyText').innerText();
+      assert.ok(message && !message.includes('desk.') && message!==previous);
+      previous=message;
+      assert.equal(await page.locator(prefix+'Wrap').isVisible(),false);
+      assert.equal(await page.locator(prefix+'Frame').isVisible(),false);
+      if (reason==='invalid') await field.fill(value);
+      assert.equal(await field.inputValue(),value);
+      await shot(page,stage+'-'+reason);
+      failed=faults.length>0;
+      await retry.click();
+    }
+    await rendered(page,viewer,1,task.selected.title+' page 1');
+    assert.equal(await field.inputValue(),value);
+    assert.equal(await retry.isVisible(),false);
+    assert.equal(await page.locator(prefix+'EmptyText').getAttribute('data-error'),null);
+    if (stage==='fulltext') {
+      assert.equal(count,5);
+      await clickAndSave(page,'#ftInc','POST','/stage2/decisions');
+      await page.waitForFunction(t=>document.querySelector('#ftDocTitle').innerText.trim()!==t,task.selected.title);
+      await rendered(page,full,1,task.reports.find(r=>r!==task.selected).title+' page 1');
+      failed=true;
+      faults.push(damaged,mismatch);
+    } else {
+      assert.equal(count,9);
+      await clickAndSave(page,'#cbSave','POST','/coding/values-batch');
+    }
+  }
+  assert.equal(faults.length,0);
+  log.documentRequests=count;
+}
+
+async function recoverWorker(page,task,log) {
+  await nav(page,'bench');
+  const field=page.locator('#wf-field-'+task.fields[0]+' .cb-v');
+  const next=String(71+['bad-type','stale-module','old-worker','worker-exit'].indexOf(log.name));
+  await field.fill(next);
+  await rendered(page,coding,1,task.selected.title+' page 1','pdfjs');
+  assert.equal(await field.inputValue(),next);
+  assert.equal(log.network.filter(r=>r.path===task.selected.url && r.method==='GET').length,1);
+  assert.equal(log.blocked.length,1);
+  await shot(page,log.name);
+  await clickAndSave(page,'#cbSave','POST','/coding/values-batch');
+}
+
+async function compactTools(page,task) {
+  await nav(page,'fulltext');
+  await page.locator('#ftInc:enabled').waitFor();
+  const title=(await page.locator('#ftDocTitle').innerText()).trim();
+  for (const [viewer,prefix] of [[full,'#pdf'],[coding,'#cp']]) {
+    if (viewer===coding) {
+      await nav(page,'bench');
+      await page.locator('.rfma-coding-switch button').last().tap();
+    }
+    await rendered(page,viewer,1,title+' page 1');
+    const toolbar=page.locator(viewer===full?'#pdfToolbar':'#cbPdfToolbar');
+    const info=await toolbar.evaluate(node=>{
+      const rect=node.getBoundingClientRect();
+      const buttons=[...node.querySelectorAll('button,[role=button]')].filter(b=>b.offsetWidth);
+      return {dir:document.documentElement.dir,commands:buttons.map(b=>{
+        const r=b.getBoundingClientRect();
+        return {id:b.id,y:r.top,inside:r.left>=rect.left-1&&r.right<=rect.right+1&&r.top>=rect.top-1&&
+          r.bottom<=rect.bottom+1&&r.height>=43,name:b.getAttribute('aria-label'),flip:getComputedStyle(b).transform};
+      })};
+    });
+    assert.equal(info.dir,'rtl');
+    assert.equal(info.commands.length,12);
+    assert.ok(info.commands.every(b=>b.inside),'all tools are visible without sideways scrolling');
+    assert.ok(info.commands.every(b=>b.name&&/\p{Script=Arabic}/u.test(b.name)),'Arabic names for all tools');
+    for(const dir of ['Prev','Next']){
+      const button=info.commands.find(b=>b.id===prefix.slice(1)+dir);
+      assert.match(button.flip,/^matrix\(-1,/,'horizontal arrows mirror in an RTL interface');
+    }
+    await shot(page,viewer===full?'compact-fulltext':'compact-coding');
+    await page.locator(prefix+'Find').tap();
+    const query=page.locator(prefix+'FindText');
+    await query.fill(first);
+    await page.locator(viewer+' [data-page-number="3"] .highlight.selected').first().waitFor();
+    await page.locator(prefix+'FindClose').tap();
+    await page.locator(prefix+'PageNum').tap();
+    const input=page.locator(prefix+'PageInput');
+    await input.fill('٧');
+    await input.press('Enter');
+    await rendered(page,viewer,7,second);
+    if(viewer===full)await clickAndSave(page,'#ftInc','POST','/stage2/decisions');
+  }
+}
+
 async function main() {
   const task = await prepare();
   const browser = await chromium.launch({args:['--disable-background-networking','--no-proxy-server']});
   result.browser = browser.version();
   try {
-    if (process.argv[2] === 'highlights') {
+    if (process.argv[2] === 'compact') {
+      await run(browser,task,'compact',page=>compactTools(page,task));
+    } else if (process.argv[2] === 'faults') {
+      await run(browser,task,'documents',(page,log)=>recoverDocuments(page,task,log));
+      for (const name of ['bad-type','stale-module','old-worker','worker-exit']) {
+        await run(browser,task,name,(page,log)=>recoverWorker(page,task,log));
+      }
+    } else if (process.argv[2] === 'highlights') {
       await run(browser,task,'highlight-and-comment',page=>highlightAndComment(page,task));
       await run(browser,task,'read-comment',page=>verifyComment(page,task));
     } else {
