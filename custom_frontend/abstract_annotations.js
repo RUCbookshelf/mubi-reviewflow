@@ -61,9 +61,11 @@
     catch (_) { return false; }
   }
   function content(c) {
-    // Keyword rendering uses an interface label followed by the verbatim value.
+    // Compact cards omit the label before the verbatim abstract.
     const spans = c.box.children;
-    return spans.length === 2 && spans[1].getAttribute('translate') === 'no' && spans[1].textContent === c.text ? spans[1] : null;
+    if (spans.length !== 1 && spans.length !== 2) return null;
+    const value = spans[spans.length - 1];
+    return value.getAttribute('translate') === 'no' && value.textContent === c.text ? value : null;
   }
   function removeMarks(value) {
     if (!value) return;
@@ -202,7 +204,10 @@
     if (!scope || !box || !article.abstract) return;
     const c=current={article,box,key:scope,text:article.abstract};
     observer=new MutationObserver(() => { cancelAnimationFrame(frame); frame=requestAnimationFrame(() => repaint(c)); });
-    observer.observe(box,{childList:true,subtree:true}); repaint(c);
+    observer.observe(box,{childList:true,subtree:true});
+    // The conflict reader attaches the card after show() returns.
+    if (box.isConnected) repaint(c);
+    else frame=requestAnimationFrame(() => repaint(c));
   }
   window.RFAbstractAnnotations=Object.freeze({show});
 })();

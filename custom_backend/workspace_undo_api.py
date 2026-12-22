@@ -10,9 +10,9 @@ from typing import Annotated, Literal
 from fastapi import Depends, Header, HTTPException, File, Form, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 from pathlib import Path
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
-from coscreen import coding, coding_evidence, tasks, workspace_undo
+from coscreen import coding, coding_evidence, pdf_evidence, tasks, workspace_undo
 from coscreen import review_workflow as workflow_store
 from contextlib import closing
 from coscreen.research_trace import TraceContext
@@ -55,6 +55,15 @@ class EvidenceIn(BaseModel):
     """
     keep_image_ids: list[Annotated[int, Field(ge=1)]] | None = Field(default=None, max_length=100)
     upload_ids: list[Annotated[str, Field(max_length=80)]] = Field(default_factory=list, max_length=100)
+    pdf_quotes: list[dict] | None = Field(default=None, max_length=500)
+
+    @model_serializer(mode="wrap")
+    def _serialize_intent(self, handler):
+        # Preserve fingerprints of older team retries. [] explicitly unlinks all.
+        intent = handler(self)
+        if self.pdf_quotes is None:
+            intent.pop("pdf_quotes", None)
+        return intent
 
 
 def _evidence_intents(evidence: dict[int, EvidenceIn] | None) -> dict[int, dict] | None:
@@ -91,6 +100,24 @@ class SubmissionEvidenceIn(BaseModel):
     notes: dict[Annotated[int, Field(ge=1, le=10**9)], Annotated[str, Field(max_length=100000)]] | None = Field(default=None, max_length=1000)
     evidence: dict[Annotated[int, Field(ge=1, le=10**9)], EvidenceIn] | None = Field(default=None, max_length=1000)
     draft: bool = False
+
+
+def _prepare_team_quotes(actor_db, body: CodingBatchIn | SubmissionEvidenceIn) -> None:
+    """Only schema preparation precedes the team's retained write transaction."""
+    quotes = {dim: item.pdf_quotes for dim, item in (body.evidence or {}).items()
+              if item.pdf_quotes is not None}
+    if not quotes:
+        return
+    if not pdf_evidence.enabled():
+        raise ValueError("PDF quotations are disabled.")
+    for dim, items in quotes.items():
+        pdf_evidence.validate(items, body.zotero_key, (body.notes or {}).get(dim, ""))
+    if any(quotes.values()):
+        try:
+            with closing(workflow_store.connect(actor_db)) as conn, conn:
+                pdf_evidence.prepare(conn)
+        except sqlite3.DatabaseError as exc:
+            raise _storage_unavailable(exc) from exc
 
 
 # F64（UX 批准单 §七）：保存端点（编码表单/提交证据）在轨迹上下文不可用时的
@@ -346,6 +373,8 @@ def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, 
                 member_prepare_trace(
                     screener_db(info, user["username"]), task_id,
                     user["user_id"])
+                if body.evidence:
+                    _prepare_team_quotes(screener_db(info, user["username"]), body)
 
                 def writer(ctx):
                     conn = borrowed_target_conn(ctx)
@@ -597,6 +626,8 @@ def register_workspace_undo_routes(app, require_user, task_lookup, screener_db, 
                 member_prepare_trace(
                     screener_db(info, user["username"]), task_id,
                     user["user_id"])
+                if body.evidence:
+                    _prepare_team_quotes(screener_db(info, user["username"]), body)
 
                 def writer(ctx):
                     conn = borrowed_target_conn(ctx)

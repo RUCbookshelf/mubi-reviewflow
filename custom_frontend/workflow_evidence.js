@@ -3,7 +3,7 @@
   'use strict';
   const W=WorkflowControls,E=window.WorkflowEvidence={};
   let mode='personal', discovery=null, current=null, ticket=0, baseline='', pending=0, saving=false, readOnlyKey=null, context='', uploadFailed=false, uploadStatus=false;
-  let loadFailure=null;
+  let loadFailure=null,pdfForm=null;
   const images=new Map(), urls=new Set();
   /* r9 L3（b11·F3-23 的前端面）：服务端语义是「keep_image_ids 列出即精确集合，
      不带该键即全部保留」。这里记住每个维度服务端已确认的图片 id —— 只有用户
@@ -20,13 +20,13 @@
   const btn=(text,fn)=>node('button',text,{type:'button',class:'btn b-out sm',onclick:fn});
   const literal=(tag,text)=>el(tag,{text:String(text??''),translate:'no'});
   const identity=()=>W.scope()+'|'+mode+'|'+(S.cbQueue[S.cbIdx]?.zotero_key||'');
-  const signature=()=>JSON.stringify({values:$$('#cbForms .cb-v').map(c=>[c.dataset.dim,c.value,c.type==='checkbox'?c.checked:null]),notes:$$('#cbForms .wf-note').map(c=>[c.dataset.dim,c.value]),images:[...images].map(([dim,list])=>[dim,list.map(i=>[i.id||null,i.upload_id||null])])});
+  const signature=()=>JSON.stringify({values:$$('#cbForms .cb-v').map(c=>[c.dataset.dim,c.value,c.type==='checkbox'?c.checked:null]),notes:$$('#cbForms .wf-note').map(c=>[c.dataset.dim,c.value]),images:[...images].map(([dim,list])=>[dim,list.map(i=>[i.id||null,i.upload_id||null])]),pdf:pdfForm?.signature()});
   E.dirty=()=>!!current&&baseline!==signature();
   E.uploading=()=>pending>0||saving;
   E.discard=()=>{baseline=signature();};
   E.context=()=>mode==='canonical'?'coding_submission_evidence':'personal';
   E.readOnly=key=>{readOnlyKey=key;};
-  function clear(){loadFailure=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();images.clear();savedIds.clear();current=null;baseline='';uploadFailed=false;uploadStatus=false;}
+  function clear(){pdfForm?.dispose();pdfForm=null;loadFailure=null;for(const url of urls)URL.revokeObjectURL(url);urls.clear();images.clear();savedIds.clear();current=null;baseline='';uploadFailed=false;uploadStatus=false;}
   E.discovery=value=>{
     discovery=value;
     const show=!!value?.available && W.settings()?.task_kind==='team';
@@ -55,10 +55,11 @@
 
   E.revalidate=async()=>{
     if(!current)return;
-    const scope=identity(),key=S.cbQueue[S.cbIdx]?.zotero_key;
+    const scope=identity(),key=S.cbQueue[S.cbIdx]?.zotero_key,t=ticket;
     const item=await api(mode==='canonical'?discovery.read_url_template.replace('{zotero_key}',encodeURIComponent(key)):taskApi()+'/work-items/coding/'+encodeURIComponent(key));
-    if(scope!==identity())return;
+    if(scope!==identity()||t!==ticket)return;
     current={...current,policy_version:item.policy_version,writable:item.writable,reason:item.reason,mapping_issues:item.mapping_issues};
+    if(pdfForm && mode==='canonical')current.dimensions=item.dimensions;
     for(const section of $$('#cbForms .wf-evidence')){const required=!!item.evidence?.[section.dataset.dim]?.required;section.dataset.required=String(required);section.querySelector('summary').textContent=T(required?'Notes & evidence · Required':'Notes & evidence');}
     updateGaps();updateBusy();
   };
@@ -109,6 +110,7 @@
     const undoBusy=!!window.WorkspaceUndo?.isBusy()||W.settings()?.stages?.coding?.mode==='paused';
     $('#cbSave').disabled=!current?.writable||current?.policy_version!==W.version()||pending>0||saving||undoBusy||!S.codingFormReady;
     for(const control of $$('#cbForms input,#cbForms textarea,#cbForms select,#cbForms button'))control.disabled=!current?.writable||control.dataset.wfReadonly==='true'||saving||undoBusy;
+    pdfForm?.sync();
     if(pending){uploadStatus=true;$('#cbStatus').textContent=T('Uploading evidence… Wait before saving or leaving.');}
     else if(uploadStatus){uploadStatus=false;updateGaps();}
   }
@@ -116,6 +118,8 @@
   E.render=async()=>{
     if(!W.renderAllowed())return;
     const t=++ticket,scope=identity(),version=S.taskVersion,screener=S.screener,cur=S.cbQueue[S.cbIdx];
+    const pdfEnabled=window.RFPdfSelection?.enabled() && !!window.RFPdfEvidence;
+    const source=pdfEnabled?W.selectedSource?.('coding'):null;
     window.AppraisalWorkspace?.setArticle(cur,E.context());
     clear();S.codingFormReady=false;
     if($('#rfExtractPanel'))$('#rfExtractPanel').hidden=mode==='canonical';
@@ -129,12 +133,23 @@
     try{
       const item=mode==='canonical'?await api(discovery.read_url_template.replace('{zotero_key}',encodeURIComponent(cur.zotero_key))):await W.item('coding',cur.zotero_key);
       if(!item||scope!==identity()||t!==ticket||version!==S.taskVersion||screener!==S.screener||!W.renderAllowed())return;
+      if(pdfEnabled&&source!==W.selectedSource?.('coding'))return;
       if(readOnlyKey===cur.zotero_key)item.writable=false;
       current=item;const dims=mode==='canonical'?item.dimensions:S.dims;
       if(!dims.length){forms.append(node('p','方案为空 —— 请先到「编码方案」添加维度。'),btn('polish.open_scheme',()=>go('scheme')));baseline=signature();$('#cbStatus').textContent='';return;}
       if(!item.writable)forms.append(node('p','Read-only: current policy or source scope does not allow saving.',{class:'wf-readonly'}),node('p',W.reason(item.reason)));
       const gaps = [];
       const missingEvidence = new Set((item.missing_evidence || []).map(gap => String(gap.dimension_id)));
+      if(pdfEnabled){
+        const key=cur.zotero_key;
+        pdfForm=window.RFPdfEvidence.create({
+          key,
+          valid:()=>scope===identity() && t===ticket && version===S.taskVersion && screener===S.screener &&
+            S.page==='bench' && source===W.selectedSource?.('coding') && key===(current?.article?.zotero_key||current?.article?.key),
+          canWrite:dim=>readOnlyKey!==key && !$('#cbSave').disabled && current?.writable &&
+            (mode!=='canonical'||current.dimensions?.some(d=>String(d.id)===dim && d.writable))
+        });
+      }
       for(const d of dims){
         const dim=String(d.id),saved=item.evidence?.[dim]||{},value=item.saved?.[dim]||'',writable=item.writable&&(mode!=='canonical'||d.writable);
         const card=node('div',null,{class:'card wf-coding-unit','data-field-id':d.field_id||'','data-field-definition':JSON.stringify(['name','dtype','options','multi_select','unit','description'].map(key=>d[key])),id:'wf-field-'+dim});card.append(literal('b',d.name),node('span',d.multi_select?'多选':d.dtype==='text'?'填空':'单选',{class:'chip'}));
@@ -151,6 +166,7 @@
         details.append(text,node('p',null,{class:'wf-evidence-gap',role:'status'}));
         const host=node('div',null,{class:'wf-evidence-images'});images.set(dim,[...(saved.images||[])]);remember(dim,saved.images);details.append(host);drawImages(dim,host,scope,t,writable);
         if(writable){const file=el('input',{type:'file',accept:'image/png,image/jpeg,image/webp',multiple:'','aria-label':T('Upload evidence images')});file.addEventListener('change',()=>{upload([...file.files],dim,host,writable);file.value='';});details.append(file);text.addEventListener('paste',event=>{const files=[...event.clipboardData?.files||[]].filter(f=>f.type.startsWith('image/'));if(files.length){event.preventDefault();upload(files,dim,host,writable);}});}
+        pdfForm?.attach({dim,card,details,input:text,saved,writable,field:d});
         card.append(details);
         if(forms.querySelector(':scope>.wf-coding-unit'))forms.append(node('hr',null,{class:'wf-coding-unit-divider','aria-hidden':'true'}));
         forms.append(card);
@@ -173,13 +189,15 @@
   };
   E.save=async()=>{
     if(W.refreshing()||!current?.writable||current?.policy_version!==W.version()||pending||saving||window.WorkspaceUndo?.isBusy()||!S.codingFormReady)return false;
-    const scope=identity(),t=ticket,key=current.article.zotero_key||current.article.key;
+    const scope=identity(),t=ticket,key=current.article.zotero_key||current.article.key,editor=pdfForm;
+    if(editor && !editor.valid())return false;
     const notes={},evidence={},values={};
     for(const text of $$('#cbForms .wf-note'))if(text.dataset.wfReadonly!=='true')notes[text.dataset.dim]=text.value;
     for(const [dim,list] of images){if(!Object.hasOwn(notes,dim))continue;
       const intent={upload_ids:list.filter(i=>i.upload_id).map(i=>i.upload_id)},keep=keepFor(dim,list);
       /* 真的删过图才带列表（显式集合语义）；否则省略 = 全部保留（b11·F3-23）。 */
       if(keep)intent.keep_image_ids=keep;
+      editor?.intent(dim,intent);
       evidence[dim]=intent;}
     for(const control of $$('#cbForms .cb-v')){const dim=control.dataset.dim;if(control.type==='checkbox'){values[dim]??=[];if(control.checked)values[dim].push(control.value);}else values[dim]=[control.value];}
     const body={zotero_key:key,notes,evidence,expected_policy_version:current.policy_version,draft:false};
@@ -188,7 +206,8 @@
     saving=true;WorkspaceUndo?.beginSave();updateBusy();
     try{
       const result=await api(mode==='canonical'?discovery.save_url:taskApi()+'/coding/values-batch'+scrQ(),{method:'POST',body});
-      if(scope!==identity()||t!==ticket)return false;
+      if(scope!==identity()||t!==ticket||(editor&&!editor.valid()))return false;
+      if(editor&&!editor.confirmed(evidence,result.evidence))return false;
       // 保存后只合并附件关联，不重建表单/PDF；未改变的图片复用已下载的对象 URL。
       for(const [dim,saved] of Object.entries(result.evidence||{})){
         const previous=images.get(dim)||[];
@@ -206,15 +225,17 @@
         }
       }
       current={...current,evidence:{...current.evidence,...result.evidence}};
+      editor?.saved();
       baseline=signature();
       // 编码进度由页面收到本事件后按 /progress 刷新；回执里的 progress 不用于标签。
       document.dispatchEvent(new CustomEvent('reviewflow:coding-form-saved',{detail:key}));
       updateGaps();
       if(mode==='personal')await W.updateProgress('coding');
       else await W.queue('coding',{url:discovery.queue_url,evidenceOnly:true});
+      if(editor&&!editor.valid())return false;
       $('#cbStatus').textContent=T(mode==='canonical'?'Evidence saved':result.complete?'Saved — complete':'Saved as draft — required values or evidence are missing');
       toast($('#cbStatus').textContent,'inc');return true;
-    }catch(error){if(scope===identity())W.error(error);return false;}finally{saving=false;WorkspaceUndo?.endSave('coding');updateBusy();}
+    }catch(error){if(scope===identity()&&t===ticket)W.error(error);return false;}finally{saving=false;WorkspaceUndo?.endSave('coding');updateBusy();}
   };
   // 保存错误对象，切换界面语言时重译消息键、参数与详情，不重新请求当前文献。
   document.addEventListener('reviewflow:language-changed',()=>{if(loadFailure&&loadFailure.scope===identity()&&loadFailure.t===ticket&&loadFailure.line.isConnected){loadFailure.line.textContent=W.errorText(loadFailure.error);$('#cbStatus').textContent=T('Load failed');}});

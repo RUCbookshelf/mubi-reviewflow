@@ -353,6 +353,22 @@ def build_app():
             response.headers["Cache-Control"] = (
                 "no-cache" if filename in {"index.html", "404.html"}
                 else "public, max-age=86400")
+            # Only the local module worker can compile the bundled renderer.
+            # Index, API, error documents and frames retain the normal policy.
+            if response.status_code in (200, 304) and filename:
+                local = Path(path).as_posix()
+                if local == "pdfcraft_worker.js" and filename == local:
+                    from coscreen import runtime_switches
+                    response.headers["Cache-Control"] = "no-cache"
+                    if runtime_switches.PDFCRAFT:
+                        response.headers["Content-Security-Policy"] = (
+                            "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; "
+                            "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+                        )
+                elif local.startswith("vendor/pdfcraft/"):
+                    response.headers["Cache-Control"] = "no-cache"
+                    if filename.endswith(".wasm"):
+                        response.headers["Content-Type"] = "application/wasm"
             return response
 
     from custom_backend.main import app as api_app

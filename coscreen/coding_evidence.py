@@ -14,7 +14,7 @@ import warnings
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from coscreen import coding, review_workflow as workflow
+from coscreen import coding, pdf_evidence, review_workflow as workflow
 
 MIGRATION_VERSION = 7
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -497,6 +497,7 @@ def _evidence_state_from(
     evidence = {}
     supported = set()
     roots = None
+    anchors = pdf_evidence.read(conn, key) if pdf_evidence.enabled() else {}
     for dim in dims:
         did = dim['id']
         note = conn.execute('SELECT id,text FROM coding_notes WHERE dimension_id=? AND zotero_key=?', (did, key)).fetchone()
@@ -508,6 +509,8 @@ def _evidence_state_from(
         fid = mapped.get(did)
         evidence[str(did)] = {'text': note[1] or '' if note else '', 'images': images,
                               'field_id': fid, 'required': fid in required}
+        if note and note[0] in anchors:
+            evidence[str(did)]['pdf_quotes'] = anchors[note[0]]
         if fid in required and not has_note_text(evidence[str(did)]['text']) and rows:
             if roots is None:
                 roots = _attached_image_roots(db)
@@ -941,6 +944,17 @@ def save_form(db: str | Path, key: str, values: dict[int, str], *, notes: dict[i
                 raise ValueError('Notes must be plain text of at most 100000 characters.')
             old_note = before['evidence'][str(did)]['note']
             text = notes.get(did, old_note[3] if old_note else '')
+            existing_quotes = before['evidence'][str(did)].get('pdf_quotes', [])
+            quotes = evidence.get(did, {}).get('pdf_quotes')
+            if quotes is not None:
+                if not pdf_evidence.enabled() or did not in notes:
+                    raise ValueError('PDF quotations require an editable note.')
+                pdf_evidence.validate(quotes, key, text)
+                pdf_evidence.verify_source(conn, key, quotes, existing_quotes)
+            elif existing_quotes and did in notes:
+                # A text-only client does not know about anchors. Keep only
+                # unchanged passages at their original offsets.
+                quotes = pdf_evidence.attached(existing_quotes, key, text)
             now = coding._now()
             # 同口径幂等（R6-U2/#23）：备注文本未变化时不刷新 updated_at——
             # 时间戳是守卫摘要的一部分（见 workspace_undo._evidence_digest），
@@ -950,6 +964,12 @@ def save_form(db: str | Path, key: str, values: dict[int, str], *, notes: dict[i
                 conn.execute('INSERT INTO coding_notes(dimension_id,zotero_key,text,created_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(dimension_id,zotero_key) DO UPDATE SET text=excluded.text,updated_at=excluded.updated_at', (did, key, text, now, now))
                 trace.capture_event(conn, context, stage='coding', action='coding_note_changed' if old_note else 'coding_note_created',
                     subject_id=key, before={'text': old_note[3] if old_note else ''}, after={'text': text}, field=field)
+            if quotes is not None and quotes != existing_quotes:
+                if not borrowed and quotes and not existing_quotes:
+                    pdf_evidence.prepare(conn)
+                note_id = old_note[0] if old_note else conn.execute(
+                    'SELECT id FROM coding_notes WHERE dimension_id=? AND zotero_key=?', (did, key)).fetchone()[0]
+                pdf_evidence.replace(conn, note_id, quotes)
             if did in evidence:
                 row = conn.execute('SELECT id FROM coding_notes WHERE dimension_id=? AND zotero_key=?', (did, key)).fetchone()
                 if row is None:

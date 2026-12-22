@@ -2152,6 +2152,7 @@ def runtime() -> dict:
             # the item (an older server), or none that can be read: the page shows the entry.
             "coding_review_page": runtime_switches.CODING_REVIEW_PAGE,
             **({"import_ai_batch_review": True} if runtime_switches.IMPORT_AI_BATCH_REVIEW else {}),
+            **({"pdfcraft": True} if runtime_switches.PDFCRAFT else {}),
             # The page reads this once as well: may it show the team consensus review of risk of
             # bias (its entry in the analysis page, the notice and the button on the personal tool,
             # the appraisal button)? Off hides them and redirects the review to the personal tool.

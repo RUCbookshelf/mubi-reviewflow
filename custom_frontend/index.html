@@ -8850,6 +8850,7 @@ async function loadFulltext({startPending = false} = {}) {
     const reopened = S.ftQueue.findIndex(article => article.zotero_key === reopenKey);
     const pending = S.ftQueue.findIndex(article => !article.completed && !S.ftDec[article.zotero_key]);
     S.ftIdx = reopened >= 0 ? reopened : Math.max(0, pending);
+    if (S.ftPdfOwner) clearPreviousFulltext(curFt());
     await refreshProgress({resetIndicators:false});
     if (version !== S.taskVersion || screener !== S.screener || ticket !== fulltextLoadVersion || !WorkflowControls.renderAllowed()) return;
     const emptyQueue = !S.ftQueue.length;
@@ -8920,8 +8921,9 @@ async function renderFtDoc() {
   if (window.WorkflowControls && !WorkflowControls.renderAllowed()) return;
   window.RFScreenReason?.resetFilter($('#ftReason'));
   const ticket = ++ftRenderVersion;
-  syncScreeningNotices();
   const cur = curFt();
+  if (S.ftPdfOwner) clearPreviousFulltext(cur);
+  syncScreeningNotices();
   window.RFReadingWorkspace?.sync('fulltext');
   const taskVersion = S.taskVersion, screener = S.screener;
   const current = () => ticket === ftRenderVersion && taskVersion === S.taskVersion &&
@@ -9225,6 +9227,8 @@ function createPdfStage(opt) {
   async function showDocument(blob) {
     const viewer = ensureViewer(pdfLibs);
     const myGen = ++st.gen;
+    st.reader?.close();
+    st.reader = null;
     if (st.loadingTask) { try { Promise.resolve(st.loadingTask.destroy()).catch(() => {}); } catch (e) {} st.loadingTask = null; }
     if (st.doc) { try { st.doc.destroy(); } catch (e) {} st.doc = null; }
     st.vp1 = {}; st.uiManager = null; st.captured = new Set();
@@ -9236,11 +9240,24 @@ function createPdfStage(opt) {
     try { viewer.setDocument(null); } catch (e) {}
     const data = new Uint8Array(await blob.arrayBuffer());
     if (myGen !== st.gen) return;
+    if (globalThis.RFPdfSelection?.enabled()) {
+      const version = S.taskVersion, token = AUTH_TOKEN, screener = S.screener;
+      const key = opt.getArticle?.()?.zotero_key;
+      st.reader = globalThis.RFPdfSelection.prepare(data, opt, () =>
+        myGen === st.gen && version === S.taskVersion && token === AUTH_TOKEN &&
+        screener === S.screener && key === opt.getArticle?.()?.zotero_key, pdfLibs.pdfjs);
+    }
     const task = pdfLibs.pdfjs.getDocument({ data });
     st.loadingTask = task;
-    const doc = await task.promise;
+    let doc;
+    try { doc = await task.promise; }
+    catch (error) {
+      if (myGen === st.gen) { st.reader?.close(); st.reader = null; }
+      throw error;
+    }
     if (myGen !== st.gen) { try { doc.destroy(); } catch (x) {} return; }
     st.doc = doc;
+    st.reader?.attach(doc, viewer);
     /* 页面创建完成（pagesinit）后才设置缩放——官方查看器同款时序；
        过早设置会因 _pages 尚空而被静默忽略，页面尺寸永远为 0 */
     const onPagesInit = () => {
@@ -9265,6 +9282,8 @@ function createPdfStage(opt) {
   }
   function close() {
     st.gen++;
+    st.reader?.close();
+    st.reader = null;
     if (st.loadingTask) { try { Promise.resolve(st.loadingTask.destroy()).catch(() => {}); } catch (e) {} st.loadingTask = null; }
     if (st.doc) { try { Promise.resolve(st.doc.destroy()).catch(() => {}); } catch (e) {} st.doc = null; }
     if (st.viewer) { try { st.viewer.setDocument(null); } catch (e) {} }
@@ -9308,8 +9327,28 @@ const CbPdf = createPdfStage({
   onSaved: () => loadBenchHighlights()
 });
 let ftPdfOpenVersion = 0;
+// Remove the previous source before the next record's personal notes can
+// receive a selection. A same-record progress refresh must keep the reader.
+function clearPreviousFulltext(cur) {
+  const owner = S.ftPdfOwner;
+  if (owner && owner.key === cur?.zotero_key && owner.version === S.taskVersion &&
+      owner.screener === S.screener && owner.task === S.task?.task_id) return;
+  S.ftPdfOwner = null;
+  ++ftPdfOpenVersion;
+  $('#pdfWrap').hidden = true;
+  FtPdf.close();
+  S.ftHl = [];
+  $('#annList').textContent = '';
+  $('#ftDocTitle').textContent = '';
+  $('#ftDocChip').textContent = '';
+  $('#pdfEmpty').style.display = 'flex';
+  $('#pdfEmptyText').textContent = T('正在载入 PDF…');
+}
 async function openFtPdf() {
   const cur = curFt();
+  S.ftPdfOwner = cur ? {key:cur.zotero_key, version:S.taskVersion,
+    screener:S.screener, task:S.task?.task_id} : null;
+  if (globalThis.RFPdfSelection?.enabled()) FtPdf.close();
   const ticket = ++ftPdfOpenVersion;
   const version = S.taskVersion, token = AUTH_TOKEN, screener = S.screener;
   const current = () => ticket === ftPdfOpenVersion && version === S.taskVersion &&
@@ -11245,6 +11284,7 @@ async function loadBenchHighlights() {   /* 编码页高亮回显（与复筛页
 let benchPdfOpenVersion = 0;
 async function openBenchPdf() {
   const cur = S.cbQueue[S.cbIdx];
+  if (globalThis.RFPdfSelection?.enabled()) CbPdf.close();
   const ticket = ++benchPdfOpenVersion;
   const version = S.taskVersion, token = AUTH_TOKEN, screener = S.screener;
   const current = () => ticket === benchPdfOpenVersion && version === S.taskVersion &&
@@ -12231,8 +12271,10 @@ async function enterApp() {
   S.user = user;
   clearAuthMessage();
   let importBatchReview = false;
+  globalThis.RFPdfSelection?.setSwitch(false);
   try {
     const runtime = await api('/api/runtime');
+    globalThis.RFPdfSelection?.setSwitch(runtime.pdfcraft === true);
     runtimeMode = runtime.mode; restartSupported = runtime.restart_supported === true;
     /* 服务器上的开关只在这里读一次。老服务器的回话里没有这一项：当作关着，走原来的做法。 */
     saveInBackground = runtime.decision_save_in_background === true;
@@ -12478,7 +12520,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./criteria_panel.js?v=20261129-criteria2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./daily_nudge.js?v=20261110-215-polish1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./keyword_highlight.js?v=20261221-arb-desk"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./abstract_annotations.js?v=20261222-abstract-tools"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./abstract_annotations.js?v=20261223-compact-annotations"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./protocol_designer.js?v=20261210-recoverable-tasks"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./extraction_workbench.js?v=20261217-design-list-order"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_layouts.js?v=20261127-reader"></script>
@@ -12494,7 +12536,9 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review_locale.js?v=20261216-srf12"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review.js?v=20261121-216"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening.js?v=20261121-product-audit"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_evidence.js?v=20261215-lead-words-kept"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./pdfcraft_reader.js?v=20261223-reader"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_evidence.js?v=20261223-quote"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_evidence.js?v=20261223-linked-quotes"></script>
 <link rel="stylesheet" href="./import_review.css?v=20261127-selection">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_locale.js?v=20261220-footer-version"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_help_locale.js?v=20261121-dictionary"></script>

@@ -133,6 +133,9 @@ def snapshot(conn: sqlite3.Connection, stage: str, key: str,
 
 def evidence_snapshot(conn: sqlite3.Connection, key: str, dimensions: list[int] | None = None,
                       *, guard: bool = False) -> dict:
+    from coscreen import pdf_evidence
+    # Undo must preserve existing anchors even if the reader is now disabled.
+    anchors = pdf_evidence.read(conn, key)
     dims = dimensions if dimensions is not None else [r[0] for r in conn.execute('SELECT id FROM coding_dimensions')]
     result = {}
     for dim in sorted(set(dims)):
@@ -143,6 +146,8 @@ def evidence_snapshot(conn: sqlite3.Connection, key: str, dimensions: list[int] 
             "SELECT id,note_id,path,sha256,ocr_text,ocr_status,created_at FROM coding_note_images "
             "WHERE note_id=? ORDER BY id", (note[0],))] if note else []
         state = {'note': list(note) if note else None, 'images': images}
+        if note and note[0] in anchors:
+            state['pdf_quotes'] = anchors[note[0]]
         if guard:
             # screen/fulltext 守卫快照：跳过无数据维度，有数据维度只记摘要，
             # 不复制备注/OCR 全文（U3-P5）；比较侧对历史全文快照计算同一摘要。
@@ -185,6 +190,8 @@ def _evidence_digest(state: dict, *, legacy_timestamps: bool = False) -> str:
         note = without_timestamps(note)
     normalized = {'note': note,
                   'images': [without_path(image) for image in (state.get('images') or [])]}
+    if state.get('pdf_quotes'):
+        normalized['pdf_quotes'] = state['pdf_quotes']
     return hashlib.sha256(json.dumps(normalized, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
 
 
@@ -663,15 +670,21 @@ def _undo_in_conn(db: str | Path, conn: sqlite3.Connection, context: TraceContex
                                   after={"value": value[0] if value else ""},
                                   field=_trace_dimension(conn, context, _require_dimension(conn, int(dim))))
             if 'evidence' in before:
+                from coscreen import pdf_evidence
                 for dim, state in before['evidence'].items():
                     note = conn.execute('SELECT id FROM coding_notes WHERE dimension_id=? AND zotero_key=?', (int(dim), key)).fetchone()
                     if note:
+                        if after['evidence'][dim].get('pdf_quotes'):
+                            pdf_evidence.replace(conn, note[0], [])
                         conn.execute('DELETE FROM coding_note_images WHERE note_id=?', (note[0],))
                         conn.execute('DELETE FROM coding_notes WHERE id=?', (note[0],))
                     if state['note']:
                         conn.execute(
                             "INSERT INTO coding_notes(id,dimension_id,zotero_key,text,created_at,"
                             "updated_at) VALUES(?,?,?,?,?,?)", state['note'])
+                        if state.get('pdf_quotes'):
+                            pdf_evidence.validate(state['pdf_quotes'], key, state['note'][3])
+                            pdf_evidence.replace(conn, state['note'][0], state['pdf_quotes'])
                         for image in state['images']:
                             conn.execute(
                                 "INSERT INTO coding_note_images(id,note_id,path,sha256,ocr_text,"

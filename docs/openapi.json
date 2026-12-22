@@ -3012,6 +3012,22 @@
             ],
             "title": "Keep Image Ids"
           },
+          "pdf_quotes": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "maxItems": 500,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pdf Quotes"
+          },
           "upload_ids": {
             "items": {
               "maxLength": 80,
