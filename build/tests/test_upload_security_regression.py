@@ -1467,6 +1467,9 @@ class UploadSecurityTests(unittest.TestCase):
         screening, screening_files = limits[r"^/api/tasks/[^/]+/screening-arbitrations$"]
         self.assertEqual(screening, 9 * 100 * 1024 * 1024 + 1024 * 1024)  # 2..9 文件
         self.assertEqual(screening_files, 9)
+        preview_rules = [rule[1:] for rule in _UPLOAD_SIZE_RULES
+                         if rule[0].match("/api/tasks/example/screening-arbitrations/hub/preview")]
+        self.assertEqual(preview_rules, [(screening, screening_files, 101 * 1024 * 1024)])
         # 终审 #42 ③：import-package 两条规则的限值此前无人钉（drift_rule
         # 探针把预检 limit 改 MAX+2MiB 也能 50 passed）。端点把
         # MAX_PACKAGE_BYTES + _UPLOAD_SLACK_BYTES 下发给 _read_upload_bounded，
