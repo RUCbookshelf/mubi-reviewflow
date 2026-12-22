@@ -6,6 +6,46 @@ Detailed, categorized release notes live here; see the [README](README.md) for t
 
 ---
 
+## [2.2.0]
+
+### 中文
+
+本版汇总自 2.1.7 以来的筛选、编码、协作和导入核验更新。可从已发布的 2.1.7 直接升级。
+
+#### 移交研究或恢复任务
+
+- 导出时默认选择**交接包**。接手人可看到已提交的判断、理由、正式记录中的备注、完成的编码和相应证据。个人标记、私人笔记、未提交草稿及可能恢复它们的历史记录会被清除。任务的标签定义保留。请在交接前检查用户自行写进正式结果和原始材料的敏感信息。
+- 需要恢复私人工作时，请使用**完整备份**并妥善限制访问。桌面版需确认隐私提示。服务器默认关闭完整备份，需由管理员设置 `REVIEWFLOW_ALLOW_FULL_BACKUP=on` 并重启服务。仅任务属主可在确认后下载。
+- 同一篇文献的不同全文分别与各成员的文献库关联。交接时可包含或省略全文。含多版本全文的包使用新版格式，请用 2.2.0 或更新的兼容版本导入。已有包的恢复步骤详见[任务包指南](docs/FULLTEXT_ARCHIVE_PACKAGE.zh-CN.md)。
+
+#### 阅读和判断
+
+- 初筛、复筛与裁决共用阅读区和侧栏布局，保留各阶段工具与快捷键。初筛和复筛显示个人及团队进度，个人笔记跨阶段共用，原文依据按阶段保存。标签组可多选或留空，旧组原有标记保留。
+- 在裁决概览查看冲突、筛选一致性和完成进度。进入单篇后先选择，再确认裁决。裁决提交前隐藏双方的判断和理由。可暂跳并回到未裁决项。
+- 全文阅读内置 PdfCraft。支持查找、输入页码、缩放、适宽和全屏。可以把选中文本及所在页的位置信息追加到指定编码项的依据，保存后回到出处。请复核扫描件、复杂排版及图表中的文字。无文字层的扫描页仍需人工记录。
+- 现有 PDF.js 阅读路径保留。新引擎启动或渲染失败时自动尝试回退。启动前设置 `REVIEWFLOW_PDFCRAFT=off` 可关闭新引擎。替换全文后保留原引文与批注，来源不符时提示核对。旧库中缺失或损坏的原件需要重新提供。
+
+#### 导入与协作
+
+- AI 导入核验可分别或同时处理重复组和题录差异。启用后，只有主动生成或继续时才把所需题录字段发往配置的模型服务，字段可能包含摘要。请先核对服务与数据使用权限。建议默认不勾选。核对后可批量确认符合条件的同类项。删除、覆盖非空字段、相互矛盾或置信度不足的项目须单独处理。
+- 团队可对照成员编码、保存复核结论并冻结版本。界面补全多语言提示，改进阿拉伯语布局与流程图换行。
+
+#### 升级注意
+
+请在升级前保留原数据目录的完整副本，并在副本中检查旧任务。交接包不适合分发盲筛材料或替代恢复用备份。旧数据若没有明确的草稿状态，系统按既有记录判断完成情况，移交前请复核正式内容。
+
+### English
+
+This release combines updates since 2.1.7. Keep a separate copy of the original data directory before upgrading.
+
+- **Handoff and backup.** The default handoff exposes submitted decisions, reasons, formal comments, completed coding and supporting evidence. It removes private notes and marks, unfinished drafts and histories that could reconstruct them. Review source material and submitted text before sharing. A handoff is unsuitable for blinded distribution. For older records without an explicit draft flag, review which entries count as completed.
+- **Full backup.** A full backup includes private material. Confirm the privacy notice and restrict access to the file. On servers, an administrator must set `REVIEWFLOW_ALLOW_FULL_BACKUP=on` and restart the service before the owner can download one. Desktop users retain the option. Packages containing multiple editions of the same reference require a compatible reader, starting with 2.2.0.
+- **Screening and arbitration.** The reading layout is shared across stages. Reviewers can compare their own progress with the team's, keep separate evidence for each stage and apply any number of tags in each group. The arbitration overview, reader and history share a workspace. Reviewers' votes and reasons stay hidden until the adjudicator submits a decision.
+- **PDF reading.** The bundled PdfCraft engine supports local reading without a separate installation. Search or jump to a page, annotate text, add a passage to a specific coding field and return to the cited location. A replacement file cannot silently take over the original annotation coordinates. Check the source when an edition has changed. Image-only pages still require manual notes. PDF.js remains available as a fallback. Set `REVIEWFLOW_PDFCRAFT=off` before launch to use it directly.
+- **Imports and coding.** Optional AI assistance reviews duplicates and metadata differences. Requests can include abstracts and go to the configured provider when you start or resume generation. Review and select suggestions before applying them. Conflicting or low-confidence suggestions, deletions and replacements of nonempty fields need individual attention. Teams can compare coding decisions and freeze a reviewed version. Arabic labels and flow diagram layout have also been updated.
+
+---
+
 ## [2.1.7] — 2026-12-08
 
 ### 中文
