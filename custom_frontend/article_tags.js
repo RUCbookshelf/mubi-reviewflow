@@ -203,10 +203,10 @@
         }
         return el('label', {class: 'rf-tags-option'}, input, el('span', {text: tag.name}));
       });
-      const header = state.page === 'arbitration'
-        ? el('div', {class:'arb-caption'}, name, el('small',{text:T(single ? '单选' : '多选')}),
-          el('button', {type:'button',class:'btn',text:T('desk.define'),
-            onclick:()=>showDefinitions(group,tags)})) : name;
+      const header = el('div', {class:'arb-caption'}, name,
+        el('small',{text:T(single ? '单选' : '多选')}),
+        el('button', {type:'button',class:'btn',text:T('desk.define'),
+          onclick:()=>showDefinitions(group,tags)}));
       return el('div', {class: 'rf-tags-group', role: 'group', 'aria-labelledby': name.id}, header,
         el('span', {class: 'rf-tags-options'}, ...options));
     }));

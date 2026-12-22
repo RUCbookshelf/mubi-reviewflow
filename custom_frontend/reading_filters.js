@@ -117,7 +117,7 @@
     return value === missing ? title('missing') : label;
   }
 
-  function mount({stage, workspace, change, reveal, showList, glyph, opened, searchFacet, facetFields}) {
+  function mount({stage, workspace, change, reveal, showList, glyph, opened, closed, searchFacet, facetFields}) {
     /* A page may name the extra groups its panel computes on its own rows (the
        conflict page's local ones); a page without it keeps the screening panel. */
     const fields = Array.isArray(facetFields) ? [...facets, ...facetFields]
@@ -329,6 +329,7 @@
     }
 
     function setPanel(open) {
+      const wasOpen = !panel.hidden;
       panel.hidden = !open;
       trigger.setAttribute('aria-expanded',String(open));
       bar.hidden = desk ? !expression.childElementCount : !open && !expression.childElementCount;
@@ -338,7 +339,7 @@
         redrawOptions();
         heading.focus({preventScroll:true});
         opened?.();
-      }
+      } else if (wasOpen) closed?.();
     }
 
     function relabel() {

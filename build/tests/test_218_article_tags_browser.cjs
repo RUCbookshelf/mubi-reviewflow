@@ -420,12 +420,11 @@ async function main() {
   const withoutBlock = await abstractWithout(page);
   const loaded = page.loads;
 
-  await check('the block sits between the abstract and the decision row, with the groups and boxes of the task',
+  await check('the tag groups and decisions share the inspector beside the abstract',
     async () => {
-      const place = await page.evaluate(() => [...document.querySelectorAll('#scrBody > *')]
-        .map(node => node.classList.contains('scr-decisions') ? 'scr-decisions' : node.className.split(' ')[0] || node.tagName));
-      assert.ok(place.indexOf('absbox') < place.indexOf('rf-tags') && place.indexOf('rf-tags') < place.indexOf('scr-decisions'),
-        'the block must come after the abstract box and before the decision row: ' + place.join(','));
+      const geometry = await page.evaluate(measure);
+      assert.ok(geometry.tags.left >= geometry.abstract.right && geometry.tags.top >= geometry.decisions.bottom,
+        'the groups follow the decision controls on the right of the paper');
       const groups = await page.evaluate(() => [...document.querySelectorAll('#scrBody .rf-tags-group')].map(group => [
         group.querySelector('.rf-tags-group-name').textContent,
         [...group.querySelectorAll('.rf-tags-option')].map(option => option.querySelector('input').type + ':' + option.querySelector('span').textContent)]));
@@ -509,6 +508,9 @@ async function main() {
       const manage = document.querySelector('#scrBody .rf-tags-head .rf-tags-manage');
       if (manage && !manage.hidden) stops.push(manage.className);
       for (const group of document.querySelectorAll('#scrBody .rf-tags-group')) {
+        const definitions = group.querySelector('.arb-caption button');
+        if (definitions?.textContent !== '查看定义') throw new Error('Missing tag definition button');
+        stops.push(definitions.className);
         const inputs = [...group.querySelectorAll('input')];
         if (!inputs.length) continue;
         if (inputs[0].type === 'radio') stops.push((inputs.find(input => input.checked) || inputs[0]).dataset.tagId);
@@ -589,6 +591,7 @@ async function main() {
       const picked = section.locator('.rf-reading-values label', { hasText: '重点' }).locator('input');
       if (!(await picked.isChecked())) await picked.check();
       await waitRows(page, 3, 'the list narrowed to the three');
+      await page.locator(PANEL + ' .arb-back').click();
       const waiting = page.waitForResponse(response => response.url().includes('/work-queue/screen/filter')
         && response.request().method() === 'POST', { timeout: 15000 });
       await savedAfter(page, () => boxOf(page, '重点').uncheck());
@@ -607,14 +610,16 @@ async function main() {
         'the report is back in the list');
     });
 
-  await check('many groups keep the block short: it scrolls inside and the decision row stays in the viewport',
+  await check('many groups scroll inside the inspector and the decision row stays in the viewport',
     async () => {
       for (let index = 1; index <= 9; index += 1) await newGroup(token, task.base, { name: '分组' + index, tags: ['甲', '乙', '丙', '丁'] });
       await page.reload();
       await openStage(page, task);
       /* Every report in the list again, for the picture. */
-      const clear = page.locator('.rf-reading-clear-filters:visible').first();
+      await page.locator('#screenConditionsToggle').click();
+      const clear = page.locator(PANEL + ' .rf-reading-clear-filters');
       if (await clear.isVisible()) await clear.click();
+      await page.locator(PANEL + ' .arb-back').click();
       await waitRows(page, TITLES.length, 'the list shows every report');
       /* The card on show after the reload (the first report was included and left the queue). */
       await waitFor(page, () => typeof S !== 'undefined' && S.articles?.length > 0 && !!S.articles[S.scrIdx],
@@ -625,8 +630,10 @@ async function main() {
       /* Twelve on the card: the task has thirteen, but the spare group of the refused tick has no tag in use. */
       note('twelve groups on the card at 1280x900', { ...sizes, abstractWithoutBlock: without });
       assert.equal(await page.locator('#scrBody .rf-tags-group').count(), 12);
-      assert.ok(sizes.groups.scroll > sizes.groups.client, 'the groups scroll inside the block');
-      assert.ok(sizes.tags.height <= 170, 'the block stays short: ' + sizes.tags.height);
+      const rail = await page.locator('#scrBody .sd-inspector').evaluate(node =>
+        ({scroll:node.scrollHeight, height:node.clientHeight}));
+      assert.ok(rail.scroll > rail.height, 'all groups are reachable by scrolling the inspector');
+      assert.ok(sizes.abstract.right <= sizes.tags.left, 'a long group list does not cover the abstract');
       assert.ok(sizes.decisions.bottom <= sizes.viewport, 'the decision row is in the viewport');
       assert.ok(sizes.scrollWidth <= sizes.width, 'the page does not scroll sideways');
       await shot(page, 'tags-many-1280');
@@ -903,6 +910,7 @@ async function main() {
     assert.equal(await owner.locator('#scrBody .rf-tags-manage').isVisible(), true, 'in the block');
     await owner.locator('#screenConditionsToggle').click();
     assert.equal(await owner.locator('#rf-reading-conditions-screen .rf-reading-tag-manage').isVisible(), true, 'at the end of the filter panel');
+    await owner.locator(PANEL + ' .arb-back').click();
     await owner.locator('#scrBody .rf-tags-manage').click();
     await owner.locator(DIALOG).waitFor({ state: 'visible', timeout: 8000 });
     assert.equal(await owner.locator(DIALOG + ' .rf-tags-manage-group').count(), 1);
@@ -1034,15 +1042,15 @@ async function main() {
     assert.equal(answer.status, 200);
   });
 
-  await check('the full-text page has the same block above its decision row and saves with its own stage', async () => {
+  await check('the full-text page has the same block below its decision row and saves with its own stage', async () => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await openStage(page, task, 'fulltext');
     await waitFor(page, () => S.ftQueue.length === 1, 'the report included on the screening page waits in the full-text queue');
     const block = FULLTEXT + ' .ft-decide .rf-tags';
     await blockShown(page, block);
-    const place = await page.evaluate(() => [...document.querySelector('section[data-p="fulltext"] .ft-decide').children]
-      .map(node => node.className.split(' ')[0]));
-    assert.equal(place[0], 'rf-tags', 'the block is the first thing of the decision bar');
+    const tagBox = await page.locator(block).boundingBox();
+    const voteBox = await page.locator(FULLTEXT + ' .ft-decide .rf-screening-decisions').boundingBox();
+    assert.ok(tagBox.y >= voteBox.y + voteBox.height - 1, 'the groups follow the full-text decision controls');
     const answer = await savedAfter(page, () => boxOf(page, '综述', block).check());
     assert.equal(answer.sent.stage, 'fulltext');
     assert.equal(answer.status, 200);

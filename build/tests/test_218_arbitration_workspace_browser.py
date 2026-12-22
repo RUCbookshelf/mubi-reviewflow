@@ -108,6 +108,11 @@ class ArbitrationWorkspaceBrowserTests(unittest.TestCase):
     def test_arbitration_desk(self):
         self._run_browser(CJS.with_name("test_218_arbitration_desk_browser.cjs"), 1)
 
+    @unittest.skipUnless(os.environ.get("REVIEWFLOW_PLAYWRIGHT") and os.environ.get("PLAYWRIGHT_BROWSERS_PATH"),
+                         "playwright runtime not configured")
+    def test_screening_desk(self):
+        self._run_browser(CJS.with_name("test_218_screening_desk_browser.cjs"), 1)
+
     def _run_browser(self, script, checks):
         node = _node_exe()
         if node is None:

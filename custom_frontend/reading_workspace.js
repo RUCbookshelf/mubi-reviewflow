@@ -395,7 +395,7 @@
     view.toggleLabel.textContent = T('reading.list');
     const label = T(view.open ? 'reading.hide_list' : 'reading.show_list');
     view.toggle.setAttribute('aria-label', label);
-    view.toggle.title = view.stage === 'arbitration' ? T('reading.list') : label;
+    view.toggle.title = view.stage === 'arbitration' || view.desk?.active ? T('reading.list') : label;
     if (view.stage === 'arbitration' && view.toggle.nextElementSibling?.classList.contains('rf-corner-label'))
       view.toggle.nextElementSibling.textContent = view.toggle.title;
   }
@@ -465,6 +465,7 @@
     updateNotes(view);
     view.conditions.relabel();
     drawList(view);
+    view.desk?.update();
   }
 
   async function openBatchScreening(view, allMatches = false) {
@@ -859,7 +860,7 @@
     view.toggle.hidden=false;
     view.toggle.addEventListener('click',()=>{
       if (stage === 'arbitration' && !wide.matches && !view.open) view.conditions.close();
-      setOpen(view,!view.open,stage !== 'arbitration');
+      setOpen(view,!view.open,stage !== 'arbitration' && !view.desk?.active);
       saveView(view,{[dockKey()]:view.open});
     });
     view.conditions=RFReadingFilters.mount({stage, workspace, change:()=>reset(),
@@ -868,6 +869,11 @@
       showList:()=>{
         setOpen(view,true);
         view.panel.querySelector('input')?.focus({preventScroll:true});
+      },
+      // Closing with no active filters switches back to the local queue.
+      // A pending facet request will be ignored and cannot repaint this list.
+      closed:()=>{
+        if (view.desk?.active && !wantsQuery(view)) drawList(view,true);
       },
       opened:()=>{
         if (stage === 'arbitration' && !wide.matches) setOpen(view,false);
@@ -927,6 +933,7 @@
     view.queueSignature = signature;
     if (changed) refreshList(view);
     else drawList(view,oldKey!==currentKey(view));
+    view.desk?.update();
   }
 
   /* ---- What a page gives the workspace: a source ----
@@ -968,6 +975,12 @@
   /* The views on screen: those whose page is showing. */
   const shownViews = () => [...views.values()].filter(view => view.source.showing());
   window.RFReadingWorkspace={sync, mount,
+    attachScreeningDesk(create) {
+      for (const stage of ['screen','fulltext']) {
+        const view = views.get(stage);
+        if (view && !view.desk) view.desk = create(view);
+      }
+    },
     catalogSnapshot() {
       const view=views.get('screen');
       if (!view?.ready || !view.source.showing() || !view.open || (wantsQuery(view) && !view.result)) return null;

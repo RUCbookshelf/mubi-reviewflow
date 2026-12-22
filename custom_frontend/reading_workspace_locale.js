@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   const rows = [
+    ['reason_search','搜索排除理由','Search exclusion reasons','Rechercher un motif d’exclusion','Поиск причин исключения','Buscar motivos de exclusión','除外理由を検索','Buscar motivos de exclusão','Ausschlussgründe suchen','Претражи разлоге за искључење','제외 사유 검색','البحث في أسباب الاستبعاد'],
     ['list','文献列表','Article list','Liste des articles','Список статей','Lista de artículos','文献一覧','Lista de artigos','Artikelliste','Листа радова','문헌 목록'],
     ['show_list','展开文献列表','Show article list','Afficher la liste','Показать список','Mostrar lista','文献一覧を開く','Mostrar lista','Artikelliste öffnen','Прикажи листу','문헌 목록 펼치기'],
     ['hide_list','收起文献列表','Hide article list','Masquer la liste','Скрыть список','Ocultar lista','文献一覧を閉じる','Ocultar lista','Artikelliste schließen','Сакриј листу','문헌 목록 접기'],
@@ -76,6 +77,17 @@
   const localOnly = new Set(['filter_item_type', 'filter_missing']);
   RFLang.register(rows.map(([key,...labels]) => Object.assign(labels,{aliases:['reading.' + key], aliasOnly:localOnly.has(key)})));
   const desk = [
+    ["screenInclude","纳入","Include","Inclure","Включить","Incluir","採用","Incluir","Einschließen","Укључи","포함","إدراج"],
+    ["screenExclude","排除","Exclude","Exclure","Исключить","Excluir","除外","Excluir","Ausschließen","Искључи","제외","استبعاد"],
+    ["more","更多","More","Plus","Ещё","Más","その他","Mais","Mehr","Више","더 보기","المزيد"],
+    ["screenDone","已筛选 {0} / {1}","Screened {0} / {1}","Examinés {0} / {1}","Проверено {0} / {1}","Revisados {0} / {1}","選別済み {0} / {1}","Avaliados {0} / {1}","Geprüft {0} / {1}","Прегледано {0} / {1}","선별 완료 {0} / {1}","تم فرز {0} من {1}"],
+    ["screenPending","待筛选 {0}","Pending {0}","En attente {0}","Ожидают проверки {0}","Pendientes {0}","未選別 {0}","Pendentes {0}","Ausstehend {0}","На чекању {0}","미선별 {0}","بانتظار الفرز {0}"],
+    ["screenSkipped","其中跳过 {0}","Skipped {0}","Dont ignorés {0}","Из них пропущено {0}","Omitidos {0}","うちスキップ {0}","Ignorados {0}","Davon übersprungen {0}","Од тога прескочено {0}","건너뜀 {0}","منها {0} تم تخطيها"],
+    ["screenNext","下一条未筛选","Next pending","Suivant à examiner","Следующая непроверенная","Siguiente pendiente","次の未選別文献","Próximo pendente","Nächster offener Eintrag","Следећа непрегледана","다음 미선별 문헌","التالي بانتظار الفرز"],
+    ["screenOpinion","筛选意见","Screening decision","Décision de sélection","Решение об отборе","Decisión de selección","選別結果","Decisão de seleção","Auswahlentscheidung","Одлука о одабиру","선별 결과","قرار الفرز"],
+    ["screenBack","返回筛选意见","Back to screening","Retour à la sélection","Вернуться к отбору","Volver a la selección","選別に戻る","Voltar à seleção","Zurück zur Auswahl","Назад на одабир","선별로 돌아가기","العودة إلى الفرز"],
+    ["screenSave","筛选决定即时保存","Screening decisions are saved immediately","Les décisions sont enregistrées immédiatement","Решения сохраняются сразу","Las decisiones se guardan de inmediato","選別結果はすぐに保存されます","As decisões são salvas imediatamente","Entscheidungen werden sofort gespeichert","Одлуке се одмах чувају","선별 결과는 즉시 저장됩니다","تُحفظ قرارات الفرز فورًا"],
+    ["screenWaiting","待筛选","Pending","En attente","Ожидает проверки","Pendiente","未選別","Pendente","Ausstehend","На чекању","미선별","بانتظار الفرز"],
     ["count","{0} / {1} 篇","{0} / {1}","{0} / {1}","{0} / {1}","{0} / {1}","{0} / {1} 件","{0} / {1}","{0} / {1}","{0} / {1}","{0} / {1}편","{0} / {1}"],
     ["drafts","其中草稿 {0}","Drafts {0}","Brouillons {0}","Черновики {0}","Borradores {0}","下書き {0}","Rascunhos {0}","Entwürfe {0}","Нацрти {0}","임시 저장 {0}","المسودات {0}"],
     ["draft","草稿","Draft","Brouillon","Черновик","Borrador","下書き","Rascunho","Entwurf","Нацрт","초안","مسودة"],

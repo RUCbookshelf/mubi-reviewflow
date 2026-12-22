@@ -1,0 +1,269 @@
+/* Desktop presentation of the screening queues. All edits, shortcuts and
+   navigation still go through the original controls and reading source. */
+(() => {
+  'use strict';
+  const desktop = matchMedia('(min-width: 1000px)');
+  const button = (cls, click) => el('button',{type:'button',class:'btn b-out '+cls,onclick:click});
+  const label = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+  const pending = row => row.state === 'pending' || row.state === 'skip';
+
+  function create(view) {
+    const {stage, source, toggle, panel} = view;
+    const screen = stage === 'screen';
+    const page = panel.closest('section.page');
+    const find = selector => page.querySelector(selector);
+    const body = screen && find('#scrBody');
+    const reading = find(screen ? '#scrCard' : '.rf-fulltext-reading');
+    const filters = find('.rf-reading-conditions');
+    const filterToggle = find('.rf-reading-conditions-toggle');
+    const annotations = !screen && find('#ftSide');
+    const corners = el('div',{class:'sd-corners'});
+    const listHelp = el('span',{class:'rf-corner-label','aria-hidden':'true'});
+    const filterHelp = listHelp.cloneNode();
+    const close = button('sd-close-list', () => toggle.click());
+    close.textContent = '×';
+    const back = button('arb-back', () => { view.conditions.close(); filterToggle.focus(); });
+    const actions = el('div',{class:'sd-back'},back);
+    const title = el('strong'), waiting = el('span'), skipped = el('span');
+    const stats = el('div',{class:'arb-stats',role:'status'},title,waiting,skipped);
+    const progress = el('progress',{});
+    const position = el('span',{'aria-live':'polite',dir:'ltr'});
+    const status = el('span',{class:'sd-state'});
+    const caption = el('div',{class:'arb-caption sd-heading'},el('h3',{}),status);
+    const footer = el('small',{class:'sd-saved'});
+    const reference = el('div',{class:'sd-reference'});
+    const undoSlots = [];
+    const moreLabel = el('summary',{});
+    const documents = el('strong',{}), training = el('strong',{});
+    const moreBody = el('div',{class:'rfl-group-body sd-more-body'},documents,training);
+    const more = el('details',{class:'rfl-group sd-more'},moreLabel,moreBody);
+    if (screen) {
+      more.addEventListener('toggle', () => {
+        if (!more.open) return;
+        for (const group of command.querySelectorAll('details[open]')) {
+          if (group !== more && !more.contains(group)) group.open = false;
+        }
+      });
+      more.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && more.open && !event.defaultPrevented) {
+          more.open = false;
+          moreLabel.focus();
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      });
+      document.addEventListener('pointerdown', event => {
+        if (more.open && !more.contains(event.target)) more.open = false;
+      });
+      moreBody.addEventListener('click', event => {
+        if (event.target.closest('button,a')) more.open = false;
+      });
+    }
+    let rows = [], index = -1, next = -1, moving = false, active = false;
+    async function open(at) {
+      const key = rows[at]?.article.zotero_key;
+      if (!key || moving || !source.showing() || !source.ready() || key === source.current()?.zotero_key) return;
+      moving = true;
+      try { await source.open(key); }
+      catch (error) { toast(error.message,'warn'); }
+      finally { moving = false; update(); }
+    }
+    const prev = button('sd-prev', () => open(index-1));
+    const forward = button('sd-next', () => open(index+1));
+    const todo = button('sd-pending', () => open(next));
+    const nav = el('div',{class:'rf-reader-pagination'},prev,position,forward,todo);
+    const jump = el('input',{class:'input',type:'number',min:1,step:1,required:'',id:'sd-jump-'+stage});
+    const locate = button('sd-locate', () => { if (jump.reportValidity()) open(jump.valueAsNumber-1); });
+    jump.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); locate.click(); }
+    });
+    const go = el('label',{for:jump.id});
+    const extras = el('div',{class:'arb-jump'},go,jump,locate);
+    const size = el('select',{class:'input'}, ...['normal','large','small'].map(value=>el('option',{value})));
+    if (screen) {
+      extras.append(size);
+      size.addEventListener('change', () => { page.dataset.arbSize = size.value; });
+    }
+    const toolbar = el('div',{class:'arb-toolbar sd-summary'},
+      el('div',{class:'arb-summary'},stats,extras),progress);
+    const command = el('div',{class:'arb-navigation sd-command'},nav);
+    function move(node, target, before = null) {
+      if (!node || !node.parentNode) return;
+      const mark = document.createComment('desktop position');
+      node.before(mark);
+      undoSlots.push(() => { if (mark.isConnected) mark.replaceWith(node); });
+      target.insertBefore(node,before);
+    }
+
+    function keyLabels() {
+      const prefix = screen ? '#btn' : '#ft';
+      for (const [key,suffix,word] of [['1','Inc','desk.screenInclude'],['2','Skip','desk.skip'],['3','Exc','desk.screenExclude']]) {
+        const choice = find(prefix+suffix);
+        if (!choice) continue;
+        choice.dataset.sdKey = key;
+        choice.dataset.sdWord = T(word);
+        choice.setAttribute('aria-keyshortcuts',key);
+        choice.setAttribute('aria-label',key+' '+T(word));
+      }
+    }
+
+    function update() {
+      if (!active) return;
+      keyLabels();
+      rows = view.rows.filter(row => row.state !== 'not_retrieved');
+      index = rows.findIndex(row => row.article.zotero_key === view.active?.zotero_key);
+      next = rows.findIndex((row,i) => i > index && pending(row));
+      if (next < 0) next = rows.findIndex((row,i) => i < index && pending(row));
+      const total = rows.length, left = rows.filter(pending).length;
+      label(title,T('desk.screenDone',total-left,total));
+      label(waiting,T('desk.screenPending',left));
+      label(skipped,T('desk.screenSkipped',rows.filter(row => row.state==='skip').length));
+      progress.max = total || 1;
+      progress.value = total-left;
+      progress.setAttribute('aria-label',title.textContent);
+      label(position,(index < 0 ? '–' : index+1)+' / '+total);
+      const state = rows[index]?.state;
+      label(status,T(({skip:'reading.skipped', include:'纳入', exclude:'排除', completed:'已完成'})[state] || 'desk.screenWaiting'));
+      status.hidden = index < 0;
+      label(caption.firstChild,T('desk.screenOpinion'));
+      label(footer,T('desk.screenSave'));
+      label(prev,T('desk.previous'));
+      label(forward,T('desk.next'));
+      label(todo,T('desk.screenNext'));
+      label(go,T('desk.go'));
+      label(locate,T('desk.locate'));
+      size.setAttribute('aria-label',T('desk.font'));
+      for (const opt of size.options) label(opt,T('desk.'+opt.value));
+      prev.disabled = index <= 0;
+      forward.disabled = index+1 >= total;
+      todo.disabled = next < 0;
+      jump.max = total || 1;
+      jump.disabled = locate.disabled = !total;
+      if (document.activeElement !== jump) jump.value = total ? Math.max(1,index+1) : '';
+      close.setAttribute('aria-label',T('关闭'));
+      label(back,T('desk.screenBack'));
+      if (screen) {
+        label(moreLabel,T('desk.more'));
+        label(documents,T('文献工具'));
+        label(training,T('训练与提醒'));
+      }
+      label(listHelp,T('reading.list'));
+      label(filterHelp,T('reading.filter_panel'));
+      toggle.title = listHelp.textContent;
+      filterToggle.title = filterHelp.textContent;
+      filterToggle.setAttribute('aria-label',filterHelp.textContent);
+    }
+
+    // renderScreen replaces its children on every item. Keep the original
+    // buttons, note, tag inputs and their existing listeners together.
+    function splitCard() {
+      const row = body.querySelector(':scope > .scr-decisions');
+      if (!active || !row) return;
+      const paper = el('section',{class:'sd-paper'});
+      const side = el('aside',{class:'sd-inspector'},caption);
+      for (const child of [...body.children]) {
+        (child.matches('.scr-decisions,.rf-tags,.scr-reason-tools,.scr-reason-carry,.scr-reason-error,#excReasonKeys')
+          ? side : paper).append(child);
+      }
+      for (const field of paper.querySelectorAll('.scr-title-text,.absbox,.scr-authors')) field.dir = 'auto';
+      const journal = paper.querySelector('.scr-journal');
+      if (journal && journal.textContent !== '—') {
+        const type = paper.querySelector('.scr-type')?.textContent;
+        const text = [journal.textContent,type].filter(value => value && value !== '—').join(' · ');
+        paper.querySelector('.scr-title-wrap')?.after(el('div',{class:'sd-journal','data-rf-verbatim':'',dir:'auto',text}));
+      }
+      side.append(footer);
+      body.append(paper,side);
+      keyLabels();
+    }
+    if (screen) new MutationObserver(splitCard).observe(body,{childList:true});
+
+    function showOpinion() {
+      view.conditions.close();
+      if (annotations && annotations.classList.contains('open')) find('#ftSideToggle').click();
+    }
+    // Keyboard exclusions must reveal the reason field even if a panel is open.
+    document.addEventListener('keydown', event => {
+      if (!active || !source.showing() || event.defaultPrevented || event.isComposing || event.repeat ||
+          event.target.closest('input,textarea,select,[contenteditable=true],dialog') || document.querySelector('dialog[open]')) return;
+      if (['1','2','3','Shift'].includes(event.key)) showOpinion();
+    },true);
+    if (annotations) {
+      find('#ftSideToggle').addEventListener('click', () => {
+        if (active && annotations.classList.contains('open')) view.conditions.close();
+      });
+      new MutationObserver(() => {
+        if (active && !filters.hidden && annotations.classList.contains('open')) find('#ftSideToggle').click();
+      }).observe(filters,{attributes:true,attributeFilter:['hidden']});
+    }
+
+    function enter() {
+      const tools = find(screen ? '.rfl-screen-commandbar' : '.rf-document-toolbar');
+      if (active || !desktop.matches || !tools) return;
+      active = true;
+      page.classList.add('rf-screening-desk');
+      tools.before(toolbar,command);
+      move(tools,command);
+      move(find('[data-undo-stage]'),command,tools);
+      move(toggle,corners);
+      corners.append(listHelp);
+      move(filterToggle,corners);
+      corners.append(filterHelp);
+      toggle.classList.add('rf-corner');
+      filterToggle.classList.add('rf-corner');
+      panel.querySelector('header').append(close);
+      const query = find('.rf-reading-query');
+      move(query.querySelector('.rf-reading-result'),filters.firstChild,filters.firstChild.lastChild);
+      move(query,filters,filters.firstChild.nextSibling);
+      filters.append(actions);
+      if (screen) {
+        // Keep the original menu bodies so late-mounted controls keep working.
+        move(tools.querySelector('.rfl-documents > .rfl-group-body'),moreBody,training);
+        move(tools.querySelector('.rfl-progress > .rfl-group-body'),moreBody);
+        tools.append(more);
+        body.before(corners);
+        splitCard();
+      } else {
+        const menu = tools.querySelector('.rf-preview-evidence-menu');
+        if (menu) move(find('#ftMatchPdfs'),menu,menu.firstChild);
+        const inspector = find('.ft-decide');
+        inspector.prepend(caption);
+        inspector.append(footer);
+        move(find('#ftDocTitle'),reference);
+        reference.prepend(corners);
+        find('.ft-layout').prepend(reference);
+      }
+      update();
+    }
+    function leave() {
+      if (!active) return;
+      active = false;
+      page.classList.remove('rf-screening-desk');
+      for (const restore of undoSlots.reverse()) restore();
+      undoSlots.length = 0;
+      for (const control of [toggle,filterToggle]) control.classList.remove('rf-corner');
+      more.open = false;
+      for (const node of [caption,footer,actions,toolbar,command,corners,reference,close,more]) node.remove();
+      find('.sd-journal')?.remove();
+      for (const choice of page.querySelectorAll('[data-sd-key]')) {
+        if (choice.dataset.sdKey !== '2') choice.removeAttribute('aria-keyshortcuts');
+        choice.removeAttribute('aria-label');
+        delete choice.dataset.sdKey;
+        delete choice.dataset.sdWord;
+      }
+      if (screen) for (const group of body.querySelectorAll(':scope > .sd-paper,:scope > .sd-inspector'))
+        group.replaceWith(...group.children);
+    }
+    function adapt() {
+      if (!desktop.matches) leave();
+      else requestAnimationFrame(enter);
+    }
+    // Restore before the mobile composer records its own control positions.
+    window.addEventListener('resize',adapt,{capture:true});
+    document.addEventListener('reviewflow:workspace-modules-ready',adapt);
+    document.addEventListener('reviewflow:workspace-changed',adapt);
+    adapt();
+    return {update,get active(){return active;}};
+  }
+  window.RFReadingWorkspace.attachScreeningDesk(create);
+})();
