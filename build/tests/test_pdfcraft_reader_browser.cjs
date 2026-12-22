@@ -379,12 +379,19 @@ async function screenAndCode(page,task) {
   assert.equal(await page.locator('#rf-fulltext-evidence').inputValue(),first);
   await shot(page,'fulltext-quote');
   await switchWithPendingItem(page,task,other,passage);
+  // Both viewers listen to document selection events. Do not let a hidden
+  // screening viewer handle a subsequent drag in the coding viewer.
+  await page.locator('#pdfHiMode').click();
+  await page.waitForFunction(()=>FtPdf.viewer().annotationEditorMode === pdfLibs.pdfjs.AnnotationEditorType.HIGHLIGHT);
   await clickAndSave(page,'#ftInc','POST','/stage2/decisions');
   await page.waitForFunction(title => document.querySelector('#ftDocTitle').innerText.trim()===title,other.title);
   await page.locator('#rf-fulltext-evidence:enabled').waitFor({state:'attached'});
   await rendered(page,full,1,other.title+' page 1');
   assert.equal(await page.locator('#rf-fulltext-evidence').inputValue(),'');
   assert.equal(await page.evaluate(()=>getSelection().toString().trim()),'');
+  assert.equal(await page.locator('#pdfHiMode.toggled').count(),0);
+  assert.ok(await page.evaluate(()=>FtPdf.viewer().annotationEditorMode===pdfLibs.pdfjs.AnnotationEditorType.NONE),
+    'the next report must start outside highlight mode in the underlying viewer too');
   await shot(page,'fulltext-switched');
   await nav(page,'bench');
   await rendered(page,coding,1,title+' page 1');

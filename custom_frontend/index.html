@@ -9277,16 +9277,13 @@ function createPdfStage(opt) {
     const viewer = ensureViewer(pdfLibs);
     st.source = source;
     const myGen = ++st.gen;
+    exitHiMode();
     st.navigation?.document(null);
     st.reader?.close();
     st.reader = null;
     if (st.loadingTask) { try { Promise.resolve(st.loadingTask.destroy()).catch(() => {}); } catch (e) {} st.loadingTask = null; }
     if (st.doc) { try { st.doc.destroy(); } catch (e) {} st.doc = null; }
     st.vp1 = {}; st.uiManager = null; st.captured = new Set();
-    /* 重置编辑器模式（换篇后 uiManager 全新，旧模式必须一并退出，见 exitHiMode 说明） */
-    try { viewer.annotationEditorMode = { mode: pdfLibs.pdfjs.AnnotationEditorType.NONE }; } catch (e) {}
-    st.mode = 0;
-    if (ui.hi) ui.hi.classList.remove('toggled');
     if (ui.pageNum) ui.pageNum.textContent = '– / –';
     try { viewer.setDocument(null); } catch (e) {}
     const data = new Uint8Array(await blob.arrayBuffer());
@@ -9334,6 +9331,9 @@ function createPdfStage(opt) {
   }
   function close() {
     st.gen++;
+    // The viewer survives the document. Reset its global selection handler
+    // while the outgoing PDF.js editor manager is still attached.
+    exitHiMode();
     st.source = '';
     st.navigation?.document(null);
     st.reader?.close();
@@ -9341,6 +9341,7 @@ function createPdfStage(opt) {
     if (st.loadingTask) { try { Promise.resolve(st.loadingTask.destroy()).catch(() => {}); } catch (e) {} st.loadingTask = null; }
     if (st.doc) { try { Promise.resolve(st.doc.destroy()).catch(() => {}); } catch (e) {} st.doc = null; }
     if (st.viewer) { try { st.viewer.setDocument(null); } catch (e) {} }
+    st.uiManager = null;
     if (st.fallbackUrl) { URL.revokeObjectURL(st.fallbackUrl); st.fallbackUrl = null; }
     if (opt.frame) { opt.frame.removeAttribute('src'); opt.frame.hidden = true; }
   }
