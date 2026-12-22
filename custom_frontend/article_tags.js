@@ -174,7 +174,9 @@
     const rows = rowsOf(state);
     const signature = JSON.stringify(rows.map(([group, tags]) => [group.group_id, group.name, group.selection, group.active,
       tags.map(tag => [tag.tag_id, tag.name, tag.active, tag.definition])]));
-    if (state.built === signature) return;
+    // The screening card disables its buttons while moving between records.
+    // Rebuild the definition buttons along with the other disabled controls.
+    if (state.built === signature && !state.manage.disabled) return;
     state.built = signature;
     state.inputs.clear();
     state.groups.replaceChildren(...rows.map(([group, tags]) => {
@@ -623,7 +625,7 @@
       state.title.textContent = T(inspector ? 'desk.tags' : '标签');
       state.manage.textContent = T('管理标签组');
       state.undo.textContent = T(inspector ? 'desk.undo' : '撤销刚才的修改');
-      if (inspector) state.built = '';
+      state.built = '';
       if (!state.node.hidden) { state.status.textContent = ''; state.status.hidden = true; sync(state); }
     }
     exportOption();

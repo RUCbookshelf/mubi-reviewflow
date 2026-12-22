@@ -104,7 +104,7 @@
     view.note.classList.toggle('has-note',hasNote);
     view.noteLabel.textContent=T('reading.note');
   }
-  function openNote(view, opener = view.note) {
+  async function openNote(view, opener = view.note) {
     if (!view.source.showing() || noteDialog.open) return;
     const key = noteKey(view);
     if (!key) return;
@@ -114,37 +114,54 @@
     noteTitle.textContent = T('reading.note');
     noteField.setAttribute('aria-label', noteTitle.textContent);
     noteArticle.textContent = titleOf(view.active);
-    noteHint.textContent = T('reading.note_local');
+    const personal = window.RFScreeningPersonal;
+    const ctx = personal?.identity(view);
+    noteHint.textContent = T(ctx ? 'desk.privateNote' : 'reading.note_local');
     noteCancel.textContent = T('取消');
     noteSave.textContent = T('保存');
-    let saved = '';
-    try { saved = readNote(key); }
-    catch (_) {
-      noteSave.disabled = noteField.readOnly = true;
-      showNoteStatus('reading.note_unavailable');
-    }
-    noteEdit = {view, key, saved, opener};
-    noteField.value = saved;
+    noteField.maxLength = ctx ? 20000 : 12000;
+    noteField.value = '';
+    noteField.readOnly = noteSave.disabled = true;
+    const edit = noteEdit = {view, key, saved:'', opener, ctx};
     noteDialog.showModal();
-    noteField.focus();
-  }
-  function saveNote() {
-    if (!noteEdit || noteKey(noteEdit.view) !== noteEdit.key || !noteEdit.view.source.showing()) return false;
     try {
-      const {key, saved} = noteEdit;
-      const value = noteField.value.trim();
-      const latest = readNote(key);
-      if (latest !== saved && value !== latest) {
-        showNoteStatus('reading.note_conflict');
-        return false;
-      }
-      if (value) localStorage.setItem(key, value);
-      else localStorage.removeItem(key);
+      const data = ctx ? await personal.read(ctx) : {note:readNote(key)};
+      if (noteEdit !== edit || !noteDialog.open) return;
+      edit.version = data.note_version;
+      noteField.value = edit.saved = data.note;
+      noteField.readOnly = noteSave.disabled = false;
+      noteField.focus();
     } catch (_) {
-      showNoteStatus('reading.note_unavailable');
+      if (noteEdit === edit) showNoteStatus(ctx ? 'desk.personalError' : 'reading.note_unavailable');
+    }
+  }
+  async function saveNote() {
+    if (!noteEdit || noteSave.disabled || noteKey(noteEdit.view) !== noteEdit.key || !noteEdit.view.source.showing()) return false;
+    const edit = noteEdit;
+    const {view,key,saved,ctx} = edit;
+    try {
+      if (ctx) {
+        noteField.readOnly = noteSave.disabled = true;
+        await RFScreeningPersonal.write(ctx,'note',noteField.value,edit.version);
+        if (noteEdit !== edit) return false;
+        view.desk?.refreshNote();
+      } else {
+        const value = noteField.value.trim();
+        const latest = readNote(key);
+        if (latest !== saved && value !== latest) {
+          showNoteStatus('reading.note_conflict');
+          return false;
+        }
+        if (value) localStorage.setItem(key, value);
+        else localStorage.removeItem(key);
+      }
+    } catch (error) {
+      if (noteEdit === edit) {
+        noteField.readOnly = noteSave.disabled = false;
+        showNoteStatus(!ctx ? 'reading.note_unavailable' : error.status === 409 ? 'reading.note_conflict' : 'desk.personalError');
+      }
       return false;
     }
-    const {view} = noteEdit;
     noteDialog.close();
     updateNotes(view);
     return true;

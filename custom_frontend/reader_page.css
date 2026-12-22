@@ -659,11 +659,11 @@ body[data-workspace="arbitration"] > .footer {
 #rf-arbitration-card .rf-arbitration-card-actions {display:block;margin:0}
 #rf-arbitration-card .arb-caption {gap:6px}
 #rf-arbitration-card .arb-caption small {color:var(--dim);font-size:12px;font-weight:400}
-#rf-arbitration-card .arb-judge :is(textarea,select) {
+#rf-arbitration-card .arb-judge :is(textarea,select),.rf-screening-desk .sd-personal textarea.input {
   box-sizing:border-box;display:block;width:100%;min-width:0;font:14px/1.65 var(--font-body);
   padding:9px 11px;border:1px solid var(--arb-input);border-radius:7px;background:var(--arb-panel);color:var(--ink);
 }
-#rf-arbitration-card .arb-judge textarea {resize:vertical;min-height:61px;height:clamp(64px,8.3vh,90px);max-height:250px;margin-top:9px}
+#rf-arbitration-card .arb-judge textarea,.rf-screening-desk .sd-personal textarea.input {resize:vertical;min-height:61px;height:clamp(64px,8.3vh,90px);max-height:250px;margin-top:9px}
 #rf-arbitration-card .arb-judge .hint {font-size:13px;margin:9px 0 0;line-height:1.6}
 #rf-arbitration-card :is(.rf-tags-head,.arb-filter-tools,.arb-save-line) {
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:0;
@@ -777,13 +777,13 @@ body[data-workspace="arbitration"] > .footer {
   #rf-arbitration-card .arb-actions {padding-block:9px 12px}
   #rf-arbitration-card .arb-save-line {margin-bottom:7px}
 }
-#rf-arbitration-reader .arb-fold::before,
-#rf-arbitration-reader .arb-evidence .arb-fold strong::before,
-#rf-arbitration-reader .arb-note .arb-fold strong::before,
+:is(#rf-arbitration-reader,.rf-screening-desk) .arb-fold::before,
+:is(#rf-arbitration-reader,.rf-screening-desk) .arb-evidence .arb-fold strong::before,
+:is(#rf-arbitration-reader,.rf-screening-desk) .arb-note .arb-fold strong::before,
 :is(#rf-arbitration-reader,.rf-screening-desk) .rf-tags-head .arb-fold strong::before,
 :is(#rf-arbitration-reader,.rf-screening-desk) .rf-tags-undo::before,
 :is(#rf-arbitration-reader,.rf-screening-desk) .rf-tags-group .arb-caption button::before,
-#rf-arbitration-reader .arb-quote::before,
+:is(#rf-arbitration-reader,.rf-screening-desk) .arb-quote::before,
 :is(#rf-arbitration-reader,.rf-screening-desk) .rf-tags-option:has(:checked)::before,
 #rf-arbitration-reader .rf-arbitration-decisions .btn[aria-pressed=true]::before,
 #rf-arbitration-reader #rf-arbitration-save-status[data-state=saved]::before,
@@ -801,13 +801,13 @@ body[data-workspace="arbitration"] > .footer {
   content:"";display:inline-block;flex:none;width:var(--sz);height:var(--sz);
   background:currentColor;mask:var(--icon) center / contain no-repeat;
 }
-#rf-arbitration-reader .arb-fold::before {--icon:var(--icon-caret);--sz:14px}
-#rf-arbitration-reader .arb-evidence .arb-fold strong::before {--icon:var(--icon-quote);--sz:17px}
-#rf-arbitration-reader .arb-note .arb-fold strong::before {--icon:var(--icon-note);--sz:17px}
+:is(#rf-arbitration-reader,.rf-screening-desk) .arb-fold::before {--icon:var(--icon-caret);--sz:14px}
+:is(#rf-arbitration-reader,.rf-screening-desk) .arb-evidence .arb-fold strong::before {--icon:var(--icon-quote);--sz:17px}
+:is(#rf-arbitration-reader,.rf-screening-desk) .arb-note .arb-fold strong::before {--icon:var(--icon-note);--sz:17px}
 :is(#rf-arbitration-reader,.rf-screening-desk) .rf-tags-head .arb-fold strong::before {--icon:var(--icon-tag);--sz:17px}
 :is(#rf-arbitration-reader,.rf-screening-desk) .rf-tags-undo::before {--icon:var(--icon-undo);--sz:14px}
 :is(#rf-arbitration-reader,.rf-screening-desk) .rf-tags-group .arb-caption button::before {--icon:var(--icon-info);--sz:14px}
-#rf-arbitration-reader .arb-quote::before {--icon:var(--icon-quote);--sz:14px}
+:is(#rf-arbitration-reader,.rf-screening-desk) .arb-quote::before {--icon:var(--icon-quote);--sz:14px}
 :is(#rf-arbitration-reader,.rf-screening-desk) .rf-tags-option:has(:checked)::before {--icon:var(--icon-check);--sz:12px}
 #rf-arbitration-reader .rf-arbitration-decisions .btn[aria-pressed=true]::before {--icon:var(--icon-check);--sz:16px}
 #rf-arbitration-reader #rf-arbitration-save-status[data-state=saved]::before {--icon:var(--icon-saved);--sz:15px}

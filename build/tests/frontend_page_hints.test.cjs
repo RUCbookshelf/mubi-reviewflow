@@ -255,7 +255,7 @@ function noteHarness() {
     owner: () => ({userId: pageState.user?.user_id, username: pageState.user?.username, taskId: pageState.task?.task_id}),
   } };
   const page = {
-    el: dom, document: { body: { append() {} } },
+    el: dom, window: {}, document: { body: { append() {} } },
     T: (key, ...args) => args.length ? key.replace(/\{(\d+)\}/g, (_, index) => args[index]) : key,
     S: pageState,
     localStorage: { getItem: key => store.has(key) ? store.get(key) : null,
@@ -312,18 +312,18 @@ test('the note button can be clicked on every card one after another: it opens t
     assert.equal(h.noteDialog.open, true, `card ${key}: the note dialog opens`);
     assert.equal(h.noteArticle.textContent, 'Study ' + key, `card ${key}: the dialog names the article on the card`);
     h.noteField.value = 'note on ' + key;
-    assert.equal(h.saveNote(), true, `card ${key}: the note is saved`);
+    assert.equal(await h.saveNote(), true, `card ${key}: the note is saved`);
     assert.equal(h.noteDialog.open, false, `card ${key}: the dialog closes`);
     assert.equal(h.store.size, Number(key.slice(1)), `card ${key}: one stored note per card so far`);
   }
 });
 
-test('the button says that a note is saved for an article that has one, and not for the others', () => {
+test('the button says that a note is saved for an article that has one, and not for the others', async () => {
   const h = screeningCards();
   h.nextCard('K1');
   h.note.click();
   h.noteField.value = 'keep this';
-  h.saveNote();
+  assert.equal(await h.saveNote(), true);
   assert.equal(h.note.title, 'reading.note_saved');
   assert.ok(h.note.classList.names.has('has-note'));
   h.nextCard('K2');

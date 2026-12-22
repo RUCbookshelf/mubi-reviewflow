@@ -13,6 +13,23 @@
     const page = panel.closest('section.page');
     const find = selector => page.querySelector(selector);
     const body = screen && find('#scrBody');
+    const listToggle = el('summary',{class:'sd-list-toggle',text:'⋯'});
+    const listItems = el('div',{class:'sd-list-items'});
+    const listMenu = el('details',{class:'sd-list-more'},listToggle,listItems);
+    listMenu.addEventListener('keydown',event=>{
+      if (event.key === 'Escape' && listMenu.open) {
+        event.preventDefault();
+        event.stopPropagation();
+        listMenu.open = false;
+        listToggle.focus();
+      }
+    });
+    listItems.addEventListener('click',event=>{
+      if (event.target.closest('button')) listMenu.open = false;
+    });
+    document.addEventListener('pointerdown',event=>{
+      if (listMenu.open && !listMenu.contains(event.target)) listMenu.open = false;
+    });
     const reading = find(screen ? '#scrCard' : '.rf-fulltext-reading');
     const filters = find('.rf-reading-conditions');
     const filterToggle = find('.rf-reading-conditions-toggle');
@@ -31,6 +48,7 @@
     const status = el('span',{class:'sd-state'});
     const caption = el('div',{class:'arb-caption sd-heading'},el('h3',{}),status);
     const footer = el('small',{class:'sd-saved'});
+    const personal = RFScreeningPersonal.makeFields(view,footer);
     const reference = el('div',{class:'sd-reference'});
     const undoSlots = [];
     const moreLabel = el('summary',{});
@@ -110,6 +128,9 @@
     function update() {
       if (!active) return;
       keyLabels();
+      personal.sync();
+      listToggle.title = T('desk.more');
+      listToggle.setAttribute('aria-label',T('reading.list')+' · '+T('desk.more'));
       rows = view.rows.filter(row => row.state !== 'not_retrieved');
       index = rows.findIndex(row => row.article.zotero_key === view.active?.zotero_key);
       next = rows.findIndex((row,i) => i > index && pending(row));
@@ -174,6 +195,7 @@
       }
       side.append(footer);
       body.append(paper,side);
+      personal.sync();
       keyLabels();
     }
     if (screen) new MutationObserver(splitCard).observe(body,{childList:true});
@@ -224,7 +246,9 @@
       corners.append(filterHelp);
       toggle.classList.add('rf-corner');
       filterToggle.classList.add('rf-corner');
-      panel.querySelector('header').append(close);
+      const head = panel.querySelector('header');
+      for (const item of head.querySelectorAll(':scope > button')) move(item,listItems);
+      head.append(listMenu,close);
       const query = find('.rf-reading-query');
       move(query.querySelector('.rf-reading-result'),filters.firstChild,filters.firstChild.lastChild);
       move(query,filters,filters.firstChild.nextSibling);
@@ -251,12 +275,13 @@
     function leave() {
       if (!active) return;
       active = false;
+      personal.sync(false);
       page.classList.remove('rf-screening-desk');
       for (const restore of undoSlots.reverse()) restore();
       undoSlots.length = 0;
       for (const control of [toggle,filterToggle]) control.classList.remove('rf-corner');
-      more.open = false;
-      for (const node of [caption,footer,actions,toolbar,command,corners,reference,close,more]) node.remove();
+      listMenu.open = more.open = false;
+      for (const node of [caption,footer,actions,toolbar,command,corners,reference,close,more,listMenu]) node.remove();
       find('.sd-journal')?.remove();
       for (const choice of page.querySelectorAll('[data-sd-key]')) {
         if (choice.dataset.sdKey !== '2') choice.removeAttribute('aria-keyshortcuts');
@@ -268,6 +293,7 @@
         group.replaceWith(...group.children);
     }
     function adapt() {
+      if (active && !source.showing()) { personal.sync(); listMenu.open = false; }
       if (!desktop.matches) leave();
       else requestAnimationFrame(enter);
     }
@@ -276,7 +302,7 @@
     document.addEventListener('reviewflow:workspace-modules-ready',adapt);
     document.addEventListener('reviewflow:workspace-changed',adapt);
     adapt();
-    return {update,get active(){return active;}};
+    return {update,get active(){return active;},refreshNote(){if (active) personal.refresh();}};
   }
   window.RFReadingWorkspace.attachScreeningDesk(create);
 })();

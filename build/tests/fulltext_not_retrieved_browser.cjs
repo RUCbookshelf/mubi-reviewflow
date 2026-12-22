@@ -363,7 +363,8 @@ async function clickText(page, selector, text) {
       await waitForRows(page, 13);
     });
     await check('zh desk: batch screening does not collect the report', async () => {
-      await clickText(page, `${LIST} header button`, text.batch);
+      await page.locator(LIST + ' .sd-list-toggle').click();
+      await page.locator(LIST + ' .sd-list-items button').filter({hasText:text.batch}).click();
       await page.waitForSelector('dialog.wf-source-dialog[open]', { timeout: 15000 });
       const labels = await page.evaluate(() => [...document.querySelectorAll('dialog.wf-source-dialog[open] label')]
         .map(label => label.textContent.trim()));

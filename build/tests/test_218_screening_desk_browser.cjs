@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const {chromium} = require(process.env.REVIEWFLOW_PLAYWRIGHT || 'playwright');
-const {register, importReferences, articleKeys, decideAll, must, nav, openAs, pickTask, shot, pageErrors} =
+const {register, inviteCoders, importReferences, articleKeys, decideAll, must, http, nav, openAs, pickTask, shot, pageErrors} =
   require('./test_218_arbitration_workspace_browser.cjs');
 
 async function screeningDesk() {
@@ -16,6 +16,35 @@ async function screeningDesk() {
     'TY  - JOUR\nTI  - ' + title + '\nAU  - Costa, Niko\nAB  - ' + abstract + '\nJO  - ReviewFlow Synthetic Language Studies\nPY  - ' + (2023+i) + '\nER  -\n').join('\n'), 'desk.ris');
   const keys = await articleKeys(token,id,4);
   await decideAll(token,id,keys.slice(-2),'/decisions','include');
+  const personal = (stage,key) => task+'/reading-personal/'+stage+'?zotero_key='+encodeURIComponent(key);
+  const probe = personal('screen',keys[2]);
+  const other = await register('otherreader');
+  const put = (path,field,text,version) => http(path,{method:'PUT',token,body:{field,text,version}});
+  assert.equal((await must(probe,{token})).note,'');
+  assert.equal((await put(probe,'note','Private note',0)).status,200);
+  assert.equal((await put(probe,'evidence','Abstract evidence',0)).status,200);
+  assert.equal((await put(probe,'note','Stale value',0)).status,409);
+  const inFull = await must(personal('fulltext',keys[2]),{token});
+  assert.equal(inFull.note,'Private note');
+  assert.equal(inFull.evidence,'');
+  assert.ok([403,404].includes((await http(probe,{token:other.token})).status));
+  assert.ok([403,404].includes((await http(probe,{method:'PUT',token:other.token,body:{field:'note',text:'other',version:1}})).status));
+  assert.equal((await put(personal('screen','NO-SUCH-ARTICLE'),'note','invalid',0)).status,404);
+  assert.equal((await put(probe,'note','',1)).status,200);
+  assert.equal((await put(probe,'evidence','',1)).status,200);
+  assert.equal((await put(probe,'note','Old browser data',0)).status,409);
+  const team = await must('/api/tasks',{method:'POST',token,body:{name:'Private annotations'}});
+  await importReferences(token,team.task_id,'TY  - JOUR\nTI  - Individual readings\nER  -\n','team.ris');
+  const [teamKey] = await articleKeys(token,team.task_id,1);
+  const personalPath = '/api/tasks/'+team.task_id+'/reading-personal/screen?zotero_key='+encodeURIComponent(teamKey);
+  assert.equal((await put(personalPath,'note','owner only',0)).status,200);
+  assert.equal((await put(personalPath,'evidence','owner quote',0)).status,200);
+  await inviteCoders(token,team.task_id,[other]);
+  const member = {token:other.token};
+  assert.deepEqual(await must(personalPath,member),{note:'',evidence:'',note_version:0,evidence_version:0});
+  await must(personalPath,{...member,method:'PUT',body:{field:'note',text:'reader only',version:0}});
+  assert.equal((await must(personalPath,member)).note,'reader only');
+  assert.equal((await must(personalPath,{token})).note,'owner only');
   for (const group of [
     {name:'测量指标',selection:'multiple',tags:['延时回忆','即时回忆','再认','学习体验'],definitions:['一周后测量','','','']},
     {name:'研究设计',selection:'single',tags:['随机对照','非随机对照','单组研究','其他','未说明']}])
@@ -47,7 +76,59 @@ async function screeningDesk() {
     const title = () => at('#scrBody .scr-title-text').innerText();
     await visible(screen+'.sd-inspector');
     for (const sel of ['#btnInc','#btnSkip','#btnExc']) assert.ok((await box(sel)).x > (await box('.sd-paper')).x);
+    const savedText = async (stage,field,action) => {
+      const sent = page.waitForResponse(r=>r.url().includes('/reading-personal/'+stage+'?') &&
+        r.request().method()==='PUT' && r.request().postDataJSON().field===field,{timeout:8000});
+      await action();
+      assert.equal((await sent).status(),200);
+    };
+    const quoteFrom = async (stage,node) => {
+      await node.evaluate(element=>{
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+      });
+      await savedText(stage,'evidence',()=>click('[data-p="'+stage+'"] .sd-personal .arb-quote'));
+    };
+    const checkHeader = async stage => {
+      const list = '#rf-reading-list-'+stage;
+      if (!await at(list).isVisible()) await click(stage==='screen' ? '#screenQueueToggle' : '#ftQueueToggle');
+      const toggle = at(list+' .sd-list-toggle');
+      const items = at(list+' .sd-list-items');
+      assert.ok(await items.isHidden());
+      assert.equal(await toggle.evaluate(node=>getComputedStyle(node,'::after').display),'none');
+      await toggle.press('Enter');
+      await items.waitFor({state:'visible'});
+      assert.deepEqual(await items.locator('button').allInnerTexts(),['批量筛选判定','保存离线阅读包']);
+      await shot(page,stage+'-list-menu');
+      await page.keyboard.press('Escape');
+      await items.waitFor({state:'hidden'});
+      assert.ok(await at(list).isVisible());
+      await toggle.click();
+      await items.locator('button').filter({hasText:'保存离线阅读包'}).click();
+      await items.waitFor({state:'hidden'});
+      await page.waitForFunction(name=>JSON.parse(sessionStorage.getItem('rf.offline-reading-package.v1'))?.stage === name,stage);
+      assert.equal(await at('[data-p="'+stage+'"] .sd-heading h3').innerText(),'操作面板');
+    };
+    await visible('#rf-screen-note:enabled');
     await shot(page,'screen');
+    await checkHeader('screen');
+    await quoteFrom('screen',at('.sd-paper .absbox'));
+    const excerpt = await at('#rf-screen-evidence').inputValue();
+    assert.ok(excerpt.includes('This study examined whether spacing'));
+    const start = await title();
+    await savedText('screen','note',async ()=>{
+      await at('#rf-screen-note').fill('First reader note');
+      await page.keyboard.press('ArrowLeft');
+    });
+    assert.equal(await title(),start);
+    assert.equal(await at('#rf-screen-note').evaluate(node=>node.selectionStart),'First reader note'.length-1);
+    await click('#scrBody .arb-note .arb-fold');
+    assert.ok(await at('#rf-screen-note').isHidden());
+    await click('#scrBody .arb-note .arb-fold');
+    assert.equal(await at('#rf-screen-note').inputValue(),'First reader note');
     // A non-screening arbitrator sees a permission notice above the card.
     const restoreAccess = await page.evaluate(() => {
       const enabled = S.screeningEnabled;
@@ -83,6 +164,9 @@ async function screeningDesk() {
     await page.waitForFunction(t=>document.querySelector('.sd-paper .scr-title-text')?.textContent !== t &&
       document.querySelector('[data-p="screen"] .sd-command .rf-reader-pagination span')?.textContent === '2 / 4', current);
     const second = await title();
+    await visible('#rf-screen-note:enabled');
+    assert.equal(await at('#rf-screen-note').inputValue(),'');
+    assert.equal(await at('#rf-screen-evidence').inputValue(),'');
     await page.keyboard.press('ArrowLeft');
     await page.waitForFunction(t=>document.querySelector('.sd-paper .scr-title-text')?.textContent === t, current);
     await click(screen+'.sd-next');
@@ -91,6 +175,12 @@ async function screeningDesk() {
     await click(screen+'.sd-prev');
     await page.waitForFunction(t => document.querySelector('#scrBody .scr-title-text')?.textContent === t, current);
     assert.equal(await at(screen+'.arb-stats strong').innerText(),'已筛选 2 / 4');
+    await visible('#rf-screen-note:enabled');
+    assert.equal(await at('#rf-screen-note').inputValue(),'First reader note');
+    assert.equal(await at('#rf-screen-evidence').inputValue(),excerpt);
+    assert.ok(await at('#scrBody .arb-evidence .arb-fold').isEnabled(),'a reused section can be folded after navigating back');
+    await at('#scrBody .rf-tags-group .arb-caption button').first().waitFor();
+    assert.ok(await at('#scrBody .rf-tags-group .arb-caption button').first().isEnabled());
     const paper = await box('.sd-paper');
     await click('#screenConditionsToggle');
     await visible('#rf-reading-conditions-screen');
@@ -156,7 +246,9 @@ async function screeningDesk() {
     const stage = await box('#pdfStage');
     assert.ok(stage.height>350,'the PDF has room to read');
     await at('#toasts .toast').first().waitFor({state:'hidden'});
+    await visible('#rf-fulltext-note:enabled');
     await shot(page,'fulltext');
+    await checkHeader('fulltext');
     await click('#pdfNext');
     await page.waitForFunction(()=>document.querySelector('#pdfPageNum').textContent.trim() === '2 / 2');
     const zoom = await at('#pdfZoomLevel').innerText();
@@ -180,6 +272,13 @@ async function screeningDesk() {
     await page.waitForFunction(()=>document.querySelector('#pdfPageNum').textContent.trim() === '1 / 2');
     await shot(page,'pdf-return');
     const firstFull = await at('#ftDocTitle').innerText();
+    const pdfText = at('#pdfViewerEl .textLayer span').filter({hasText:'Language learning'}).first();
+    await pdfText.waitFor();
+    await quoteFrom('fulltext',pdfText);
+    assert.match(await at('#rf-fulltext-evidence').inputValue(),/Language learning/);
+    const sharedNote = 'Shared across both screening stages';
+    await savedText('fulltext','note',()=>at('#rf-fulltext-note').fill(sharedNote));
+    await shot(page,'pdf-quoted');
     await click('#ftDocTitle');
     await page.keyboard.press('ArrowRight');
     await page.waitForFunction(t=>document.querySelector('#ftDocTitle').innerText !== t &&
@@ -189,6 +288,9 @@ async function screeningDesk() {
     // second article's annotation request to finish before navigating back.
     await page.waitForFunction(()=>document.querySelector('#annList')?.textContent.includes('暂无高亮'));
     const lastFull = await at('#ftDocTitle').innerText();
+    await visible('#rf-fulltext-note:enabled');
+    assert.equal(await at('#rf-fulltext-note').inputValue(),'');
+    assert.equal(await at('#rf-fulltext-evidence').inputValue(),'');
     await at('#ftReason').focus();
     await page.keyboard.press('ArrowLeft');
     assert.equal(await at('#ftDocTitle').innerText(),lastFull,'the reason picker keeps its arrow keys');
@@ -199,19 +301,36 @@ async function screeningDesk() {
     await page.waitForFunction(t=>document.querySelector('#ftDocTitle').innerText === t,firstFull);
     await visible('#pdfViewerEl .page[data-page-number="1"] canvas');
     assert.equal(await at(full+'.arb-stats strong').innerText(),'已筛选 0 / 2');
+    await visible('#rf-fulltext-note:enabled');
+    assert.equal(await at('#rf-fulltext-note').inputValue(),sharedNote);
+    assert.match(await at('#rf-fulltext-evidence').inputValue(),/Language learning/);
     await checked('/work-queue/fulltext/skip',()=>click('#ftSkip'));
     await page.waitForFunction(()=>S.ftSkippedKeys.size === 1);
     assert.equal(await at(full+'.arb-stats strong').innerText(),'已筛选 0 / 2');
     await page.setViewportSize({width:800,height:900});
     await at(full+'.sd-command').waitFor({state:'detached'});
     await visible('#ftInc');
+    await page.evaluate(()=>RFReadingWorkspace.openNote('fulltext'));
+    const narrow = at('dialog.rf-personal-note-dialog[open]');
+    await narrow.locator('textarea:not([readonly])').waitFor();
+    await narrow.locator('textarea').fill('Narrow reader note');
+    await savedText('fulltext','note',()=>narrow.locator('button[type="submit"]').click());
+    await narrow.waitFor({state:'hidden'});
     await page.setViewportSize({width:1440,height:900});
     await visible(full+'.sd-command');
+    await visible('#rf-fulltext-note:enabled');
+    assert.equal(await at('#rf-fulltext-note').inputValue(),'Narrow reader note');
     await nav(page,'screen');
     await visible('.sd-paper');
     await visible('#screenQueueToggle');
     await visible('#btnSkip');
     await at('#toasts .toast').first().waitFor({state:'hidden'});
+    if (!await at(list).isVisible()) await click('#screenQueueToggle');
+    await at(list+' .rf-reading-record').filter({hasText:firstFull.trim()}).click();
+    await page.waitForFunction(t=>document.querySelector('.sd-paper .scr-title-text')?.textContent === t,firstFull.trim());
+    await visible('#rf-screen-note:enabled');
+    assert.equal(await at('#rf-screen-note').inputValue(),sharedNote);
+    assert.equal(await at('#rf-screen-evidence').inputValue(),'');
     await shot(page,'screen-return');
     for (const lang of ['en','ar']) {
       const oldDecision = await at('#btnSkip').elementHandle();
@@ -227,6 +346,11 @@ async function screeningDesk() {
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth),true);
       assert.ok(!/[\u4e00-\u9fff]/.test(await at(screen+'.arb-stats').innerText()));
       assert.equal(await at('#scrBody .rf-tags-group-name').first().innerText(),'测量指标');
+      const defs = at('#scrBody .rf-tags-group .arb-caption button').first();
+      assert.ok(await defs.isEnabled(),'definitions are still available on the next card');
+      assert.equal(await defs.innerText(),lang==='en' ? 'Definitions' : 'التعريفات');
+      assert.ok(!/[\u4e00-\u9fff]/.test(await at('#scrBody .rf-tags-group .arb-caption small').first().innerText()));
+      assert.equal(await at('#rf-screen-note').inputValue(),sharedNote);
       const search = at(screen+'.scr-reason-filter');
       assert.ok(!/[\u4e00-\u9fff]/.test(await search.getAttribute('placeholder')));
       if (lang === 'en') assert.equal(await at('#btnInc').getAttribute('aria-label'),'1 Include');

@@ -202,7 +202,8 @@ async function openList(page, task) {
   await page.waitForTimeout(500);
 }
 async function openDialog(page) {
-  await page.locator(LIST + ' .rf-reading-panel-actions button').first().click();
+  await page.locator(LIST + ' .sd-list-toggle').click();
+  await page.locator(LIST + ' .sd-list-items button').first().click();
   const dialog = page.locator(DIALOG);
   await dialog.waitFor({ state: 'visible', timeout: 6000 });
   return dialog;

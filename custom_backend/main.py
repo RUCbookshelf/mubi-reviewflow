@@ -13615,3 +13615,6 @@ register_workspace_overview_routes(
         aggregate_fulltext_worklist(app.state.review_workflow, task_id, user, source_id),
     account_lookup=auth.get_user_by_id,
 )
+
+from custom_backend.reading_personal_api import register_reading_personal_routes
+register_reading_personal_routes(app, require_user, app.state.review_workflow)
