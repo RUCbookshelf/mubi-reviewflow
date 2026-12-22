@@ -129,6 +129,16 @@ async function screeningDesk() {
     assert.ok(await at('#rf-screen-note').isHidden());
     await click('#scrBody .arb-note .arb-fold');
     assert.equal(await at('#rf-screen-note').inputValue(),'First reader note');
+    const checkPanelAlignment = async (selector, expected = null) => {
+      const panel = await box(selector);
+      const left = await box('#rf-reading-list-screen');
+      assert.ok(Math.abs(left.y-panel.y)<1 && Math.abs(left.height-panel.height)<1,
+        selector+' must match the list: '+JSON.stringify({left,panel}));
+      if (expected) for (const key of ['x','y','width','height'])
+        assert.ok(Math.abs(expected[key]-panel[key])<1, selector+' must keep '+key+' when switching panels');
+      return panel;
+    };
+    await checkPanelAlignment('#scrBody .sd-inspector');
     // A non-screening arbitrator sees a permission notice above the card.
     const restoreAccess = await page.evaluate(() => {
       const enabled = S.screeningEnabled;
@@ -142,6 +152,14 @@ async function screeningDesk() {
     assert.ok(Math.abs(corner.y-(await box('.sd-paper')).y)<2);
     assert.ok(await at(screen+'.sd-saved').isHidden());
     await shot(page,'screen-notice');
+    const inspector = await checkPanelAlignment('#scrBody .sd-inspector');
+    assert.ok(notice.x+notice.width<=inspector.x,'the notice only takes space above the paper');
+    await click('#screenConditionsToggle');
+    await visible('#rf-reading-conditions-screen');
+    await checkPanelAlignment('#rf-reading-conditions-screen',inspector);
+    await shot(page,'screen-notice-filters');
+    await click('#rf-reading-conditions-screen .arb-back');
+    await checkPanelAlignment('#scrBody .sd-inspector',inspector);
     await page.evaluate(enabled => { S.screeningEnabled = enabled; syncScreeningNotices(); },restoreAccess);
     await visible(screen+'.sd-saved');
     const more = screen+'.sd-more';
@@ -186,6 +204,7 @@ async function screeningDesk() {
     await visible('#rf-reading-conditions-screen');
     await sameWidth('.sd-paper',paper.width);
     assert.ok(await at('#btnInc').isHidden());
+    await checkPanelAlignment('#rf-reading-conditions-screen');
     await shot(page,'filters');
     await page.keyboard.press('Escape');
     await visible('#btnSkip');
