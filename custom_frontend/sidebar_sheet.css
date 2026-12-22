@@ -8,7 +8,8 @@ body.rf-navigation-sheet>.footer,body.rf-navigation-sheet[data-workspace="analys
   font:13px/1.5 var(--font-body);isolation:isolate;
 }
 #rfNavigationSheet[hidden] {display:none!important}
-#rfNavigationSheet .rf-sheet-header {position:relative;height:46px;flex-shrink:0}
+/* Keep the icon in the visible corner while the wider header is clipped, including RTL. */
+#rfNavigationSheet .rf-sheet-header {position:absolute;left:0;top:0;height:46px}
 #rfNavigationSheet #rfSidebarToggle {
   display:flex;align-items:center;justify-content:center;position:absolute;left:0;top:0;
   width:42px;height:42px;min-height:42px;padding:0;border:0;border-radius:21px;

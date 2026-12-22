@@ -137,6 +137,53 @@ async function checkAbstractTools(page) {
   await page.evaluate(()=>{RFThemeSuites.select('default',false); setTheme('light');});
 }
 
+// RTL still uses the top-left drawer. Its hit target and translated reason
+// picker have to fit their visible controls, not just exist in the DOM.
+async function checkRtlControls(page) {
+  await nav(page,'fulltext');
+  const sheet = page.locator('#rfNavigationSheet');
+  const toggle = sheet.locator('#rfSidebarToggle');
+  const reason = page.locator('section[data-p=fulltext] .rfl-reason-find');
+  const summary = reason.locator('summary');
+  await summary.waitFor({state:'visible'});
+  await page.waitForFunction(() => document.documentElement.dir === 'rtl' &&
+    document.querySelector('#rfNavigationSheet')?.offsetWidth === 44);
+  await page.evaluate(() => document.fonts.ready.then(() => true));
+  const drawerReady = () => sheet.evaluate(root => {
+    const box = root.getBoundingClientRect();
+    const button = root.querySelector('#rfSidebarToggle');
+    const icon = button.querySelector('svg').getBoundingClientRect();
+    const hit = document.elementFromPoint(box.x + box.width/2, box.y + box.height/2);
+    return icon.width > 0 && icon.left >= box.left && icon.right <= box.right &&
+      icon.top >= box.top && icon.bottom <= box.bottom && button.contains(hit);
+  });
+  const fits = await summary.evaluate(el => {
+    const box = el.getBoundingClientRect(), style = getComputedStyle(el);
+    const text = document.createRange();
+    text.selectNodeContents(el);
+    const lines = Array.from(text.getClientRects());
+    return !!el.textContent.trim() && lines.length > 0 && lines.every(line =>
+      line.left >= box.left + parseFloat(style.paddingLeft) - 1 &&
+      line.right <= box.right - parseFloat(style.paddingRight) + 1 &&
+      line.top >= box.top - 1 && line.bottom <= box.bottom + 1);
+  });
+  await shot(page,'rtl-controls');
+  assert.deepEqual({navigation:await drawerReady(), reason:fits},
+    {navigation:true,reason:true}, 'RTL navigation icon must be clickable and reason label must clear its arrow');
+  await toggle.click();
+  await page.waitForFunction(() => !document.querySelector('#rfSheetContent').inert);
+  assert.equal(await toggle.getAttribute('aria-expanded'),'true');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => document.querySelector('#rfNavigationSheet').offsetWidth === 44);
+  assert.ok(await drawerReady());
+  await summary.click();
+  const input = reason.locator('.scr-reason-filter');
+  await input.click();
+  assert.ok(await input.evaluate(el => document.activeElement === el));
+  await page.keyboard.press('Escape');
+  assert.ok(await summary.evaluate(el => !el.parentElement.open && document.activeElement === el));
+}
+
 async function screeningDesk() {
   const {token,user_id:ownerId} = await register('screenreader');
   const {task_id:id} = await must('/api/tasks', {method:'POST',token,body:{name:'Reading practice'}});
@@ -219,14 +266,15 @@ async function screeningDesk() {
       await action();
       assert.equal((await sent).status(),200);
     };
-    const quoteFrom = async (stage,node) => {
-      await node.evaluate(element=>{
+    const quoteFrom = async (stage,node,end=null) => {
+      await node.evaluate((element,last)=>{
         const range = document.createRange();
         range.selectNodeContents(element);
+        if (last) range.setEndAfter(last);
         const selection = getSelection();
         selection.removeAllRanges();
         selection.addRange(range);
-      });
+      },end);
       await savedText(stage,'evidence',()=>click('[data-p="'+stage+'"] .sd-personal .arb-quote'));
     };
     const checkHeader = async stage => {
@@ -491,10 +539,14 @@ async function screeningDesk() {
     await page.waitForFunction(()=>document.querySelector('#pdfPageNum').textContent.trim() === '1 / 2');
     await shot(page,'pdf-return');
     const firstFull = await at('#ftDocTitle').innerText();
-    const pdfText = at('#pdfViewerEl .textLayer span').filter({hasText:'Language learning'}).first();
-    await pdfText.waitFor();
-    await quoteFrom('fulltext',pdfText);
-    assert.match(await at('#rf-fulltext-evidence').inputValue(),/Language learning/);
+    // PDF.js may use a single run for the title, PdfCraft a run per word.
+    const titleRuns = at('#pdfViewerEl .page[data-page-number="1"] .textLayer span[role="presentation"]');
+    const firstRun = titleRuns.filter({hasText:'Language'}).first();
+    const lastRun = titleRuns.filter({hasText:'recall'}).first();
+    await firstRun.waitFor();
+    await lastRun.waitFor();
+    await quoteFrom('fulltext',firstRun,await lastRun.elementHandle());
+    assert.equal(await at('#rf-fulltext-evidence').inputValue(),'Language learning and recall');
     const sharedNote = 'Shared across both screening stages';
     await savedText('fulltext','note',()=>at('#rf-fulltext-note').fill(sharedNote));
     await shot(page,'pdf-quoted');
@@ -522,7 +574,7 @@ async function screeningDesk() {
     assert.equal(await at(full+'.arb-stats strong.sd-own').innerText(),'已筛选 0 / 2');
     await visible('#rf-fulltext-note:enabled');
     assert.equal(await at('#rf-fulltext-note').inputValue(),sharedNote);
-    assert.match(await at('#rf-fulltext-evidence').inputValue(),/Language learning/);
+    assert.equal(await at('#rf-fulltext-evidence').inputValue(),'Language learning and recall');
     await checked('/work-queue/fulltext/skip',()=>click('#ftSkip'));
     await page.waitForFunction(()=>S.ftSkippedKeys.size === 1);
     assert.equal(await at(full+'.arb-stats strong.sd-own').innerText(),'已筛选 0 / 2');
@@ -576,6 +628,7 @@ async function screeningDesk() {
       if (lang === 'en') assert.equal(await at('#btnInc').getAttribute('aria-label'),'1 Include');
       await shot(page,'screen-'+lang);
     }
+    await checkRtlControls(page);
     // Two readers agree on two papers, while only one has read the third.
     await decideAll(other.token,team.task_id,teamKeys.slice(0,3),'/decisions','include');
     await decideAll(colleague.token,team.task_id,teamKeys.slice(0,2),'/decisions','include');
