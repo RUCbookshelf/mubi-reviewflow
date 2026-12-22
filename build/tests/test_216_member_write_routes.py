@@ -80,7 +80,7 @@ def _close_quietly(conn):
 
 class MemberWriteRoutesTests(unittest.TestCase):
     @classmethod
-    def setUpClass(cls):
+    def setUpClass(cls, *, username_suffix=""):
         from fastapi.testclient import TestClient
         from custom_backend import auth as auth_mod
         from custom_backend import main as main_mod
@@ -92,7 +92,7 @@ class MemberWriteRoutesTests(unittest.TestCase):
         cls.undo_api = undo_api
         cls.users = {}
         for name in ("p16owner", "p16screener", "p16coder"):
-            user = auth_mod.create_user(name, "P16-Member-Routes-2026")
+            user = auth_mod.create_user(name + username_suffix, "P16-Member-Routes-2026")
             cls.users[name] = {
                 "user_id": user["id"], "username": user["username"],
                 "token": auth_mod.create_access_token(user["id"], user["username"])}

@@ -39,10 +39,16 @@ test('transfer previews show search coverage, omitted monitoring and missing bac
   await buttons.get('taskPackage.import.entry')();
   await buttons.get('taskPackage.import.preview')();
   assert.ok(copies.includes('taskPackage.import.workspaceUndo'));
+  const notices = () => copies.filter(key => /\.(?:handoffNotice|backupNotice|legacyPrivacy)$/.test(key));
+  assert.deepEqual(notices(), ['taskPackage.package.handoffNotice']);
   for (const key of ['taskPackage.package.searchIncluded', 'taskPackage.package.portability',
     'taskPackage.package.backupMissing', 'taskPackage.package.codingImages']) {
     assert.ok(copies.includes(key), `import preview omitted ${key}`);
   }
+  copies.length = 0;
+  preflight.package_type = 'backup';
+  await buttons.get('taskPackage.import.preview')();
+  assert.deepEqual(notices(), ['taskPackage.package.backupNotice']);
   copies.length = 0;
   preflight.features = [];
   preflight.schema = 'reviewflow.task-package/1';
@@ -53,6 +59,7 @@ test('transfer previews show search coverage, omitted monitoring and missing bac
   assert.ok(copies.includes('taskPackage.package.searchMissing'));
   assert.ok(copies.includes('taskPackage.import.legacyCodingImages'));
   assert.ok(copies.includes('taskPackage.import.legacyPrivacy'));
+  assert.deepEqual(notices(), ['taskPackage.import.legacyPrivacy']);
   assert.ok(!copies.includes('taskPackage.package.codingImages'));
   assert.ok(!copies.includes('taskPackage.package.searchIncluded'));
 });

@@ -17,8 +17,11 @@ from coscreen.models import Article
 @pytest.fixture(scope="module")
 def team():
     import test_216_member_write_routes as fixture
-    routes = fixture.MemberWriteRoutesTests
-    routes.setUpClass()
+    class EvidenceTeam(fixture.MemberWriteRoutesTests):
+        pass
+
+    routes = EvidenceTeam
+    routes.setUpClass(username_suffix="-" + uuid.uuid4().hex[:10])
     try:
         yield routes, fixture.ITEM, fixture._PNG
     finally:
@@ -56,7 +59,7 @@ def test_team_actor_replay_scope_and_shared_evidence(team, monkeypatch):
     with closing(sqlite3.connect(routes.user_db[peer])) as conn:
         assert not conn.execute("SELECT text FROM coding_notes WHERE zotero_key=?", (key,)).fetchall()
     spoof = routes.client.post(url + "/values-batch", headers=routes._auth(coder),
-                               params={"screener": peer}, json=payload)
+                               params={"screener": routes.users[peer]["username"]}, json=payload)
     assert spoof.status_code == 403
     invalid = routes.client.post(url + "/submission-evidence", headers=routes._auth(coder),
                                  json={**payload, "values": {dim: "73"}})
@@ -82,7 +85,7 @@ def test_package_without_pdf_preserves_note_image_and_origin(team, monkeypatch):
     assert created.status_code == 201
     task = created.json()["task_id"]
     info = tasks.find_task(task, routes.main_mod.DATA_DIR)
-    path = info.dir / (tasks.slugify_screener(owner) + ".db")
+    path = info.dir / (tasks.slugify_screener(routes.users[owner]["username"]) + ".db")
     db.init_db(path)
     review_workflow.migrate(path)
     db.upsert_articles(path, [Article(zotero_key=key, title="Example")], [])
