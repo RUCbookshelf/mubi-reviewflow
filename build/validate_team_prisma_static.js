@@ -43,7 +43,16 @@ const missingRequired=required.filter(p=>!existing(p));
 if(missingRequired.length)throw Error('required validator input is missing: '+missingRequired.join(', '));
 const files=[...new Set([...required,...changed.filter(existing),...extra.filter(existing)])]
   .filter(p=>p.endsWith('.js'));
-for(const file of files)new vm.Script(fs.readFileSync(path.join(root,file),'utf8'),{filename:file});
+for(const file of files){
+  const source=fs.readFileSync(path.join(root,file),'utf8');
+  if(file==='custom_frontend/pdfcraft_worker.js'||file==='custom_frontend/vendor/pdfcraft/pdfcraft.js'){
+    // Parse as an ES module without running worker code or fetching imports.
+    const checked=cp.spawnSync(process.execPath,['--input-type=module','--check'],
+      {cwd:root,input:source,encoding:'utf8',timeout:TIMEOUT_MS});
+    if(checked.error)throw checked.error;
+    if(checked.status!==0)throw Error(file+': '+(checked.stderr||'module syntax check failed'));
+  }else new vm.Script(source,{filename:file});
+}
 /* F1-78/F1-81: <script> blocks are located with a quote-aware attribute
    scanner. The old /<script\b([^>]*)>/ truncated at a '>' inside a quoted
    attribute (data-x="a>b"), skipped a tag merely because an attribute merely

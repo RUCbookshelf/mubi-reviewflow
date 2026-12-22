@@ -177,6 +177,16 @@ const moduleScriptSpecs=(root,manifest)=>{
     let source;
     try{source=fs.readFileSync(path.join(root,'custom_frontend',file),'utf8');}
     catch(_){continue;}
+    // A module worker runs in a separate realm. Follow only a literal local
+    // constructor in a loaded script, skipping comments and quoted examples.
+    const tokens=/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\x60(?:\\[\s\S]|[^\x60\\])*\x60|\bnew\s+Worker\s*\(\s*new\s+URL\s*\(\s*(["'])\.\/([A-Za-z0-9_.-]+\.m?js)(?:[?#][^"'\s]*)?\1\s*,\s*document\.baseURI\s*\)/g;
+    for(const match of source.matchAll(tokens)){
+      const target=match[2];
+      if(!target)continue;
+      if(!fs.existsSync(path.join(root,'custom_frontend',target)))
+        throw Error('worker module is missing on disk: '+target);
+      out.add(target);
+    }
     for(const match of source.matchAll(/\.src\s*=\s*["']\.\/([A-Za-z0-9_.-]+\.m?js)(?:[?#][^"'\s]*)?["']/g)){
       out.add(path.posix.normalize(match[1]));
     }

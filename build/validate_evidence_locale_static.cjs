@@ -8,7 +8,7 @@
    本门做三件事：
    1. 取**真实注册表**：用 vm 执行全部 custom_frontend/*_locale.js（RFLang.register
       打桩），再求值 index.html 的内联三张表（rows / APP_ROWS / PRISMA_ROWS，引擎
-      启动时同样注册）。每行十槽（或 zh+en 两槽由引擎回填英文）且全非空、占位符
+      启动时同样注册）。每行十槽或含阿语的十一槽（或 zh+en 两槽由引擎回填英文）且全非空、占位符
       {0}{1}… 跨槽一致。同键重复注册归 r7-frontsec MM5-03 的词典回放钉子，本门不重复判。
    2. 扫描证据工作区模块（报告关联与证据 / 证据上传 / 证据地图）里每一个含中日韩
       文字的字符串字面量（注释已剔除），必须能在注册表或 alias 命中；未注册即失败，
@@ -52,19 +52,19 @@ function placeholders(text) {
   return [...String(text).matchAll(PLACEHOLDER)].map(match => match[1]).sort().join(',');
 }
 
-/* 槽位口径与 index.html 的 register() 一致：要么整行十槽（全部显式），要么
+/* 槽位口径与 index.html 的 register() 一致：十槽为原词典，十一槽含阿语，要么
    zh+en 两槽（其余语言由引擎回填英文）。其他长度都是漏字，必须红。 */
 function validateRow(row, file) {
   if (!Array.isArray(row)) return;
-  if (row.length !== 10 && row.length !== 2) {
-    problems.push(`${file} 词条有 ${row.length} 槽（须十槽，或 zh+en 两槽由引擎回填）：${String(row[0]).slice(0, 50)}`);
+  if (![2, 10, 11].includes(row.length)) {
+    problems.push(`${file} 词条有 ${row.length} 槽（须十槽或十一槽，或 zh+en 两槽由引擎回填）：${String(row[0]).slice(0, 50)}`);
     return;
   }
   if (row.some(value => typeof value !== 'string' || !value.trim())) {
     problems.push(`${file} 词条有空槽：${String(row[0]).slice(0, 50)}`);
     return;
   }
-  if (row.length !== 10) return;
+  if (row.length === 2) return;
   const primary = placeholders(row[1]);
   row.forEach((value, slot) => {
     if (slot && placeholders(value) !== primary) {
@@ -299,7 +299,7 @@ if (nearMiss.length) {
   fail('F48：字面量与注册键只差标点/一个汉字（永不命中，非中文界面会漏中文）：\n  ' + nearMiss.join('\n  '));
 }
 if (missing.length) {
-  fail('F48：证据工作区存在未注册的用户可见文案（须补十语言词条）：\n  ' + missing.join('\n  '));
+  fail('F48：证据工作区存在未注册的用户可见文案（须补多语言词条）：\n  ' + missing.join('\n  '));
 }
 if (scanned === 0) fail('F48：未扫描到任何中文字面量——扫描器失效（防止门空转）');
 
