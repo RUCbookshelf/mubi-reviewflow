@@ -10963,8 +10963,6 @@ register_review_workflow_routes(app, require_user, _task_or_404, _screener_db, D
                                 queue_order=_cluster_queue_order)
 from custom_backend.work_assignments_api import register_work_assignment_routes
 register_work_assignment_routes(app, require_user, app.state.review_workflow)
-from custom_backend.personal_catalog_api import register_personal_catalog_routes
-register_personal_catalog_routes(app, require_user, app.state.review_workflow)
 from custom_backend.prisma_task_metrics import register_prisma_task_metrics
 register_prisma_task_metrics(app, require_user)
 

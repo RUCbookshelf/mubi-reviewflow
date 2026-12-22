@@ -1,4 +1,4 @@
-/* 管理标签组的浮层：建组（显示名、单选 / 多选、导出用的名字）、改组名、组的顺序、组里加标签、改标签名、
+/* 管理标签组的浮层：建组（显示名、导出用的名字）、改组名、组的顺序、组里加标签、改标签名、
    标签的顺序、停用 / 重新启用。接口都在后端（custom_backend/article_tags_api），这里不改任何规矩。
    入口（标签区块头、筛选面板末尾）由 article_tags.js 画，只给服务器说可以管理的人（定义里的 can_manage）。
    每个动作只发一个请求；后端的拒绝原样显示它那句话。改完让 article_tags.js 重新读定义，开着的阅读页跟着变。 */
@@ -117,7 +117,7 @@
       {method: 'POST', body: {group_ids: order(tags().groups(), item => item.group_id, at, step)}})));
     const changing = renaming === key;
     const meta = el('span', {class: 'rf-tags-manage-meta', 'data-rf-verbatim': ''});
-    meta.textContent = T(group.selection === 'single' ? '单选' : '多选') + ' · ' + T('导出用的名字') + ': ' + group.export_name;
+    meta.textContent = T('导出用的名字') + ': ' + group.export_name;
     const row = el('div', {class: 'rf-tags-manage-row'}, up, down,
       changing ? renameForm(group.name, value => saveName(key, () => api(root() + '/groups/' + group.group_id,
         {method: 'PATCH', body: {name: value.trim()}})), key) : named(group.name),
@@ -167,16 +167,12 @@
   function newGroupForm() {
     const name = field(T('标签组的名字'));
     name.setAttribute('data-focus', 'new:name');
-    const several = el('select', {class: 'input', 'aria-label': T('每条文献能选几个')},
-      el('option', {value: 'multiple', text: T('多选')}), el('option', {value: 'single', text: T('单选')}));
-    several.setAttribute('data-focus', 'new:selection');
     const exportName = field(T('导出用的名字'), '60');
     exportName.setAttribute('data-focus', 'new:export');
     const submit = el('button', {type: 'submit', class: 'btn b-out sm', text: T('新建标签组')});
     submit.setAttribute('data-focus', 'new:submit');
     const form = el('form', {class: 'rf-tags-new-group'},
       el('label', {}, el('span', {text: T('标签组的名字')}), name),
-      el('label', {}, el('span', {text: T('每条文献能选几个')}), several),
       el('label', {}, el('span', {text: T('导出用的名字')}), exportName), submit);
     const entries = el('div', {class:'arb-tag-entries'});
     const append = () => {
@@ -199,7 +195,6 @@
       name.previousElementSibling.textContent = T('desk.group');
       name.setAttribute('aria-label', T('desk.group'));
       name.placeholder = T('desk.groupExample');
-      several.previousElementSibling.textContent = T('desk.mode');
       form.prepend(el('h3', {text:T('新建标签组')}));
       const cancel = control(T('取消'), () => dialog.close(), 'new:cancel');
       submit.textContent = T('desk.create');
@@ -211,7 +206,7 @@
       event.preventDefault();
       /* Without an export name the server uses the display name. Nothing typed as a name: nothing asked. */
       if (!name.value.trim()) { name.focus(); return; }
-      const body = {name: name.value.trim(), selection: several.value};
+      const body = {name: name.value.trim(), selection: 'multiple'};
       if (exportName.value.trim()) body.export_name = exportName.value.trim();
       if (S.page === 'arbitration') {
         body.tags = [];
@@ -244,7 +239,7 @@
       const item = groupNode(group, at, groups.length);
       if (S.page === 'arbitration') {
         const details = el('details', {}, el('summary', {}, named(group.name),
-          el('small',{text:T(group.selection === 'single' ? '单选' : '多选') + ' · ' + group.tags.length}),
+          el('small',{text:String(group.tags.length)}),
           el('span',{text:T('desk.define')})), ...Array.from(item.children));
         details.open = !!key && (key.startsWith('g:' + group.group_id)
           || group.tags.some(tag => key.startsWith('t:' + tag.tag_id)));

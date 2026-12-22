@@ -6,7 +6,7 @@ builds them), with the ARTICLE_TAGS switch on:
 1. the arbitrator has no "take part in screening" and every screening stage is paused:
    saving with ``stage: "arbitration"`` answers 200, the mark lands in the arbitrator's
    own library, and the other member does not see those tags;
-2. removing works the same way; a single-choice group still replaces automatically;
+2. removing works the same way; adding another tag preserves the first;
 3. a screener without arbitration standing answers 403 with the same sentence the
    arbitration session refuses them with;
 4. the same arbitrator answering ``screen`` is still refused (403 screening_not_enabled:
@@ -291,8 +291,7 @@ class ArticleTagsArbitrationSaveTests(unittest.TestCase):
         self.built.add(label)
         self._build_team(label, keys, (A, B))
         defs = {}
-        # SaveGroupA is single-choice: a second tag of the same group replaces
-        # the first one automatically. SaveGroupB keeps the multiple default.
+        # A legacy client can still send the old group mode.
         body = self._make_group(label, GROUPS[0], [TAGS[0], TAGS[2]], selection="single")
         defs[TAGS[0]] = body["tags"][0]["tag_id"]
         defs[TAGS[2]] = body["tags"][1]["tag_id"]
@@ -334,7 +333,7 @@ class ArticleTagsArbitrationSaveTests(unittest.TestCase):
             f"{self._api(label)}{MARKS}/marks/D01", headers=self._auth(A)).json()
         self.assertEqual(other["tags"], [])
 
-    def test_02_removal_and_the_single_choice_replacement_still_work(self):
+    def test_02_explicit_removal_preserves_other_marks(self):
         label = "remove"
         self._tagged_team(label)
         tag_a = self.tag_defs[label]["SaveTagA"]
@@ -347,13 +346,12 @@ class ArticleTagsArbitrationSaveTests(unittest.TestCase):
         self.assertEqual(self._mark_rows(label, OWNER, "D02"), [tag_a, tag_b])
         self._remove_marks(label, OWNER, "D02", [tag_a])
         self.assertEqual(self._mark_rows(label, OWNER, "D02"), [tag_b])
-        # SaveGroupA is single-choice: applying its second tag replaces the first
-        # one automatically, under the arbitration stage too.
+        # Both tags from SaveGroupA stay until explicitly removed.
         self._put_marks(label, OWNER, "D02", [tag_a])
         self.assertEqual(self._mark_rows(label, OWNER, "D02"), [tag_b, tag_a])
         resp = self._put_marks(label, OWNER, "D02", [tag_c])
-        self.assertEqual(resp.json()["after"]["tag_ids"], [tag_b, tag_c])
-        self.assertEqual(self._mark_rows(label, OWNER, "D02"), [tag_b, tag_c])
+        self.assertEqual(resp.json()["after"]["tag_ids"], [tag_b, tag_a, tag_c])
+        self.assertEqual(self._mark_rows(label, OWNER, "D02"), [tag_b, tag_a, tag_c])
 
     def test_03_a_screener_without_arbitration_standing_is_refused_with_the_same_sentence(self):
         label = "refused"

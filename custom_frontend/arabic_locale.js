@@ -1420,7 +1420,6 @@
   }));
   window.RFLang?.register([
     ['任务分配','Work assignments','Attribution des tâches','Распределение задач','Asignación de tareas','作業の割り当て','Atribuição de tarefas','Aufgabenzuweisung','Додела задатака','작업 배정'],
-    ['个人标签批量整理','Personal labels','Étiquettes personnelles','Личные метки','Etiquetas personales','個人ラベル','Etiquetas pessoais','Persönliche Schlagwörter','Личне ознаке','개인 라벨'],
     ['当前页','Current page','Page actuelle','Текущая страница','Página actual','現在のページ','Página atual','Aktuelle Seite','Тренутна страница','현재 페이지'],
     ['全部匹配','All matches','Tous les résultats','Все совпадения','Todas las coincidencias','すべての一致項目','Todos os resultados','Alle Treffer','Сви резултати','모든 일치 항목'],
     ['确认分配','Confirm assignment','Confirmer l’attribution','Подтвердить назначение','Confirmar asignación','割り当てを確定','Confirmar atribuição','Zuweisung bestätigen','Потврди доделу','배정 확인'],

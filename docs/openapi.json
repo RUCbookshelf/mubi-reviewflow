@@ -1772,32 +1772,6 @@
         "title": "CommitBody",
         "type": "object"
       },
-      "CommitIn": {
-        "properties": {
-          "preview_id": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Preview Id",
-            "type": "string"
-          },
-          "request_id": {
-            "maxLength": 128,
-            "minLength": 1,
-            "title": "Request Id",
-            "type": "string"
-          },
-          "selection": {
-            "$ref": "#/components/schemas/Selection"
-          }
-        },
-        "required": [
-          "selection",
-          "preview_id",
-          "request_id"
-        ],
-        "title": "CommitIn",
-        "type": "object"
-      },
       "ConsensusRecordIn": {
         "additionalProperties": false,
         "properties": {
@@ -5538,6 +5512,45 @@
         "title": "PressUpdateIn",
         "type": "object"
       },
+      "PreviewIn": {
+        "properties": {
+          "items": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PreviewItem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items"
+          },
+          "strategies": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PreviewItem"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strategies"
+          },
+          "timeout_seconds": {
+            "default": 10.0,
+            "title": "Timeout Seconds",
+            "type": "number"
+          }
+        },
+        "title": "PreviewIn",
+        "type": "object"
+      },
       "PreviewItem": {
         "properties": {
           "database": {
@@ -7267,36 +7280,6 @@
           }
         },
         "title": "ScreeningQueryIn",
-        "type": "object"
-      },
-      "Selection": {
-        "properties": {
-          "filter": {
-            "$ref": "#/components/schemas/ScreeningFilterIn"
-          },
-          "kind": {
-            "enum": [
-              "page",
-              "all",
-              "selected"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "report_ids": {
-            "items": {
-              "type": "string"
-            },
-            "maxItems": 20000,
-            "title": "Report Ids",
-            "type": "array"
-          }
-        },
-        "required": [
-          "kind",
-          "filter"
-        ],
-        "title": "Selection",
         "type": "object"
       },
       "SensitivityComparisonIn": {
@@ -9857,34 +9840,6 @@
         "title": "SettingsIn",
         "type": "object"
       },
-      "custom_backend__personal_catalog_api__PreviewIn": {
-        "properties": {
-          "action": {
-            "default": "add",
-            "enum": [
-              "add",
-              "remove"
-            ],
-            "title": "Action",
-            "type": "string"
-          },
-          "label": {
-            "maxLength": 80,
-            "minLength": 1,
-            "title": "Label",
-            "type": "string"
-          },
-          "selection": {
-            "$ref": "#/components/schemas/Selection"
-          }
-        },
-        "required": [
-          "selection",
-          "label"
-        ],
-        "title": "PreviewIn",
-        "type": "object"
-      },
       "custom_backend__pilot_screening_api__SettingsIn": {
         "properties": {
           "enforce_pass": {
@@ -9995,45 +9950,6 @@
           "zotero_key"
         ],
         "title": "SkipIn",
-        "type": "object"
-      },
-      "custom_backend__search_strategy_api__PreviewIn": {
-        "properties": {
-          "items": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/PreviewItem"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Items"
-          },
-          "strategies": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/PreviewItem"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Strategies"
-          },
-          "timeout_seconds": {
-            "default": 10.0,
-            "title": "Timeout Seconds",
-            "type": "number"
-          }
-        },
-        "title": "PreviewIn",
         "type": "object"
       },
       "custom_backend__workspace_undo_api__UndoIn": {
@@ -32573,257 +32489,6 @@
         "summary": "Put Settings"
       }
     },
-    "/api/tasks/{task_id}/personal-catalog/commit": {
-      "post": {
-        "operationId": "commit_api_tasks__task_id__personal_catalog_commit_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CommitIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Commit"
-      }
-    },
-    "/api/tasks/{task_id}/personal-catalog/list": {
-      "post": {
-        "operationId": "labels_api_tasks__task_id__personal_catalog_list_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/Selection"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Labels"
-      }
-    },
-    "/api/tasks/{task_id}/personal-catalog/preview": {
-      "post": {
-        "operationId": "preview_api_tasks__task_id__personal_catalog_preview_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/custom_backend__personal_catalog_api__PreviewIn"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Preview"
-      }
-    },
-    "/api/tasks/{task_id}/personal-catalog/receipts/{request_id}": {
-      "get": {
-        "operationId": "receipt_api_tasks__task_id__personal_catalog_receipts__request_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "task_id",
-            "required": true,
-            "schema": {
-              "title": "Task Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "request_id",
-            "required": true,
-            "schema": {
-              "title": "Request Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Receipt"
-      }
-    },
     "/api/tasks/{task_id}/pilot/my-history": {
       "get": {
         "operationId": "pilot_my_history_api_tasks__task_id__pilot_my_history_get",
@@ -38221,7 +37886,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/custom_backend__search_strategy_api__PreviewIn"
+                "$ref": "#/components/schemas/PreviewIn"
               }
             }
           },

@@ -998,12 +998,6 @@
         if (view && !view.desk) view.desk = create(view);
       }
     },
-    catalogSnapshot() {
-      const view=views.get('screen');
-      if (!view?.ready || !view.source.showing() || !view.open || (wantsQuery(view) && !view.result)) return null;
-      const filter=readingListFilter(view);
-      return {task:view.source.owner().taskId, filter, visible:view.catalogVisible || []};
-    },
     async offlineContext() {
       try {
         if (window.opener) return null;

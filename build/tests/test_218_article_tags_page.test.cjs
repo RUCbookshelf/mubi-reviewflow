@@ -392,7 +392,7 @@ test('the groups are read again after a minute: a group added in another window 
   assert.ok(view.box('新标签') && !view.box('又一个'), 'what was read before is still what the card shows');
 });
 
-test('the block sits between the abstract and the decision row; a one-choice group has radio boxes; a tag out of use has no box of its own',
+test('the block sits between the abstract and the decision row; a legacy group has independent checkboxes; a tag out of use has no box of its own',
   async () => {
     const view = await openPage();
     await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K2'});
@@ -403,13 +403,12 @@ test('the block sits between the abstract and the decision row; a one-choice gro
     same(view.block().querySelectorAll('.rf-tags-group').map(group => [
       group.querySelector('.rf-tags-group-name').textContent,
       group.querySelectorAll('.rf-tags-option').map(option => option.querySelector('input').type + ':' + option.textContent)]),
-    [['研究设计', ['radio:随机对照', 'radio:队列', 'radio:综述']],
+    [['研究设计', ['checkbox:随机对照', 'checkbox:队列', 'checkbox:综述']],
       ['用途', ['checkbox:重点', 'checkbox:背景', 'checkbox:方法参考', 'checkbox:旧标签已停用']]],
     'the tag out of use that the report carries is a grey ticked box at the end of its group');
     same(view.block().querySelectorAll('input').filter(input => input.checked).map(input => input.parentElement.textContent),
       ['重点', '背景', '方法参考', '旧标签已停用'], 'what the reader tagged before is ticked');
-    assert.equal(view.block().querySelectorAll('.rf-tags-group')[0].querySelectorAll('input')[0].name,
-      view.block().querySelectorAll('.rf-tags-group')[0].querySelectorAll('input')[1].name, 'the boxes of a one-choice group are one group');
+    assert.ok(view.block().querySelectorAll('input').every(input=>input.type === 'checkbox'));
     same(view.picked().querySelectorAll('.chip').map(chip => chip.textContent), ['重点', '背景', '方法参考', '旧标签'],
       'the line under the title names every picked tag, the one out of use included');
     const last = view.picked().querySelectorAll('.chip').at(-1);
@@ -607,18 +606,18 @@ test('a refusal the server words itself, code or no code, is said as the server 
   }
 });
 
-test('a one-choice group swaps its tick in one request', async () => {
+test('a legacy group allows multiple tags and can be cleared one mark at a time', async () => {
   const view = await openPage();
   await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
   await tick(view.box('随机对照'), true);
   await tick(view.box('队列'), true);
-  same(puts(view).at(-1).body, {stage: 'screen', add: ['cohort'], remove: ['rct']});
-  assert.equal(view.box('随机对照').checked, false);
+  same(puts(view).at(-1).body, {stage: 'screen', add: ['cohort'], remove: []});
+  assert.equal(view.box('随机对照').checked, true);
   assert.equal(view.box('队列').checked, true);
-  same(view.marks.K1, ['cohort'], 'the server holds the new one only');
-  /* Unticking the one that is on empties the group. */
+  same(view.marks.K1, ['rct','cohort']);
   await tick(view.box('队列'), false);
-  same(puts(view).at(-1).body, {stage: 'screen', add: [], remove: ['cohort']});
+  same(view.marks.K1, ['rct']);
+  await tick(view.box('随机对照'), false);
   same(view.marks.K1, []);
 });
 
@@ -970,7 +969,7 @@ test('the way to the page that manages the groups: on show for whom the server s
   assert.equal(dialog().querySelector('h2').textContent, '管理标签组');
   same(rowNames(dialog()), ['研究设计', '用途'], 'a group each, in the order of the task, those out of use included');
   same(tagNames(dialog()), ['随机对照', '队列', '综述', '重点', '背景', '方法参考', '旧标签']);
-  same(textsOf(dialog(), '.rf-tags-manage-meta'), ['单选 · 导出用的名字: design', '多选 · 导出用的名字: use']);
+  same(textsOf(dialog(), '.rf-tags-manage-meta'), ['导出用的名字: design', '导出用的名字: use']);
   assert.equal(onLine('重新启用', '旧标签') && onLine('重新启用', '旧标签').parentElement.querySelector('.rf-tags-manage-off').textContent,
     '已停用', 'a tag out of use says so and says how to get it back');
   /* The switch off: nothing of it, for the same reader. */
@@ -982,21 +981,21 @@ test('the way to the page that manages the groups: on show for whom the server s
   assert.equal(chief.page.RFArticleTagsManage.isOpen(), false, 'and it does not open with the switch off');
 });
 
-test('a task without any group has no block; the way to the page that manages the groups is at the end of the filter panel',
+test('a manager can create the first group directly on the screening card',
   async () => {
     const view = await openPage({groups: [], canManage: true});
     const board = panel(view);
     await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
-    assert.equal(view.block(), null);
     const line = board.node.querySelector('.rf-reading-tag-manage');
-    assert.equal(line.hidden, false, 'the one way in while the task has no group');
-    await click(line.querySelector('button'));
+    assert.equal(line.hidden, false);
+    assert.equal(view.block().querySelector('.rf-tags-manage').hidden,false);
+    await click(view.block().querySelector('.rf-tags-manage'));
     assert.equal(view.page.RFArticleTagsManage.isOpen(), true);
-    const [name, several] = dialog().querySelectorAll('.rf-tags-new-group input, .rf-tags-new-group select');
-    name.value = '方法'; several.value = 'multiple';
+    const name = dialog().querySelector('.rf-tags-new-group input');
+    name.value = '方法';
     await submit(dialog().querySelector('.rf-tags-new-group'));
     /* A group without a tag has nothing to tick: the card waits for its first tag. */
-    assert.equal(view.block(), null, 'still no block');
+    assert.equal(view.block().querySelectorAll('.rf-tags-group').length,0,'no empty group shown');
     assert.equal(name.disabled, false, 'the form for a new group can be used again after the server answered');
     const made = dialog().querySelector('.rf-tags-manage-group');
     made.querySelector('.rf-tags-add-tag input').value = '随机对照';
@@ -1056,15 +1055,16 @@ test('a new group is asked for with its name and how many a record may carry; an
   await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
   view.page.RFArticleTagsManage.open();
   const form = dialog().querySelector('.rf-tags-new-group');
-  const [name, several, exportName] = form.querySelectorAll('input, select');
-  same(textsOf(form, 'label span'), ['标签组的名字', '每条文献能选几个', '导出用的名字']);
+  const [name, exportName] = form.querySelectorAll('input');
+  assert.equal(form.querySelector('select'), null);
+  same(textsOf(form, 'label span'), ['标签组的名字', '导出用的名字']);
   await submit(form);
   same(writes(view), [], 'nothing typed as a name: nothing asked');
-  name.value = '  全文获取  '; several.value = 'single';
+  name.value = '  全文获取  ';
   await submit(form);
   same(writes(view).map(call => [call.method, call.url.split('/article-tags/')[1], call.body]),
-    [['POST', 'groups', {name: '全文获取', selection: 'single'}]], 'no export name in the request when none was typed');
-  same([view.groups.at(-1).name, view.groups.at(-1).selection, view.groups.at(-1).export_name], ['全文获取', 'single', '全文获取'],
+    [['POST', 'groups', {name: '全文获取', selection: 'multiple'}]], 'no export name in the request when none was typed');
+  same([view.groups.at(-1).name, view.groups.at(-1).selection, view.groups.at(-1).export_name], ['全文获取', 'multiple', '全文获取'],
     'the server kept the display name as the export name');
   assert.equal(name.value, '', 'the form is empty for the next one');
   assert.equal(name.disabled, false, 'and can be used again');
@@ -1076,11 +1076,11 @@ test('a new group is asked for with its name and how many a record may carry; an
   await submit(made.querySelector('.rf-tags-add-tag'));
   same(textsOf(view.block(), '.rf-tags-group-name'), ['研究设计', '用途', '全文获取'],
     'with its first tag the group is on the card at once, without a reload and without waiting a minute');
-  assert.equal(view.block().querySelectorAll('.rf-tags-group')[2].querySelector('input').type, 'radio', 'a group with one choice has radio boxes');
+  assert.equal(view.block().querySelectorAll('.rf-tags-group')[2].querySelector('input').type, 'checkbox', 'each mark is optional');
   same(view.workspace.filter(item => item[0] === 'tagsRedefined').map(item => item[1]),
     ['screen', 'fulltext', 'arbitration', 'screen', 'fulltext', 'arbitration'],
     'after each change the lists of the three pages are asked again, so the counts of the tags follow');
-  name.value = '语言'; several.value = 'multiple'; exportName.value = 'lang';
+  name.value = '语言'; exportName.value = 'lang';
   await submit(form);
   same(writes(view).at(-1).body, {name: '语言', selection: 'multiple', export_name: 'lang'});
   same(rowNames(dialog()), ['研究设计', '用途', '全文获取', '语言']);

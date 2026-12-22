@@ -936,7 +936,7 @@ dialog.arb-tag-manager,dialog.arb-definitions {width:min(550px,94vw);padding:22p
 .arb-tag-manager summary span:last-child {margin-inline-start:auto;font:500 13px/1.5 var(--font-body);color:var(--primary-dark)}
 .arb-tag-manager .rf-tags-new-group {display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;background:none;border:0;padding:0}
 .arb-tag-manager .rf-tags-new-group h3,.arb-tag-entries {grid-column:1/-1;margin:0}
-.arb-tag-manager .rf-tags-new-group label:first-of-type {grid-column:span 2}
+.arb-tag-manager .rf-tags-new-group label:first-of-type {grid-column:1/-1}
 .arb-tag-manager .rf-tags-new-group label[hidden] {display:none}
 .arb-tag-manager .rf-tags-new-group button[type=submit] {background:var(--primary-dark);color:var(--surface)}
 .arb-tag-entry {display:grid;grid-template-columns:1fr 1.45fr 30px;gap:7px;margin-top:8px}

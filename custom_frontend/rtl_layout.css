@@ -7,6 +7,6 @@ html[dir="rtl"] :is(.rf-reading-list-body, .rf-prisma-reconciliation, .rf-prisma
   text-align: start;
 }
 
-html[dir="rtl"] :is(#rfAssignmentsBody, #rf-personal-catalog, .rf-prisma-preflight) {
+html[dir="rtl"] :is(#rfAssignmentsBody, .rf-prisma-preflight) {
   overflow-wrap: anywhere;
 }

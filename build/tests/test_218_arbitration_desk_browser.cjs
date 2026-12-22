@@ -57,7 +57,7 @@ async function desk() {
     await click('#rf-arbitration-manage');
     const manager = at('dialog.arb-tag-manager');
     await manager.locator('[data-focus="new:name"]').fill('研究设计');
-    await manager.locator('select').selectOption('single');
+    assert.equal(await manager.locator('select').count(),0);
     const fields = manager.locator('.arb-tag-entry input');
     for (const [i,value] of ['随机对照','随机分组','非随机对照','非随机分配'].entries()) await fields.nth(i).fill(value);
     await shot(page,'manager');

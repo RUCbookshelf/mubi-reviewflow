@@ -237,7 +237,7 @@ class ArticleTagFilterCountsTests(unittest.TestCase):
                 self.tagged_task("counts"))
             page = self.filter_page(self.owner, task_id)
             self.assertEqual(page["tag_facets"], [
-                {"group_id": design["group_id"], "name": "研究设计", "selection": "single",
+                {"group_id": design["group_id"], "name": "研究设计", "selection": "multiple",
                  "tags": [{"tag_id": rct, "name": "RCT", "count": 2},
                           {"tag_id": cohort, "name": "队列", "count": 1}],
                  "untagged": 3},

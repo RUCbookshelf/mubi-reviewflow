@@ -18,7 +18,7 @@
 - 停用代替删除：正在用的标签（或整个组）不真删，改成停用。停用的不能再新打，已有的
   标记全部保留，可以恢复。
 - 一个任务最多 20 个组，每组最多 30 个标签。
-- 单选的组里打上新标签，同一组里原来打的那个自动去掉。
+- 各组均可不选、选一个或选多个。只移除本人明确取消的标签。
 - 只能打有效的标签：停用的、别的任务里的、不存在的标签一律拒绝，什么都不改。
 - 打标签不影响决定：这里不碰任何决定表。
 - 写入走和保存决定同一道门（``WorkflowRuntime.write_guard``）：只读、流程暂停、这条
@@ -78,7 +78,7 @@ MAX_EXPORT_NAME_CHARS = 60
 MAX_LOOKUP_KEYS = 200
 MAX_CHANGES = 200
 MAX_ID_CHARS = 300
-#: 组的多选 / 单选。
+#: 兼容旧客户端传来的 single。存储和返回值统一为 multiple，保留旧库已有的标记。
 SELECTIONS = ("multiple", "single")
 #: 保存决定的门认前两个阶段；打标签时请求说明自己在哪一页：裁决页报
 #: ``arbitration``（裁决员个人的一份标记，守卫按裁决资格走，见 put_marks）。
@@ -203,7 +203,7 @@ def _definitions_on(conn: sqlite3.Connection) -> list[dict]:
         if row[0] in definitions:
             tag["definition"] = definitions[row[0]]
         tags.setdefault(row[1], []).append(tag)
-    return [{"group_id": row[0], "name": row[1], "selection": row[2],
+    return [{"group_id": row[0], "name": row[1], "selection": "multiple",
              "export_name": row[3], "position": int(row[4]), "active": bool(row[5]),
              "tags": tags.get(row[0], [])}
             for row in conn.execute(
@@ -224,7 +224,7 @@ def definitions_snapshot(owner_db: str | Path) -> tuple[str | None, list[dict], 
       标签都在——列表行上的标签要用它们如实带停用状态；指纹取这份内容本身，
       改名、排序、停用、恢复都会让它变。
     - 在用组分面只留还在用的组（组自己没停用）和还在用的标签（标签自己没停用），
-      形状是 ``(组编号, 显示名, 单选多选, ((标签编号, 显示名), …))``，分面计数
+      形状是 ``(组编号, 显示名, 选择方式, ((标签编号, 显示名), …))``，分面计数
       和「未打标签」按它列。
     - 开关关着、库文件不在、定义表还没建、或一个组都没建过：指纹是 ``None``、
       两份都是空清单——调用方当这个任务没有标签这一段，不多读标记表。
@@ -641,8 +641,8 @@ def register_article_tag_routes(
         value = current if raw is None else raw
         if value not in SELECTIONS:
             raise _error("article_tags_selection_invalid", "article_tags.selection_invalid",
-                         message="建组时请选择多选或单选。")
-        return value
+                         message="标签组设置无效。")
+        return "multiple"
 
     def _flag(raw: Any) -> bool | None:
         if raw is None:
@@ -1059,16 +1059,6 @@ def register_article_tag_routes(
                 raise _error("article_tags_tag_unavailable", "article_tags.tag_unavailable",
                              params={"tag_ids": unavailable},
                              message="有标签现在不能新打：它可能已经停用，或者不属于这个任务。")
-            single: dict[str, list[str]] = {}
-            for tag_id in add_ids:
-                group = by_id[tag_id][0]
-                if group["selection"] == "single":
-                    single.setdefault(group["group_id"], []).append(tag_id)
-            if any(len(members) > 1 for members in single.values()):
-                raise _error("article_tags_single_conflict", "article_tags.single_conflict",
-                             params={"tag_ids": sorted(tag_id for members in single.values()
-                                                       for tag_id in members[:2])},
-                             message="单选的标签组一次只能打一个标签。")
             prepare_article_tag_storage(ctx.actor_db)
             trace = None if stage == "arbitration" else _trace(ctx.info, user)
             with closing(store.connect(ctx.actor_db)) as conn, conn:
@@ -1081,14 +1071,7 @@ def register_article_tag_routes(
                     (key,))]
                 current_set, remove_set = set(current), set(remove_ids)
                 added = [tag_id for tag_id in add_ids if tag_id not in current_set]
-                # 单选的组：打上新标签，同一组里原来打的自动去掉。
-                automatic = {other for tag_id in added
-                             if by_id[tag_id][0]["selection"] == "single"
-                             for other in current
-                             if other != tag_id and other in by_id
-                             and by_id[other][0]["group_id"] == by_id[tag_id][0]["group_id"]}
-                removed = [tag_id for tag_id in current
-                           if tag_id in automatic or tag_id in remove_set]
+                removed = [tag_id for tag_id in current if tag_id in remove_set]
                 changes: list[dict] = []
                 now = _now()
 
@@ -1110,7 +1093,7 @@ def register_article_tag_routes(
                         capture_event(conn, trace, stage=stage, action="article_tag_removed",
                                       subject_id=key, before=described, after=None)
                     changes.append({**described, "action": "removed",
-                                    "automatic": tag_id not in remove_set})
+                                    "automatic": False})
                 for tag_id in added:
                     described = describe(tag_id)
                     conn.execute("INSERT INTO article_tag_marks VALUES(?,?,?,?)",
@@ -1123,7 +1106,7 @@ def register_article_tag_routes(
                     changes.append({**described, "action": "added", "automatic": False})
         except (sqlite3.Error, OSError) as exc:
             raise _storage_error(exc)
-        after = [tag_id for tag_id in current if tag_id not in automatic and tag_id not in remove_set] + added
+        after = [tag_id for tag_id in current if tag_id not in remove_set] + added
         known = {tag_id: {k: v for k, v in describe(tag_id).items() if k != "tag_id"}
                  for tag_id in current + added}
         return {"available": True, "article_key": key, "stage": stage, "saved": True,

@@ -2,10 +2,10 @@
 /*
  * Real-browser gate of the article tags on the pages over real endpoints:
  *  - the tag block sits under the abstract and above the decision row of the title/abstract card,
- *    with the groups and boxes of the task (a one-choice group with radio boxes, a tag out of use
+ *    with the groups and boxes of the task (independent checkboxes for all groups, a tag out of use
  *    without a box);
  *  - a tick is saved at once and shows on the row of the list and under the title, without
- *    reloading the page; a one-choice group swaps its tick; "undo the last change" takes it back;
+ *    reloading the page; a legacy group keeps independent marks; "undo the last change" takes it back;
  *  - a tick the server refuses (its tag was put out of use meanwhile) goes back and the block says why;
  *  - the stage is paused while the card is open (done through the API, as an owner would in another
  *    window): the server refuses the tick with its code alone, and the block says the sentence of the
@@ -428,9 +428,9 @@ async function main() {
       const groups = await page.evaluate(() => [...document.querySelectorAll('#scrBody .rf-tags-group')].map(group => [
         group.querySelector('.rf-tags-group-name').textContent,
         [...group.querySelectorAll('.rf-tags-option')].map(option => option.querySelector('input').type + ':' + option.querySelector('span').textContent)]));
-      assert.deepEqual(groups, [['研究设计', ['radio:随机对照', 'radio:队列', 'radio:综述']],
+      assert.deepEqual(groups, [['研究设计', ['checkbox:随机对照', 'checkbox:队列', 'checkbox:综述']],
         ['用途', ['checkbox:重点', 'checkbox:背景', 'checkbox:方法参考']], ['语言', ['checkbox:英语']]],
-        'a one-choice group is drawn with radio boxes; a tag out of use has no box');
+        'a legacy group is drawn with checkboxes; a tag out of use has no box');
       const sizes = await page.evaluate(measure);
       note('three groups at 1280x900', { ...sizes, abstractWithoutBlock: withoutBlock });
       assert.equal(await page.locator('#scrBody .rf-tags-picked').isVisible(), false, 'nothing picked: no line under the title');
@@ -452,17 +452,19 @@ async function main() {
       await shot(page, 'tags-1280-ticked');
     });
 
-  await check('a one-choice group swaps its tick', async () => {
+  await check('a legacy group keeps both choices until explicitly cleared', async () => {
     await savedAfter(page, () => boxOf(page, '队列').check());
     const answer = await savedAfter(page, () => boxOf(page, '随机对照').check());
-    assert.deepEqual(answer.sent, { stage: 'screen', add: [rct], remove: [cohort] });
+    assert.deepEqual(answer.sent, { stage: 'screen', add: [rct], remove: [] });
     await waitFor(page, () => {
       const inputs = [...document.querySelectorAll('#scrBody .rf-tags-group')][0].querySelectorAll('input');
-      return inputs[0].checked && !inputs[1].checked && !inputs[2].checked;
-    }, 'only the new one is ticked');
-    assert.deepEqual((await page.evaluate(shown)).picked, ['随机对照', '重点']);
+      return inputs[0].checked && inputs[1].checked && !inputs[2].checked;
+    }, 'both marks remain selected');
+    assert.deepEqual((await page.evaluate(shown)).picked, ['随机对照', '队列', '重点']);
     const marks = await must(`${task.base}/article-tags/marks/${firstKey}`, { token });
-    assert.deepEqual(marks.tags.map(tag => tag.name).sort(), ['重点', '随机对照'].sort(), 'the server holds exactly these');
+    assert.deepEqual(marks.tags.map(tag => tag.name).sort(), ['重点', '随机对照', '队列'].sort());
+    await savedAfter(page, () => boxOf(page, '队列').uncheck());
+    assert.deepEqual((await page.evaluate(shown)).picked, ['随机对照', '重点']);
   });
 
   await check('a tick the server refuses goes back and the block says why', async () => {
@@ -500,9 +502,7 @@ async function main() {
     /* A click on the abstract sets where Tab starts: the next stop is what comes after the abstract. */
     await page.locator('#scrBody .absbox').click({ position: { x: 12, y: 8 } });
     assert.equal(await page.evaluate(() => document.activeElement?.closest('#scrBody .rf-tags') || null), null);
-    /* What Tab must meet inside the block, in order: the way to the page that manages the groups
-       (for a reader who may), then a one-choice group is one stop (its first box when nothing is
-       ticked, the ticked one otherwise), every box of the other groups is a stop. */
+    /* Every tag is an independent keyboard stop. */
     const expected = await page.evaluate(() => {
       const stops = [];
       const manage = document.querySelector('#scrBody .rf-tags-head .rf-tags-manage');
@@ -513,8 +513,7 @@ async function main() {
         stops.push(definitions.className);
         const inputs = [...group.querySelectorAll('input')];
         if (!inputs.length) continue;
-        if (inputs[0].type === 'radio') stops.push((inputs.find(input => input.checked) || inputs[0]).dataset.tagId);
-        else stops.push(...inputs.map(input => input.dataset.tagId));
+        stops.push(...inputs.map(input => input.dataset.tagId));
       }
       return stops;
     });
@@ -527,7 +526,7 @@ async function main() {
       if (at.tag) seen.push(at.tag);
     }
     assert.deepEqual(seen, expected, 'Tab walks every box of the block and then reaches the decision buttons');
-    /* Space on a ticked box takes the tick off (a radio box keeps its tick on Space, as everywhere). */
+    /* Space on a ticked box takes the tick off. */
     await page.locator(`#scrBody .rf-tags-option input[data-tag-id="${key}"]`).focus();
     const space = await savedAfter(page, () => page.keyboard.press('Space'));
     assert.deepEqual(space.sent, { stage: 'screen', add: [], remove: [key] });
@@ -749,7 +748,7 @@ async function main() {
     await shot(page, 'tags-manage-1280');
     const form = page.locator(DIALOG + ' .rf-tags-new-group');
     await form.locator('input').nth(0).fill('全文获取');
-    await form.locator('select').selectOption('single');
+    assert.equal(await form.locator('select').count(),0);
     await form.locator('input').nth(1).fill('fulltext');
     const waiting = change(page, /\/article-tags\/groups$/, 'POST');
     await form.locator('button[type="submit"]').click();
@@ -757,7 +756,7 @@ async function main() {
     assert.equal(answer.status(), 201);
     madeGroup = (await answer.json()).group.group_id;
     const made = (await must(`${task.base}/article-tags/definitions`, { token })).groups.find(group => group.name === '全文获取');
-    assert.deepEqual([made.selection, made.export_name, made.active], ['single', 'fulltext', true], 'what the server kept');
+    assert.deepEqual([made.selection, made.export_name, made.active], ['multiple', 'fulltext', true], 'what the server kept');
     /* The page lists it at once (no reload), and can be used again. */
     await madeOnPage().waitFor({ timeout: 8000 });
     assert.equal(await form.locator('input').nth(0).isEditable(), true, 'the form for a new group works again');
@@ -777,8 +776,8 @@ async function main() {
       assert.equal((await waiting).status(), 201);
     }
     await waitFor(page, () => [...document.querySelectorAll('#scrBody .rf-tags-group')].some(row =>
-      row.querySelector('.rf-tags-group-name').textContent === '全文获取' && row.querySelectorAll('input[type="radio"]').length === 2),
-    'with its tags the group is on the card, as a one-choice group');
+      row.querySelector('.rf-tags-group-name').textContent === '全文获取' && row.querySelectorAll('input[type="checkbox"]').length === 2),
+    'with its tags the group is on the card, with independent checkboxes');
     /* Renamed in place: Enter in the field saves it. */
     await lineNamed(group(), '已索取').getByRole('button', { name: '改名', exact: true }).click();
     await group().locator('.rf-tags-rename input').fill('已收到');
@@ -1229,7 +1228,9 @@ async function main() {
     const without = await page.evaluate(onShow);
     note('a task without tag groups', without);
     assert.equal(without.task, other.taskId, 'the other task is open');
-    assert.equal(without.blocksShown, 0, 'no block of the tags is on show');
+    assert.equal(without.blocksShown, 1, 'the owner can create the first group');
+    assert.equal(await page.locator('#scrBody .rf-tags-group').count(),0);
+    assert.ok(await page.locator('#scrBody .rf-tags-head .rf-tags-manage').isVisible());
     assert.equal(without.pickedShown, 0, 'no picked tags under the title');
     assert.equal(without.pickedChips, 0, 'no chip of the report of the other task is left under the title');
     assert.equal(without.rowTags, 0, 'no tags on the rows');
@@ -1238,7 +1239,8 @@ async function main() {
     await page.waitForTimeout(1200);
     const fullText = await page.evaluate(onShow);
     note('a task without tag groups, full-text page', fullText);
-    assert.equal(fullText.blocksShown, 0, 'the full-text page shows no block of the other task');
+    assert.equal(await page.locator(FULLTEXT+' .rf-tags-group:visible').count(),0,'no groups of the previous task');
+    assert.equal(fullText.pickedShown,0);
     await openStage(page, task, 'screen');
     await blockShown(page);
     assert.equal(await page.locator('#scrBody .rf-tags-group').count(), groupsBefore, 'the block is the one of the first task again');

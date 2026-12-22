@@ -442,7 +442,7 @@ test('the tag block sits on the arbitration card under the abstract, before the 
   assert.ok(document.querySelector('.arb-paper .absbox'), 'the abstract stays in the reading column');
   same(view.block().querySelectorAll('.rf-tags-group-name').map(name => name.textContent), ['研究设计', '用途'],
     'the block is the one of the screening pages: every group in use');
-  assert.equal(view.block().querySelectorAll('.rf-tags-group')[0].querySelector('input').type, 'radio', 'a one-choice group has radio boxes');
+  assert.equal(view.block().querySelectorAll('.rf-tags-group')[0].querySelector('input').type, 'checkbox', 'legacy groups allow independent selections');
   assert.equal(view.block().querySelector('.rf-tags-manage').hidden, false, 'the way to the page that manages the groups is in the block');
   assert.equal(view.picked(), null, 'the arbitrator tagged nothing on this report: no line under the title');
   /* The next conflict carries two tags of the arbitrator. */

@@ -72,36 +72,7 @@ def run():
                 page.wait_for_function("key => {const x=JSON.parse(sessionStorage.getItem('rf.offline-reading-context.v1') || '{}');return x.key===key && x.status==='pending'}", arg=expected_key, timeout=30000)
                 if page.locator('#screenQueueToggle').get_attribute('aria-expanded') != 'true':
                     page.locator('#screenQueueToggle').click()
-                page.locator('#rf-personal-catalog summary').click()
-                panel = page.locator('#rf-personal-catalog')
-                panel.locator('input[maxlength="80"]').fill('personal label')
-                panel.locator('button').nth(0).click()
-                panel.locator('button').nth(1).wait_for(state='visible')
-                page.wait_for_function("() => !document.querySelector('#rf-personal-catalog button:nth-of-type(2)').disabled", timeout=30000)
-                panel.locator('button').nth(1).click()
-                page.wait_for_function("() => /已处理条目|Reports processed/.test(document.querySelector('#rf-personal-catalog [role=status]').textContent)", timeout=30000)
-                labels = page.evaluate("""async () => {const s=RFReadingWorkspace.catalogSnapshot();
-                  const filter={...s.filter,anchor_key:s.visible[0].key};
-                  return api(taskApi()+'/personal-catalog/list',{method:'POST',body:{kind:'page',filter,report_ids:[]}}); }""")
-                assert len(labels['labels']) == 2 and all('personal label' in labels for labels in labels['labels'].values())
-                panel.locator('select').nth(0).select_option('all')
-                panel.locator('input[maxlength="80"]').fill('all match label')
-                panel.locator('button').nth(0).click()
-                page.wait_for_function("() => !document.querySelector('#rf-personal-catalog button:nth-of-type(2)').disabled", timeout=30000)
-                panel.locator('button').nth(1).click()
-                page.wait_for_function("() => /已处理条目|Reports processed/.test(document.querySelector('#rf-personal-catalog [role=status]').textContent)", timeout=30000)
-                panel.locator('select').nth(0).select_option('selected')
-                panel.locator('select').nth(1).select_option('remove')
-                panel.locator('input[maxlength="80"]').fill('all match label')
-                panel.locator('input[type=checkbox]').first.check()
-                panel.locator('button').nth(0).click()
-                page.wait_for_function("() => !document.querySelector('#rf-personal-catalog button:nth-of-type(2)').disabled", timeout=30000)
-                panel.locator('button').nth(1).click()
-                page.wait_for_function("() => /已处理条目|Reports processed/.test(document.querySelector('#rf-personal-catalog [role=status]').textContent)", timeout=30000)
-                labels = page.evaluate("""async () => {const s=RFReadingWorkspace.catalogSnapshot();
-                  const filter={...s.filter,anchor_key:s.visible[0].key};
-                  return api(taskApi()+'/personal-catalog/list',{method:'POST',body:{kind:'page',filter,report_ids:[]}}); }""")
-                assert sorted('all match label' in values for values in labels['labels'].values()) == [False, True]
+                assert page.locator('#rf-personal-catalog').count() == 0
                 page.wait_for_function("() => !!sessionStorage.getItem('rf.offline-reading-context.v1')", timeout=30000)
                 saved = json.loads(page.evaluate("sessionStorage.getItem('rf.offline-reading-context.v1')"))
                 assert saved['taskId'] == tasks[1] and saved['stage'] == 'screen' and saved['source'] == source and saved['key'] == expected_key, saved

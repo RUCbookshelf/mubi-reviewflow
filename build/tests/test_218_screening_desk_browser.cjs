@@ -97,6 +97,35 @@ async function screeningDesk() {
     };
     const checkHeader = async stage => {
       const list = '#rf-reading-list-'+stage;
+      assert.equal(await page.locator('#rf-personal-catalog').count(),0);
+      const section = '[data-p="'+stage+'"] .rf-tags';
+      const manage = at(section+' .rf-tags-head .rf-tags-manage');
+      await manage.waitFor({state:'visible'});
+      assert.equal(await manage.innerText(),'管理标签组');
+      const label = await box(section+' .rf-tags-head strong');
+      const control = await manage.boundingBox();
+      assert.ok(Math.abs(label.y+label.height/2-control.y-control.height/2)<2);
+      await manage.click();
+      const manager = at('dialog.rf-tags-dialog');
+      await manager.waitFor({state:'visible'});
+      assert.equal(await manager.locator('.rf-tags-new-group select').count(),0);
+      await shot(page,stage+'-tag-manager');
+      await manager.locator('.rf-tags-manage-close').click();
+      const tags = at(section+' .rf-tags-group').nth(1).locator('input');
+      const saveMark = async (index,checked) => {
+        const sent = page.waitForResponse(r=>r.url().includes('/article-tags/marks/') && r.request().method()==='PUT');
+        await tags.nth(index).setChecked(checked);
+        assert.ok((await sent).ok());
+        await at(section+'[aria-busy=false]').waitFor();
+      };
+      await saveMark(0,true);
+      await saveMark(1,true);
+      assert.ok(await tags.nth(0).isChecked() && await tags.nth(1).isChecked());
+      await shot(page,stage+'-two-tags');
+      await saveMark(1,false);
+      assert.ok(await tags.nth(0).isChecked());
+      await saveMark(0,false);
+      assert.equal(await at(section+' .rf-tags-option input:checked').count(),0);
       if (!await at(list).isVisible()) await click(stage==='screen' ? '#screenQueueToggle' : '#ftQueueToggle');
       const toggle = at(list+' .sd-list-toggle');
       const items = at(list+' .sd-list-items');
@@ -391,7 +420,8 @@ async function screeningDesk() {
       const defs = at('#scrBody .rf-tags-group .arb-caption button').first();
       assert.ok(await defs.isEnabled(),'definitions are still available on the next card');
       assert.equal(await defs.innerText(),lang==='en' ? 'Definitions' : 'التعريفات');
-      assert.ok(!/[\u4e00-\u9fff]/.test(await at('#scrBody .rf-tags-group .arb-caption small').first().innerText()));
+      assert.equal(await at('#scrBody .rf-tags-group .arb-caption small').count(),0);
+      assert.ok(!/[\u4e00-\u9fff]/.test(await at('#scrBody .rf-tags-head .rf-tags-manage').innerText()));
       assert.equal(await at('#rf-screen-note').inputValue(),sharedNote);
       const search = at(screen+'.scr-reason-filter');
       assert.ok(!/[\u4e00-\u9fff]/.test(await search.getAttribute('placeholder')));

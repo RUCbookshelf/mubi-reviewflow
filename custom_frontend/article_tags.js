@@ -43,7 +43,6 @@
   const tagsPath = () => taskApi() + '/article-tags';
   const scopeNow = () => JSON.stringify([S.user?.user_id || '', S.task?.task_id || '']);
   const activeGroups = () => (definitions?.groups || []).filter(group => group.active);
-  const tagGroup = id => definitions?.groups.find(group => group.tags.some(tag => tag.tag_id === id));
 
   /* The groups of the open task and the signed-in reader. A minute after they were read they are
      read again on the next card (another window may have added a group); a read that fails leaves
@@ -125,11 +124,11 @@
       el('div', {class: 'rf-tags-head'}, caption, manage, undo), groups, status);
     state = {page, node, caption, title, manage, undo, groups, status, key: '', article: null, ticket: 0,
       marks: new Set(), built: '', chain: Promise.resolve(), busy: 0, failed: false, inputs: new Map()};
+    undo.title = undo.textContent;
     undo.addEventListener('click', () => undoLast(state));
     /* The number keys decide and Shift with an arrow picks a reason wherever the focus is on the card.
        On a box of this block the page would take the focus for a text field and do nothing, so the
-       key is handed on as if it was pressed on the card itself. Boxes keep Tab, Space and (for the
-       one-choice groups) the plain arrows. */
+       key is handed on as if it was pressed on the card itself. Boxes keep Tab and Space. */
     node.addEventListener('keydown', event => {
       if (event.rfTagsRelay || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
           event.ctrlKey || event.metaKey || event.altKey) return;
@@ -180,22 +179,12 @@
     state.built = signature;
     state.inputs.clear();
     state.groups.replaceChildren(...rows.map(([group, tags]) => {
-      const single = group.selection === 'single';
       const name = el('span', {class: 'rf-tags-group-name', id: 'rf-tags-group-' + state.page + '-' + group.group_id,
         text: group.name, title: group.name});
       const options = tags.map(tag => {
         const locked = !isOn(viewOf(tag, group));
-        const input = el('input', {type: single && !locked ? 'radio' : 'checkbox', 'data-tag-id': tag.tag_id});
-        if (single && !locked) input.name = 'rf-tags-' + state.page + '-' + group.group_id;
+        const input = el('input', {type: 'checkbox', 'data-tag-id': tag.tag_id});
         input.addEventListener('change', () => toggle(state, group, tag, input.checked));
-        if (state.page === 'arbitration' && single && !locked) {
-          input.addEventListener('click', () => {
-            if (state.marks.has(tag.tag_id)) {
-              input.checked = false;
-              toggle(state, group, tag, false);
-            }
-          });
-        }
         state.inputs.set(tag.tag_id, input);
         const words = T('已停用');
         if (locked) {
@@ -206,7 +195,6 @@
         return el('label', {class: 'rf-tags-option'}, input, el('span', {text: tag.name}));
       });
       const header = el('div', {class:'arb-caption'}, name,
-        el('small',{text:T(single ? '单选' : '多选')}),
         el('button', {type:'button',class:'btn',text:T('desk.define'),
           onclick:()=>showDefinitions(group,tags)}));
       return el('div', {class: 'rf-tags-group', role: 'group', 'aria-labelledby': name.id}, header,
@@ -280,7 +268,8 @@
       if (!state.key) continue;
       if (state.node.isConnected && !state.node.hidden) {
         sync(state);
-        if (!state.failed && !state.groups.children.length) state.node.remove();
+        if (!state.failed && !state.groups.children.length &&
+            (state.page === 'arbitration' || !canManage())) state.node.remove();
       } else if (rowsOf(state).length && hostOf(state.page)?.isConnected) showCard(state.page, state.article, {readOnly: state.readOnly});
     }
     panelEntries();
@@ -325,9 +314,13 @@
     };
     if (page === 'arbitration' && state.busy) await state.chain;
     if (!await definitionsFor() || !place()) return;
-    /* A task that never had a tag group has no block and asks nothing; the way to the page that
-       manages the groups is at the end of the filter panel all the same. */
-    if (!(definitions?.groups || []).length) { state.node.remove(); panelEntries(); return; }
+    // Managers can create the first group directly on an empty screening card.
+    const showManager = page !== 'arbitration' && !readOnly && canManage();
+    if (!definitions?.groups.length) {
+      if (showManager) sync(state);
+      else { state.node.remove(); panelEntries(); }
+      return;
+    }
     let marks;
     try { marks = (await api(tagsPath() + '/marks/' + encodeURIComponent(key))).tags; }
     catch (error) {
@@ -342,8 +335,7 @@
     if (!place()) return;
     state.marks = new Set((Array.isArray(marks) ? marks : []).map(tag => tag.tag_id));
     if (readOnly) { panelEntries(); paintPicked(state); return; }
-    /* A task without anything to tick has no block, unless this report still carries a mark. */
-    if (!rowsOf(state).length) { state.node.remove(); return; }
+    if (!rowsOf(state).length && !showManager) { state.node.remove(); return; }
     build(state);
     /* Another report: the groups start from their first row. */
     state.groups.scrollTop = 0;
@@ -416,10 +408,6 @@
     if (checked && !isOn(viewOf(tag, group))) { sync(state); return; }
     const add = [], remove = [];
     if (checked) add.push(tag.tag_id); else remove.push(tag.tag_id);
-    /* A one-choice group: ticking one ticks off the other that was on. */
-    if (checked && group.selection === 'single') {
-      for (const id of state.marks) if (id !== tag.tag_id && tagGroup(id)?.group_id === group.group_id) remove.push(id);
-    }
     for (const id of remove) state.marks.delete(id);
     for (const id of add) state.marks.add(id);
     state.status.hidden = true;
@@ -625,6 +613,7 @@
       state.title.textContent = T(inspector ? 'desk.tags' : '标签');
       state.manage.textContent = T('管理标签组');
       state.undo.textContent = T(inspector ? 'desk.undo' : '撤销刚才的修改');
+      state.undo.title = state.undo.textContent;
       state.built = '';
       if (!state.node.hidden) { state.status.textContent = ''; state.status.hidden = true; sync(state); }
     }

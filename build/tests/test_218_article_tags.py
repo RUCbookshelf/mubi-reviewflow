@@ -4,10 +4,10 @@
 个人任务在默认（桌面）模式下走一遍，团队任务在服务器模式下走一遍，全部走真实接口
 （建账号除外），每个场景断言接口的回法和库里的事实。另外钉住：
 
-- 建组、改组、排序、加标签、改名、排序；多选 / 单选；上限（第 21 个组、第 31 个标签被拒）；
+- 建组、改组、排序、加标签、改名、排序；自由选择；上限（第 21 个组、第 31 个标签被拒）；
   空名字、重复名字、非法导出名；
 - 停用：停用后不能新打、已有的标记还在、导出名这类定义不变、恢复后又能打；
-- 打 / 去标签；单选组自动换；一次读多条；停用的 / 别的任务的 / 不存在的标签被拒且什么都不改；
+- 打 / 去标签；旧单选组保留已有标记；一次读多条；停用的 / 别的任务的 / 不存在的标签被拒且什么都不改；
 - 权限：个人任务里别的账号动不了；团队任务里成员能打标签、改组是 403；负责人能改组；
 - 互不可见：两个成员各打各的，任何读法都读不到对方的；负责人也读不到成员的；
 - 守卫：流程暂停、只读、这条文献不属于这个任务时，打标签被拒，原因和保存决定被拒时一致；
@@ -330,7 +330,7 @@ class ArticleTagTests(unittest.TestCase):
             task_id = self.new_task("build")
             design = self.make_group(self.owner, task_id, "研究设计", selection="single",
                                      tags=["RCT", "队列"], export_name="design")
-            self.assertEqual(design["selection"], "single")
+            self.assertEqual(design["selection"], "multiple")
             self.assertEqual(design["export_name"], "design")
             self.assertEqual([tag["name"] for tag in design["tags"]], ["RCT", "队列"])
             use = self.make_group(self.owner, task_id, "用途 用处", tags=["重点"])
@@ -527,7 +527,7 @@ class ArticleTagTests(unittest.TestCase):
             self.lookup(self.owner, task_id, [f"k{i}" for i in range(201)], expect=400)
             self.lookup(self.owner, task_id, [key, key], expect=200)
 
-    def test_personal_single_group_keeps_one_tag(self):
+    def test_personal_marks_in_legacy_single_group_are_independent(self):
         with self._mode("desktop"):
             task_id = self.new_task("single")
             design = self.make_group(self.owner, task_id, "研究设计", selection="single",
@@ -536,20 +536,27 @@ class ArticleTagTests(unittest.TestCase):
             rct, cohort, review = (tag["tag_id"] for tag in design["tags"])
             key, other = self.keys(self.owner, task_id, 2)
             self.put_marks(self.owner, task_id, key, add=[rct])
-            swapped = self.put_marks(self.owner, task_id, key, add=[cohort])
-            self.assertEqual([change["action"] for change in swapped["changes"]], ["removed", "added"])
-            self.assertTrue(swapped["changes"][0]["automatic"], "单选组里原来那个自动去掉")
-            self.assertEqual(swapped["after"], {"tag_ids": [cohort]})
-            refused = self.put_marks(self.owner, task_id, key, add=[rct, review], expect=400)
-            self.assertEqual(code_of(refused), "article_tags_single_conflict")
-            self.assertEqual(self.marked(self.marks(self.owner, task_id, key)), [cohort])
+            # Simulate a library created before free selection, with a saved mark.
+            with sqlite3.connect(self.library(task_id, self.owner)) as conn:
+                conn.execute("UPDATE article_tag_groups SET selection='single' WHERE group_id=?",
+                             (design["group_id"],))
+            legacy = self.definitions(self.owner, task_id)["groups"][0]
+            self.assertEqual(legacy["selection"], "multiple")
+            saved = self.put_marks(self.owner, task_id, key, add=[cohort])
+            self.assertEqual([change["action"] for change in saved["changes"]], ["added"])
+            self.assertEqual(saved["after"], {"tag_ids": [rct, cohort]})
+            self.put_marks(self.owner, task_id, key, add=[rct, review])
+            self.assertEqual(self.marked(self.marks(self.owner, task_id, key)), sorted([rct, cohort, review]))
+            self.put_marks(self.owner, task_id, key, remove=[rct, cohort, review])
+            self.assertEqual(self.marked(self.marks(self.owner, task_id, key)), [])
+            self.put_marks(self.owner, task_id, key, add=[cohort])
             both = self.put_marks(self.owner, task_id, other, add=[tag["tag_id"] for tag in use["tags"]])
             self.assertEqual(sorted(both["after"]["tag_ids"]), sorted(tag["tag_id"] for tag in use["tags"]))
-            # 多选的组和单选的组互不影响；去掉是本人主动的，不带走别的。
+            # 不同的组互不影响。
             self.put_marks(self.owner, task_id, other, add=[review])
             self.assertEqual(sorted(self.marked(self.marks(self.owner, task_id, other))),
                              sorted([tag["tag_id"] for tag in use["tags"]] + [review]))
-            # 改成多选以后，同一组里可以同时带两个。
+            # 更新组设置也保留已有标记。
             self.patch(self.owner, task_id, f"groups/{design['group_id']}", {"selection": "multiple"})
             self.put_marks(self.owner, task_id, key, add=[review])
             self.assertEqual(self.marked(self.marks(self.owner, task_id, key)), sorted([cohort, review]))
