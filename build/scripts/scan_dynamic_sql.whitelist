@@ -112,5 +112,5 @@ coscreen/db.py:2184#Criterion table is checked against two fixed internal table 
 coscreen/db.py:2186#Criterion table is checked against two fixed internal table names; key and reference are bound.
 coscreen/workspace_undo.py:95#Criterion table comes from a fixed two-entry mapping; key is bound.
 custom_backend/main.py:6053#Criterion table comes from a fixed two-entry mapping; no user identifier is interpolated.
-custom_backend/main.py:11366#Criterion table comes from a fixed two-entry tuple; no user identifier is interpolated.
+custom_backend/main.py:11364#Criterion table comes from a fixed two-entry tuple; no user identifier is interpolated.
 custom_backend/workspace_worklist.py:77#SQL fragment is selected from two fixed literal alternatives; all report keys are bound.
