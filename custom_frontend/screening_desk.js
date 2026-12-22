@@ -182,6 +182,19 @@
       view.conditions.close();
       if (annotations && annotations.classList.contains('open')) find('#ftSideToggle').click();
     }
+    // Let controls and dialogs handle their own arrows before navigating the queue.
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      if (!active || !source.showing() || !page.getClientRects().length || event.defaultPrevented ||
+          event.repeat || event.isComposing || event.keyCode === 229 ||
+          event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+          event.target.isContentEditable || event.target.closest?.('input,textarea,select,[role="slider"],[role="tablist"],[role="menu"],[role="dialog"]') ||
+          window.RFModalActive?.() || document.querySelector('dialog[open]')) return;
+      const control = event.key === 'ArrowLeft' ? prev : forward;
+      if (control.disabled) return;
+      event.preventDefault();
+      control.click();
+    });
     // Keyboard exclusions must reveal the reason field even if a panel is open.
     document.addEventListener('keydown', event => {
       if (!active || !source.showing() || event.defaultPrevented || event.isComposing || event.repeat ||

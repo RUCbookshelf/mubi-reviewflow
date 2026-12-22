@@ -73,8 +73,21 @@ async function screeningDesk() {
     await shot(page,'screen-dark');
     await click('#themeBtn');
     const current = await title();
+    await at('#sd-jump-screen').focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await title(),current,'arrows in the position field stay in the field');
+    await click('.sd-paper .scr-title-text');
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await title(),current,'the first record does not wrap');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(t=>document.querySelector('.sd-paper .scr-title-text')?.textContent !== t &&
+      document.querySelector('[data-p="screen"] .sd-command .rf-reader-pagination span')?.textContent === '2 / 4', current);
+    const second = await title();
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(t=>document.querySelector('.sd-paper .scr-title-text')?.textContent === t, current);
     await click(screen+'.sd-next');
     await page.waitForFunction(t => document.querySelector('#scrBody .scr-title-text')?.textContent !== t, current);
+    assert.equal(await title(),second,'the keyboard and the toolbar follow the same queue');
     await click(screen+'.sd-prev');
     await page.waitForFunction(t => document.querySelector('#scrBody .scr-title-text')?.textContent === t, current);
     assert.equal(await at(screen+'.arb-stats strong').innerText(),'已筛选 2 / 4');
@@ -166,6 +179,26 @@ async function screeningDesk() {
     await click('#pdfPrev');
     await page.waitForFunction(()=>document.querySelector('#pdfPageNum').textContent.trim() === '1 / 2');
     await shot(page,'pdf-return');
+    const firstFull = await at('#ftDocTitle').innerText();
+    await click('#ftDocTitle');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(t=>document.querySelector('#ftDocTitle').innerText !== t &&
+      document.querySelector('[data-p="fulltext"] .sd-command .rf-reader-pagination span')?.textContent === '2 / 2',firstFull);
+    await visible('#pdfUploadBtn');
+    // The empty PDF placeholder is also visible mid-load. Wait for the
+    // second article's annotation request to finish before navigating back.
+    await page.waitForFunction(()=>document.querySelector('#annList')?.textContent.includes('暂无高亮'));
+    const lastFull = await at('#ftDocTitle').innerText();
+    await at('#ftReason').focus();
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await at('#ftDocTitle').innerText(),lastFull,'the reason picker keeps its arrow keys');
+    await click('#ftDocTitle');
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await at('#ftDocTitle').innerText(),lastFull,'the last record does not wrap');
+    await page.keyboard.press('ArrowLeft');
+    await page.waitForFunction(t=>document.querySelector('#ftDocTitle').innerText === t,firstFull);
+    await visible('#pdfViewerEl .page[data-page-number="1"] canvas');
+    assert.equal(await at(full+'.arb-stats strong').innerText(),'已筛选 0 / 2');
     await checked('/work-queue/fulltext/skip',()=>click('#ftSkip'));
     await page.waitForFunction(()=>S.ftSkippedKeys.size === 1);
     assert.equal(await at(full+'.arb-stats strong').innerText(),'已筛选 0 / 2');
