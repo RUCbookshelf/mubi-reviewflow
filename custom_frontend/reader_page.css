@@ -747,7 +747,7 @@ body[data-workspace="arbitration"] > .footer {
 #rf-arbitration-reader .rf-reading-list li:nth-child(even) .rf-reading-record:not(:hover,[aria-current=true]) {background:var(--arb-muted)}
 #rf-arbitration-reader .rf-reading-record-title {display:flex;align-items:baseline;gap:6px;font-size:14px}
 #rf-arbitration-reader .rf-reading-record-meta {padding-inline-start:21px}
-#rf-arbitration-reader .rf-reading-record[aria-current=true] {box-shadow:inset 3px 0 var(--primary);background:var(--primary-light)}
+#rf-arbitration-reader .rf-reading-record[aria-current=true] {background:var(--primary-light)}
 #rf-arbitration-reader :is(.arb-caption,.rf-tags-head,.arb-filter-tools,.arb-tools) .btn {
   display:inline-flex;align-items:center;gap:5px;min-height:24px;padding:2px 0;background:none;
   border:0;box-shadow:none;font:500 13px/1.5 var(--font-body);color:var(--primary-dark);white-space:normal;

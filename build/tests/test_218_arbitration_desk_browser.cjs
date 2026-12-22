@@ -49,7 +49,7 @@ async function desk() {
     assert.equal(await at('#rf-arbitration-reveal').count(),0);
     await at('.arb-judge .rf-tags-option').first().waitFor();
     assert.equal(await at('.arb-judge h3').first().innerText(),'裁决意见');
-    assert.match(await at('.arb-paper .arb-disclosure').innerText(),/系统将隐藏双方筛选意见/);
+    assert.equal((await at('.arb-paper .arb-disclosure').innerText()).trim(),'裁决提交前，其他用户行为与笔记暂不可见。');
     const undo = '.arb-judge .rf-tags-undo';
     assert.equal(await at(undo).isDisabled(),true);
     assert.equal(await at('#rf-arbitration-save-status').innerText(),'尚未选择裁决意见');
@@ -175,6 +175,8 @@ async function desk() {
     assert.equal(await at('#rf-arbitration-custom').inputValue(),'private draft');
     await at('.arb-judge .rf-tags-option input:checked').waitFor();
     await click(list);
+    const currentRow = at('#rf-arbitration-reader .rf-reading-record[aria-current="true"]');
+    assert.equal(await currentRow.evaluate(el => getComputedStyle(el).boxShadow),'none');
     await shot(page,'list');
     await click(list);
     await click(chosen);
