@@ -32,8 +32,7 @@ from custom_backend import main as main_mod  # noqa: E402
 
 RUNTIME_ITEMS = ("version", "mode", "storage", "restart_supported", "instance_id",
                  "decision_save_in_background", "decision_batch_submit", "activated_copies_not_stored",
-                 "article_tags", "library_compaction", "coding_review_page", "team_rob_page") + (
-                     ("arbitration_hub",) if main_mod.runtime_switches.ARBITRATION_HUB else ())
+                 "article_tags", "library_compaction", "coding_review_page")
 
 
 class TeamRobPageSwitchTests(unittest.TestCase):
@@ -60,16 +59,27 @@ class TeamRobPageSwitchTests(unittest.TestCase):
                 else:
                     os.environ[name] = value
             importlib.reload(switches)
-        with mock.patch.object(switches, "TEAM_ROB_PAGE", False):
-            off = main_mod.runtime()
-        with mock.patch.object(switches, "TEAM_ROB_PAGE", True):
-            on = main_mod.runtime()
-        self.assertIs(off["team_rob_page"], False)
-        self.assertIs(on["team_rob_page"], True)
-        # 关掉只少这一项的值：回答的其余各项一样。回答里有哪些项也是定的：老服务器就是少了最后一项。
-        self.assertEqual(tuple(on), RUNTIME_ITEMS)
-        self.assertEqual({key: value for key, value in off.items() if key != "team_rob_page"},
-                         {key: value for key, value in on.items() if key != "team_rob_page"})
+        for batch in (False, True):
+            for pdf in (False, True):
+                with self.subTest(import_review=batch, pdfcraft=pdf), mock.patch.multiple(
+                        switches, IMPORT_AI_BATCH_REVIEW=batch, PDFCRAFT=pdf):
+                    with mock.patch.object(switches, "TEAM_ROB_PAGE", False):
+                        off = main_mod.runtime()
+                    with mock.patch.object(switches, "TEAM_ROB_PAGE", True):
+                        on = main_mod.runtime()
+                    self.assertIs(off["team_rob_page"], False)
+                    self.assertIs(on["team_rob_page"], True)
+                    expected = (*RUNTIME_ITEMS,
+                                *(("import_ai_batch_review",) if batch else ()),
+                                *(("pdfcraft",) if pdf else ()),
+                                "team_rob_page",
+                                *(("arbitration_hub",) if switches.ARBITRATION_HUB else ()))
+                    self.assertEqual(tuple(on), expected)
+                    self.assertEqual(tuple(off), expected)
+                    self.assertEqual(off, {**on, "team_rob_page": False})
+                    for key, enabled in (("import_ai_batch_review", batch), ("pdfcraft", pdf)):
+                        if enabled:
+                            self.assertIs(on[key], True)
 
     def test_the_shared_review_routes_answer_while_the_switch_is_off(self):
         switches = importlib.import_module("coscreen.runtime_switches")
