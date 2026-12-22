@@ -154,3 +154,20 @@ test('Do not cite a document of the same name with different bytes or the wrong 
   assert.equal(f.api.source(),null);
   assert.equal(await f.api.locate(saved),false);
 });
+
+test('Both PDF toolbars use matching vector controls without symbol fonts',()=>{
+  const html=fs.readFileSync(path.join(__dirname,'../../custom_frontend/index.html'),'utf8');
+  for (const action of ['HiMode','Fullscreen']) {
+    const images=['pdf','cp'].map(prefix=>{
+      const id=prefix+action;
+      const tag=html.match(new RegExp('<button\\b[^>]*\\bid="'+id+'"[^>]*>([\\s\\S]*?)</button>'));
+      assert.ok(tag,id);
+      assert.match(tag[0],/\btitle="[^"]+"/,id);
+      assert.match(tag[1],/<svg\b[^>]*aria-hidden="true"[^>]*>[\s\S]*?<path\b/,id);
+      assert.equal(tag[1].replace(/<[^>]*>/g,'').trim(),'',id);
+      return tag[1];
+    });
+    assert.equal(images[0],images[1],action);
+  }
+  assert.doesNotMatch(html,/🖍\uFE0F? 高亮模式已开启/);
+});

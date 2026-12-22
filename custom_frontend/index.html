@@ -439,7 +439,8 @@ body.fp-screen #scrBody .absbox{flex:1;min-height:96px;max-height:none;overflow:
 .pdf-toolbar{display:flex;align-items:center;gap:3px;height:31px;box-sizing:border-box;padding:3px 8px;border-bottom:1px solid var(--border);background:var(--surface);flex-shrink:0;overflow-x:auto;scrollbar-width:none}
 .pdf-toolbar::-webkit-scrollbar{display:none}
 html[dir="rtl"] .pdf-toolbar :is(#pdfPrev,#cpPrev,#pdfNext,#cpNext){transform:scaleX(-1)}
-.pdf-toolbar .rf-pdf-command svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pdf-toolbar .rf-pdf-command svg,.pdf-toolbar .pdf-tool-icon{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.pdf-toolbar .pdf-tool-icon{pointer-events:none}
 .pdf-toolbar .rf-pdf-query{display:flex;align-items:center;flex:1 1 100%;min-width:0;gap:3px}
 .pdf-toolbar .rf-pdf-query[hidden],.pdf-toolbar .rf-pdf-jump[hidden],.pdf-toolbar .pdf-pagenum[hidden],#appMain .pdf-toolbar.rf-pdf-finding>:not(.rf-pdf-query){display:none!important}
 .pdf-toolbar input:is(.rf-pdf-search,.rf-pdf-jump){box-sizing:border-box;height:25px;min-width:0;padding:2px 6px;background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:5px;font:inherit;font-size:.83rem}
@@ -1248,7 +1249,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     <div class="pdfstage" id="pdfStage">
       <div class="pdfwrap" id="pdfWrap" hidden>
         <div class="pdf-toolbar" id="pdfToolbar">
-          <button class="pdfbtn" id="pdfHiMode" title="高亮模式：开启后选中文字即生成高亮（再点退出）">🖍️</button>
+          <button class="pdfbtn" id="pdfHiMode" title="高亮模式：开启后选中文字即生成高亮（再点退出）"><svg class="pdf-tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 11l9-9 4 4-9 9zM9 11l-3 1-3 4h7l3-1"/><path d="M3 21h16" stroke="#d9a32b" stroke-width="3"/></svg></button>
           <button class="pdfbtn pdfswatch" data-color="#2F6F6A" title="玉青" style="--sw:#2F6F6A">●</button>
           <button class="pdfbtn pdfswatch" data-color="#C2A878" title="花芽黄" style="--sw:#C2A878">●</button>
           <button class="pdfbtn pdfswatch" data-color="#B0563F" title="深陶红" style="--sw:#B0563F">●</button>
@@ -1261,7 +1262,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
           <span class="pdf-pagenum pdf-zoom" id="pdfZoomLevel" title="点击适宽">100%</span>
           <button class="pdfbtn" id="pdfZoomIn" title="放大">＋</button>
           <span class="pdf-sep"></span>
-          <button class="pdfbtn" id="pdfFullscreen" title="全屏">⛶</button>
+          <button class="pdfbtn" id="pdfFullscreen" title="全屏"><svg class="pdf-tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m8 0h4a1 1 0 0 0 1-1v-4"/></svg></button>
         </div>
         <div id="pdfContainer" class="pdf-container">
           <div id="pdfViewerEl" class="pdfViewer" translate="no"></div>
@@ -2358,7 +2359,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
       <div class="bench-pdf-stage" id="cbPdfStage">
         <div class="pdfwrap" id="cbPdfWrap" hidden>
           <div class="pdf-toolbar" id="cbPdfToolbar">
-            <button class="pdfbtn" id="cpHiMode" title="高亮模式：开启后选中文字即生成高亮（再点退出）">🖍️</button>
+            <button class="pdfbtn" id="cpHiMode" title="高亮模式：开启后选中文字即生成高亮（再点退出）"><svg class="pdf-tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 11l9-9 4 4-9 9zM9 11l-3 1-3 4h7l3-1"/><path d="M3 21h16" stroke="#d9a32b" stroke-width="3"/></svg></button>
             <button class="pdfbtn pdfswatch cb-swatch" data-color="#2F6F6A" title="玉青" style="--sw:#2F6F6A">●</button>
             <button class="pdfbtn pdfswatch cb-swatch" data-color="#C2A878" title="花芽黄" style="--sw:#C2A878">●</button>
             <button class="pdfbtn pdfswatch cb-swatch" data-color="#B0563F" title="深陶红" style="--sw:#B0563F">●</button>
@@ -2371,7 +2372,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
             <span class="pdf-pagenum pdf-zoom" id="cpZoomLevel" title="点击适宽">100%</span>
             <button class="pdfbtn" id="cpZoomIn" title="放大">＋</button>
             <span class="pdf-sep"></span>
-            <button class="pdfbtn" id="cpFullscreen" title="全屏">⛶</button>
+            <button class="pdfbtn" id="cpFullscreen" title="全屏"><svg class="pdf-tool-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m8 0h4a1 1 0 0 0 1-1v-4"/></svg></button>
           </div>
           <div id="cbPdfContainer" class="pdf-container">
             <div id="cbPdfViewerEl" class="pdfViewer" translate="no"></div>
@@ -4422,7 +4423,7 @@ function createBackground(canvas) {
   ["默认高亮色 → {0}","Default highlight color → {0}","Couleur de surlignage par défaut → {0}","Цвет выделения по умолчанию → {0}","Color de resaltado por defecto → {0}","既定ハイライト色 → {0}","Cor de realce padrão → {0}","Standard-Hervorhebungsfarbe → {0}","Подразумевана боја маркирања → {0}", "기본 강조 색상 → {0}"],
   ["已适配页宽","Fitted to page width","Ajusté à la largeur de la page","Вписано по ширине страницы","Ajustado al ancho de página","ページ幅に合わせました","Ajustado à largura da página","An Seitenbreite angepasst","Уклопљено по ширини стране", "페이지 너비에 맞춤"],
   ["请先打开一篇 PDF","Open a PDF first","Ouvrez d'abord un PDF","Сначала откройте PDF","Abra primero un PDF","先に PDF を開いてください","Abra um PDF primeiro","Bitte zuerst ein PDF öffnen","Прво отворите PDF", "먼저 PDF를 여세요"],
-  ["🖍️ 高亮模式已开启：选中文字即生成高亮","🖍️ Highlight mode on: select text to create a highlight","🖍️ Mode surlignage activé : sélectionnez du texte pour surligner","🖍️ Режим выделения включён: выделите текст, чтобы создать маркер","🖍️ Modo resaltado activado: seleccione texto para resaltar","🖍️ ハイライトモード有効：文字を選択するとハイライトになります","🖍️ Modo de realce ativado: selecione o texto para realçar","🖍️ Markermodus aktiv: Text auswählen, um hervorzuheben","🖍️ Режим маркирања је укључен: изаберите текст за маркирање", "🖍️ 강조 모드 켜짐: 텍스트를 선택하면 강조 표시가 생성됩니다"],
+  ["高亮模式已开启：选中文字即生成高亮","Highlight mode on: select text to create a highlight","Mode surlignage activé : sélectionnez du texte pour surligner","Режим выделения включён: выделите текст, чтобы создать маркер","Modo resaltado activado: seleccione texto para resaltar","ハイライトモード有効：文字を選択するとハイライトになります","Modo de realce ativado: selecione o texto para realçar","Markermodus aktiv: Text auswählen, um hervorzuheben","Режим маркирања је укључен: изаберите текст за маркирање", "강조 모드 켜짐: 텍스트를 선택하면 강조 표시가 생성됩니다"],
   ["已退出高亮模式","Highlight mode off","Mode surlignage désactivé","Режим выделения выключен","Modo resaltado desactivado","ハイライトモードを終了しました","Modo de realce desativado","Markermodus beendet","Режим маркирања је искључен", "강조 모드 꺼짐"],
   ["切换高亮模式失败：","Failed to toggle highlight mode: ","Échec du basculement du mode surlignage : ","Не удалось переключить режим выделения: ","Error al alternar el modo resaltado: ","ハイライトモードの切替に失敗：","Falha ao alternar o modo de realce: ","Markermodus konnte nicht umgeschaltet werden: ","Пребацивање режима маркирања није успело: ", "강조 모드 전환 실패:"],
   ["全屏失败：","Fullscreen failed: ","Échec du plein écran : ","Не удалось включить полноэкранный режим: ","Error de pantalla completa: ","全画面に失敗：","Falha na tela cheia: ","Vollbild fehlgeschlagen: ","Цело екран није успело: ", "전체 화면 전환 실패:"],
@@ -9113,7 +9114,7 @@ function createPdfStage(opt) {
       st.viewer.annotationEditorMode = { mode: next };
       st.mode = next;
       if (ui.hi) ui.hi.classList.toggle('toggled', next === AET.HIGHLIGHT);
-      toast(next === AET.HIGHLIGHT ? '🖍️ 高亮模式已开启：选中文字即生成高亮' : '已退出高亮模式', next === AET.HIGHLIGHT ? 'inc' : 'info');
+      toast(next === AET.HIGHLIGHT ? '高亮模式已开启：选中文字即生成高亮' : '已退出高亮模式', next === AET.HIGHLIGHT ? 'inc' : 'info');
     } catch (e) { toast('切换高亮模式失败：' + e.message, 'warn'); }
   }
   function exitHiMode() {   /* 静默退出高亮模式：切页时调用（两个阅读器的 UI 管理器

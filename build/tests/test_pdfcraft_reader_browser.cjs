@@ -298,6 +298,22 @@ async function switchWithPendingItem(page,task,other,passage) {
 
 async function verifyNavigation(page, viewer, returnPage) {
   const prefix = viewer === full ? '#pdf' : '#cp';
+  for (const action of ['HiMode', 'Fullscreen']) {
+    // These controls also need to work on a clean desktop without symbol or emoji fonts.
+    const button = page.locator(prefix + action);
+    const label = await button.getAttribute('title');
+    assert.ok(label?.trim(), prefix + action + ' must retain a translated title');
+    assert.equal(await button.and(page.getByRole('button', {name:label, exact:true})).count(), 1);
+    const drawn = await button.evaluate(el => {
+      const svg = el.querySelector('svg[aria-hidden="true"]');
+      if (!svg || el.textContent.trim()) return false;
+      const {width, height} = svg.getBoundingClientRect();
+      const path = svg.querySelector('path');
+      return width >= 14 && height >= 14 && path?.getTotalLength() > 0 &&
+        getComputedStyle(path).stroke !== 'none' && !svg.hasAttribute('tabindex');
+    });
+    assert.ok(drawn, prefix + action + ' needs a visible, font-independent icon');
+  }
   const pageLabel = page.locator(prefix+'PageNum');
   const find = page.locator(prefix+'Find');
   const query = page.locator(prefix+'FindText');
