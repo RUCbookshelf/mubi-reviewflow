@@ -20,7 +20,8 @@ function fixture(stage) {
   const q=(selector,host)=>selector===':scope>dialog.rf-mobile-sheet'?sheet:selector===id?(available?button:null):
     ['.rfma-source-entry','.rfma-undo-entry','.rfma-comments-entry','.rfma-training-entry','.rfma-note-entry'].includes(selector)?dummy:null;
   const context={page:()=>contextHost,q,qa:()=>[],moves:new Map(),attrs:new Map(),added:new Set(),
-    document:{createComment:()=>new Node('anchor'),body:{classList:{remove(){}}}},dismissSource(){},more:null,active:true,
+    document:Object.assign(new EventTarget(),{createComment:()=>new Node('anchor'),body:{classList:{remove(){}}}}),
+    dismissSource(){},more:null,active:true,
     text:()=>'',tr:s=>s,attr(){},node(){throw Error('unexpected node')},button(){throw Error('unexpected button')},syncCoding(){}};
   vm.createContext(context);
   const move=section('  function move(', '  function icon(');

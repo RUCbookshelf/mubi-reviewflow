@@ -254,8 +254,9 @@ def test_f20_render_key_includes_stage_last():
     要点第二次才对。真浏览器实测：缓存键修前 title='将前往：导入文献'，修后='将前往：文献复筛'。
     """
     src = read("workspace_shell.js")
-    assert "const key=JSON.stringify([route,RFLang.get(),stageLast]);" in src, \
-        "refresh 的渲染键必须包含 stageLast（否则阶段记忆更新后菜单 title 不刷新）"
+    assert "const joined=window.RFArbitrationHub?.enabled()===true;" in src
+    assert "const key=JSON.stringify([route,RFLang.get(),stageLast,joined]);" in src, \
+        "refresh 的渲染键必须包含 stageLast 和裁决工作区的合并状态"
     assert "JSON.stringify([route,RFLang.get()])" not in src, \
         "旧的两元素渲染键不得残留（title 会滞后一次导航）"
 

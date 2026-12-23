@@ -593,7 +593,8 @@ class PackageExportStreamGateTests(unittest.TestCase):
         grown = workdir / "grown.bin"
         grown.write_bytes(b"x" * 600)
 
-        def fake_collect(info, data_dir, include_pdfs, workdir_, include_search, snapshot_lock):
+        def fake_collect(info, data_dir, include_pdfs, workdir_, include_search, snapshot_lock, package_type):
+            self.assertEqual(package_type, "handoff")
             return {
                 "sources": [
                     {"arcname": "a.bin", "path": grown, "size": 300},   # stat 期 300
