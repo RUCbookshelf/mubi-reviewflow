@@ -19,10 +19,13 @@ const workspaceSource=fs.readFileSync(path.join(frontend,workspace),'utf8');
 // Keep the fixture's workflow policy and registry. The panel also uses the
 // real DOM helpers and modal predicate from their owning modules.
 const stubbed=new Set(['WorkflowControls','ImportExportWorkspace','RFLang']);
-const dependencies=[...new Set([...workspaceSource.match(/\b[A-Z][A-Za-z0-9_]*\b/g)||[]]
-  .filter(name=>name.length>1&&!stubbed.has(name))
-  .map(name=>manifestModuleDefining(root,manifest,name))
-  .filter(file=>file&&file!==workspace))];
+// Only a published global can supply a dependency of this fixture. A button
+// caption such as 'Cancel' can also name a local in an unrelated module.
+const dependencyNames=[...new Set(workspaceSource.match(/\b[A-Z][A-Za-z0-9_]*\b/g)||[])]
+  .filter(name=>name.length>1&&!stubbed.has(name));
+const publishesDependency=new RegExp('\\b(?:window|root|globalThis)\\s*\\.\\s*(?:'+dependencyNames.join('|')+')\\s*=(?!=)');
+const dependencies=manifestModulesMatching(root,manifest,[publishesDependency])
+  .filter(file=>file!==workspace);
 const guides=manifestModulesMatching(root,manifest,[/window\.WorkflowImports/,/id:\s*'rfImportGuide'/]);
 assert.equal(guides.length,1,'expected exactly one online guide module owning #rfImportGuide: '+guides.join(', '));
 const exportHelpers=manifestModuleDefining(root,manifest,'ImportExportWorkspace');
