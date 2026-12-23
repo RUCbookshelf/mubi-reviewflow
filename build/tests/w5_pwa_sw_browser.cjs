@@ -77,6 +77,12 @@ const MIME = {
 function serveFrontend() {
   const root = path.resolve(FRONTEND);
   const server = http.createServer((req, res) => {
+    // Browser offline emulation alone cannot prove that the worker used
+    // CacheStorage. Refuse even a request on a reused loopback connection.
+    if (server.offline) {
+      req.socket.destroy();
+      return;
+    }
     const pathname = decodeURIComponent(String(req.url).split('?')[0].split('#')[0]);
     /* API 路径：/api/…、/reviewflow/api/…（前后缀都要能判出来）。 */
     if (/(^|\/)api(\/|$)/.test(pathname)) {
@@ -246,7 +252,8 @@ async function assertApiNeverCached(page, apiUrl, scope, label) {
     `${label}：/api/ 响应绝不允许进入任何缓存，发现 ${everything.filter((u) => u.includes('/api/')).join(', ')}`);
 }
 
-async function runScenario(browser, origin, { appPath, label }) {
+async function runScenario(browser, server, { appPath, label }) {
+  const origin = 'http://127.0.0.1:' + server.address().port;
   const appUrl = origin + appPath;
   const apiUrl = origin + appPath + 'api/runtime';
   const expectedScope = origin + appPath;
@@ -288,17 +295,20 @@ async function runScenario(browser, origin, { appPath, label }) {
 
     await assertApiNeverCached(page, apiUrl, expectedScope, label);
 
-    /* 回到应用壳，重新受控；壳快照应在 API 导航后仍是 HTML。 */
-    await page.goto(appUrl, { waitUntil: 'domcontentloaded', timeout: WAIT_BUDGET_MS });
+    /* 回到应用壳，等本次在线加载完成再断网；壳快照应在 API 导航后仍是 HTML。 */
+    await page.goto(appUrl, { waitUntil: 'load', timeout: WAIT_BUDGET_MS });
     await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: WAIT_BUDGET_MS });
     const afterApi = await readCacheReport(page, expectedScope);
     assertShellEntry(afterApi, expectedScope, label + '（返回应用后）');
 
     /* ---- 离线：reload 必须由壳快照交付，提示条走真实 SW postMessage ---- */
+    server.offline = true;
     await context.setOffline(true);
     const offlineResponse = await page.reload({ waitUntil: 'domcontentloaded', timeout: WAIT_BUDGET_MS });
     assert.ok(offlineResponse, `${label}：离线 reload 必须由 SW 返回壳，而不是浏览器原生错误页`);
     assert.equal(offlineResponse.status(), 200, `${label}：离线壳快照应以 200 交付`);
+    assert.equal(offlineResponse.fromServiceWorker(), true, `${label}：离线壳必须由 Service Worker 交付`);
+    assert.equal(await page.evaluate(() => navigator.onLine), false, `${label}：浏览器必须处于离线状态`);
     await page.waitForSelector('#rfOfflineSnapshotBanner', { timeout: WAIT_BUDGET_MS });
 
     const offline = await page.evaluate(() => {
@@ -337,6 +347,7 @@ async function runScenario(browser, origin, { appPath, label }) {
     assert.deepEqual(offlineAll.filter((u) => u.includes('/api/')), [],
       `${label}：离线期间 /api/ 也不得进入缓存`);
 
+    server.offline = false;
     await context.setOffline(false);
   } finally {
     await context.close();
@@ -345,13 +356,12 @@ async function runScenario(browser, origin, { appPath, label }) {
 
 (async () => {
   const server = await serveFrontend();
-  const origin = 'http://127.0.0.1:' + server.address().port;
   const browser = await chromium.launch({ headless: true });
   try {
     /* 根路径部署。 */
-    await runScenario(browser, origin, { appPath: '/', label: '根路径' });
+    await runScenario(browser, server, { appPath: '/', label: '根路径' });
     /* 子路径部署：同构再跑一遍（场景 B）。 */
-    await runScenario(browser, origin, { appPath: SUBPATH, label: '子路径 /reviewflow/' });
+    await runScenario(browser, server, { appPath: SUBPATH, label: '子路径 /reviewflow/' });
     console.log('PASS W5 offline shell service worker end-to-end '
       + `(${RUNTIME_CACHE} entry for ${VERSIONED_ASSET}, shell key = registration.scope, `
       + 'offline reload served from shell snapshot with real postMessage banner, /api/ never cached, '
