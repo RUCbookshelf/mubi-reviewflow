@@ -264,15 +264,24 @@ async function pickTheTask(page, task) {
   await page.waitForFunction(id => typeof S !== 'undefined' && !!S.task && S.task.task_id === id, task.taskId, { timeout: 25000 });
   await page.waitForTimeout(600);
 }
+async function showAdjudication(page) {
+  await page.evaluate(() => go('arbitration'));
+  if (await page.evaluate(() => window.RFArbitrationHub?.enabled())) {
+    const tab = page.locator('[data-hub-tab=reader]:enabled');
+    await tab.waitFor();
+    if (await tab.getAttribute('aria-current') !== 'page') await tab.click();
+    await page.locator('[data-hub-tab=reader][aria-current=page]').waitFor();
+  }
+  await waitVisible(page, CARD, 'the adjudication page shows its card');
+}
 /* The adjudication page of the task, with its session in hand. */
 async function enterArbitration(browser, token, task, options = {}) {
   const page = await open(browser, token, options);
   await page.goto(SERVER + '/#workspace/home');
   await pickTheTask(page, task);
   await quiet(page);
-  await page.evaluate(() => go('arbitration'));
+  await showAdjudication(page);
   await waitVisible(page, '#rf-arbitration-footer', 'the adjudication page shows its footer');
-  await waitVisible(page, CARD, 'the adjudication page shows its card');
   await page.waitForTimeout(700);
   await listOpenAtRest(page);
   return page;
@@ -425,12 +434,22 @@ async function includeCurrent(page) {
 }
 async function archive(page) {
   await quiet(page);
+  const joined = await page.evaluate(() => window.RFArbitrationHub?.enabled());
+  if (joined) {
+    await page.locator('[data-hub-tab=overview][aria-current=page]').waitFor();
+    await page.locator('#rf-hub-begin:enabled').click();
+  }
   const [response] = await Promise.all([
     page.waitForResponse(item => new URL(item.url()).pathname.endsWith('/screening-arbitrations/session/finish')
       && item.request().method() === 'POST', { timeout: 30000 }),
-    page.locator('#rf-arbitration-footer button', { hasText: '完成并归档仲裁' }).click(),
+    joined ? page.locator('.ah-dialog .ah-primary').click()
+      : page.locator('#rf-arbitration-footer button', { hasText: '完成并归档仲裁' }).click(),
   ]);
   assert.equal(response.status(), 200, `finishing the arbitration failed: ${response.status()} ${(await response.text()).slice(0, 300)}`);
+  if (joined) {
+    await page.locator('.ah-records button.ah-entry').first().waitFor();
+    await page.locator('[data-hub-tab=reader]:enabled').click();
+  }
   await waitFor(page, () => (document.querySelector('#rf-arbitration-footer')?.textContent || '').includes('仲裁已归档'),
     'the footer reports the archive', { timeout: 15000 });
 }
@@ -691,7 +710,7 @@ async function finish(browser) {
       await page.reload();
       await pickTheTask(page, task);
       await quiet(page);
-      await page.evaluate(() => go('arbitration'));
+      await showAdjudication(page);
       await waitFor(page, () => !!document.querySelector('#rf-arbitration-card'), 'the page is back', { timeout: 30000 });
       await listOpenAtRest(page);
       const drawn = await readWhen(page, one => rowOf(one, CONFLICTS[1]).tags.join() === TAGS_OF_MINE[CONFLICTS[1]].join()
@@ -916,7 +935,7 @@ async function finish(browser) {
       await page.reload();
       await pickTheTask(page, task);
       await quiet(page);
-      await page.evaluate(() => go('arbitration'));
+      await showAdjudication(page);
       await waitFor(page, () => (document.querySelector('#rf-arbitration-footer')?.textContent || '').includes('仲裁已归档'), 'the archived session is back', { timeout: 30000 });
       await openRow(page, CONFLICTS[1], { block: false });
       /* The line under the title is drawn after the marks arrive: wait until it shows
@@ -949,7 +968,7 @@ async function finish(browser) {
       await bare.goto(SERVER + '/#workspace/home');
       await pickTheTask(bare, task);
       await quiet(bare);
-      await bare.evaluate(() => go('arbitration'));
+      await showAdjudication(bare);
       await waitFor(bare, () => !!document.querySelector('#rf-arbitration-card'), 'the card is shown', { timeout: 30000 });
       await bare.waitForTimeout(1200);
       /* Playwright visibility, not the hidden attribute: nothing of the tags shows
