@@ -507,14 +507,19 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)/;
       if (tookMs >= 3000) slowPage.push({ path: pagePath(request.url()), at: beganAt - lineWaitBegan, tookMs });
     };
     const onNoticeRequest = request => { if (/\/api\/import-jobs\?/.test(request.url())) sent.push(Date.now()); };
-    const onNoticeResponse = async response => {
+    const noticeReads = [];
+    const onNoticeResponse = response => {
       if (!/\/api\/import-jobs\?/.test(response.url())) return;
       const now = Date.now(), sentAt = sent.length ? sent.shift() : lineWaitBegan;
-      let jobs = null;
-      try { jobs = (await response.json()).jobs || []; } catch (_) { /* an answer of another kind */ }
-      polls.push({ sentAfterMs: sentAt - lineWaitBegan, answeredAfterMs: now - lineWaitBegan, status: response.status(),
-        unfinished: jobs ? jobs.filter(job => ['queued', 'running'].includes(job.status)).length : null,
-        small: jobs ? [first, second].map(id => jobs.find(job => job.job_id === id)?.status || null) : null });
+      const poll = { sentAfterMs: sentAt - lineWaitBegan, answeredAfterMs: now - lineWaitBegan,
+        status: response.status(), unfinished: null, small: null };
+      polls.push(poll);
+      noticeReads.push(response.json().then(body => {
+        const jobs = body?.jobs;
+        if (!Array.isArray(jobs)) return;
+        poll.unfinished = jobs.filter(job => ['queued', 'running'].includes(job?.status)).length;
+        poll.small = [first, second].map(id => jobs.find(job => job?.job_id === id)?.status || null);
+      }, () => { /* An unreadable body cannot establish completion. */ }));
     };
     const onNoticeFailed = request => {
       if (!/\/api\/import-jobs\?/.test(request.url())) return;
@@ -531,6 +536,9 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)/;
     probing = false;
     tab.off('request', onPageRequest); tab.off('requestfinished', onPageDone); tab.off('requestfailed', onPageDone);
     tab.off('request', onNoticeRequest); tab.off('response', onNoticeResponse); tab.off('requestfailed', onNoticeFailed);
+    // The line can render before Playwright reads its copy. Keep the original response order
+    // and the time the line appeared, and wait only for responses already observed.
+    await Promise.all(noticeReads);
     const answered = outside.filter(probe => typeof probe.ms === 'number');
     note('how the line of the finished small import came', { smallImportsMs, lineAfterMs, polls,
       outside: { asked: outside.length, slowestMs: Math.max(0, ...answered.map(probe => probe.ms)),
