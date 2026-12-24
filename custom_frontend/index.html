@@ -7611,8 +7611,9 @@ async function refreshALRank() {
   takeALRank(d, decisionsAtRequest);
   renderALChrome();
   if (S.al.mode === 'ai') await applyAIOrder();
-  if (typeof rankPending === 'function') rankPending();
+  // 后台等待先接手提示条，再结束首次请求，避免提示条被移除后重建。
   if (S.al.pending && S.al.mode === 'ai') watchALRank(ticket, decisionsAtRequest);
+  if (typeof rankPending === 'function') rankPending();
   return true;
 }
 function takeALRank(d, decisionsAtRank, keepWaiting = false) {

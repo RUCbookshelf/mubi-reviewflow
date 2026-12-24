@@ -32,15 +32,40 @@ test('a superseded wait is cancelled so one request waits at a time, and giving 
  await c.refreshALRank();assert.deepEqual(signals.map(signal=>signal.aborted),[true,false]);
  c.stopALRankWait();assert.deepEqual(signals.map(signal=>signal.aborted),[true,true]);
 });
+/* The initial fetch and the following long poll each hold a ticket. The reader
+   keeps the same status element until the last ticket has been released. */
+function trackRankingRow(c){
+ const row={up:0,down:0,visibility:[],said:[]};
+ let tickets=0;
+ c.window.RFScreenReason={
+  ranking(on){
+   if(!on){
+    if(tickets)row.visibility.push('hide');
+    tickets=0;
+    return null;
+   }
+   if(!tickets)row.visibility.push('show');
+   tickets++;
+   row.up++;
+   return ()=>{
+    row.down++;
+    if(--tickets===0)row.visibility.push('hide');
+   };
+  },
+  rankingText(text){if(tickets)row.said.push(text);}
+ };
+ return row;
+}
 test('while the page keeps waiting for the new order the "updating the ranking" line is not taken down and put up again',async()=>{
- const c=fixture();let up=0,down=0;c.window.RFScreenReason={ranking:on=>{if(!on)return null;up++;return()=>{down++;};}};c.setTimeout=setTimeout;
+ const c=fixture(),row=trackRankingRow(c);c.setTimeout=setTimeout;
  Object.assign(c,{AbortController:class{constructor(){this.signal={};}abort(){}},$:()=>({classList:{contains:()=>false}})});
  c.api=async url=>{c.ranks++;return c.ranks<3?stillCounting:counted;};    // 两回回答还在算，第三回算好了
  await c.refreshALRank();
  for(let round=0;round<40&&c.S.al.pending;round++)await new Promise(resolve=>setTimeout(resolve,100));
  assert.deepEqual([c.S.al.pending,c.S.al.orderKeys.join(),c.ranks].join(),'false,new,3');
- /* 挂过两次：请求发出前那一次（回答到了就撤）和开始等的那一次；接着等不再撤了重挂（重挂是三次）。 */
- assert.deepEqual([up,down].join(),'2,2');
+ /* 首次请求和后台等待各拿一张票，接力时提示条始终在原位。 */
+ assert.deepEqual([row.up,row.down].join(),'2,2');
+ assert.deepEqual(row.visibility,['show','hide']);
 });
 test('the page tells the server which answer it has when it waits again, and stops once the newest order has arrived',async()=>{
  const c=fixture();const asked=[];let answers=0;
@@ -55,8 +80,8 @@ test('the page tells the server which answer it has when it waits again, and sto
    the card says that the rest still follows the import order; it says "updating" again when a
    newer order starts being counted, and its words change without the line being put up again. */
 test('while only the front of a cluster order is there the line above the card says so',async()=>{
- const c=fixture();const said=[];let up=0,down=0,tickets=0,lineUp=false;c.setTimeout=setTimeout;
- c.window.RFScreenReason={ranking:on=>{if(!on){tickets=0;lineUp=false;return null;}tickets++;lineUp=true;up++;return()=>{tickets=Math.max(0,tickets-1);down++;if(!tickets)lineUp=false;};},rankingText:text=>{if(lineUp)said.push(text);}};
+ const c=fixture(),row=trackRankingRow(c),said=row.said;c.setTimeout=setTimeout;
+
  Object.assign(c,{AbortController:class{constructor(){this.signal={};}abort(){}},$:()=>({classList:{contains:()=>false}})});
  const front={available:true,pending:true,complete:false,sequence:1,n_labeled:20,min_labeled:5,reorder_interval:20,order:[{zotero_key:'front',score:null}]};
  const whole={available:true,complete:true,n_labeled:20,min_labeled:5,reorder_interval:20,order:[{zotero_key:'whole',score:null}]};
@@ -69,7 +94,8 @@ test('while only the front of a cluster order is there the line above the card s
     接着等的每回都说那句话；又要了新的一版（第三回等的回答是完整的上一份）说回「排序更新中…」，
     接着等的时候再说一遍；整份到了不改话（那条行接着就撤了）。 */
  assert.deepEqual(said,['排序更新中…','排序更新中…',clusterLine,clusterLine,clusterLine,clusterLine,'排序更新中…','排序更新中…']);
- assert.deepEqual([up,down].join(),'2,2');
+ assert.deepEqual([row.up,row.down].join(),'2,2');
+ assert.deepEqual(row.visibility,['show','hide']);
  assert.equal(c.S.al.orderComplete,true);
 });
 test('evidence labels cover the existing ten languages',()=>{const rows=[],c={window:{},RFLang:{register:r=>rows.push(...r)}};vm.runInNewContext(fs.readFileSync('custom_frontend/report_evidence_locale.js','utf8'),c);assert.ok(rows.length>70);for(const row of rows){assert.equal(row.length,10);for(const text of row)assert.ok(text.trim());}});
