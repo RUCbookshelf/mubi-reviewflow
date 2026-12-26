@@ -7253,7 +7253,8 @@ async function askImportJob(url, options, waited = 0) {
    中途换了任务（或者登录过期）就不再跟着看。 */
 async function followImportJob(job, {ticket, taskId, screener, abort, files, batch, again = false}) {
   const url = taskApi() + '/import-jobs/' + encodeURIComponent(job.job_id) + scrQ();
-  watchedImports.set(abort, { taskId, user: S.user });
+  const watch = { taskId, user: S.user, ticket };
+  watchedImports.set(abort, watch);
   for (;;) {
     if (ticket !== importVersion || S.task?.task_id !== taskId || S.screener !== screener) return;
     if (job.status === 'done') {
@@ -7262,6 +7263,11 @@ async function followImportJob(job, {ticket, taskId, screener, abort, files, bat
     }
     if (job.status === 'failed') { rememberImportJob(job); return await apiRequest(url, {answered: job.error}); }
     if (job.status === 'interrupted') { rememberImportJob(job); throw importInterrupted(job.reason); }
+    if (typeof updateImportNoticeProgress === 'function' && importAbort === abort && !abort.signal.aborted &&
+        watch.user === S.user && job.task_id === taskId) {
+      job = updateImportNoticeProgress(newerImportProgress(job, watch.progress));
+      watch.progress = job;
+    }
     if (job.status === 'running') setImportBusy(true, job.phase, job.percent, noteImportProgress(job.phase, job.percent), true);
     else setImportBusy(true, 'queued', 1, false, true);   /* 导入在后台做：进度卡不盖着页面，可以照常换任务 */
     await new Promise(resolve => setTimeout(resolve, 350));
@@ -7461,8 +7467,27 @@ const importNoticePhase = {parse: '{0} 正在导入：解析文件（{1}%）', e
   fuzzy: '{0} 正在导入：相似比对（{1}%）', save: '{0} 正在导入：保存结果（{1}%）',
   complete: '{0} 正在导入：保存结果（{1}%）', recheck: '{0} 正在导入：按最新的目录重新比对（{1}%）'};
 let importNoticeRows = [], importNoticeBusy = false, importNoticeTimer = null, importNoticeVersion = 0;
+let importNoticeOwner = '';
 const importNoticeWho = () => S.user?.user_id || S.user?.username || '';
 const importNoticeUnfinished = job => job.status === 'queued' || job.status === 'running';
+/* The list and the card poll independently. Only carry progress across responses for
+   the same running import. Keep the receiving endpoint's own fields and final state. */
+function newerImportProgress(job, known) {
+  if (!job?.task_id || !job.job_id || known?.task_id !== job.task_id || known.job_id !== job.job_id ||
+      !importNoticeUnfinished(job) || known.status !== 'running' ||
+      !(Number(known.percent) > Number(job.percent ?? 0))) return job;
+  return {...job, status: 'running', phase: known.phase, percent: known.percent};
+}
+function updateImportNoticeProgress(job) {
+  if (!importNoticeOwner || importNoticeOwner !== importNoticeWho()) return job;
+  const row = importNoticeRows.find(item => item.task_id === job.task_id && item.job_id === job.job_id);
+  const next = newerImportProgress(row, job);
+  if (next !== row) {
+    importNoticeRows = importNoticeRows.map(item => item === row ? next : item);
+    renderImportNotices(importNoticeRows).catch(() => {});
+  }
+  return newerImportProgress(job, row);
+}
 function importNoticeSeen() {
   try {
     const all = JSON.parse(localStorage.getItem('rf_import_notices_seen') || '{}') || {};
@@ -7496,6 +7521,7 @@ async function renderImportNotices(rows) {
   const box = document.getElementById('importNotices');
   if (!box) return;
   const lines = await Promise.all(rows.map(importNoticeText));
+  if (rows !== importNoticeRows) return;
   box.replaceChildren(...rows.map((job, index) => {
     const line = document.createElement('button');
     line.type = 'button'; line.className = job.status; line.dataset.job = job.job_id;
@@ -7518,8 +7544,8 @@ async function openImportNotice(job) {
 }
 async function refreshImportNotices() {
   if (!importNoticeWho()) {      /* 没登录（或者刚登出）：不问，也不显示 */
-    importNoticeVersion++; importNoticeRows = []; importNoticeBusy = false;
-    await renderImportNotices([]);
+    importNoticeVersion++; importNoticeOwner = ''; importNoticeRows = []; importNoticeBusy = false;
+    await renderImportNotices(importNoticeRows);
     return;
   }
   if (typeof runtimeMode !== 'undefined' && runtimeMode !== 'server') return;
@@ -7530,7 +7556,23 @@ async function refreshImportNotices() {
   catch (_) { return; }          /* 老服务器没有这个接口，或者一时连不上：什么都不做 */
   if (ticket !== importNoticeVersion || importNoticeWho() !== who) return;
   const seen = importNoticeSeen();
-  importNoticeRows = rows.filter(job => !seen.has(job.job_id));
+  const previous = importNoticeOwner === who ? importNoticeRows : [];
+  importNoticeOwner = who;
+  const watch = typeof watchedImports !== 'undefined' && watchedImports.get(importAbort);
+  const active = watch && watch.user === S.user && watch.taskId === S.task?.task_id &&
+    watch.ticket === importVersion && !importAbort.signal.aborted && watch.progress;
+  importNoticeRows = rows.filter(job => !seen.has(job.job_id)).map(job => {
+    const last = previous.find(item => item.job_id === job.job_id && item.task_id === job.task_id);
+    return newerImportProgress(newerImportProgress(job, last), active);
+  });
+  if (active) {
+    const row = importNoticeRows.find(item => item.job_id === active.job_id && item.task_id === active.task_id);
+    const next = newerImportProgress(active, row);
+    if (next !== active) {
+      watch.progress = next;
+      setImportBusy(true, next.phase, next.percent, noteImportProgress(next.phase, next.percent), true);
+    }
+  }
   importNoticeBusy = rows.some(importNoticeUnfinished);
   await renderImportNotices(importNoticeRows);
   followImportNotices(importNoticeBusy);

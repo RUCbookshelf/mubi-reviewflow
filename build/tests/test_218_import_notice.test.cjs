@@ -110,6 +110,89 @@ test('on another task page the block lists a running import with how far it is',
   assert.ok(since < Date.now() - 23 * 60 * 60 * 1000, 'it asks about what ended within the last day');
 });
 
+/* Execute a real card update between two notice polls. Release its wait and leave the task
+   before another update, so the check needs neither a live import nor a timing allowance. */
+async function followOnce(p, job, whileWaiting) {
+  const ctx = p.context, abort = new AbortController(), card = [];
+  if (!ctx.followImportJob) {
+    const begin = html.indexOf('async function followImportJob(');
+    const end = html.indexOf('let importResumeVersion =', begin);
+    assert.ok(begin > 0 && end > begin);
+    vm.runInContext(html.slice(begin, end), ctx);
+  }
+  Object.assign(ctx, {
+    watchedImports: new WeakMap(), importAbort: abort, importVersion: 1,
+    taskApi: () => '/api/tasks/' + job.task_id, scrQ: () => '', noteImportProgress: () => false,
+    setImportBusy: (active, phase, percent) => card.push([phase, percent]),
+    askImportJob: async () => { ctx.importVersion++; return job; }
+  });
+  const flow = ctx.followImportJob(job, { ticket: 1, taskId: p.S.task.task_id, screener: p.S.screener, abort });
+  const next = p.timers.findIndex(timer => timer.ms === 350);
+  assert.ok(next >= 0);
+  const [wait] = p.timers.splice(next, 1);
+  if (whileWaiting) await whileWaiting(ctx);
+  wait.fn();
+  await flow;
+  await settle();
+  return card;
+}
+
+test('a newer detail advances only its matching notice, even if an older list arrives later', async () => {
+  const p = page();
+  const old = { ...RUNNING, percent: 95 };
+  const other = { ...RUNNING, task_id: 'task-b', task_name: 'Task B' };
+  const another = { ...RUNNING, job_id: 'job-2' };
+  p.answer([old, other, another]);
+  await p.login();
+  p.S.task = p.S.tasks[0];
+  const card = await followOnce(p, { ...old, phase: 'save', percent: 97 });
+  assert.deepEqual(card, [['save', 97]]);
+  const expected = ['Task A 正在导入：保存结果（97%）', 'Task B 正在导入：相似比对（45%）', 'Task A 正在导入：相似比对（45%）'];
+  assert.deepEqual(p.lines().map(row => row.textContent), expected);
+  await p.context.refreshImportNotices();
+  assert.deepEqual(p.lines().map(row => row.textContent), expected, 'the older list cannot rewind the card update');
+  p.answer([DONE]);
+  await p.context.refreshImportNotices();
+  await followOnce(p, old);
+  assert.equal(p.lines()[0].className, 'done', 'a late detail cannot reopen a finished import');
+  p.context.rememberImportNotice(DONE);
+  await followOnce(p, old);
+  assert.ok(p.box().hidden, 'seen notices stay hidden');
+});
+
+test('a delayed card uses the more recent notice only for the same user and import', async () => {
+  const p = page();
+  p.answer([{ ...RUNNING, phase: 'save', percent: 97 }]);
+  await p.login();
+  p.S.task = p.S.tasks[0];
+  assert.deepEqual(await followOnce(p, RUNNING), [['save', 97]]);
+  p.S.user = { user_id: 'u2', username: 'bob' };
+  p.answer([RUNNING]);
+  await p.context.refreshImportNotices();
+  assert.equal(p.lines()[0].textContent, 'Task A 正在导入：相似比对（45%）');
+  assert.deepEqual(await followOnce(p, RUNNING), [['fuzzy', 45]]);
+  p.answer([{ ...RUNNING, job_id: 'job-2', phase: 'parse', percent: 5 }]);
+  await p.context.refreshImportNotices();
+  await followOnce(p, { ...RUNNING, percent: 90 });
+  assert.equal(p.lines()[0].textContent, 'Task A 正在导入：解析文件（5%）');
+});
+
+test('the list can advance the visible card while its next poll is pending, but not after cancellation', async () => {
+  const p = page();
+  p.answer([RUNNING]);
+  await p.login();
+  p.S.task = p.S.tasks[0];
+  const card = await followOnce(p, RUNNING, async ctx => {
+    p.answer([{ ...RUNNING, phase: 'save', percent: 97 }]);
+    await ctx.refreshImportNotices();
+    ctx.importAbort.abort();
+    p.answer([{ ...RUNNING, phase: 'save', percent: 98 }]);
+    await ctx.refreshImportNotices();
+  });
+  assert.deepEqual(card, [['fuzzy', 45], ['save', 97]]);
+  assert.equal(p.lines()[0].textContent, 'Task A 正在导入：保存结果（98%）');
+});
+
 test('the text follows the stage, and an import in line says so', async () => {
   const p = page();
   p.answer([{ ...RUNNING, phase: 'parse', percent: 5 }, { ...RUNNING, phase: 'exact', percent: 10 },
