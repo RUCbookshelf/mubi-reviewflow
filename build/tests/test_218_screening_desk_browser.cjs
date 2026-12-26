@@ -49,8 +49,16 @@ async function checkCompletedCard(browser,token) {
     const list = page.locator('#rf-reading-list-screen');
     const funnel = page.locator('#screenConditionsToggle');
     const checkCorner = async selector => {
-      const card = await page.locator(selector).boundingBox();
-      const button = await funnel.boundingBox();
+      // The toolbar can wrap between two browser calls during a resize.
+      // Compare the two visible rectangles in the same layout frame.
+      const [card,button] = await page.evaluate(selector =>
+        [selector,'#screenConditionsToggle'].map(key => {
+          const node = document.querySelector(key);
+          if (!node || getComputedStyle(node).visibility !== 'visible') return null;
+          const {x,y,width,height} = node.getBoundingClientRect();
+          return width && height ? {x,y,width,height} : null;
+        }), selector);
+      assert.ok(card && button, selector+' and its funnel must both be visible');
       assert.ok(Math.abs(card.y-button.y)<2 && Math.abs(card.x+card.width-button.x-button.width)<2,
         selector+' funnel should meet the top right corner: '+JSON.stringify({card,button}));
     };
@@ -92,6 +100,8 @@ async function checkCompletedCard(browser,token) {
     await list.waitFor({state:'hidden'});
     await checkCorner('#scrBody');
     await page.setViewportSize({width:1024,height:720});
+    await checkCorner('#scrBody');
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     await checkCorner('#scrBody');
     await page.locator('#screenQueueToggle').click();
     await list.locator('.rf-reading-record').first().click();
