@@ -1,6 +1,7 @@
 """Real service-worker offline reload, package reading, and local draft isolation."""
 import os
 import threading
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from playwright.sync_api import sync_playwright
@@ -26,7 +27,10 @@ def test_offline_reading_snapshot_and_draft():
         def log_message(self,*args): pass
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
-    try:
+    with ExitStack() as origin:
+        origin.callback(thread.join)
+        origin.callback(server.server_close)
+        origin.callback(server.shutdown)
         with sync_playwright() as p:
             browser = p.chromium.launch(executable_path=os.environ.get('REVIEWFLOW_CHROMIUM_EXECUTABLE'))
             ctx=browser.new_context(viewport={'width':390,'height':844})
@@ -55,7 +59,19 @@ def test_offline_reading_snapshot_and_draft():
             }""")
             assert result == {'results':['added','added'],'cas':False,'keys':['old','one','two'],'legacyRemoved':True}
             assert page.evaluate("RFOfflineReading.save('screen')")
-            ctx.set_offline(True);page.reload(wait_until='domcontentloaded')
+            # The worker writes the shell and scripts asynchronously after fetching them.
+            page.wait_for_function("""async () => {
+              const urls = [location.href, ...Array.from(document.scripts, s => s.src).filter(Boolean)];
+              return (await Promise.all(urls.map(url => caches.match(url)))).every(r => r && r.ok);
+            }""")
+            # Chromium's worker can still reach localhost when only the page is offline.
+            # Shut down the origin so a network response cannot stand in for a snapshot.
+            origin.close()
+            ctx.set_offline(True)
+            response = page.reload(wait_until='domcontentloaded')
+            assert response is not None and response.status == 200
+            assert response.from_service_worker
+            assert page.evaluate('navigator.onLine') is False
             panel=page.locator('#rfOfflineReadingPackage');panel.wait_for()
             panel.locator('summary').first.click();panel.locator('summary').nth(1).click()
             assert 'Synthetic abstract' in panel.inner_text()
@@ -78,8 +94,6 @@ def test_offline_reading_snapshot_and_draft():
             assert page.locator('#rfOfflineReadingPackage').count()==0
             assert page.evaluate("sessionStorage.getItem('rf.offline-reading-package.v1')") is None
             browser.close()
-    finally:
-        server.shutdown();server.server_close();thread.join()
 
 
 
