@@ -42,7 +42,8 @@
   content:"";width:10px;height:10px;background:var(--sd-fill);border-radius:50%;flex:none;
 }
 #appMain .rf-screening-desk .arb-jump :is(.input,.btn) {min-height:30px;padding:4px 9px;background:var(--surface);border:1px solid var(--arb-input);border-radius:7px;font-size:13px}
-#appMain .rf-screening-desk .arb-jump input {width:65px}
+/* Let the native number control reserve the digits in max as well as its stepper. */
+#appMain .rf-screening-desk .arb-jump input {flex:none;width:auto;min-width:65px;max-width:calc(10ch + 3em)}
 #appMain .rf-screening-desk .arb-jump label {font-size:13px;color:var(--dim)}
 #appMain .rf-screening-desk .sd-command {flex:none;margin:0 0 13px;justify-content:start;gap:8px}
 #appMain .rf-screening-desk .sd-command :is(.rfl-screen-commandbar,.rf-document-toolbar) {

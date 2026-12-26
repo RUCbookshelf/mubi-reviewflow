@@ -278,6 +278,19 @@ async function screeningDesk() {
       await savedText(stage,'evidence',()=>click('[data-p="'+stage+'"] .sd-personal .arb-quote'));
     };
     const checkHeader = async stage => {
+      // Exercise the native number editor with its stepper, without creating thousands of records.
+      const clipped = await at('#sd-jump-'+stage).evaluate(input => {
+        const before = [input.max,input.value];
+        try {
+          return ['9999','10011','888888'].filter(value => {
+            input.max = input.value = value;
+            return !input.clientWidth || input.scrollWidth > input.clientWidth;
+          });
+        } finally {
+          [input.max,input.value] = before;
+        }
+      });
+      assert.deepEqual(clipped,[],stage+' must show the full record number after leaving the jump field');
       const list = '#rf-reading-list-'+stage;
       assert.equal(await page.locator('#rf-personal-catalog').count(),0);
       const section = '[data-p="'+stage+'"] .rf-tags';
