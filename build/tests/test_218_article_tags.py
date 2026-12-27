@@ -373,6 +373,40 @@ class ArticleTagTests(unittest.TestCase):
             self.patch(self.owner, task_id, f"tags/{rct}", {"nope": 1}, expect=400)
             self.patch(self.owner, task_id, f"tags/{rct}", {}, expect=400)
 
+    def test_invalid_tag_definitions_leave_groups_and_tags_unchanged(self):
+        for mode in ("desktop", "server"):
+            with self._mode(mode):
+                task_id = self.new_task("definitions")
+                base = f"/api/tasks/{task_id}{ROOT}"
+                limit = "字" * 2000
+                created = self.call(self.owner, "POST", base + "/groups", json_body={
+                    "name": "设计", "tags": ["对照", "观察"], "definitions": [limit, "  示例  "]})
+                self.assertEqual(created.status_code, 201, created.text)
+                before = self.definitions(self.owner, task_id, include_inactive=True)
+                group = before["groups"][0]
+                self.assertEqual([tag["definition"] for tag in group["tags"]], [limit, "示例"])
+                add = f"/groups/{group['group_id']}/tags"
+                edit = f"/tags/{group['tags'][0]['tag_id']}"
+                for method, path, body in (
+                    ("POST", "/groups", {"name": "来源", "tags": ["甲", "乙"],
+                                         "definitions": ["有效", limit + "字"]}),
+                    ("POST", add, {"name": "其他", "definition": 42}),
+                    ("PATCH", edit, {"name": "已改名", "active": False, "definition": None}),
+                ):
+                    with self.subTest(mode=mode, method=method, path=path):
+                        rejected = self.call(self.owner, method, base + path, json_body=body)
+                        self.assertEqual(rejected.status_code, 400, rejected.text)
+                        self.assertEqual(code_of(rejected), "article_tags_body_invalid")
+                        detail = rejected.json().get("detail", rejected.json())
+                        self.assertEqual(detail["message_key"], "article_tags.body_invalid")
+                        self.assertEqual(self.definitions(self.owner, task_id, include_inactive=True), before)
+
+                cleared = self.call(self.owner, "PATCH", base + edit, json_body={"definition": "  "})
+                self.assertEqual(cleared.status_code, 200, cleared.text)
+                tags = self.definitions(self.owner, task_id)["groups"][0]["tags"]
+                self.assertNotIn("definition", tags[0])
+                self.assertEqual(tags[1]["definition"], "示例")
+
     def test_personal_limits_and_bad_names_are_refused(self):
         with self._mode("desktop"):
             task_id = self.new_task("limits")

@@ -182,7 +182,8 @@ def _write_definition(conn: sqlite3.Connection, tag_id: str, value: str) -> None
 
 def _definition(value: Any) -> str:
     if not isinstance(value, str) or len(value) > 2000:
-        raise _error("article_tags_body_invalid", "article_tags.body_invalid")
+        raise HTTPException(400, {"error_code": "article_tags_body_invalid",
+                                  "message_key": "article_tags.body_invalid", "params": {}})
     return value.strip()
 
 
