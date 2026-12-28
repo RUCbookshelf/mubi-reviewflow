@@ -54,7 +54,8 @@
 #appMain .rf-screening-desk[data-p=fulltext]>.wf-scope-in-header:not(:has(.wf-readonly:not(:empty))),
 #appMain .rf-screening-desk[data-p=fulltext]>.wf-queue-tools>.wf-skip-pending {display:none}
 #appMain .rf-screening-desk .sd-command .rf-stop-anchor {margin:0}
-#appMain .rf-screening-desk .sd-command :is(.rfl-group>summary,.btn,.rf-stop-summary) {
+#appMain .rf-screening-desk .sd-command :is(.rfl-group>summary,.btn,.rf-stop-summary),
+.rfa-comment-dialog .rfa-comment-footer > .btn:not([hidden]) {
   min-height:35px;padding:5px 9px;border-radius:7px;gap:5px;font-size:13px;
 }
 #appMain .rf-screening-desk .rf-reader-pagination {gap:7px}
@@ -292,7 +293,8 @@ body.rf-screen-focus #appMain .rf-screening-desk .sd-summary,
 body.rf-screen-focus.fp-screen #appMain .rf-screening-desk .sd-command {display:none}
 @media (max-width:1179px) {
   #appMain .rf-screening-desk .rf-reading-dock {flex-basis:215px}
-  #appMain .rf-screening-desk .sd-command :is(.rfl-group>summary,.btn,.rf-stop-summary) {font-size:12px;padding-inline:6px;gap:3px}
+  #appMain .rf-screening-desk .sd-command :is(.rfl-group>summary,.btn,.rf-stop-summary),
+  .rfa-comment-dialog .rfa-comment-footer > .btn:not([hidden]) {font-size:12px;padding-inline:6px;gap:3px}
   #appMain .rf-screening-desk .sd-command .rfl-toolbar-icon {display:none}
   #appMain .rf-screening-desk .rf-reading-workspace {--sd-rail:300px;--sd-gap:10px}
 }
