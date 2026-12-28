@@ -309,7 +309,8 @@ class TitleDuplicateReviewOutcomes(unittest.TestCase):
     def _seed_work(self, task, review_id, keys) -> dict:
         """Saved work on every same-title record, saved while the review was finished
         (records of an open same-title group accept no new full-text notes): a screening
-        decision (reason, notes, tags), coding values, a coding note and highlight notes.
+        decision (reason and notes), coding values, a coding note and highlight notes.
+        A stale client still submits retired tags, which the server ignores.
         The review is reopened afterwards. Returns the coding dimension ids by name."""
         from coscreen import coding as coding_mod
         from coscreen import tasks as tasks_mod
@@ -398,8 +399,9 @@ class TitleDuplicateReviewOutcomes(unittest.TestCase):
         before_tables = self._work_tables(task)
         design, setting = str(dimensions["Design"]), str(dimensions["Setting"])
         decision = before_work["A2"]["decision"]
-        self.assertEqual((decision["decision"], decision["notes"], decision["tags"]),
-                         ("include", "private note on A2", "flag,a2"))
+        self.assertEqual((decision["decision"], decision["notes"]),
+                         ("include", "private note on A2"))
+        self.assertNotIn("tags", decision)
         excluded = before_work["B2"]["decision"]
         self.assertEqual((excluded["decision"], excluded.get("exclusion_reason", excluded.get("reason")),
                           excluded["notes"]), ("exclude", "Outside scope", "note on B2"))

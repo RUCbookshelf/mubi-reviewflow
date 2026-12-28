@@ -608,6 +608,58 @@ test('rule 7: in a list narrowed by a tag, taking the tag off on the card makes 
   assert.equal(view.notice(), '');
 });
 
+test('removing a disabled mark does not block the preceding valid arbitration undo', async () => {
+  const view = await openPage({mine: {K1:['old']}});
+  await view.tick(view.boxIn(MINE), true);
+  await view.tick(view.boxIn('旧标签'), false);
+  same(view.picked(), [MINE]);
+  await view.block().querySelector('.rf-tags-undo').dispatchEvent({type:'click'});
+  await flush();
+  same(view.puts().at(-1).body, {stage:'arbitration', add:[], remove:['key']});
+  assert.equal(view.picked(), null);
+  assert.equal(view.block().querySelector('.rf-tags-undo').disabled, true);
+});
+
+test('screening mark changes refresh open counts, text searches and both stages of the same personal list', async () => {
+  const view = await openPage();
+  view.S.page = 'screen';
+  const workspace = view.page.RFReadingWorkspace;
+  const article = {zotero_key:'K1', title:'A study', articleTags:[]};
+  const queries = [];
+  const host = el('section', {'data-p':'screen'}, el('button', {id:'screenQueueToggle'}),
+    el('button',{id:'screenConditionsToggle'}), el('div',{class:'rf-reading-workspace'}));
+  view.body.append(host);
+  workspace.mount({
+    stage:'screen', features:{serverList:true}, ready:()=>true, showing:()=>true, current:()=>article,
+    owner:()=>({}), token:()=>null, scope:()=>'current', order:()=>'import', ranked:()=>false, shuffled:()=>false,
+    sourceName:()=>'', sourceId:()=>null, items:()=>[{article,state:'pending'}],
+    query: async body => {
+      queries.push(body);
+      return {items:[], total_scope:1, total_matched:0, offset:0, facets:{}, tag_facets:[]};
+    }
+  },'screenQueueToggle');
+  workspace.sync('screen');
+  let screen;
+  workspace.attachScreeningDesk(current => {screen = current;});
+  screen.conditions.open();
+  await new Promise(resolve => setTimeout(resolve, 15));
+  assert.ok(screen.result);
+  const tagged = [tagOf('key')];
+  const previous = queries.length;
+  workspace.tagsChanged('arbitration','K1',tagged);
+  await flush();
+  assert.equal(queries.length, previous + 1, 'counts are refreshed with no tag selected');
+  same(article.articleTags,tagged);
+  screen.conditions.close();
+  screen.search.value = MINE;
+  workspace.tagsChanged('screen','K1',[]);
+  await flush();
+  assert.equal(queries.at(-1).query.text, MINE, 'text search can depend on tag names');
+  screen.search.value = '';
+  workspace.tagsRedefined('screen');
+  assert.equal(article.articleTags, undefined, 'previous names are discarded before the unfiltered row is read');
+});
+
 test('the quick search finds a report by the name of a tag the arbitrator put on it, never by a tag of a screener', async () => {
   const view = await openPage();
   const before = view.calls.length;

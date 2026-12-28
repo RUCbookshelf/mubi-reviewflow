@@ -466,7 +466,7 @@ class LoadScreenerDecisionPackagesTests(unittest.TestCase):
         frame = packages["alpha"]
         self.assertEqual(list(frame.columns),
                          ["zotero_key", "decision", "exclusion_reason",
-                          "notes", "tags", "screened_at"])
+                          "notes", "screened_at"])
         self.assertEqual(frame["zotero_key"].tolist(), ["K1", "K2"])
         self.assertEqual(frame["decision"].tolist(), ["include", "exclude"])
 

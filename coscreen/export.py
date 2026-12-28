@@ -4,7 +4,7 @@
 - 导出列固定为 DECISION_COLUMNS，按 import_order 排序，保证确定性；
 - 导出的 zotero_key 与导入值逐一对应（主键原样输出）；
 - "导出 → 重新导入" 必须无损还原决策（import_decisions_csv）；
-- 回导兼容旧 6 列文件（缺 tags 列按 "" 处理）与 7 列新文件（tags 原样还原）；
+- 回导兼容旧文件，忽略已停用的自由文本标签列和个人标记列；
 - export_articles_ris 把按决策筛选后的文献写为标准 RIS（Zotero 可再导入）；
 - 复筛扩展（SPEC §14，additive）：export_stage2_decisions 导出复筛决策 CSV
   （同初筛，附 DOI、Journal、Author(s)）、export_highlights_markdown 导出高亮笔记 Markdown、
@@ -14,7 +14,7 @@
   导出备注/OCR Markdown；三者均为 utf-8-sig、按 import_order 排序、确定性。
 - 标签扩展（additive）：export_decisions / export_stage2_decisions 接受可选的
   ``tag_export``（接口层读好算好的标签列：每个标签一列 0/1，最后一列合并写法），
-  原样接到既有 11 列后面；默认 None 不加列，旧路径逐字节不变。
+  追加到基础列之后。默认不导出标签。
 """
 
 from __future__ import annotations
@@ -90,7 +90,6 @@ DECISION_COLUMNS = [
     "decision",
     "exclusion_reason",
     "notes",
-    "tags",
     "screened_at",
     "DOI",
     "Journal",
@@ -103,7 +102,7 @@ def _tag_export_plan(tag_export: dict | None) -> tuple[list[str], dict, str, dic
     """接口层带来的标签列（可选）：0/1 列名、每行的 0/1、合并列名、每行的合并写法。
 
     列的次序、名字和取值都由接口层算好（这里不读标签库），只负责把列接到
-    既有 11 列的后面。没带（默认 None）时四项全空：导出与不带标签的旧版
+    基础列的后面。没带（默认 None）时四项全空：导出与不带标签的旧版
     逐字节相同。合并写法这类以 ``=``、``+``、``-``、``@`` 开头的数据格照
     ``_df_csv_safe`` 的既有防公式规矩转义（整张表都会过一遍，新列也在内）。
     """
@@ -116,7 +115,7 @@ def _tag_export_plan(tag_export: dict | None) -> tuple[list[str], dict, str, dic
 
 
 def _tag_export_columns(tag_export: dict | None) -> list[str]:
-    """整份文件的列清单：既有 11 列原样在前，其后接标签的 0/1 列和合并列。"""
+    """整份文件的列清单：基础列原样在前，其后接标签的 0/1 列和合并列。"""
     tag_columns, _cells, summary_column, _summary = _tag_export_plan(tag_export)
     return DECISION_COLUMNS + tag_columns + ([summary_column] if summary_column else [])
 
@@ -182,7 +181,7 @@ def export_decisions(db_path: StrPath, out_csv: StrPath, *, source_db: StrPath |
     ``tag_export``（可选）是接口层算好的标签数据：``{"columns": [0/1 列名…],
     "cells": {文献键: {列名: 0|1}}, "summary_column": 合并列名,
     "summary": {文献键: 合并写法}}``——导出的是文献本人的标签，由接口层读好
-    交进来，这里不读标签库，只把这些列接到既有 11 列的后面。默认 None 时
+    交进来，这里不读标签库，只把这些列接到基础列的后面。默认 None 时
     不加任何列，导出与旧版逐字节相同。
     """
     decisions = db_mod.list_decisions(db_path)  # 已按 import_order 排序
@@ -197,7 +196,6 @@ def export_decisions(db_path: StrPath, out_csv: StrPath, *, source_db: StrPath |
                 "decision": d["decision"],
                 "exclusion_reason": d.get("exclusion_reason", "") or "",
                 "notes": d.get("notes", "") or "",
-                "tags": d.get("tags", "") or "",
                 "screened_at": d["screened_at"],
                 **_article_export_metadata(articles.get(d["zotero_key"])),
                 "Imported source file(s)": sources.get(d["zotero_key"], ""),
@@ -239,7 +237,6 @@ def export_stage2_decisions(db_path: StrPath, out_csv: StrPath, *, source_db: St
                 "decision": d["decision"],
                 "exclusion_reason": d.get("exclusion_reason", "") or "",
                 "notes": d.get("notes", "") or "",
-                "tags": d.get("tags", "") or "",
                 "screened_at": d["screened_at"],
                 **_article_export_metadata(articles.get(d["zotero_key"])),
                 "Imported source file(s)": sources.get(d["zotero_key"], ""),
@@ -266,6 +263,7 @@ def load_decisions_csv(path: StrPath) -> pd.DataFrame:
     if missing:
         raise ValueError(f"决策 CSV 缺少必需列: {missing}，实际列为 {list(df.columns)}")
     # review67 M-11：剥离本产品写侧的公式转义前缀（对称往返；Excel 同惯例）。
+    df = df.drop(columns=["tags"], errors="ignore")
     df = df.apply(lambda col: col.map(_csv_unescape_cell))
     df["decision"] = df["decision"].str.strip().str.lower()
     return df
@@ -277,7 +275,7 @@ def import_decisions_csv(db_path: StrPath, csv_path: StrPath, *, trace_context: 
     - 整批校验（decision 合法、zotero_key 已在 articles 表）通过后单事务
       批量写入，不留部分导入状态；
     - zotero_key 不在库时 ValueError（列出未知键，防止错库回导）；
-    - 兼容 7 列新文件（含 tags，原样还原）与旧 6 列文件（缺 tags 列按 "" 处理）；
+    - 兼容含旧标签列的文件。回导仅恢复筛选决定，不修改个人标记。
     - 返回恢复的决策条数。
     """
     if trace_context is None:
@@ -327,11 +325,11 @@ def _ris_split(value: str, sep: str) -> list[str]:
     return [seg.strip() for seg in re.split(sep, value or "") if seg.strip()]
 
 
-def _ris_record(art: Article, tags: str) -> list[str]:
+def _ris_record(art: Article) -> list[str]:
     """一篇文献 -> RIS 记录的行列表（不含行尾符），以 ER 终止行收尾。
 
     字段顺序：TY/TI/AU（作者按";"切分，每段一行）/JO/PY/DO（非空才写）/
-    AB（非空才写）/UR（非空才写）/KW（tags 按","切分，每段一行）/ID/ER。
+    AB（非空才写）/UR（非空才写）/KW（原始文献关键词，每项一行）/ID/ER。
     """
     lines = [
         f"TY  - {_ris_type(art.item_type)}",
@@ -346,7 +344,17 @@ def _ris_record(art: Article, tags: str) -> list[str]:
         lines.append(f"AB  - {_ris_one_line(art.abstract)}")
     if art.url:
         lines.append(f"UR  - {_ris_one_line(art.url)}")
-    lines += [f"KW  - {_ris_one_line(t)}" for t in _ris_split(tags, ",")]
+    # RIS parsers preserve repeated KW fields as a list. Never use screening
+    # decisions or the private tag catalogue as bibliographic metadata.
+    raw = art.raw if isinstance(art.raw, dict) else {}
+    for field in ("keywords", "KW", "Keywords", "Author Keywords"):
+        keywords = raw.get(field)
+        if isinstance(keywords, str):
+            keywords = _ris_split(keywords, ";")
+        if isinstance(keywords, (list, tuple)) and keywords:
+            lines.extend(f"KW  - {_ris_one_line(word)}" for word in keywords
+                         if isinstance(word, str) and word.strip())
+            break
     lines.append(f"ID  - {_ris_one_line(art.zotero_key)}")
     lines.append("ER  - ")
     return lines
@@ -388,7 +396,7 @@ def export_articles_ris(
     ]
     blocks = [
         "\r\n".join(
-            _ris_record(art, decisions[art.zotero_key].get("tags", "") or "")
+            _ris_record(art)
         )
         for art in selected
     ]

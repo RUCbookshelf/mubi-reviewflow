@@ -199,7 +199,8 @@ async function openPage({switch: on = true, groups = GROUPS(), refuse = () => fa
     el('div', {class: 'row rf-screening-decisions'}))));
   body.append(el('button', {id: 'screenConditionsToggle', type: 'button', hidden: ''}));
   body.append(el('section', {class: 'page rf-export-page', 'data-p': 'export'},
-    el('div', {class: 'card'}, el('div', {class: 'row'}, el('button', {id: 'dlDecisions', type: 'button'})))));
+    ...['dlDecisions', 'dlDecisions2'].map(id =>
+      el('div', {class: 'card'}, el('div', {class: 'row'}, el('button', {id, type: 'button'}))))));
   body.append(el('div', {class: 'rf-reading-workspace', id: 'panel-host'}));
   document = {
     activeElement: null, body,
@@ -207,7 +208,8 @@ async function openPage({switch: on = true, groups = GROUPS(), refuse = () => fa
     getElementById: id => under(body, '#' + id)[0] || null,
     querySelector: selector => under(body, selector)[0] || null,
     querySelectorAll: selector => under(body, selector),
-    addEventListener() {},
+    handlers: {},
+    addEventListener(type, handler) { (this.handlers[type] ||= []).push(handler); },
   };
   const answer = (url, init = {}) => {
     const method = (init.method || 'GET').toUpperCase();
@@ -678,6 +680,62 @@ test('the full-text page has the block above its decision row and saves with its
   assert.equal(view.picked(), null, 'the full-text page has no line under a title');
 });
 
+test('leaving a report hides its controls and retires slow mark reads and old task writes', async () => {
+  const view = await openPage();
+  const api = view.page.api, tags = view.page.RFArticleTags;
+  const root = 'section[data-p="fulltext"]';
+  await tags.showCard('fulltext', {zotero_key: 'K3'});
+  const previous = view.boxIn(root, '重点');
+  tags.clearCard('fulltext');
+  await tick(previous, false);
+  assert.equal(puts(view).length, 0);
+  assert.equal(view.block(root), null);
+  let release;
+  view.page.api = async (url, init) => {
+    await new Promise(resolve => { release = resolve; });
+    return api(url, init);
+  };
+  const pending = tags.showCard('fulltext', {zotero_key: 'K1'});
+  await flush();
+  tags.clearCard('fulltext');
+  release();
+  await pending;
+  assert.equal(view.block(root), null, 'a late read cannot restore the previous card');
+  view.page.api = api;
+  await tags.showCard('screen', {zotero_key: 'K3'});
+  view.page.api = async (url, init) => {
+    await new Promise(resolve => { release = resolve; });
+    return api(url, init);
+  };
+  await tick(view.box('重点'), false);
+  view.page.S.task.task_id = 'another-task';
+  for (const handler of document.handlers['reviewflow:task-context-changed']) handler();
+  release();
+  await flush();
+  assert.equal(view.block(), null);
+  assert.ok(!view.workspace.some(([action]) => action === 'tagsChanged'), 'no old save published to the new task');
+  view.page.api = api;
+  await tags.showCard('screen', {zotero_key: 'K3'});
+  assert.equal(view.block().querySelector('.rf-tags-undo').hidden, true);
+});
+
+test('a disabled group only offers removal of marks already on the article', async () => {
+  const groups = GROUPS();
+  groups[1].active = false;
+  const view = await openPage({groups});
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K3'});
+  same(textsOf(view.block(), '.is-locked'), ['重点已停用']);
+  await tick(view.box('重点已停用'), false);
+  same(view.marks.K3, []);
+  assert.equal(view.block().querySelector('.rf-tags-undo').hidden, true);
+  same(textsOf(view.block(), '.is-locked'), []);
+  groups[0].active = false;
+  await view.page.RFArticleTags.refresh();
+  await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K2'});
+  for (const label of ['重点', '背景', '方法参考', '旧标签']) await tick(view.box(label + '已停用'), false);
+  assert.equal(view.block(), null, 'no empty panel remains after the final inactive mark is removed');
+});
+
 test('when the card moves on while a tick is on its way, the answer lands on the report it belongs to',
   async () => {
     let release;
@@ -763,6 +821,17 @@ test('the plain list reads the tags of its rows in one request and keeps them', 
   assert.equal(reads().length, 1);
   same(lines(), [['重点', '背景', '方法参考', '+1'], ['重点'], null]);
 });
+test('pending plain rows are read in batches and older replies do not overwrite a saved mark', async () => {
+  const view = await openPage();
+  const reports = Array.from({length: 201}, (_, index) => ({zotero_key:index === 200 ? 'K3' : 'R' + index}));
+  for (const report of reports) view.page.RFArticleTags.rowTags(el('button', {}), report, 'screen');
+  reports[0].articleTags = [{tag_id:'key'}];
+  await flush();
+  same(view.calls.map(call => call.body.zotero_keys.length), [200,1]);
+  assert.equal(reports[0].articleTags[0].tag_id, 'key');
+  assert.equal(reports[200].articleTags[0].tag_id, 'key');
+});
+
 test('a list the page keeps in memory reads its rows through the same read-only request', async () => {
   const view = await openPage();
   const reports = ['K2', 'K3'].map(zotero_key => ({zotero_key}));
@@ -1137,6 +1206,26 @@ test('a name is changed in place; what the server refuses stays on show as the s
   assert.equal(view.block().querySelector('.rf-tags-picked'), null, 'nothing on this card to show under the title');
 });
 
+test('screening and full-text managers can add and edit tag definitions', async () => {
+  for (const stage of ['screen', 'fulltext']) {
+    const view = await openPage({canManage:true});
+    view.page.S.page = stage;
+    await view.page.RFArticleTags.showCard(stage, {zotero_key:'K1'});
+    view.page.RFArticleTagsManage.open();
+    const add = dialog().querySelector('.rf-tags-add-tag');
+    const [name, definition] = add.querySelectorAll('input');
+    name.value = '干预';
+    definition.value = '有预设干预措施';
+    await submit(add);
+    same(writes(view).at(-1).body, {name: '干预', definition: '有预设干预措施'});
+    const editor = dialog().querySelector('.arb-tag-edit');
+    editor.querySelector('input').value = '随机分组的对照试验';
+    await click(editor.querySelector('button'));
+    same(writes(view).at(-1), {method:'PATCH', url:'/api/tasks/T/article-tags/tags/rct', body:{definition:'随机分组的对照试验'}});
+    assert.equal(dialog().querySelector('.arb-tag-edit input').value, '随机分组的对照试验');
+  }
+});
+
 test('the arrows swap neighbours and ask the server for the whole order; the arrow at an end is grey', async () => {
   const view = await openPage({canManage: true});
   await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
@@ -1216,6 +1305,29 @@ test('stopping a group or a tag is one request; the block on show follows at onc
   });
 
 /* ---------- the export option and the trace page ---------- */
+
+test('the two export cards opt in independently and clear both choices when leaving the task or export page', async () => {
+  const view = await openPage(), tags = view.page.RFArticleTags;
+  const first = document.getElementById('rf-tags-export').querySelector('input');
+  const second = document.getElementById('rf-tags-export-fulltext').querySelector('input');
+  const selections = () => [first.checked, second.checked, tags.exportQuery(), tags.exportQuery('fulltext')];
+  same(selections(), [false,false,'','']);
+  await tick(second, true);
+  same(selections(), [false,true,'','?with_tags=true']);
+  view.page.scrQ = () => '?screener=me';
+  await tick(first, true);
+  same(selections(), [true,true,'&with_tags=true','&with_tags=true']);
+  await tick(second, false);
+  same(selections(), [true,false,'&with_tags=true','']);
+  for (const event of ['reviewflow:task-context-changed','reviewflow:workspace-changed']) {
+    await tick(first, true);
+    await tick(second, true);
+    for (const handler of document.handlers[event]) handler();
+    same(selections(), [false,false,'','']);
+  }
+  tags.setSwitch(false);
+  assert.ok(first.parentElement.hidden && second.parentElement.hidden);
+});
 
 test('the option "export the tags" of the export page: on show only with the switch on, off every time, and in the export only when ticked',
   async () => {

@@ -841,11 +841,11 @@ class StandaloneCompatTests(S2A1ContractCase):
                            trace_context=self.ctx())
         screened_first = self.q(db, "SELECT screened_at FROM decisions WHERE zotero_key='K1'")[0][0]
         p["save_decision"](str(db), "K1", "maybe", notes="n2",
-                           trace_context=self.ctx())  # tags=None → 保留原值
+                           trace_context=self.ctx())  # 旧版标签字段不再写入
         row = self.q(db, "SELECT decision, exclusion_reason, notes, tags, screened_at "
                          "FROM decisions WHERE zotero_key='K1'")[0]
-        self.assertEqual((row[0], row[1], row[2], row[3]), ("maybe", "", "n2", "a,b"),
-                         "缺省 upsert 语义不变：decision 更新/tags 保留/screened_at 首筛保留")
+        self.assertEqual((row[0], row[1], row[2], row[3]), ("maybe", "", "n2", ""),
+                         "更新决定并保留首次筛选时间，忽略旧标签")
         self.assertEqual(row[4], screened_first)
         self.assertIsNotNone(self.q_one(db, "SELECT 1 FROM workspace_undo WHERE stage='screen'"))
         self.assertIsNotNone(self.q_one(db, "SELECT 1 FROM trace_events WHERE stage='screen'"))

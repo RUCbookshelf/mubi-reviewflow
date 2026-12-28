@@ -106,7 +106,7 @@ def _decision_package_sha256(frame: pd.DataFrame) -> str:
     required = {"zotero_key", "decision"}
     if not required <= set(frame.columns):
         raise ValueError("决策包必须包含 zotero_key 和 decision 列")
-    columns = ("zotero_key", "decision", "exclusion_reason", "notes", "tags", "screened_at")
+    columns = ("zotero_key", "decision", "exclusion_reason", "notes", "screened_at")
     records = []
     for row in frame.to_dict("records"):
         record = {name: "" if pd.isna(row.get(name, "")) else str(row.get(name, "")) for name in columns}
@@ -159,12 +159,12 @@ def merge_decision_packages(named_frames: dict[str, pd.DataFrame]) -> pd.DataFra
 
 #: 决策 CSV 的列形状（与 ``list_decisions`` / ``list_stage2_decisions`` 对齐）。
 _SCREENER_DECISION_COLUMNS = (
-    "zotero_key", "decision", "exclusion_reason", "notes", "tags", "screened_at",
+    "zotero_key", "decision", "exclusion_reason", "notes", "screened_at",
 )
 
 
 def _decision_rows_read_only(path: Path, stage: str) -> list[dict[str, str]]:
-    """只读读取单个筛选员库的决策行；库损坏/缺表/无 tags 列一律降级。
+    """只读读取单个筛选员库的决策行；兼容有无历史标签列的库。
 
     SQL 全部为模块内固定字面量 + ``?`` 参数绑定；``mode=ro`` 保证不执行任何
     写入（含自愈 DDL）。stage 已由调用方校验为固定两值，不参与 SQL 拼装。
@@ -177,40 +177,16 @@ def _decision_rows_read_only(path: Path, stage: str) -> list[dict[str, str]]:
     或非普通文件的路径沿用「无决策」跳过（生产入口 ``TaskInfo.db_files``
     已上游过滤，测试也依赖该口径不创建个人库）。
     """
-    columns_no_tags = tuple(c for c in _SCREENER_DECISION_COLUMNS if c != "tags")
     try:
         with closing(sqlite3.connect(
                 f"{path.resolve().as_uri()}?mode=ro", uri=True,
                 timeout=SCREENER_READ_TIMEOUT)) as conn:
-            if stage == "stage2":
-                try:
-                    rows = conn.execute(
-                        "SELECT zotero_key, decision, exclusion_reason, notes, tags, screened_at FROM stage2_decisions WHERE zotero_key <> ? ORDER BY zotero_key",
-                        ("",),
-                    ).fetchall()
-                    return [dict(zip(_SCREENER_DECISION_COLUMNS, row)) for row in rows]
-                except sqlite3.OperationalError as exc:
-                    if "no such column: tags" not in str(exc).lower():
-                        raise
-                    rows = conn.execute(
-                        "SELECT zotero_key, decision, exclusion_reason, notes, screened_at FROM stage2_decisions WHERE zotero_key <> ? ORDER BY zotero_key",
-                        ("",),
-                    ).fetchall()
-                    return [{**dict(zip(columns_no_tags, row)), "tags": ""} for row in rows]
-            try:
-                rows = conn.execute(
-                    "SELECT zotero_key, decision, exclusion_reason, notes, tags, screened_at FROM decisions WHERE zotero_key <> ? ORDER BY zotero_key",
-                    ("",),
-                ).fetchall()
-                return [dict(zip(_SCREENER_DECISION_COLUMNS, row)) for row in rows]
-            except sqlite3.OperationalError as exc:
-                if "no such column: tags" not in str(exc).lower():
-                    raise
-                rows = conn.execute(
-                    "SELECT zotero_key, decision, exclusion_reason, notes, screened_at FROM decisions WHERE zotero_key <> ? ORDER BY zotero_key",
-                    ("",),
-                ).fetchall()
-                return [{**dict(zip(columns_no_tags, row)), "tags": ""} for row in rows]
+            table = "stage2_decisions" if stage == "stage2" else "decisions"
+            rows = conn.execute(
+                "SELECT zotero_key, decision, exclusion_reason, notes, screened_at "
+                f"FROM {table} WHERE zotero_key <> ? ORDER BY zotero_key", ("",),
+            ).fetchall()
+            return [dict(zip(_SCREENER_DECISION_COLUMNS, row)) for row in rows]
     # 锁忙 / 读写冲突：暂时不可读，绝不等同于「该成员没有决策」。
     except sqlite3.OperationalError as exc:
         message = str(exc).lower()

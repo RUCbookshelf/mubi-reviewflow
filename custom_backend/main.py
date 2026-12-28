@@ -1282,7 +1282,6 @@ class DecisionIn(BaseModel):
     decision: str = Field(pattern="^(include|exclude|maybe)$")
     reason: str = Field(default="", max_length=2000)
     notes: str = Field(default="", max_length=8000)
-    tags: str | None = Field(default=None, max_length=500)
     criterion: DecisionCriterionIn | None = None
 
 
@@ -6072,7 +6071,7 @@ def _save_decision_checked(db: Path, body: DecisionIn, saver, *, criterion=None,
         # P16（C12 作者侧）：conn 为 team 窗口的 borrowed target 连接（A1 契约
         # ——校验/replay/undo 快照/journal/trace/业务 upsert 全落该连接，提交
         # 权归窗口）；缺省 None 保持旧 standalone saver 调用形状（零回归）。
-        saver(db, body.zotero_key, body.decision, body.reason, body.notes, body.tags,
+        saver(db, body.zotero_key, body.decision, body.reason, body.notes,
               **({'criteria_reference': criterion} if criterion is not None else {}),
               **({'criterion_provided': True} if 'criterion' in body.model_fields_set else {}),
               **({"trace_context": trace_context} if trace_context is not None else {}),
@@ -6147,7 +6146,7 @@ def batch_decision_preview(task_id: str, body: BatchDecisionPreviewIn, user: dic
             conn.execute("BEGIN IMMEDIATE")
             _prepare_batch_preview(conn)
             conn.execute("DELETE FROM batch_decision_previews WHERE expires < ?", (time.time(),))
-            decision_sql = ("SELECT decision,exclusion_reason,notes,tags,updated_at FROM decisions WHERE zotero_key=?" if body.stage == "screen" else "SELECT decision,exclusion_reason,notes,tags,updated_at FROM stage2_decisions WHERE zotero_key=?")
+            decision_sql = ("SELECT decision,exclusion_reason,notes,updated_at FROM decisions WHERE zotero_key=?" if body.stage == "screen" else "SELECT decision,exclusion_reason,notes,updated_at FROM stage2_decisions WHERE zotero_key=?")
             criterion_sql = ("SELECT reference_json FROM decision_criteria WHERE zotero_key=?" if body.stage == "screen" else "SELECT reference_json FROM stage2_decision_criteria WHERE zotero_key=?")
             items = []
             for key in body.keys:
@@ -6156,7 +6155,7 @@ def batch_decision_preview(task_id: str, body: BatchDecisionPreviewIn, user: dic
                 token = uuid.uuid4().hex + uuid.uuid4().hex
                 conn.execute("INSERT INTO batch_decision_previews (token,task_id,actor_id,stage,zotero_key,source_id,revision,expires,policy_version) VALUES (?,?,?,?,?,?,?,?,?)", (token, info.task_id, str(user['user_id']), body.stage, key, body.source_id, revision[0] if revision else 0, time.time()+900, version))
                 reference = conn.execute(criterion_sql, (key,)).fetchone()
-                items.append({'zotero_key': key, 'decision': decision[0] if decision else None, 'reason': decision[1] if decision else '', 'notes': decision[2] if decision else '', 'tags': decision[3] if decision else '', 'updated_at': decision[4] if decision else None, 'criterion': json.loads(reference[0]) if reference else None, 'preview_token': token})
+                items.append({'zotero_key': key, 'decision': decision[0] if decision else None, 'reason': decision[1] if decision else '', 'notes': decision[2] if decision else '', 'updated_at': decision[3] if decision else None, 'criterion': json.loads(reference[0]) if reference else None, 'preview_token': token})
     return {'items': items, 'policy_version': version}
 
 
@@ -6356,7 +6355,9 @@ def _store_decision(task_id: str, body: DecisionIn, screener: str | None, x_requ
         payload_id, payload_sha = member_request_fingerprint(
             x_request_id, {"task_id": info.task_id, "stage": stage,
                            "route": "decisions" if screen else "stage2-decisions",
-                           "body": body.model_dump(exclude={'criterion'} if 'criterion' not in body.model_fields_set else set())})
+                           # Keep the pre-upgrade fingerprint of a decision submitted without tags.
+                           "body": {**body.model_dump(exclude={'criterion'} if 'criterion' not in body.model_fields_set else set()),
+                                    "tags": None}})
         from custom_backend.workspace_undo_api import member_prepare_trace
         member_prepare_trace(_screener_db(info, user["username"]),
                              info.task_id, user["user_id"])

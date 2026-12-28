@@ -518,10 +518,10 @@
 .rf-export-page .rf-export-tool-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .rf-export-page .rf-export-tool-actions button{min-width:0;white-space:normal;overflow-wrap:anywhere;justify-content:center;text-align:center}
 .rf-export-page .card-actions .feedback:empty{display:none}
-.rf-export-page .card-actions:has(> #rf-tags-export:not([hidden]))>p{margin-inline-end:auto}
-.rf-export-page .card-actions>#rf-tags-export{margin:0}
+.rf-export-page .card-actions:has(> .rf-tags-export:not([hidden]))>p{margin-inline-end:auto}
+.rf-export-page .card-actions>.rf-tags-export{margin:0}
 @media(min-width:851px){
-  .rf-export-page .card-actions:has(> #rf-tags-export:not([hidden]))>.action-wrap{order:1}
+  .rf-export-page .card-actions:has(> .rf-tags-export:not([hidden]))>.action-wrap{order:1}
 }
 @media(max-width:1000px){
   .rf-export-page .card.rf-export-tools:not([hidden]){grid-template-columns:minmax(0,1fr);padding:16px}

@@ -944,7 +944,7 @@ test('a full-text save that fails takes the decision back and jumps to that repo
   x.elements['#ftReason'].value = '人群不符';
   await x.context.fullDecide('exclude');
   assert.deepEqual(plain(x.sent[0].options.body), { zotero_key: 'A', decision: 'exclude', reason: '人群不符', criterion: null,
-    expected_policy_version: 3, notes: 'kept', tags: '' }, 'notes and tags of the earlier decision are kept');
+    expected_policy_version: 3, notes: 'kept' }, 'keep the earlier notes without a legacy tags field');
   x.sent[0].reject(failure(409)); await flush(); await flush();
   assert.equal(x.S.ftIdx, 0, 'the page is back on the report that was not saved');
   assert.equal(x.calls.renderFt, 2, 'it is drawn again');

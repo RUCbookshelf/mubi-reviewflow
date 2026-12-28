@@ -161,7 +161,8 @@ class CsvInjectionPins(unittest.TestCase):
             self.assertNotIn("\n=HYPERLINK", text)  # 无未转义裸公式
             # 对称往返：load_decisions_csv 剥离转义前缀 → 与原值逐格相等。
             loaded = export_mod.load_decisions_csv(out)
-        for field in ("title", "notes", "tags", "exclusion_reason"):
+        self.assertNotIn("tags", loaded.columns)
+        for field in ("title", "notes", "exclusion_reason"):
             self.assertEqual(list(loaded[field]), list(df[field]), field)
 
 

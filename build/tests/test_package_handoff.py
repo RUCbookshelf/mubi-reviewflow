@@ -10,6 +10,9 @@ from contextlib import closing
 import pytest
 
 import test_2_1_5_arbitration_session as fx
+import test_s2_terminal_facts as seal_fixture
+from coscreen import team_flow_receipts as receipts
+from coscreen import team_terminal_facts as facts
 
 
 @pytest.fixture(scope="module")
@@ -109,6 +112,164 @@ def test_default_handoff_sanitizes_bytes_preserves_decisions_and_source(team, ta
         name = restored.json()["member_slug_map"][task.users[i]["slug"]]
         with closing(sqlite3.connect(info.dir / (name + ".db"))) as db:
             assert db.execute("SELECT count(*) FROM decisions").fetchone() == (3,)
+
+
+def test_handoff_removes_private_tags_without_changing_source_or_backup(task, monkeypatch, tmp_path):
+    from custom_backend.article_tags_api import _SCHEMA
+
+    nonce = uuid.uuid4().hex
+    member = task._seed(1, {"K1": "include"}, stage="stage2")
+    with closing(sqlite3.connect(task.owner_db)) as owner, owner:
+        owner.executescript(_SCHEMA)
+        owner.execute("INSERT INTO article_tag_groups VALUES"
+                      "('g','Design','design','multiple','Study','study',0,1,'a','a')")
+        owner.execute("INSERT INTO article_tags VALUES ('t','g','RCT','rct',0,1,'a','a')")
+    with closing(sqlite3.connect(member)) as db, db:
+        db.executescript(_SCHEMA)
+        db.execute("INSERT INTO article_tag_marks VALUES ('K1','t','a','a')")
+        db.execute("CREATE TABLE personal_report_labels (report_id TEXT, label TEXT)")
+        db.execute("INSERT INTO personal_report_labels VALUES ('K1',?)", (nonce,))
+        for table in ("decisions", "stage2_decisions"):
+            db.execute(f"UPDATE {table} SET tags=?,notes='formal note' WHERE zotero_key='K1'", (nonce,))
+    monkeypatch.setenv("REVIEWFLOW_ALLOW_FULL_BACKUP", "on")
+    for kind in ("handoff", "backup"):
+        response = _export(task, {"package_type": kind, "confirm_private_data": kind == "backup"})
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            if kind == "handoff":
+                assert all(nonce.encode() not in archive.read(name) for name in archive.namelist())
+            for path in (member, task.owner_db):
+                snapshot = tmp_path / (kind + path.name)
+                snapshot.write_bytes(archive.read("db/" + path.name))
+                with closing(sqlite3.connect(snapshot)) as db:
+                    if path == task.owner_db:
+                        assert db.execute("SELECT name FROM article_tags").fetchall() == [("RCT",)]
+                        continue
+                    expected = nonce if kind == "backup" else ""
+                    for table in ("decisions", "stage2_decisions"):
+                        assert db.execute(f"SELECT decision,notes,tags FROM {table} WHERE zotero_key='K1'"
+                                          ).fetchone() == ("include", "formal note", expected)
+                    marks = db.execute("SELECT zotero_key,tag_id FROM article_tag_marks").fetchall()
+                    assert marks == ([("K1", "t")] if kind == "backup" else [])
+                    if kind == "backup":
+                        assert db.execute("SELECT label FROM personal_report_labels").fetchall() == [(nonce,)]
+                    else:
+                        assert not db.execute("SELECT 1 FROM sqlite_master "
+                                              "WHERE name='personal_report_labels'").fetchone()
+    with closing(sqlite3.connect(member)) as db:
+        for table in ("decisions", "stage2_decisions"):
+            assert db.execute(f"SELECT tags FROM {table} WHERE zotero_key='K1'").fetchone() == (nonce,)
+        assert db.execute("SELECT tag_id FROM article_tag_marks").fetchall() == [("t",)]
+        assert db.execute("SELECT label FROM personal_report_labels").fetchall() == [(nonce,)]
+
+
+def _legacy_seal(payload, text):
+    for opinion in payload["opinions"]:
+        opinion["source_row"]["tags"] = text
+        opinion["notes"] = "formal vote note"
+    return seal_fixture.refresh_payload(payload)
+
+
+def _redacted_seal(record):
+    payload = _legacy_seal(json.loads(json.dumps(record["payload"])), "")
+    fields = seal_fixture.expected_metadata(payload)
+    fields.pop("payload_json")
+    return dict(record, payload=payload, **fields)
+
+
+def _sealed_receipt(task, nonce, *, invalid_history=False):
+    from test_216_terminal_observation import fixture_make_v2_observation
+
+    member, shared = task._screener_db(1), task.info.dir / "collaboration.db"
+    for path in (member, shared):
+        facts.prepare_team_terminal_facts(path)
+    receipts.prepare_team_flow_receipts(shared)
+    with closing(sqlite3.connect(member)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN IMMEDIATE")
+        actor = facts.append_seal_on(db, _legacy_seal(fixture_make_v2_observation(), nonce),
+                                     origin="actor")
+    with closing(sqlite3.connect(shared)) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN IMMEDIATE")
+        archived, = facts.archive_seals_on(db, [actor])
+        old = facts.append_seal_on(db, _legacy_seal(seal_fixture.make_payload(
+            kind="adjudicated", stage="stage2", final_decision="exclude"), nonce), origin="collab")
+        replacement = _legacy_seal(seal_fixture.make_payload(kind="adjudicated", stage="stage2"), nonce)
+        facts.correct_seal_on(db, old["seal_id"], replacement, origin="collab")
+        current = facts.read_seal_on(db, task_instance_id="instance-1", stage="stage2", item_key="K1")
+        evidence = dict(old, replaced_by=current["seal_id"], reason="formal correction")
+        if invalid_history:
+            evidence["content_sha256"] = "0" * 64
+        receipt = receipts.append_receipt_on(db, {
+            "schema": receipts.PAYLOAD_SCHEMA, "task_instance_id": "instance-1", "actor_user_id": 1,
+            "operation": "correction", "request_id": "r1", "request_sha256": "5" * 64,
+            "recorded_at": seal_fixture.STAMP, "source_registration_id": None, "source_generation": None,
+            "result": {"correction": {"previous": {"seal_id": old["seal_id"]},
+                                      "in_effect": {"seal_id": current["seal_id"]}},
+                       "seals": [{"seal_id": actor["seal_id"]}]},
+            "internal_evidence": {"voided_seals": [evidence]},
+        })
+    return actor, archived, old, current, receipt
+
+
+def test_handoff_seal_receipts_preserve_history(task, tmp_path, monkeypatch):
+    nonce = uuid.uuid4().hex
+    actor, archived, old, current, receipt = _sealed_receipt(task, nonce)
+    monkeypatch.setenv("REVIEWFLOW_ALLOW_FULL_BACKUP", "on")
+    for kind in ("handoff", "backup"):
+        response = _export(task, {"package_type": kind, "confirm_private_data": kind == "backup"})
+        project = _redacted_seal if kind == "handoff" else dict
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            if kind == "handoff":
+                assert all(nonce.encode() not in archive.read(name) for name in archive.namelist())
+            member = task._screener_db(1)
+            for path, original in (("db/" + member.name, actor), ("collaboration.db", archived)):
+                snapshot = tmp_path / (kind + path.split("/")[-1])
+                snapshot.write_bytes(archive.read(path))
+                with closing(sqlite3.connect(snapshot)) as db, db:
+                    db.row_factory = sqlite3.Row
+                    db.execute("BEGIN")
+                    assert facts.read_seal_on(db, task_instance_id="instance-1", stage="stage1",
+                                              item_key="K1") == project(original)
+                    if path != "collaboration.db":
+                        continue
+                    assert facts.read_seal_on(db, task_instance_id="instance-1", stage="stage2",
+                                              item_key="K1") == project(current)
+                    saved = receipts.read_receipt_on(db, task_instance_id="instance-1", actor_user_id=1,
+                                                     operation="correction", request_id="r1")
+                    assert saved["receipt_id"] == receipt["receipt_id"]
+                    assert saved["result"]["seals"] == [{"seal_id": project(actor)["seal_id"]}]
+                    assert saved["result"]["correction"] == {
+                        "previous": {"seal_id": project(old)["seal_id"]},
+                        "in_effect": {"seal_id": project(current)["seal_id"]}}
+                    assert saved["internal_evidence"]["voided_seals"] == [
+                        dict(project(old), replaced_by=project(current)["seal_id"], reason="formal correction")]
+                    if kind == "backup":
+                        assert saved == receipt
+                    with pytest.raises(sqlite3.IntegrityError):
+                        db.execute("UPDATE team_flow_receipts SET payload_json='{}'")
+                    with pytest.raises(sqlite3.IntegrityError):
+                        db.execute("DELETE FROM team_terminal_seals")
+    with closing(sqlite3.connect(task.info.dir / "collaboration.db")) as db, db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        assert receipts.read_receipt_on(db, task_instance_id="instance-1", actor_user_id=1,
+                                        operation="correction", request_id="r1") == receipt
+
+
+@pytest.mark.parametrize("invalid", ["seal", "receipt"])
+def test_handoff_refuses_invalid_seal(task, invalid):
+    _sealed_receipt(task, uuid.uuid4().hex, invalid_history=invalid == "receipt")
+    if invalid == "seal":
+        with closing(sqlite3.connect(task._screener_db(1))) as db, db:
+            db.execute("INSERT OR REPLACE INTO team_terminal_seals "
+                       "SELECT seal_id,task_instance_id,stage,item_key,kind,final_decision,"
+                       "content_sha256,?,sealed_at,archived_at,origin,payload_json "
+                       "FROM team_terminal_seals WHERE item_key='K1'", ("0" * 64,))
+    report = task.client.get(task.endpoint + "/preflight", headers=task.auth())
+    assert report.status_code == 400
+    for response in [report, _export(task, {"package_type": "handoff"}, status=400)]:
+        assert "handoff_sanitization_failed" in response.text
 
 
 def test_server_backup_closed_until_enabled_and_owner_confirmed(task, monkeypatch):

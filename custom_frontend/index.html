@@ -8046,6 +8046,7 @@ let screenRenderVersion = 0;
 let screenSaving = null;
 async function renderScreen() {
   if (window.WorkflowControls && !WorkflowControls.renderAllowed()) return;
+  window.RFArticleTags?.clearCard?.('screen');
   const counts = renderScreenHist();
   let i = S.scrIdx;
   const cur = S.articles[i];
@@ -8751,8 +8752,9 @@ function batchDecisionApply(stage, saved, progress) {
       (previous.exclusion_reason ?? previous.reason ?? '') === (item.body.reason ?? '');
     const local = {...previous, zotero_key:item.key, decision:item.body.decision,
       exclusion_reason:item.body.reason || '', reason:item.body.reason || '',
-      notes:item.body.notes ?? previous?.notes ?? '', tags:previous?.tags ?? null,
+      notes:item.body.notes ?? previous?.notes ?? '',
       criterion:unchanged ? previous.criterion ?? null : null};
+    delete local.tags;
     decisionSaveApply({stage, key:item.key, body:item.body, local});
   }
   if (S.page !== stage) return;
@@ -8830,7 +8832,7 @@ async function screenDecide(decision) {
   }
   const savedDecision = WorkflowControls.activeItem('screen')?.saved;
   const criterion = window.RFCriteriaPanel?.reference('screen', r.zotero_key, decision, reason, S.decisions[r.zotero_key]) || (decision === 'exclude' && WorkflowControls.reasonCriterion?.('screen', reason)) || null;
-  const preserved = Object.fromEntries(['notes','tags'].filter(key => savedDecision && Object.hasOwn(savedDecision,key)).map(key => [key,savedDecision[key]]));
+  const preserved = savedDecision && Object.hasOwn(savedDecision, 'notes') ? {notes:savedDecision.notes} : {};
   /* 开关开着、试筛的门没挂着：先切后存（先把这一条当作已判、立刻换到下一条，保存在后台发）。
      其余情况走下面的同步做法：等服务器存完再换到下一条。 */
   if (saveInBackground && !pilotGateShowing()) {
@@ -8890,6 +8892,7 @@ function fulltextEmptyTitle() {
 }
 async function loadFulltext({startPending = false} = {}) {
   if (window.WorkflowControls && !WorkflowControls.renderAllowed()) return;
+  window.RFArticleTags?.clearCard?.('fulltext');
   const version = S.taskVersion, screener = S.screener, ticket = ++fulltextLoadVersion;
   const positionScope = workspacePositionKey('fulltext');
   const reopenKey = startPending ? null : (S.fulltextPositionScope === positionScope && S.fulltextLoadedTask === S.task?.task_id ? S.ftQueue[S.ftIdx]?.zotero_key : null) || workspacePositions.get(positionScope)?.key ||
@@ -8994,6 +8997,7 @@ document.addEventListener('reviewflow:correction-committed', event => {
 let ftRenderVersion = 0;
 async function renderFtDoc() {
   if (window.WorkflowControls && !WorkflowControls.renderAllowed()) return;
+  window.RFArticleTags?.clearCard?.('fulltext');
   window.RFScreenReason?.resetFilter($('#ftReason'));
   const ticket = ++ftRenderVersion;
   const cur = curFt();
@@ -9700,7 +9704,7 @@ async function fullDecideSync(cur, decision, reason, version, screener) {
       method: 'POST',
       body: { zotero_key: cur.zotero_key, decision, reason, criterion, expected_policy_version:WorkflowControls.activeItem('fulltext')?.policy_version,
         ...(S.ftUndoSaved?.key === cur.zotero_key && S.ftUndoSaved.decision ?
-          {notes:S.ftUndoSaved.decision.notes || '', tags:S.ftUndoSaved.decision.tags || ''} : {}) }
+          {notes:S.ftUndoSaved.decision.notes || ''} : {}) }
     });
     if (version !== S.taskVersion || screener !== S.screener) { toast('Decision saved in the previous task. Switch back to review it.', 'info'); return; }
     S.ftDec[cur.zotero_key] = decision;
@@ -9768,7 +9772,7 @@ async function fullDecide(decision) {
     body:{ zotero_key:key, decision, reason, criterion: criterion ? {...criterion} : null,
       expected_policy_version:WorkflowControls.activeItem('fulltext')?.policy_version,
       ...(S.ftUndoSaved?.key === key && S.ftUndoSaved.decision ?
-        {notes:S.ftUndoSaved.decision.notes || '', tags:S.ftUndoSaved.decision.tags || ''} : {}) },
+        {notes:S.ftUndoSaved.decision.notes || ''} : {}) },
     local:{decision, exclusion_reason:reason,
       criterion: criterion ? {...criterion, text: criterion.text ?? (before?.criterion?.clause_id === criterion.clause_id ? before.criterion.text : reason)} : null},
     previous:before, undoSaved:S.ftUndoSaved || null, baseline:window.WorkflowControls?.decisionBaseline?.('fulltext') ?? null, clicked:Date.now(),
@@ -9841,7 +9845,7 @@ async function download(path, filename, doneBtn, isCurrent = () => true) {
 }
 function refreshExportButtons() { /* 按钮常可用：服务端实时生成 */ }
 $('#dlDecisions').addEventListener('click', e => { if (S.task) download(taskApi() + '/export/decisions' + scrQ() + (window.RFArticleTags?.exportQuery?.() || ''), `stage1-${S.user.username}.csv`, e.currentTarget); else toast('请先选择任务', 'warn'); });
-$('#dlDecisions2').addEventListener('click', e => { if (S.task) download(taskApi() + '/export/stage2' + scrQ(), `stage2-${S.user.username}.csv`, e.currentTarget); else toast('请先选择任务', 'warn'); });
+$('#dlDecisions2').addEventListener('click', e => { if (S.task) download(taskApi() + '/export/stage2' + scrQ() + (window.RFArticleTags?.exportQuery?.('fulltext') || ''), `stage2-${S.user.username}.csv`, e.currentTarget); else toast('请先选择任务', 'warn'); });
 $('#dlRis').addEventListener('click', e => { if (S.task) download(taskApi() + '/export/ris?decision=include&source=stage1' + scrQ().replace('?', '&'), 'included.ris', e.currentTarget); else toast('请先选择任务', 'warn'); });
 $('#dlRis2').addEventListener('click', e => { if (S.task) download(taskApi() + '/export/ris?decision=include&source=stage2' + scrQ().replace('?', '&'), 'included2.ris', e.currentTarget); else toast('请先选择任务', 'warn'); });
 $('#dlHighlights').addEventListener('click', e => { if (S.task) download(taskApi() + '/export/highlights' + scrQ(), 'highlights.md', e.currentTarget); else toast('请先选择任务', 'warn'); });
@@ -12753,7 +12757,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./mobile_motion.css?v=20261206-task-context-tap">
 <link rel="stylesheet" href="./disclosure_controls.css?v=20261013-svg2-polish1">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_motion.js?v=2.1.2.2"></script>
-<link rel="stylesheet" href="import_export_workspace.css?v=20261228-settings-io">
+<link rel="stylesheet" href="import_export_workspace.css?v=20261228-tags-link">
 <link rel="stylesheet" href="import_review_refined.css?v=20261218-batch-preview">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence_locale.js?v=20261215-srfix31"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence.js?v=20261217-evidence-signout"></script>
@@ -12769,9 +12773,9 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=20261213-arbws8-design-shared"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261223-member-source"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261222-screening-desk"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261222-tag-groups"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags.js?v=20261228-settings-io"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags_manage.js?v=20261222-dialog-actions"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261228-tags-link"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags.js?v=20261228-tags-link"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags_manage.js?v=20261228-tags-link"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./library_compaction.js?v=20261228-settings-io"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress.js?v=20261212-cursor-refetch"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./study_design_badge.js?v=20261121-dictionary"></script>

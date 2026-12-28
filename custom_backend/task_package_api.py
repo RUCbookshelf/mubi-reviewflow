@@ -1141,8 +1141,6 @@ def _collect_package_sources(info: Any, data_dir: str | Path, include_pdfs: bool
         try:
             image_sources, missing = coding_image_package.collect_images(db_source["path"], live_db)
             coding_image_package.strip_local_coding_state(db_source["path"])
-            from coscreen.personal_catalog import strip_from_package_snapshot
-            strip_from_package_snapshot(db_source["path"])
             if include_pdfs:
                 _bind_legacy_pdf_copies(db_source["path"], info, data_dir, live_db)
             db_source["size"] = db_source["path"].stat().st_size

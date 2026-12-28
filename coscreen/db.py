@@ -6,8 +6,7 @@
 - 重复条目同样入库（is_duplicate_of 非空），筛选/进度默认跳过它们。
 - rankings 表（SPEC §12 审计）为后加表：``record_ranking`` 写入前先执行
   ``CREATE TABLE IF NOT EXISTS``，旧库文件无需迁移即可继续使用。
-- decisions.tags 列（SPEC §6bis 标签）为后加列：``_connect`` 内做幂等自愈
-  迁移（PRAGMA 检查缺列才 ALTER），旧库文件无需手工迁移即可继续使用。
+- 两张决定表保留空的 tags 列以兼容旧库。文献标签由 article_tag_marks 管理。
 - 复筛三表（SPEC §14：fulltexts / highlights / stage2_decisions）同为后加表：
   ``_connect`` 内幂等执行 ``CREATE TABLE IF NOT EXISTS``，旧库文件无需迁移。
 - 编码四表（SPEC §15.1：coding_dimensions / coding_values / coding_notes /
@@ -66,7 +65,7 @@ CREATE TABLE IF NOT EXISTS decisions (
   decision TEXT NOT NULL,            -- 'include' | 'exclude' | 'maybe'
   exclusion_reason TEXT DEFAULT '',
   notes TEXT DEFAULT '',
-  tags TEXT DEFAULT '',              -- 逗号分隔自由文本标签（SPEC §6bis）
+  tags TEXT DEFAULT '',              -- 旧库兼容占位
   screened_at TEXT NOT NULL,         -- ISO8601 本地时间（首次筛选）
   updated_at TEXT NOT NULL
 );
@@ -145,7 +144,7 @@ CREATE TABLE IF NOT EXISTS stage2_decisions (
   decision TEXT NOT NULL,            -- 'include' | 'exclude' | 'maybe'
   exclusion_reason TEXT DEFAULT '',
   notes TEXT DEFAULT '',
-  tags TEXT DEFAULT '',              -- 逗号分隔自由文本标签（与初筛一致）
+  tags TEXT DEFAULT '',              -- 旧库兼容占位
   screened_at TEXT NOT NULL,         -- ISO8601 本地时间（首次复筛）
   updated_at TEXT NOT NULL
 );
@@ -324,18 +323,81 @@ _INSERT_ARTICLE = (
 )
 
 _DECISION_COLUMNS = (
-    "zotero_key", "decision", "exclusion_reason", "notes", "tags",
-    "screened_at", "updated_at",
+    "zotero_key", "decision", "exclusion_reason", "notes", "screened_at", "updated_at",
 )
 
-# 决策 upsert（含 tags 列，SPEC §6bis）：冲突更新子句按调用语义拼装——
-# save_decision 保留首次 screened_at；restore_decision 覆盖 screened_at（回导
-# 无损）；tags 缺省（None）保留原值、显式传值（含空串）覆盖。所有片段均为
-# 固定字面量，数据值一律走参数占位符。
+# save_decision 保留首次 screened_at，restore_decision 恢复原始时间。
 # 表名参数化（SPEC §14）：同一 SQL 形状复用于初筛 decisions 与复筛
 # stage2_decisions（字段完全同构）；table 仅接受本模块内的固定字面量，
 # 数据值一律走参数占位符。
 _DECISION_TABLES = ("decisions", "stage2_decisions")
+LEGACY_DECISION_TAGS_VERSION = 21
+
+
+def clear_legacy_decision_tags(conn: sqlite3.Connection, *, dry_run: bool = False) -> int:
+    """清空已弃用的决定标签和撤销快照标签。调用方持有写事务并负责备份。
+
+    此处只清理遗留数据，保留原有决定的时间戳、票据版本和批量预览令牌。
+    预检时遇到一条非空记录即可确定需要备份。
+    """
+    from coscreen.workspace_undo import clear_legacy_undo_tags
+
+    _require_borrowed_write_conn(conn)
+    screen = (any(row[1] == "tags" for row in conn.execute("PRAGMA table_info(decisions)"))
+              and conn.execute("SELECT 1 FROM decisions WHERE tags<>'' LIMIT 1").fetchone())
+    fulltext = (any(row[1] == "tags" for row in conn.execute("PRAGMA table_info(stage2_decisions)"))
+                and conn.execute("SELECT 1 FROM stage2_decisions WHERE tags<>'' LIMIT 1").fetchone())
+    if dry_run:
+        if screen or fulltext or clear_legacy_undo_tags(conn, dry_run=True):
+            return 1
+        return _clear_legacy_title_review_tags(conn, dry_run=True)
+    changed = 0
+    if screen or fulltext:
+        # 票据和批量预览对每次 UPDATE 都递增，即使判定完全相同。仅在当前
+        # 连接执行这两条固定 UPDATE 的期间关闭触发器，库内的 DDL 原样保留。
+        flag = getattr(sqlite3, "SQLITE_DBCONFIG_ENABLE_TRIGGER", None)
+        if flag is None or not hasattr(conn, "setconfig"):
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='trigger' "
+                            "AND tbl_name IN ('decisions','stage2_decisions') LIMIT 1").fetchone():
+                raise sqlite3.OperationalError("Decision tag migration requires Python 3.12")
+            enabled = False
+        else:
+            enabled = conn.getconfig(flag)
+        try:
+            if enabled:
+                conn.setconfig(flag, False)
+            if screen:
+                changed += conn.execute("UPDATE decisions SET tags='' WHERE tags<>''").rowcount
+            if fulltext:
+                changed += conn.execute("UPDATE stage2_decisions SET tags='' WHERE tags<>''").rowcount
+        finally:
+            if enabled:
+                conn.setconfig(flag, True)
+    return changed + clear_legacy_undo_tags(conn) + _clear_legacy_title_review_tags(conn)
+
+
+def migrate_legacy_decision_tags(db_path: StrPath) -> None:
+    """在工作流首次可写升级时备份并清理当前用户的旧标签。"""
+    from coscreen import legacy_tags, research_trace, review_workflow
+
+    path = Path(db_path)
+    if not path.is_file():
+        return
+    with closing(review_workflow.connect(path)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not review_workflow.has_table(conn, "workflow_migrations") or conn.execute(
+                "SELECT 1 FROM workflow_migrations WHERE version=?",
+                (LEGACY_DECISION_TAGS_VERSION,)).fetchone():
+            return
+        if (clear_legacy_decision_tags(conn, dry_run=True)
+                or legacy_tags.clean_private_history(conn, dry_run=True)):
+            # 独立只读连接的在线备份包含 WAL。校验失败会中止升级并保留旧版。
+            if not research_trace._backup_before_schema_migration(conn, "retired-tags-v21"):
+                raise sqlite3.DatabaseError("Missing backup for decision tag migration")
+            clear_legacy_decision_tags(conn)
+            legacy_tags.clean_private_history(conn)
+        conn.execute("INSERT INTO workflow_migrations(version,applied_at) VALUES(?,datetime('now'))",
+                     (LEGACY_DECISION_TAGS_VERSION,))
 
 
 def _upsert_decision_head(table: str) -> str:
@@ -344,38 +406,28 @@ def _upsert_decision_head(table: str) -> str:
     return (
         f"INSERT INTO {table} "
         "(zotero_key, decision, exclusion_reason, notes, tags, screened_at, updated_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?) "
+        "VALUES (?, ?, ?, ?, '', ?, ?) "
         f"ON CONFLICT(zotero_key) DO UPDATE SET "
         "decision=excluded.decision, "
         "exclusion_reason=excluded.exclusion_reason, "
-        "notes=excluded.notes, "
+        "notes=excluded.notes, tags='', "
     )
 
 
-def upsert_decision_sql(
-    table: str, *, keep_tags: bool, keep_screened_at: bool
-) -> str:
-    """按 表名 / tags / screened_at 的保留语义拼装 upsert SQL（仅固定字面量）。
-
-    供初筛（decisions）与复筛（stage2_decisions，SPEC §14）共用；两表字段
-    完全同构，语义差异只体现在调用方的时间戳/标签传值上。
-    """
-    tags_clause = f"tags={table}.tags" if keep_tags else "tags=excluded.tags"
+def upsert_decision_sql(table: str, *, keep_screened_at: bool) -> str:
+    """初筛和复筛共用的决定写入语句。旧标签列固定为空。"""
     screened_clause = (
         f"screened_at={table}.screened_at" if keep_screened_at
         else "screened_at=excluded.screened_at"
     )
     return (
         f"{_upsert_decision_head(table)}"
-        f"{tags_clause}, {screened_clause}, updated_at=excluded.updated_at"
+        f"{screened_clause}, updated_at=excluded.updated_at"
     )
 
 
-def _upsert_decision_sql(*, keep_tags: bool, keep_screened_at: bool) -> str:
-    """初筛 decisions 表的 upsert SQL（保持原签名，委托给表名参数化版本）。"""
-    return upsert_decision_sql(
-        "decisions", keep_tags=keep_tags, keep_screened_at=keep_screened_at
-    )
+def _upsert_decision_sql(*, keep_screened_at: bool) -> str:
+    return upsert_decision_sql("decisions", keep_screened_at=keep_screened_at)
 
 
 @dataclass
@@ -1934,6 +1986,56 @@ def title_duplicate_review_progress(db_path: StrPath) -> dict:
             "not_duplicate_groups": int(rejected or 0)}
 
 
+def _title_snapshot_tag_positions(conn: sqlite3.Connection) -> dict[str, tuple[int, int]]:
+    # 同题复核曾用 SELECT * 保存整行。旧库 ALTER TABLE 补的标签列在末尾，
+    # 新库则位于 notes 后，按各表实际布局识别，不能把时间戳当作标签。
+    columns = {
+        "screening": [r[1] for r in conn.execute("PRAGMA table_info(decisions)")],
+        "fulltext_decisions": [r[1] for r in conn.execute("PRAGMA table_info(stage2_decisions)")],
+    }
+    return {key: (names.index("tags"), len(names))
+            for key, names in columns.items() if "tags" in names}
+
+
+def _clear_title_decision_tags(state: dict, positions: dict[str, tuple[int, int]]) -> bool:
+    changed = False
+    for key, (index, width) in positions.items():
+        for row in state.get(key, ()):
+            if isinstance(row, list) and len(row) == width and row[index] != "":
+                row[index] = ""
+                changed = True
+    return changed
+
+
+def _clear_legacy_title_review_tags(conn: sqlite3.Connection, *, dry_run: bool = False) -> int:
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                        "AND name='title_duplicate_undo'").fetchone():
+        return 0
+    positions = _title_snapshot_tag_positions(conn)
+    changed = 0
+    for seq, before, after in conn.execute(
+            "SELECT seq,before_json,after_json FROM title_duplicate_undo ORDER BY seq"):
+        values = []
+        for raw in (before, after):
+            try:
+                state = json.loads(raw)
+            except (ValueError, TypeError) as exc:
+                raise sqlite3.DatabaseError("Invalid duplicate review snapshot") from exc
+            if not isinstance(state, dict):
+                raise sqlite3.DatabaseError("Invalid duplicate review snapshot")
+            if _clear_title_decision_tags(state, positions):
+                if dry_run:
+                    return 1
+                values.append(json.dumps(state, ensure_ascii=False))
+            else:
+                values.append(raw)
+        if values != [before, after]:
+            changed += conn.execute(
+                "UPDATE title_duplicate_undo SET before_json=?,after_json=? WHERE seq=?",
+                (*values, seq)).rowcount
+    return changed
+
+
 def _title_review_snapshot(conn: sqlite3.Connection, review_id: str) -> dict:
     row = conn.execute(
         "SELECT status,keeper_key,decision_by,updated_at,members_json FROM title_duplicate_reviews WHERE review_id=?",
@@ -1942,7 +2044,7 @@ def _title_review_snapshot(conn: sqlite3.Connection, review_id: str) -> dict:
     if row is None:
         return {}
     keys = sorted({m["zotero_key"] for m in json.loads(row[4])})
-    return {"review": list(row), "articles": [list(conn.execute(
+    snapshot = {"review": list(row), "articles": [list(conn.execute(
         "SELECT zotero_key,is_duplicate_of,content_hash FROM articles WHERE zotero_key=?", (key,)
     ).fetchone()) for key in keys], "metadata": [list(conn.execute(
         "SELECT * FROM articles WHERE zotero_key=?", (key,)
@@ -1951,6 +2053,8 @@ def _title_review_snapshot(conn: sqlite3.Connection, review_id: str) -> dict:
     ).fetchall()], "screening": [list(r) for key in keys for r in conn.execute(
         "SELECT * FROM decisions WHERE zotero_key=?", (key,)
     ).fetchall()]}
+    _clear_title_decision_tags(snapshot, _title_snapshot_tag_positions(conn))
+    return snapshot
 
 
 def _title_duplicate_undo_entry(conn: sqlite3.Connection, actor: str) -> tuple | None:
@@ -1961,7 +2065,11 @@ def _title_duplicate_undo_entry(conn: sqlite3.Connection, actor: str) -> tuple |
     ).fetchone()
     if entry is None:
         return None
-    return entry[0], entry[1], json.loads(entry[2]), json.loads(entry[3])
+    before, after = json.loads(entry[2]), json.loads(entry[3])
+    positions = _title_snapshot_tag_positions(conn)
+    _clear_title_decision_tags(before, positions)
+    _clear_title_decision_tags(after, positions)
+    return entry[0], entry[1], before, after
 
 
 def title_duplicate_undo_available(db_path: StrPath, actor: str) -> bool:
@@ -2203,8 +2311,7 @@ def save_decision(
     """保存/更新一条筛选决策（upsert）。decision 必须是 config.DECISIONS 之一。
 
     screened_at 记录首次筛选时间，更新时保留；updated_at 每次写入均刷新。
-    tags（SPEC §6bis，逗号分隔自由文本）：传 None（缺省）时更新**保留原值**、
-    首次插入存空串；传字符串（含空串，用于显式清空）时整体覆盖。
+    tags 仅兼容旧调用，传入的值一律忽略。
     zotero_key 不存在时因外键约束抛 sqlite3.IntegrityError。
 
     S2-A1 借用写（``conn`` 给定）：任何 SQL 前先核类型与活动事务
@@ -2223,17 +2330,15 @@ def save_decision(
     # 自愈迁移**之前**（standalone 与 borrowed 同点位；迁移耗时不得漂移
     # screened_at/updated_at 时钟），由 wrapper 计算后传入共用体。
     now = _now()
-    sql = _upsert_decision_sql(
-        keep_tags=tags is None, keep_screened_at=True
-    )
+    sql = _upsert_decision_sql(keep_screened_at=True)
     if conn is not None:
         _require_borrowed_write_conn(conn)
         return _save_decision_in_conn(
-            conn, zotero_key, decision, exclusion_reason, notes, tags,
+            conn, zotero_key, decision, exclusion_reason, notes,
             trace_context, now, sql, criteria_reference, criterion_provided, prepared=True)
     with closing(_connect(db_path)) as own, own:
         return _save_decision_in_conn(
-            own, zotero_key, decision, exclusion_reason, notes, tags,
+            own, zotero_key, decision, exclusion_reason, notes,
             trace_context, now, sql, criteria_reference, criterion_provided, prepared=False)
 
 
@@ -2243,7 +2348,6 @@ def _save_decision_in_conn(
     decision: str,
     exclusion_reason: str,
     notes: str,
-    tags: str | None,
     trace_context: TraceContext | None,
     now: str,
     sql: str,
@@ -2271,25 +2375,25 @@ def _save_decision_in_conn(
             conn, trace_context, stage="screen", operation="decision_save",
             subject_id=zotero_key,
             payload={"decision": decision, "exclusion_reason": exclusion_reason,
-                     "notes": notes, "tags": {"keep": True} if tags is None else tags,
+                     # Preserve the request digest used by clients that omitted tags.
+                     "notes": notes, "tags": {"keep": True},
                      **({"criteria_reference": criteria_reference} if criterion_provided or criteria_reference is not None else {})},
         )
         if replay:
             return None
         undo_before = snapshot(conn, "screen", zotero_key)
     old = conn.execute(
-        "SELECT decision,exclusion_reason,notes,tags FROM decisions WHERE zotero_key=?",
+        "SELECT decision,exclusion_reason,notes FROM decisions WHERE zotero_key=?",
         (zotero_key,),
     ).fetchone()
-    before = ({"decision": old[0], "exclusion_reason": old[1] or "", "notes": old[2] or "",
-               "tags": old[3] or ""} if old else None)
+    before = ({"decision": old[0], "exclusion_reason": old[1] or "", "notes": old[2] or ""}
+              if old else None)
     after = {
         "decision": decision, "exclusion_reason": exclusion_reason or "", "notes": notes or "",
-        "tags": (tags if tags is not None else (old[3] if old else "")) or "",
     }
     conn.execute(
         sql,
-        (zotero_key, decision, exclusion_reason, notes, tags or "", now, now),
+        (zotero_key, decision, exclusion_reason, notes, now, now),
     )
     if criterion_provided or criteria_reference is not None or not old or old[0] != decision or (old[1] or '') != (exclusion_reason or ''):
         _set_decision_criterion(conn, 'decision_criteria', zotero_key, criteria_reference)
@@ -2323,18 +2427,14 @@ def restore_decision(
 
     与 save_decision 的区别：screened_at 以传入值为准（保持首次筛选时间），
     缺省时才取当前时间；updated_at 始终取当前时间（回导也是一次显式写入）。
-    tags 语义与 save_decision 一致：None（缺省）保留原值、首次插入存空串；
-    传字符串（含空串）整体覆盖（回导路径始终显式传值：7 列新文件原样还原、
-    6 列旧文件按 "" 处理，见 SPEC §6bis）。
+    忽略旧文件的自由文本标签。
     """
     if decision not in config.DECISIONS:
         raise ValueError(
             f"非法 decision: {decision!r}，必须为 {config.DECISIONS} 之一"
         )
     stamp = screened_at if screened_at else _now()
-    sql = _upsert_decision_sql(
-        keep_tags=tags is None, keep_screened_at=False
-    )
+    sql = _upsert_decision_sql(keep_screened_at=False)
     with closing(_connect(db_path)) as conn, conn:
         if trace_context is not None:
             from coscreen.research_trace import begin_capture_transaction, begin_write_request
@@ -2344,24 +2444,23 @@ def restore_decision(
                 conn, trace_context, stage="screen", operation="decision_restore",
                 subject_id=zotero_key,
                 payload={"decision": decision, "exclusion_reason": exclusion_reason,
-                         "notes": notes, "tags": {"keep": True} if tags is None else tags,
+                         "notes": notes, "tags": {"keep": True},
                          "screened_at": stamp},
             )
             if replay:
                 return None
         old = conn.execute(
-            "SELECT decision,exclusion_reason,notes,tags FROM decisions WHERE zotero_key=?",
+            "SELECT decision,exclusion_reason,notes FROM decisions WHERE zotero_key=?",
             (zotero_key,),
         ).fetchone()
-        before = ({"decision": old[0], "exclusion_reason": old[1] or "", "notes": old[2] or "",
-                   "tags": old[3] or ""} if old else None)
+        before = ({"decision": old[0], "exclusion_reason": old[1] or "", "notes": old[2] or ""}
+                  if old else None)
         after = {
             "decision": decision, "exclusion_reason": exclusion_reason or "", "notes": notes or "",
-            "tags": (tags if tags is not None else (old[3] if old else "")) or "",
         }
         conn.execute(
             sql,
-            (zotero_key, decision, exclusion_reason, notes, tags or "", stamp, _now()),
+            (zotero_key, decision, exclusion_reason, notes, stamp, _now()),
         )
         if trace_context is not None:
             from coscreen.research_trace import capture_event
@@ -2388,10 +2487,9 @@ def restore_decisions(
     - decision 值与 zotero_key 在库性在写入前对整批校验，任一行非法即
       整批 ValueError——不留部分导入的非原子状态；
     - 单条连接 + 单事务（此前逐行各开一条连接，N 条决策 O(N) 次连接与提交）；
-    - 行字段语义同 restore_decision（tags/screened_at 显式覆盖），空
-      zotero_key 行跳过；返回写入条数。
+    - 同 restore_decision 一样只恢复决定，忽略旧标签。跳过空 zotero_key。
     """
-    prepared: list[tuple[str, str, str, str, str, str | None]] = []
+    prepared: list[tuple[str, str, str, str, str | None]] = []
     for row in rows:
         key = (row.get("zotero_key") or "").strip()
         decision = row.get("decision") or ""
@@ -2405,13 +2503,12 @@ def restore_decisions(
             key, decision,
             row.get("exclusion_reason") or "",
             row.get("notes") or "",
-            row.get("tags") or "",
             row.get("screened_at") or None,
         ))
     if not prepared:
         return 0
     now = _now()
-    sql = _upsert_decision_sql(keep_tags=False, keep_screened_at=False)
+    sql = _upsert_decision_sql(keep_screened_at=False)
     with closing(_connect(db_path)) as conn, conn:
         if trace_context is not None:
             from coscreen.research_trace import begin_capture_transaction, begin_write_request
@@ -2421,9 +2518,9 @@ def restore_decisions(
                 conn, trace_context, stage="screen", operation="decision_restore_batch",
                 subject_id="batch",
                 payload=[{"zotero_key": key, "decision": decision,
-                          "exclusion_reason": reason, "notes": notes, "tags": tags,
+                          "exclusion_reason": reason, "notes": notes, "tags": "",
                           "screened_at": screened_at}
-                         for key, decision, reason, notes, tags, screened_at in prepared],
+                         for key, decision, reason, notes, screened_at in prepared],
             )
             if replay:
                 return int(result)
@@ -2443,26 +2540,26 @@ def restore_decisions(
         if not recording:
             conn.executemany(
                 sql,
-                [(key, decision, reason, notes, tags,
+                [(key, decision, reason, notes,
                   screened_at if screened_at else now, now)
-                 for key, decision, reason, notes, tags, screened_at in prepared],
+                 for key, decision, reason, notes, screened_at in prepared],
             )
         else:
             from coscreen.research_trace import capture_event
 
             # Read each old row immediately before its upsert so duplicate keys in
             # one imported batch form the same before/after chain as the writes.
-            for key, decision, reason, notes, tags, screened_at in prepared:
+            for key, decision, reason, notes, screened_at in prepared:
                 old = conn.execute(
-                    "SELECT decision,exclusion_reason,notes,tags FROM decisions WHERE zotero_key=?",
+                    "SELECT decision,exclusion_reason,notes FROM decisions WHERE zotero_key=?",
                     (key,),
                 ).fetchone()
-                before = ({"decision": old[0], "exclusion_reason": old[1] or "", "notes": old[2] or "",
-                           "tags": old[3] or ""} if old else None)
-                after = {"decision": decision, "exclusion_reason": reason, "notes": notes, "tags": tags}
+                before = ({"decision": old[0], "exclusion_reason": old[1] or "", "notes": old[2] or ""}
+                          if old else None)
+                after = {"decision": decision, "exclusion_reason": reason, "notes": notes}
                 conn.execute(
                     sql,
-                    (key, decision, reason, notes, tags,
+                    (key, decision, reason, notes,
                      screened_at if screened_at else now, now),
                 )
                 capture_event(
@@ -2481,7 +2578,7 @@ def restore_decisions(
 def get_decision(db_path: StrPath, zotero_key: str) -> dict | None:
     with closing(_connect(db_path)) as conn:
         row = conn.execute(
-            "SELECT zotero_key, decision, exclusion_reason, notes, tags, screened_at, "
+            "SELECT zotero_key, decision, exclusion_reason, notes, screened_at, "
             "updated_at FROM decisions WHERE zotero_key = ?",
             (zotero_key,),
         ).fetchone()
@@ -2491,15 +2588,12 @@ def get_decision(db_path: StrPath, zotero_key: str) -> dict | None:
 
 
 def list_decisions(db_path: StrPath) -> list[dict]:
-    """列出全部决策（按文献导入顺序）；仅含导出所需的 6 个字段（含 tags）。"""
-    cols = (
-        "zotero_key", "decision", "exclusion_reason", "notes", "tags",
-        "screened_at",
-    )
+    """按文献导入顺序列出全部决策。"""
+    cols = _DECISION_COLUMNS[:-1]
     with closing(_connect(db_path)) as conn:
         rows = conn.execute(
             "SELECT d.zotero_key, d.decision, d.exclusion_reason, d.notes, "
-            "d.tags, d.screened_at "
+            "d.screened_at "
             "FROM decisions d "
             "LEFT JOIN articles a ON a.zotero_key = d.zotero_key "
             "ORDER BY a.import_order, d.zotero_key"

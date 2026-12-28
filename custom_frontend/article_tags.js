@@ -31,14 +31,22 @@
   // The arbitration inspector undoes only changes made on the displayed reference.
   // Replace the map on a context switch so late replies cannot populate a new task.
   let tagHistory = new Map();
+  // Removing an inactive tag is allowed. Its inverse would be a forbidden addition.
+  function canRestore(change) {
+    return !change?.undo.add?.length || change.undo.add.every(id =>
+      activeGroups().some(group => group.tags.some(tag => tag.active && tag.tag_id === id)));
+  }
   function updateUndo(state) {
     if (state.page !== 'arbitration') {
+      if (!canRestore(lastChange)) lastChange = null;
       state.undo.hidden = lastChange?.page !== state.page;
-      state.undo.disabled = state.busy > 0;
+      state.undo.disabled = state.busy > 0 || state.failed;
       return;
     }
+    const history = tagHistory.get(state.key);
+    while (history?.length && !canRestore(history.at(-1))) history.pop();
     state.undo.hidden = false;
-    state.undo.disabled = state.busy > 0 || state.failed || !tagHistory.get(state.key)?.length;
+    state.undo.disabled = state.busy > 0 || state.failed || !history?.length;
   }
   const tagsPath = () => taskApi() + '/article-tags';
   const scopeNow = () => JSON.stringify([S.user?.user_id || '', S.task?.task_id || '']);
@@ -47,21 +55,28 @@
   /* The groups of the open task and the signed-in reader. A minute after they were read they are
      read again on the next card (another window may have added a group); a read that fails leaves
      what was read before. A first read that fails answers null: nothing shows. */
-  function definitionsFor() {
+  function definitionsFor(force = false) {
     const scope = scopeNow();
     /* No task open: there are no groups to read (the page asks nothing of a task that is not there). */
     if (!S.task) return Promise.resolve(null);
-    if (definitions?.scope === scope && Date.now() - definitions.at < definitionsAfter) return Promise.resolve(definitions);
-    if (definitionsFlight?.scope === scope) return definitionsFlight.promise;
+    if (!force && definitions?.scope === scope && Date.now() - definitions.at < definitionsAfter) return Promise.resolve(definitions);
+    if (!force && definitionsFlight?.scope === scope) return definitionsFlight.promise;
     const flight = {scope};
     flight.promise = api(tagsPath() + '/definitions').then(result => {
+      if (flight !== definitionsFlight) return null;
       if (flight.scope === scopeNow()) {
+        const previous = definitions;
         definitions = {scope, groups: Array.isArray(result.groups) ? result.groups : [],
           canManage: result.can_manage === true, at: Date.now()};
+        panelEntries();
+        if (!force && previous?.scope === scope && JSON.stringify(previous.groups) !== JSON.stringify(definitions.groups)) {
+          notifyDefinitions();
+        }
       }
       return definitions?.scope === scope ? definitions : null;
     }, () => {
-      if (definitions?.scope !== scope) return null;
+      if (flight !== definitionsFlight || definitions?.scope !== scope) return null;
+      if (force) { definitions.at = 0; return null; }
       definitions.at = Date.now();
       return definitions;
     }).finally(() => { if (definitionsFlight === flight) definitionsFlight = null; });
@@ -153,7 +168,7 @@
     const carries = group => group.tags.some(tag => state.marks.has(tag.tag_id));
     return (definitions?.groups || [])
       .filter(group => (group.active && group.tags.some(tag => tag.active)) || carries(group))
-      .map(group => [group, group.tags.filter(tag => tag.active || state.marks.has(tag.tag_id))]);
+      .map(group => [group, group.tags.filter(tag => (group.active && tag.active) || state.marks.has(tag.tag_id))]);
   }
   const viewOf = (tag, group) => ({...tag, group_name: group.name, group_active: group.active});
 
@@ -233,6 +248,8 @@
     cap(state);
     paintPicked(state);
     panelEntries();
+    if (!state.busy && !state.failed && !state.groups.children.length &&
+        (state.page === 'arbitration' || !canManage())) state.node.remove();
   }
 
   /* Who may manage the groups of the open task: what the server said with the groups. Off, unread
@@ -250,6 +267,7 @@
       const panel = document.getElementById('rf-reading-conditions-' + page);
       if (!panel) continue;
       let line = panel.querySelector(':scope > .rf-reading-tag-manage');
+      if (!line && (!switchedOn || !definitions)) continue;
       if (!line) {
         const button = el('button', {type: 'button', class: 'btn b-out sm rf-tags-manage', text: T('管理标签组')});
         button.addEventListener('click', () => window.RFArticleTagsManage?.open?.());
@@ -268,8 +286,6 @@
       if (!state.key) continue;
       if (state.node.isConnected && !state.node.hidden) {
         sync(state);
-        if (!state.failed && !state.groups.children.length &&
-            (state.page === 'arbitration' || !canManage())) state.node.remove();
       } else if (rowsOf(state).length && hostOf(state.page)?.isConnected) showCard(state.page, state.article, {readOnly: state.readOnly});
     }
     panelEntries();
@@ -291,6 +307,19 @@
     if (picked?.classList.contains('rf-tags-picked')) picked.hidden = true;
   }
 
+  // A replacement record can fail to load before showCard is called. Retire the
+  // previous record and its pending reads as soon as navigation starts.
+  function clearCard(page) {
+    const state = blocks.get(page);
+    if (!state) return;
+    state.ticket++;
+    state.key = '';
+    state.article = null;
+    state.marks.clear();
+    hide(state);
+    state.node.remove();
+  }
+
   /* What the page asks for when it draws a report: the block under the abstract (or above the
      decision row of the full-text page) with this report's tags. ``readOnly``: a report the reader
      may no longer change (its arbitration is in effect) gets no block with boxes, only the line
@@ -298,13 +327,12 @@
   async function showCard(page, article, {readOnly = false} = {}) {
     if (!pages.includes(page)) return;
     const state = block(page), host = hostOf(page);
-    state.node.remove();
+    clearCard(page);
     if (!host) return;
-    const ticket = ++state.ticket, key = article?.zotero_key || '';
+    const ticket = state.ticket, key = article?.zotero_key || '';
     Object.assign(state, {key, article, marks: new Set(), failed: false, readOnly});
     state.status.hidden = true;
     state.status.textContent = '';
-    hide(state);
     /* Off, or no report on show: nothing of the tags is in the page. */
     if (!switchedOn || !key) return;
     const place = () => {
@@ -322,9 +350,10 @@
       return;
     }
     let marks;
+    const awaiting = state.marks;
     try { marks = (await api(tagsPath() + '/marks/' + encodeURIComponent(key))).tags; }
     catch (error) {
-      if (readOnly || !place()) return;
+      if (readOnly || awaiting !== state.marks || !place()) return;
       build(state);
       state.failed = true;
       state.status.textContent = error.message;
@@ -332,7 +361,7 @@
       sync(state);
       return;
     }
-    if (!place()) return;
+    if (awaiting !== state.marks || !place()) return;
     state.marks = new Set((Array.isArray(marks) ? marks : []).map(tag => tag.tag_id));
     if (readOnly) { panelEntries(); paintPicked(state); return; }
     if (!rowsOf(state).length && !showManager) { state.node.remove(); return; }
@@ -366,44 +395,55 @@
   /* One change of one report. The box shows the tick at once; the server's answer is what counts:
      on a refusal the tick goes back and the block says why. */
   function send(state, key, body, {rollback, undoed} = {}) {
-    const history = state.page === 'arbitration' ? tagHistory : null;
+    const owner = tagHistory;
+    const history = state.page === 'arbitration' ? owner : null;
     const path = tagsPath() + '/marks/' + encodeURIComponent(key);
     state.busy++;
     sync(state);
     state.chain = state.chain.then(async () => {
       try {
-        if (history && history !== tagHistory) return;
+        if (owner !== tagHistory) return;
         const result = await api(path, {method: 'PUT', body});
-        if (history && history !== tagHistory) return;
+        if (owner !== tagHistory) return;
         const change = {page:state.page, key, undo:result.undo};
         if (undoed) {
-          if (history) history.get(key)?.pop();
-          else lastChange = null;
-        } else if (result.undo?.add?.length || result.undo?.remove?.length) {
           if (history) {
+            const stack = history.get(key);
+            if (stack?.at(-1) === undoed) stack.pop();
+          } else lastChange = null;
+        } else if (result.undo?.add?.length || result.undo?.remove?.length) {
+          if (history && canRestore(change)) {
             const stack = history.get(key) || [];
             stack.push(change);
             if (stack.length > 20) stack.shift();
             history.set(key, stack);
-          } else lastChange = change;
+          } else if (!history) lastChange = canRestore(change) ? change : null;
         }
         settle(state, key, result.after?.tag_ids || []);
       } catch (error) {
-        if (history && history !== tagHistory) return;
-        if (undoed && !history) lastChange = undoed;
-        if (error.errorCode === 'article_tags_tag_unavailable') reread();
+        if (owner !== tagHistory) return;
+        const unavailable = error.errorCode === 'article_tags_tag_unavailable';
+        if (undoed && !history && !unavailable) lastChange = undoed;
+        if (unavailable) {
+          const stack = history?.get(key);
+          if (undoed && stack?.at(-1) === undoed) stack.pop();
+          reread();
+        }
         if (state.key !== key) return;
         rollback?.();
         state.status.textContent = (rollback ? T('标签没有保存，已改回原来的样子。') + ' ' : '') + refusal(error, state.page);
         state.status.hidden = false;
       } finally {
         state.busy--;
-        if (state.key === key && (!history || history === tagHistory)) sync(state); else syncMoved(state);
+        if (owner === tagHistory) {
+          if (state.key === key && !state.readOnly) sync(state); else syncMoved(state);
+        }
       }
     });
   }
 
   function toggle(state, group, tag, checked) {
+    if (!state.key || !state.node.isConnected || state.node.hidden || state.failed || state.readOnly) return;
     /* A tag that is out of use can only be taken off this report, never put on. */
     if (checked && !isOn(viewOf(tag, group))) { sync(state); return; }
     const add = [], remove = [];
@@ -420,7 +460,7 @@
   function undoLast(state) {
     const inspector = state.page === 'arbitration';
     const change = inspector ? tagHistory.get(state.key)?.at(-1) : lastChange;
-    if (!change || change.page !== state.page || state.busy || state.failed) return;
+    if (!state.key || state.node.hidden || !change || change.page !== state.page || state.busy || state.failed) return;
     if (inspector) {
       state.groups.hidden = false;
       state.caption.setAttribute('aria-expanded', 'true');
@@ -480,27 +520,32 @@
   /* "Export the tags" under the export buttons of the decisions: off every time the page is
      opened, and on show only while the switch is on. Ticked, the decisions export asks the server
      for the tags of the reader (what the file then holds is the server's business). */
-  let exportTags = false;
+  const exportTags = new Set();
   function exportOption() {
-    const anchor = document.getElementById('dlDecisions')?.parentElement;
-    let label = document.getElementById('rf-tags-export');
-    if (!label && anchor) {
-      const box = el('input', {type: 'checkbox'});
-      box.addEventListener('change', () => { exportTags = box.checked; });
-      label = el('label', {class: 'rf-tags-export', id: 'rf-tags-export'}, box, el('span', {}));
-      anchor.after(label);
-    }
-    if (label) {
+    for (const [stage, button, id] of [
+      ['screen', 'dlDecisions', 'rf-tags-export'],
+      ['fulltext', 'dlDecisions2', 'rf-tags-export-fulltext']
+    ]) {
+      const anchor = document.getElementById(button)?.parentElement;
+      let label = document.getElementById(id);
+      if (!label && anchor) {
+        const box = el('input', {type: 'checkbox'});
+        box.addEventListener('change', () => {
+          if (box.checked && switchedOn) exportTags.add(stage);
+          else exportTags.delete(stage);
+        });
+        label = el('label', {class: 'rf-tags-export', id}, box, el('span', {}));
+        anchor.after(label);
+      }
+      if (!label) continue;
       label.lastElementChild.textContent = T('同时导出本人添加的文献标签');
-      /* The switch went off in between: the tick is gone, as the option was. */
-      label.querySelector('input').checked = exportTags;
+      label.querySelector('input').checked = exportTags.has(stage);
       label.hidden = !switchedOn;
     }
-    return label || null;
   }
   /* What the decisions export asks in addition: nothing unless the option is ticked. */
-  function exportQuery() {
-    return exportTags && switchedOn ? (typeof scrQ === 'function' && scrQ() ? '&' : '?') + 'with_tags=true' : '';
+  function exportQuery(stage = 'screen') {
+    return exportTags.has(stage) && switchedOn ? (typeof scrQ === 'function' && scrQ() ? '&' : '?') + 'with_tags=true' : '';
   }
 
   /* ---- The rows of the list ----
@@ -541,7 +586,7 @@
     if (!switchedOn) return;
     const pending = articles.filter(article => article.zotero_key && !Array.isArray(article.articleTags));
     if (!pending.length) return;
-    if (!await definitionsFor()) return;
+    if (!await definitionsFor() || listed.get(page) !== articles) return;
     /* A task that never had a tag group has nothing to read, as with the tags of the card. */
     if (!(definitions?.groups || []).length) return;
     for (let at = 0; at < pending.length; at += 200) {
@@ -552,7 +597,9 @@
           body: {zotero_keys: part.map(article => article.zotero_key)}});
         /* Another list took the place of this one while the server answered: that one reads for itself. */
         if (listed.get(page) !== articles) return;
-        for (const article of part) article.articleTags = describe(result.marks?.[article.zotero_key] || []);
+        for (const article of part) {
+          if (!Array.isArray(article.articleTags)) article.articleTags = describe(result.marks?.[article.zotero_key] || []);
+        }
       } catch (_) { /* The rows show no tags this time; the next draw asks again. */ }
     }
     if (listed.get(page) === articles) window.RFReadingWorkspace?.tagsListed?.(page);
@@ -590,20 +637,27 @@
   }
 
   async function readUnread() {
+    const owner = tagHistory;
     const jobs = [...unread];
     unread.clear();
-    for (const [page, bucket] of jobs) {
+    for (const [, bucket] of jobs) {
       const reports = [...bucket];
-      try {
-        /* readOnly：这是一次只读（用 POST 只是因为键放不进地址），页面不把它算成「正在保存」。 */
-        const result = await api(tagsPath() + '/marks/keyed', {method: 'POST', readOnly: true,
-          body: {zotero_keys: reports.slice(0, 200).map(article => article.zotero_key)}});
-        for (const article of reports) {
-          article.articleTags = describe(result.marks?.[article.zotero_key] || []);
-          const item = rowOf.get(article);
-          if (item?.isConnected) drawRow(item, article.articleTags);
-        }
-      } catch (_) { /* The rows show no tags this time; the next draw asks again. */ }
+      for (let at = 0; at < reports.length; at += 200) {
+        if (owner !== tagHistory) return;
+        const part = reports.slice(at, at + 200);
+        try {
+          /* readOnly：这是一次只读（用 POST 只是因为键放不进地址），页面不把它算成「正在保存」。 */
+          const result = await api(tagsPath() + '/marks/keyed', {method: 'POST', readOnly: true,
+            body: {zotero_keys: part.map(article => article.zotero_key)}});
+          if (owner !== tagHistory) return;
+          for (const article of part) {
+            if (Array.isArray(article.articleTags)) continue; // a newer save already populated the row
+            article.articleTags = describe(result.marks?.[article.zotero_key] || []);
+            const item = rowOf.get(article);
+            if (item?.isConnected) drawRow(item, article.articleTags);
+          }
+        } catch (_) { /* The rows show no tags this time; the next draw asks again. */ }
+      }
     }
   }
 
@@ -620,15 +674,38 @@
     exportOption();
   }
 
+  function notifyDefinitions() {
+    for (const [page, articles] of listed) {
+      for (const article of articles) if (Array.isArray(article.articleTags)) article.articleTags = describe(article.articleTags);
+      listTags(page, articles);
+    }
+    for (const page of pages) window.RFReadingWorkspace?.tagsRedefined?.(page);
+  }
+
+  function resetScope() {
+    lastChange = null;
+    tagHistory = new Map();
+    definitions = definitionsFlight = null;
+    clearTimeout(unreadTimer);
+    unread.clear();
+    listed.clear();
+    listing.clear();
+    for (const page of blocks.keys()) clearCard(page);
+    blocks.clear();
+    exportTags.clear();
+    exportOption();
+    panelEntries();
+  }
+
   window.RFArticleTags = {
     /* The server's switch, read once when the app is entered; off, unreadable or an older server: off. */
     setSwitch(on) {
       switchedOn = on === true;
-      if (!switchedOn) { exportTags = false; for (const state of blocks.values()) hide(state); }
-      exportOption();
+      if (!switchedOn) resetScope();
+      else exportOption();
     },
     isOn: () => switchedOn,
-    showCard, rowTags, exportQuery, listTags, counted, chips,
+    showCard, clearCard, rowTags, exportQuery, listTags, counted, chips,
     /* The tags the task still has, group by group; null when this page does not know them (the
        switch is off, they could not be read, or another task is open). The filter panel drops a
        remembered condition whose tag or group is out of use before it asks the server. */
@@ -648,20 +725,13 @@
     /* The groups were changed there: read them again at once; the blocks, the panels and the
        lists of the open pages follow. Answers whether they could be read. */
     async refresh() {
-      if (definitions) definitions.at = 0;
-      const fresh = await definitionsFor();
+      const fresh = await definitionsFor(true);
       if (!fresh) return false;
       follow();
-      /* The rows of a list kept in memory keep what they were described as: say them again; a list
-         whose task had no group until now reads the tags of its rows. */
-      for (const articles of listed.values()) {
-        for (const article of articles) if (Array.isArray(article.articleTags)) article.articleTags = describe(article.articleTags);
-      }
-      for (const [page, articles] of listed) listTags(page, articles);
-      for (const page of pages) window.RFReadingWorkspace?.tagsRedefined?.(page);
+      notifyDefinitions();
       return true;
     },
-    scopeChanged() { lastChange = null; tagHistory = new Map(); }
+    scopeChanged: resetScope
   };
   document.addEventListener('reviewflow:language-changed', relabel);
   /* The number of rows a narrow card shows differs from a wide one: measure again after a turn or a resize. */
@@ -670,9 +740,11 @@
     clearTimeout(capTimer);
     capTimer = setTimeout(() => { for (const state of blocks.values()) if (!state.node.hidden) cap(state); }, 120);
   });
-  document.addEventListener('reviewflow:task-context-changed', () => {
-    lastChange = null;
-    tagHistory = new Map();
-    for (const state of blocks.values()) updateUndo(state);
+  document.addEventListener('reviewflow:task-context-changed', resetScope);
+  document.addEventListener('reviewflow:workspace-changed', () => {
+    if (S.page !== 'export' && exportTags.size) {
+      exportTags.clear();
+      exportOption();
+    }
   });
 })();

@@ -964,7 +964,7 @@ def _opinion_from_row(uid: int, library_id: str,
     exclusion_reason = row.get("exclusion_reason") or ""
     notes = row.get("notes") or ""
     source_row = {
-        "tags": row.get("tags") or "",
+        "tags": "",  # v1 seal schema retains an empty compatibility field.
         "screened_at": row.get("screened_at"),
         "updated_at": row.get("updated_at"),
     }

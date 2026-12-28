@@ -396,7 +396,7 @@ test('closing the dialog no longer reloads the page: what was saved is put on th
   assert.deepEqual(Object.keys(page.S.decisions).sort(), ['K1', 'K2', 'K3']);
   assert.deepEqual(JSON.parse(JSON.stringify(page.S.decisions.K2)),
     {zotero_key: 'K2', decision: 'exclude', exclusion_reason: 'Not relevant',
-    reason: 'Not relevant', notes: '', tags: null, criterion: null});
+    reason: 'Not relevant', notes: '', criterion: null});
   assert.deepEqual(page.effects.scope, ['screen'], 'the line "scope: done x / y" is read again once');
   assert.deepEqual(page.effects.undo, ['screen']);
   assert.deepEqual(page.effects.sync, ['screen'], 'the list is drawn again from what the page now holds');
@@ -411,7 +411,7 @@ test('a decision made again with the same decision and reason keeps its criterio
   // decision had when the decision and the reason are both the same, and drops it when either changes.
   const criterion = {version_id: 3, clause_id: '2b', kind: 'exclusion', text: 'Wrong population'};
   const page = await harness({count: 3, ticked: 0, existing: [
-    {zotero_key: 'K1', decision: 'exclude', exclusion_reason: 'Not relevant', notes: '', tags: '', criterion},
+    {zotero_key: 'K1', decision: 'exclude', exclusion_reason: 'Not relevant', notes: '', tags: 'retired', criterion},
     {zotero_key: 'K2', decision: 'exclude', exclusion_reason: 'Wrong design', notes: '', tags: '', criterion},
     {zotero_key: 'K3', decision: 'include', exclusion_reason: '', notes: 'kept', tags: '', criterion},
   ]});
@@ -429,7 +429,7 @@ test('a decision made again with the same decision and reason keeps its criterio
   const plain = value => JSON.parse(JSON.stringify(value));
   assert.deepEqual(plain(page.S.decisions.K1),
     {zotero_key: 'K1', decision: 'exclude', exclusion_reason: 'Not relevant', reason: 'Not relevant',
-      notes: '', tags: '', criterion},
+      notes: '', criterion},
     'the same decision and the same reason: the criterion stays');
   assert.equal(plain(page.S.decisions.K3).criterion, null, 'another decision: the criterion goes');
   assert.equal(plain(page.S.decisions.K3).notes, 'kept');

@@ -9854,18 +9854,6 @@
             "title": "Require Unreviewed",
             "type": "boolean"
           },
-          "tags": {
-            "anyOf": [
-              {
-                "maxLength": 500,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tags"
-          },
           "zotero_key": {
             "maxLength": 300,
             "minLength": 1,

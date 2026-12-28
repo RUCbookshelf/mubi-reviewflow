@@ -695,7 +695,7 @@ class ArticleTagTests(unittest.TestCase):
             design = self.make_group(self.owner, task_id, "研究设计", tags=["RCT", "队列"])
             rct, cohort = (tag["tag_id"] for tag in design["tags"])
             first, second, third, fourth = self.keys(self.owner, task_id, 4)
-            # 老的自由文本 tags 列：保存决定时可以填，界面上一直没用过。
+            # 旧客户端提交自由文本时不影响决定，旧列保持空白。
             self.assertEqual(self.decide(self.owner, task_id, first, tags="old, free text").status_code, 200)
             self.assertEqual(self.decide(self.owner, task_id, second, decision="exclude").status_code, 200)
             path = self.library(task_id, self.owner)
@@ -708,12 +708,40 @@ class ArticleTagTests(unittest.TestCase):
             with read_only(path) as conn:
                 columns = [column[1] for column in conn.execute("PRAGMA table_info(decisions)")]
             self.assertIn("tags", columns)
-            self.assertEqual(dict(zip(columns, before[0]))["tags"], "old, free text")
+            self.assertEqual(dict(zip(columns, before[0]))["tags"], "")
             # 没有标签也能正常纳入 / 排除；带标签的也能。
             self.assertEqual(self.decide(self.owner, task_id, third).status_code, 200)
             self.assertEqual(self.decide(self.owner, task_id, fourth, decision="exclude").status_code, 200)
             self.put_marks(self.owner, task_id, third, add=[rct])
             self.assertEqual(self.decide(self.owner, task_id, third, decision="exclude").status_code, 200)
+
+    def test_legacy_tags_are_ignored_across_decision_routes(self):
+        with self._mode("desktop"):
+            task_id = self.new_task("old-decision-tags")
+            key = self.keys(self.owner, task_id, 1)[0]
+            base = f"/api/tasks/{task_id}"
+            for stage, suffix in (("screen", "/decisions"), ("fulltext", "/stage2/decisions")):
+                body = {"zotero_key": key, "decision": "include", "notes": "keep",
+                        "tags": "obsolete", "expected_policy_version": self.policy_version(task_id)}
+                saved = self.call(self.owner, "POST", base + suffix, json_body=body)
+                self.assertEqual(saved.status_code, 200, saved.text)
+                batch = self.call(self.owner, "POST", base + suffix + "/batch", json_body={
+                    "items": [{"body": body, "request_id": str(uuid.uuid4())}]})
+                self.assertEqual(batch.status_code, 200, batch.text)
+                self.assertTrue(batch.json()["results"][0]["saved"], batch.text)
+                listed = self.call(self.owner, "GET", base + suffix)
+                item = self.call(self.owner, "GET", base + f"/work-items/{stage}/{key}")
+                preview = self.call(self.owner, "POST", base + "/batch-decision-preview",
+                                    json_body={"stage": stage, "keys": [key]})
+                for response in (listed, item, preview):
+                    self.assertEqual(response.status_code, 200, response.text)
+                for row in (listed.json()["decisions"][0], item.json()["saved"],
+                            preview.json()["items"][0]):
+                    self.assertNotIn("tags", row)
+                    self.assertEqual(row["notes"], "keep")
+            with read_only(self.library(task_id, self.owner)) as conn:
+                self.assertEqual(conn.execute("SELECT tags FROM decisions").fetchone()[0], "")
+                self.assertEqual(conn.execute("SELECT tags FROM stage2_decisions").fetchone()[0], "")
 
     def test_personal_trace_records_add_and_remove_and_stops_when_off(self):
         with self._mode("desktop"):

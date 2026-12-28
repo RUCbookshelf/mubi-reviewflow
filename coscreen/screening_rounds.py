@@ -26,7 +26,7 @@ def migrate(db: Path) -> None:
 
 
 def fingerprint(saved: dict | None) -> str:
-    return json.dumps({k:(saved or {}).get(k) for k in ('decision','exclusion_reason','notes','tags','updated_at')},sort_keys=True,ensure_ascii=False)
+    return json.dumps({k:(saved or {}).get(k) for k in ('decision','exclusion_reason','notes','updated_at')},sort_keys=True,ensure_ascii=False)
 
 
 def current(db: Path, saved: dict) -> dict | None:
@@ -37,7 +37,13 @@ def current(db: Path, saved: dict) -> dict | None:
     if not row or row['status']!='active':
         return None
     snapshots=json.loads(row['snapshot_json'])
-    pending=[key for key,baseline in snapshots.items() if not saved.get(key) or fingerprint(saved[key])==baseline]
+    # A read-only member library can still contain pre-upgrade baselines.
+    pending = []
+    for key, baseline in snapshots.items():
+        if isinstance(baseline, str) and '"tags":' in baseline:
+            baseline = fingerprint(json.loads(baseline))
+        if not saved.get(key) or fingerprint(saved[key]) == baseline:
+            pending.append(key)
     return {'id':row['id'],'number':row['round_number'],'source_id':row['source_id'],
             'keys':list(snapshots),'pending_keys':pending,'total':len(snapshots),'completed':len(snapshots)-len(pending)}
 

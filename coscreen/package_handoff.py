@@ -9,7 +9,9 @@ import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from coscreen import coding_evidence
+from coscreen import coding_evidence, db, legacy_tags
+from coscreen import team_flow_receipts as receipts
+from coscreen import team_terminal_facts as facts
 
 
 def _tables(conn: sqlite3.Connection) -> set[str]:
@@ -25,7 +27,11 @@ def _snapshot(path: Path):
         conn.execute("PRAGMA secure_delete=ON")
         with conn:
             conn.execute("BEGIN IMMEDIATE")
-            yield conn, _tables(conn)
+            try:
+                yield conn, _tables(conn)
+            except (facts.TerminalFactsUnavailable, receipts.TeamFlowReceiptUnavailable,
+                    AttributeError, KeyError, TypeError, RecursionError) as exc:
+                raise ValueError("invalid handoff evidence") from exc
         # Also discard deleted content that pre-dates this export, including
         # freelist pages copied by SQLite's backup API.
         conn.execute("VACUUM")
@@ -100,6 +106,91 @@ def _private_state(conn: sqlite3.Connection, tables: set[str]) -> None:
             conn.execute("DELETE FROM pilot_gold WHERE set_id NOT IN (SELECT id FROM pilot_sets)")
         if "pilot_items" in tables:
             conn.execute("DELETE FROM pilot_items WHERE set_id NOT IN (SELECT id FROM pilot_sets)")
+    db.clear_legacy_decision_tags(conn)
+    legacy_tags.clean_private_history(conn)
+
+
+def _collect_handoff_seal_changes(conn: sqlite3.Connection, tables: set[str],
+                                  links: dict[str, str]) -> list[str]:
+    """Index current and superseded seals across all copies before relinking receipts."""
+    if facts.TABLE in tables:
+        facts.clear_handoff_seal_tags_on(conn, links)
+    if receipts.TABLE not in tables:
+        return []
+    receipts._require_prepared(conn)
+    candidates = []
+    for row in conn.execute(receipts._SELECT_RECORD):
+        stored = receipts._record_from_row(row)
+        evidence = stored["payload"]["internal_evidence"]
+        voided = evidence.get("voided_seals", [])
+        if not isinstance(voided, list):
+            raise ValueError("invalid handoff seal history")
+        for old in voided:
+            new = facts.handoff_seal(old)
+            if new is not None:
+                links[old["seal_id"]] = new["seal_id"]
+                links[old["payload_sha256"]] = new["payload_sha256"]
+        if (voided or '"seal_id"' in stored["payload_json"]
+                or '"authoritative_seal_id"' in stored["payload_json"]):
+            candidates.append(stored["receipt_id"])
+    return candidates
+
+
+def _handoff_record_links(payload: dict, links: dict[str, str]) -> None:
+    """Relink only the documented seal references, leaving user-entered text alone."""
+    result = payload["result"]
+    correction = result.get("correction") or {}
+    references = []
+    if isinstance(correction, dict):
+        references.extend((correction.get("previous"), correction.get("in_effect")))
+    for field in ("seals", "kept", "archived", "losers"):
+        if isinstance(result.get(field), list):
+            references.extend(result[field])
+    for item in references:
+        if isinstance(item, dict) and item.get("seal_id") in links:
+            item["seal_id"] = links[item["seal_id"]]
+            if item.get("payload_sha256") in links:
+                item["payload_sha256"] = links[item["payload_sha256"]]
+    if result.get("authoritative_seal_id") in links:
+        result["authoritative_seal_id"] = links[result["authoritative_seal_id"]]
+    # The retirement archive_evidence is a digest-only inventory bound to its
+    # original watermark. Only voided_seals contains copies of the actual votes.
+    for old in payload["internal_evidence"].get("voided_seals", []):
+        new = facts.handoff_seal(old)
+        if new is not None:
+            old.update(new)
+        if old.get("replaced_by") in links:
+            old["replaced_by"] = links[old["replaced_by"]]
+
+
+def _relink_receipts(conn: sqlite3.Connection, candidates: list[str],
+                     links: dict[str, str]) -> None:
+    receipts._require_prepared(conn)
+    for receipt_id in candidates:
+        stored = receipts._record_from_row(receipts._select_by_receipt_id(conn, receipt_id))
+        payload = stored["payload"]
+        _handoff_record_links(payload, links)
+        encoded = receipts._canonical_json(payload)
+        if encoded == stored["payload_json"]:
+            continue
+        # The receipt guard also rejects REPLACE. Scope this exception to a
+        # single update on the private snapshot connection, preserving all DDL.
+        flag = getattr(sqlite3, "SQLITE_DBCONFIG_ENABLE_TRIGGER", None)
+        if flag is None or not hasattr(conn, "setconfig"):
+            raise sqlite3.OperationalError("Team receipt handoff requires Python 3.12")
+        enabled = conn.getconfig(flag)
+        try:
+            conn.setconfig(flag, False)
+            conn.execute("UPDATE main.team_flow_receipts SET payload_json=?, payload_sha256=? "
+                         "WHERE receipt_id=?", (encoded, receipts._sha256_text(encoded), receipt_id))
+        finally:
+            conn.setconfig(flag, enabled)
+        updated = receipts._record_from_row(receipts._select_by_receipt_id(conn, receipt_id))
+        if updated["payload"] != payload:
+            raise ValueError("handoff receipt read-back mismatch")
+        for item in updated["payload"]["internal_evidence"].get("voided_seals", []):
+            if facts.handoff_seal(item) is not None:
+                raise ValueError("handoff receipt retained a private tag")
 
 
 def _retain_submissions(conn: sqlite3.Connection, tables: set[str], source: Path,
@@ -131,11 +222,14 @@ def _retain_submissions(conn: sqlite3.Connection, tables: set[str], source: Path
 def sanitize_snapshots(members: list[tuple[Path, Path]], owner_slug: str | None,
                        shared: list[Path]) -> None:
     owner_path = next((copy for live, copy in members if live.stem == owner_slug), None)
+    links: dict[str, str] = {}
+    candidates: dict[Path, list[str]] = {}
     for live, copy in members:
         if live.resolve() == copy.resolve():
             raise ValueError("A handoff requires a separate snapshot")
         with _snapshot(copy) as (conn, tables):
             _private_state(conn, tables)
+            candidates[copy] = _collect_handoff_seal_changes(conn, tables, links)
             if owner_path is None or owner_path == copy:
                 _retain_submissions(conn, tables, live, conn, copy)
             else:
@@ -147,6 +241,13 @@ def sanitize_snapshots(members: list[tuple[Path, Path]], owner_slug: str | None,
     for path in shared:
         with _snapshot(path) as (conn, tables):
             _private_state(conn, tables)
+            candidates[path] = _collect_handoff_seal_changes(conn, tables, links)
+    # A receipt in one library can refer to a seal held in a different one.
+    if links:
+        for path, ids in candidates.items():
+            if ids:
+                with _snapshot(path) as (conn, _):
+                    _relink_receipts(conn, ids, links)
 
 
 def sanitize_search(path: Path) -> None:

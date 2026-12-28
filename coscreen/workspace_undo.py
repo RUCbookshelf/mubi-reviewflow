@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 STAGES = ("screen", "fulltext", "coding")
 SUBMISSION_EVIDENCE = 'coding_submission_evidence'
-_DECISION_COLUMNS = "decision,exclusion_reason,notes,tags,screened_at,updated_at"
+_DECISION_COLUMNS = ("decision", "exclusion_reason", "notes", "screened_at", "updated_at")
 _TABLES = {"screen": "decisions", "fulltext": "stage2_decisions"}
 # 每篇文章（task+actor+stage+zotero_key）保留的可撤销历史条数；更早条目置
 # superseded（不删除，可追溯，但不再参与比较，也不再可能被恢复）。
@@ -78,16 +78,68 @@ def begin_save(conn: sqlite3.Connection, *, prepared: bool = False) -> None:
 
 
 def _row(conn: sqlite3.Connection, table: str, key: str) -> list | None:
+    # 历史快照的第 4 位是已停用的自由文本标签，保留空位以兼容原有撤销记录。
     # 表名来自模块内固定枚举 _TABLES → 逐条字面量选择（标识符不拼接）。
     if table == "decisions":
         row = conn.execute(
-            "SELECT decision,exclusion_reason,notes,tags,screened_at,updated_at "
+            "SELECT decision,exclusion_reason,notes,'',screened_at,updated_at "
             "FROM decisions WHERE zotero_key=?", (key,)).fetchone()
     else:
         row = conn.execute(
-            "SELECT decision,exclusion_reason,notes,tags,screened_at,updated_at "
+            "SELECT decision,exclusion_reason,notes,'',screened_at,updated_at "
             "FROM stage2_decisions WHERE zotero_key=?", (key,)).fetchone()
     return list(row) if row else None
+
+
+def _without_decision_tags(state: dict) -> dict:
+    """只规范两阶段决定快照中的旧标签，保留所有下游编辑守卫。"""
+    result = state
+    for field in ("record", "fulltext"):
+        row = state.get(field)
+        if isinstance(row, list) and len(row) == 6 and row[3] != "":
+            if result is state:
+                result = state.copy()
+            result[field] = [*row[:3], "", *row[4:]]
+    return result
+
+
+def _decision_payload(row: list | None) -> dict | None:
+    if row is None:
+        return None
+    return dict(zip(_DECISION_COLUMNS, [*row[:3], *row[4:]], strict=True))
+
+
+def clear_legacy_undo_tags(conn: sqlite3.Connection, *, dry_run: bool = False) -> int:
+    """在调用者的升级事务内清理旧快照。预检找到第一处需要备份的记录即返回。"""
+    if not _exists(conn):
+        return 0
+    updated = 0
+    rows = conn.execute(
+        "SELECT id,before_json,after_json FROM workspace_undo "
+        "WHERE stage IN ('screen','fulltext') ORDER BY id")
+    for entry_id, before_json, after_json in rows:
+        values = []
+        changed = False
+        for raw in (before_json, after_json):
+            try:
+                snapshot_data = json.loads(raw)
+            except (ValueError, TypeError) as exc:
+                raise sqlite3.DatabaseError("Invalid screening undo snapshot") from exc
+            if not isinstance(snapshot_data, dict):
+                raise sqlite3.DatabaseError("Invalid screening undo snapshot")
+            cleaned = _without_decision_tags(snapshot_data)
+            if cleaned is snapshot_data:
+                values.append(raw)
+            else:
+                if dry_run:
+                    return 1
+                changed = True
+                values.append(json.dumps(cleaned, ensure_ascii=False))
+        if changed:
+            updated += conn.execute(
+                "UPDATE workspace_undo SET before_json=?,after_json=? WHERE id=?",
+                (*values, entry_id)).rowcount
+    return updated
 
 
 def _criteria_reference(conn: sqlite3.Connection, table: str, key: str) -> str | None:
@@ -253,6 +305,8 @@ def _guard_state(stage: str, state: dict) -> dict:
     coding_values 的 updated_at 是实现细节而非语义状态（同值重存只刷新时间戳
     不构成下游变更）：比较面前后两侧一致剔除；恢复载荷不经过本视图，仍按
     快照原样恢复（含历史时间戳）。"""
+    if stage in _TABLES:
+        state = _without_decision_tags(state)
     view = {}
     for name, value in state.items():
         if stage in _TABLES and name == 'coding' and isinstance(value, list):
@@ -625,6 +679,10 @@ def _undo_in_conn(db: str | Path, conn: sqlite3.Connection, context: TraceContex
         raise ValueError("There is no saved operation to undo.")
     key, before_json, after_json, undone, request_id, superseded = row
     before, after = json.loads(before_json), json.loads(after_json)
+    if stage in _TABLES:
+        # 旧快照也可以直接回放，原来第 4 位的内容不应被写回。
+        before = _without_decision_tags(before)
+        after = _without_decision_tags(after)
     # 每个撤销事件都显式链接回其原始保存条目（与 trace_actions 的
     # "Restorations have an explicit server-assigned link" 契约一致，U3-P6）。
     context = replace(context, source_record_id=f'workspace_undo:{entry_id}')
@@ -664,10 +722,9 @@ def _undo_in_conn(db: str | Path, conn: sqlite3.Connection, context: TraceContex
                         (key, *before["record"]))
                     from coscreen.db import _set_decision_criterion
                     _set_decision_criterion(conn, 'stage2_decision_criteria', key, before.get('criteria_reference'))
-            names = _DECISION_COLUMNS.split(",")
             capture_event(conn, context, stage=stage, action="decision_undone", subject_id=key,
-                          before=dict(zip(names, after["record"])) if after["record"] else None,
-                          after=dict(zip(names, before["record"])) if before["record"] else None)
+                          before=_decision_payload(after["record"]),
+                          after=_decision_payload(before["record"]))
         else:
             from coscreen.coding import _require_dimension, _trace_dimension
             from coscreen.research_trace import is_recording
@@ -727,4 +784,4 @@ def _undo_in_conn(db: str | Path, conn: sqlite3.Connection, context: TraceContex
     restored = (_row(conn, _TABLES[stage], key) if stage in _TABLES else None)
     return {"undone": True, "zotero_key": key, "latest": _latest(conn, context, stage),
             'access_context': SUBMISSION_EVIDENCE if stage == 'coding' and is_submission_evidence(before, after) else 'personal',
-            "decision": (dict(zip(_DECISION_COLUMNS.split(","), restored)) if restored else None)}
+            "decision": _decision_payload(restored)}

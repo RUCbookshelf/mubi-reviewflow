@@ -760,12 +760,12 @@ def _snapshot_stage(conn: sqlite3.Connection, context: TraceContext, stage: str)
     if table and _table_exists(conn, table):
         if stage == "screen":
             snapshot_rows = conn.execute(
-                "SELECT zotero_key,decision,exclusion_reason,notes,tags,screened_at "
+                "SELECT zotero_key,decision,exclusion_reason,notes,screened_at "
                 "FROM decisions ORDER BY zotero_key"
             )
         else:
             snapshot_rows = conn.execute(
-                "SELECT zotero_key,decision,exclusion_reason,notes,tags,screened_at "
+                "SELECT zotero_key,decision,exclusion_reason,notes,screened_at "
                 "FROM stage2_decisions ORDER BY zotero_key"
             )
         for row in snapshot_rows:
@@ -773,7 +773,7 @@ def _snapshot_stage(conn: sqlite3.Connection, context: TraceContext, stage: str)
                 conn, task_id=context.task_id, actor_id=str(context.actor_id), stage=stage,
                 action="baseline_decision", subject_id=str(row[0]), before=None,
                 after={"decision": row[1], "exclusion_reason": row[2] or "", "notes": row[3] or "",
-                       "tags": row[4] or "", "screened_at": row[5]}, source="baseline",
+                       "screened_at": row[4]}, source="baseline",
             )
             count += 1
     if stage == "coding" and _table_exists(conn, "coding_dimensions"):
@@ -1147,7 +1147,8 @@ def _event_from_row(cursor: sqlite3.Cursor, row: Any) -> dict[str, Any]:
     for key, output in (("before_json", "before"), ("after_json", "after"), ("field_json", "field"), ("origin_json", "origin")):
         raw = item.pop(key, None)
         item[output] = json.loads(raw) if raw is not None else None
-    return item
+    from coscreen.legacy_tags import clean_event
+    return clean_event(item)
 
 
 def get_event(
@@ -1173,6 +1174,8 @@ def get_event(
 def _origin_record(event: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(event, dict):
         raise ValueError("event must be an object")
+    from coscreen.legacy_tags import clean_event
+    event = clean_event(event)
     return {key: event.get(key) for key in (
         "event_id", "store_id", "sequence", "task_id", "actor_id", "stage", "action", "subject_id",
         "before", "after", "field", "source", "source_record_id", "source_revision_id", "batch_id", "request_id",
@@ -1542,6 +1545,7 @@ def import_event(
     if event["stage"] not in (*STAGES, "control"):
         raise ValueError("origin stage is invalid")
     original = _origin_record(event)
+    event = original
     # review67 L-37：origin_json 落库用导入侧放宽预算（整条 origin 记录
     # 重序列化可达各列之和，1MB 会拒掉合法导出；见 _MAX_ORIGIN_JSON_BYTES）。
     original_json = _json(original, limit=_MAX_ORIGIN_JSON_BYTES)

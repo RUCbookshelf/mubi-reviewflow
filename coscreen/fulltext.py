@@ -10,7 +10,7 @@
 - 高亮三色 jade / amber / terra，与主题三色（玉青/琥珀/陶红）一一对应；
 - ``save_stage2`` / ``restore_stage2`` / ``get_stage2_progress`` 等复筛决策 API
   与初筛（coscreen.db decisions）语义完全一致：decision 合法性校验、
-  screened_at 首筛保留（restore 覆盖）、tags 缺省保留、排除理由在调用方
+  screened_at 首筛保留（restore 覆盖）、排除理由在调用方
   （UI 层 prepare_decision）必填校验——本模块只做 decision 取值校验；
 - 复筛 upsert SQL 复用 coscreen.db 的表名参数化拼装器（仅固定字面量）。
 
@@ -985,7 +985,7 @@ def format_highlights_as_note(
 _STAGE2_TABLE = "stage2_decisions"
 
 _STAGE2_LIST_COLUMNS = (
-    "zotero_key", "decision", "exclusion_reason", "notes", "tags", "screened_at",
+    "zotero_key", "decision", "exclusion_reason", "notes", "screened_at",
 )
 
 _STAGE2_FULL_COLUMNS = _STAGE2_LIST_COLUMNS + ("updated_at",)
@@ -1014,8 +1014,8 @@ def save_stage2(
     """保存/更新一条复筛决策（upsert）。
 
     与初筛 save_decision 同语义：decision 必须合法；screened_at 记录首次
-    复筛时间（更新时保留）；tags 传 None（缺省）保留原值、传字符串（含
-    空串）整体覆盖；排除理由必填由调用方（UI 的 prepare_decision）校验。
+    复筛时间（更新时保留）。tags 仅兼容旧调用，传入的值一律忽略。
+    排除理由必填由调用方（UI 的 prepare_decision）校验。
     zotero_key 不存在时因外键约束抛 sqlite3.IntegrityError。
 
     S2-A1 借用写（``conn`` 给定）：任何 SQL 前先核类型与活动事务
@@ -1031,17 +1031,15 @@ def save_stage2(
     # 自愈迁移**之前**（standalone 与 borrowed 同点位；迁移耗时不得漂移
     # screened_at/updated_at 时钟），由 wrapper 计算后传入共用体。
     now = _now()
-    sql = upsert_decision_sql(
-        _STAGE2_TABLE, keep_tags=tags is None, keep_screened_at=True
-    )
+    sql = upsert_decision_sql(_STAGE2_TABLE, keep_screened_at=True)
     if conn is not None:
         _require_borrowed_write_conn(conn)
         return _save_stage2_in_conn(
-            conn, zotero_key, decision, exclusion_reason, notes, tags,
+            conn, zotero_key, decision, exclusion_reason, notes,
             trace_context, now, sql, criteria_reference, criterion_provided, prepared=True)
     with closing(_connect(db_path)) as own, own:
         return _save_stage2_in_conn(
-            own, zotero_key, decision, exclusion_reason, notes, tags,
+            own, zotero_key, decision, exclusion_reason, notes,
             trace_context, now, sql, criteria_reference, criterion_provided, prepared=False)
 
 
@@ -1051,7 +1049,6 @@ def _save_stage2_in_conn(
     decision: str,
     exclusion_reason: str,
     notes: str,
-    tags: str | None,
     trace_context: TraceContext | None,
     now: str,
     sql: str,
@@ -1078,25 +1075,25 @@ def _save_stage2_in_conn(
             conn, trace_context, stage="fulltext", operation="stage2_save",
             subject_id=zotero_key,
             payload={"decision": decision, "exclusion_reason": exclusion_reason,
-                     "notes": notes, "tags": {"keep": True} if tags is None else tags,
+                     # Preserve the request digest used by clients that omitted tags.
+                     "notes": notes, "tags": {"keep": True},
                      **({"criteria_reference": criteria_reference} if criterion_provided or criteria_reference is not None else {})},
         )
         if replay:
             return None
         undo_before = snapshot(conn, "fulltext", zotero_key)
     old = conn.execute(
-        "SELECT decision,exclusion_reason,notes,tags FROM stage2_decisions WHERE zotero_key=?",
+        "SELECT decision,exclusion_reason,notes FROM stage2_decisions WHERE zotero_key=?",
         (zotero_key,),
     ).fetchone()
-    before = ({"decision": old[0], "exclusion_reason": old[1] or "", "notes": old[2] or "",
-               "tags": old[3] or ""} if old else None)
+    before = ({"decision": old[0], "exclusion_reason": old[1] or "", "notes": old[2] or ""}
+              if old else None)
     after = {
         "decision": decision, "exclusion_reason": exclusion_reason or "", "notes": notes or "",
-        "tags": (tags if tags is not None else (old[3] if old else "")) or "",
     }
     conn.execute(
         sql,
-        (zotero_key, decision, exclusion_reason, notes, tags or "", now, now),
+        (zotero_key, decision, exclusion_reason, notes, now, now),
     )
     from coscreen.db import _set_decision_criterion
     if criterion_provided or criteria_reference is not None or not old or old[0] != decision or (old[1] or '') != (exclusion_reason or ''):
@@ -1130,13 +1127,11 @@ def restore_stage2(
     """回导专用：按导出 CSV 中的原始时间戳无损还原一条复筛决策。
 
     与 save_stage2 的区别：screened_at 以传入值为准（缺省取当前时间）；
-    updated_at 始终取当前时间。tags 语义与 save_stage2 一致。
+    updated_at 始终取当前时间。忽略旧文件的自由文本标签。
     """
     _validate_stage2_decision(decision)
     stamp = screened_at if screened_at else _now()
-    sql = upsert_decision_sql(
-        _STAGE2_TABLE, keep_tags=tags is None, keep_screened_at=False
-    )
+    sql = upsert_decision_sql(_STAGE2_TABLE, keep_screened_at=False)
     with closing(_connect(db_path)) as conn, conn:
         if trace_context is not None:
             from coscreen.research_trace import begin_capture_transaction, begin_write_request
@@ -1146,24 +1141,23 @@ def restore_stage2(
                 conn, trace_context, stage="fulltext", operation="stage2_restore",
                 subject_id=zotero_key,
                 payload={"decision": decision, "exclusion_reason": exclusion_reason,
-                         "notes": notes, "tags": {"keep": True} if tags is None else tags,
+                         "notes": notes, "tags": {"keep": True},
                          "screened_at": stamp},
             )
             if replay:
                 return None
         old = conn.execute(
-            "SELECT decision,exclusion_reason,notes,tags FROM stage2_decisions WHERE zotero_key=?",
+            "SELECT decision,exclusion_reason,notes FROM stage2_decisions WHERE zotero_key=?",
             (zotero_key,),
         ).fetchone()
-        before = ({"decision": old[0], "exclusion_reason": old[1] or "", "notes": old[2] or "",
-                   "tags": old[3] or ""} if old else None)
+        before = ({"decision": old[0], "exclusion_reason": old[1] or "", "notes": old[2] or ""}
+                  if old else None)
         after = {
             "decision": decision, "exclusion_reason": exclusion_reason or "", "notes": notes or "",
-            "tags": (tags if tags is not None else (old[3] if old else "")) or "",
         }
         conn.execute(
             sql,
-            (zotero_key, decision, exclusion_reason, notes, tags or "", stamp, _now()),
+            (zotero_key, decision, exclusion_reason, notes, stamp, _now()),
         )
         if trace_context is not None:
             from coscreen.research_trace import capture_event
@@ -1183,7 +1177,7 @@ def get_stage2(db_path: StrPath, zotero_key: str) -> dict | None:
     """取一条复筛决策（含 updated_at）；从未复筛过返回 None。"""
     with closing(_connect(db_path)) as conn:
         row = conn.execute(
-            "SELECT zotero_key, decision, exclusion_reason, notes, tags, screened_at, "
+            "SELECT zotero_key, decision, exclusion_reason, notes, screened_at, "
             "updated_at FROM stage2_decisions WHERE zotero_key = ?",
             (zotero_key,),
         ).fetchone()
@@ -1191,11 +1185,11 @@ def get_stage2(db_path: StrPath, zotero_key: str) -> dict | None:
 
 
 def list_stage2_decisions(db_path: StrPath) -> list[dict]:
-    """列出全部复筛决策（按文献导入顺序；导出所需 6 字段，与初筛同构）。"""
+    """按文献导入顺序列出全部复筛决策。"""
     with closing(_connect(db_path)) as conn:
         rows = conn.execute(
             "SELECT s.zotero_key, s.decision, s.exclusion_reason, s.notes, "
-            "s.tags, s.screened_at "
+            "s.screened_at "
             "FROM stage2_decisions s "
             "LEFT JOIN articles a ON a.zotero_key = s.zotero_key "
             "ORDER BY a.import_order, s.zotero_key"

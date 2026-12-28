@@ -770,7 +770,7 @@ async function main() {
     page_ = page;
     const group = madeOnPage;
     for (const name of ['未获取', '已索取']) {
-      await group().locator('.rf-tags-add-tag input').fill(name);
+      await group().locator('.rf-tags-add-tag input').first().fill(name);
       const waiting = change(page, /\/groups\/[^/]+\/tags$/, 'POST');
       await group().locator('.rf-tags-add-tag button[type="submit"]').click();
       assert.equal((await waiting).status(), 201);
@@ -849,7 +849,7 @@ async function main() {
     assert.equal(await form.locator('input').nth(0).inputValue(), '用途', 'what was typed stays');
     await shot(page, 'tags-manage-refused-1280');
     const group = () => madeOnPage();
-    await group().locator('.rf-tags-add-tag input').fill('已收到');
+    await group().locator('.rf-tags-add-tag input').first().fill('已收到');
     waiting = change(page, /\/groups\/[^/]+\/tags$/, 'POST');
     await group().locator('.rf-tags-add-tag button[type="submit"]').click();
     assert.equal((await waiting).status(), 409);
@@ -956,6 +956,16 @@ async function main() {
       assert.ok(!(await exported()).includes('with_tags'), 'unticked: the export is asked for as before');
       await option.locator('input').check();
       assert.ok((await exported()).includes('with_tags=true'), 'ticked: the tags are asked for');
+      const second = page.locator('#rf-tags-export-fulltext input');
+      const exportFulltext = () => Promise.all([
+        page.waitForRequest(request => request.url().includes('/export/stage2'), {timeout:15000}),
+        page.locator('#dlDecisions2').click()
+      ]).then(([request]) => request.url());
+      assert.equal(await second.isChecked(), false);
+      assert.ok(!(await exportFulltext()).includes('with_tags'), 'stage one did not opt in stage two');
+      await second.check();
+      assert.ok((await exportFulltext()).includes('with_tags=true'));
+      await second.uncheck();
       await option.scrollIntoViewIfNeeded();
       await shot(page, 'tags-export-1280');
       /* Off again after the page was opened anew. */

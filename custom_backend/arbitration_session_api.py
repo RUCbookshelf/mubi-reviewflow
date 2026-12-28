@@ -1079,7 +1079,7 @@ def _adjudicated_seal_payload(*, inputs, stage, key, ready_entry, required,
             "decision": entry.get("decision") or "",
             "exclusion_reason": entry.get("exclusion_reason") or "",
             "notes": entry.get("notes") or "",
-            "tags": raw.get("tags") or "",
+            "tags": "",  # v1 seal schema retains an empty compatibility field.
             "screened_at": raw.get("screened_at"),
             "updated_at": raw.get("updated_at"),
             # ledger revision（票面行内）：_opinion_from_row 由此取 revision。

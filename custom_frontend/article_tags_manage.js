@@ -130,7 +130,7 @@
     input.setAttribute('data-focus', key + ':add');
     const add = el('form', {class: 'rf-tags-add-tag'}, input, el('button', {type: 'submit', class: 'btn b-out sm', text: T('添加标签')}));
     const definition = field(T('desk.definition'), '2000');
-    if (S.page === 'arbitration') input.after(definition);
+    input.after(definition);
     add.addEventListener('submit', event => {
       event.preventDefault();
       /* Nothing typed: nothing asked. */
@@ -148,20 +148,18 @@
     const [up, down] = movers(key, index, count, step => run(() => api(root() + '/groups/' + group.group_id + '/tags/reorder',
       {method: 'POST', body: {tag_ids: order(group.tags, item => item.tag_id, index, step)}})));
     const details = el('details', {class:'arb-tag-edit'});
-    if (S.page === 'arbitration') {
-      const definition = field(T('desk.definition'), '2000');
-      definition.value = tag.definition || '';
-      const save = control(T('保存'), () => run(() => api(root() + '/tags/' + tag.tag_id,
-        {method:'PATCH', body:{definition:definition.value}})), key + ':definition');
-      details.append(el('summary',{text:T('desk.definition')}), definition, save);
-    }
+    const definition = field(T('desk.definition'), '2000');
+    definition.value = tag.definition || '';
+    const save = control(T('保存'), () => run(() => api(root() + '/tags/' + tag.tag_id,
+      {method:'PATCH', body:{definition:definition.value}})), key + ':definition');
+    details.append(el('summary',{text:T('desk.definition')}), definition, save);
     return el('li', {class: 'rf-tags-manage-tag' + (tag.active ? '' : ' is-off')}, up, down,
       renaming === key ? renameForm(tag.name, value => saveName(key, () => api(root() + '/tags/' + tag.tag_id,
         {method: 'PATCH', body: {name: value.trim()}})), key) : named(tag.name),
       offWord(tag),
       control(T('改名'), () => startRename(key), key + ':rename'),
       control(switchWord(tag), () => run(() => api(root() + '/tags/' + tag.tag_id,
-        {method: 'PATCH', body: {active: !tag.active}})), key + ':switch'), S.page === 'arbitration' ? details : null);
+        {method: 'PATCH', body: {active: !tag.active}})), key + ':switch'), details);
   }
 
   function newGroupForm() {

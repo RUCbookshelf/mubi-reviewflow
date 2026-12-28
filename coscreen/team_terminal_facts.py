@@ -1860,6 +1860,76 @@ def void_seal_on(conn: sqlite3.Connection, seal_id: str,
     return old
 
 
+def handoff_seal(record: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Project a validated seal or a receipt's embedded historical seal for transfer.
+
+    Embedded evidence carries the payload and its three identifiers but no
+    archive timestamp. Check these against the original before deriving a copy.
+    Keep the vote, rationale, request and observation data exactly as recorded.
+    """
+    if not isinstance(record, Mapping):
+        _corrupt("invalid seal evidence in handoff")
+    payload = _validate_payload(record.get("payload"))
+    origin = record.get("origin")
+    _enforce_origin(ORIGIN_ACTOR if origin == ORIGIN_ARCHIVE else origin, payload)
+    for field in ("stage", "item_key", "kind", "trigger", "final_decision", "required_uids"):
+        if field in record and record[field] != payload[field]:
+            _corrupt("handoff seal summary does not match its payload")
+    instance = payload["task"]["task_instance_id"]
+    stage, key = payload["stage"], payload["item_key"]
+    content = _content_sha256(payload)
+    if (payload != record["payload"]
+            or record.get("content_sha256") != content
+            or record.get("payload_sha256") != sha256(payload)
+            or record.get("seal_id") != _seal_id(instance, stage, key, content)
+            or record.get("sealed_at") != payload["sealed_at"]):
+        _corrupt("invalid embedded seal digest in handoff")
+    changed = False
+    for opinion in payload["opinions"]:
+        if opinion["source_row"]["tags"]:
+            opinion["source_row"]["tags"] = ""
+            opinion["source_row_sha256"] = sha256(opinion["source_row"])
+            changed = True
+    if not changed:
+        return None
+    content = _content_sha256(payload)
+    return dict(record, payload=payload, content_sha256=content,
+                payload_sha256=sha256(payload), seal_id=_seal_id(instance, stage, key, content))
+
+
+def clear_handoff_seal_tags_on(conn: sqlite3.Connection, links: dict[str, str]) -> None:
+    """Only for the staged handoff database, inside its sanitization transaction."""
+    _require_on_conn(conn, api="clear_handoff_seal_tags_on")
+    _require_prepared(conn)
+    # REPLACE changes the rowid. Freeze the original keys before writing.
+    ids = conn.execute("SELECT seal_id FROM main.team_terminal_seals").fetchall()
+    for (old_id,) in ids:
+        row = _select_by_seal_id(conn, old_id)
+        old = _record_from_row(row)
+        if not any(op["source_row"]["tags"] for op in old["payload"]["opinions"]):
+            continue
+        new = handoff_seal(old)
+        if new is None or _select_by_seal_id(conn, new["seal_id"]) is not None:
+            _corrupt("handoff replacement has an invalid or duplicate seal id")
+        key = (row["task_instance_id"], row["stage"], row["item_key"])
+        _execute_write(
+            conn,
+            "INSERT OR REPLACE INTO main.team_terminal_seals ("
+            "seal_id,task_instance_id,stage,item_key,kind,final_decision,"
+            "content_sha256,payload_sha256,sealed_at,archived_at,origin,payload_json"
+            ") VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (new["seal_id"], *key, row["kind"], row["final_decision"],
+             new["content_sha256"], new["payload_sha256"], row["sealed_at"],
+             row["archived_at"], row["origin"], canonical_json(new["payload"])),
+            api="handoff seal projection",
+        )
+        if (_select_by_seal_id(conn, old_id) is not None
+                or _record_from_row(_select_by_key(conn, key)) != new):
+            _corrupt("handoff seal read-back mismatch")
+        links[old_id] = new["seal_id"]
+        links[old["payload_sha256"]] = new["payload_sha256"]
+
+
 def read_seal_on(conn: sqlite3.Connection, *, task_instance_id: str,
                  stage: str, item_key: str) -> dict[str, Any] | None:
     """Read one seal; ``None`` only means the complete F1 table has no key."""

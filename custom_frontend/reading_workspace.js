@@ -1028,19 +1028,22 @@
       view.conditions.open?.();
       return true;
     },
-    /* The tags of one report changed on the reading card. Its row shows them now; a list narrowed
-       by tags asks the server again, so a report whose tags no longer match leaves the list. */
+    /* The same reader owns one set of marks across stages. Keep inactive lists in sync too.
+       Quick search includes tag names and an open panel shows counts even without a selection. */
     tagsChanged(stage,key,tags){
-      const view=views.get(stage);
-      if(!view)return;
-      for (const {article} of view.rows) if (article.zotero_key===key) article.articleTags=tags;
-      if (!view.ready || !view.source.showing()) return;
-      if (!wantsQuery(view)) { if (!view.source.features.serverList) countTags(view); drawList(view); return; }
-      if (!view.result) return;
-      if (view.conditions.tagsActive?.()) queryList(view,{anchor:key});
-      else {
-        for (const row of view.result.items) if (row.key===key) row.tags=tags;
-        drawList(view);
+      for (const view of views.values()) {
+        if (view.scope !== view.source.scope()) continue;
+        for (const {article} of view.rows) if (article.zotero_key===key) article.articleTags=tags;
+        if (!view.ready || !view.source.showing()) continue;
+        if (!wantsQuery(view)) {
+          if (!view.source.features.serverList) countTags(view);
+          drawList(view);
+        } else if (!view.result || view.conditions.tagsActive?.() || view.conditions.isOpen() || view.search.value.trim()) {
+          queryList(view,{anchor:stage === view.stage ? key : currentKey(view)});
+        } else {
+          for (const row of view.result.items) if (row.key===key) row.tags=tags;
+          drawList(view);
+        }
       }
     },
     /* The tag groups of the task changed (they are managed on a page of their own): a list the
@@ -1048,9 +1051,16 @@
        its rows again. */
     tagsRedefined(stage){
       const view=views.get(stage);
-      if(!view?.ready || !view.source.showing()) return;
+      if (!view?.ready) return;
+      if (view.source.features.serverList) {
+        for (const {article} of view.rows) delete article.articleTags;
+      }
+      if (!view.source.showing()) return;
       if (wantsQuery(view)) queryList(view,{anchor:currentKey(view)});
-      else if (!view.source.features.serverList) { countTags(view); drawList(view); }
+      else {
+        if (!view.source.features.serverList) countTags(view);
+        drawList(view);
+      }
     },
     /* The tags of the rows of a list the page keeps in memory were read: the rows show them, and
        the tag groups of the panel count them. */

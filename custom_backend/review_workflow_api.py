@@ -180,9 +180,11 @@ def _saved_rows_on_conn(conn: sqlite3.Connection, stage: str) -> dict:
         return result
     # table 只来自上方固定枚举（coding 已提前返回）：两条字面量 SQL。
     if table == "stage2_decisions":
-        rows = conn.execute("SELECT * FROM stage2_decisions")
+        rows = conn.execute("SELECT zotero_key,decision,exclusion_reason,notes,screened_at,updated_at "
+                            "FROM stage2_decisions")
     else:
-        rows = conn.execute("SELECT * FROM decisions")
+        rows = conn.execute("SELECT zotero_key,decision,exclusion_reason,notes,screened_at,updated_at "
+                            "FROM decisions")
     return {row["zotero_key"]: dict(row) for row in rows}
 
 
@@ -195,9 +197,11 @@ def _saved_item_on_conn(conn: sqlite3.Connection, stage: str, key: str) -> dict 
             "SELECT dimension_id,value FROM coding_values WHERE zotero_key=?", (key,))}
     # table 只来自上方固定枚举（coding 已提前返回）：两条字面量 SQL。
     if table == "stage2_decisions":
-        row = conn.execute("SELECT * FROM stage2_decisions WHERE zotero_key=?", (key,)).fetchone()
+        row = conn.execute("SELECT zotero_key,decision,exclusion_reason,notes,screened_at,updated_at "
+                           "FROM stage2_decisions WHERE zotero_key=?", (key,)).fetchone()
     else:
-        row = conn.execute("SELECT * FROM decisions WHERE zotero_key=?", (key,)).fetchone()
+        row = conn.execute("SELECT zotero_key,decision,exclusion_reason,notes,screened_at,updated_at "
+                           "FROM decisions WHERE zotero_key=?", (key,)).fetchone()
     return dict(row) if row else None
 
 
@@ -617,6 +621,8 @@ class WorkflowRuntime:
         return {row[0] for row in rows}
 
     def context(self, task_id: str, user: dict) -> WorkflowContext:
+        from coscreen.db import LEGACY_DECISION_TAGS_VERSION, migrate_legacy_decision_tags
+
         info = self.task_lookup(task_id)
         # R6-C3/#35：锁与权限键统一规范 task_id——find_task 会把尾点别名解析到
         # 同一物理任务（Windows 'T.' 与 'T' 同目录），但字符串 id 不同会把
@@ -661,6 +667,9 @@ class WorkflowRuntime:
                             store.migrate(actor_db)
                             binary_reset.migrate(actor_db, task_id=task_id,
                                                  actor_id=user["user_id"])
+                        if (not getattr(info, "degraded", False)
+                                and LEGACY_DECISION_TAGS_VERSION not in (legacy_versions or ())):
+                            migrate_legacy_decision_tags(actor_db)
                     except (sqlite3.ProgrammingError, sqlite3.IntegrityError):
                         raise  # 编程缺陷/确定性冲突不伪装成库不可用
                     except OSError as exc:
@@ -719,6 +728,9 @@ class WorkflowRuntime:
                         binary_reset.migrate(actor_db, task_id=task_id,
                                              actor_id=user["user_id"])
                     coding_evidence.ensure_fields(actor_db)
+                if (not getattr(info, "degraded", False)
+                        and LEGACY_DECISION_TAGS_VERSION not in (actor_versions or ())):
+                    migrate_legacy_decision_tags(actor_db)
             except (sqlite3.ProgrammingError, sqlite3.IntegrityError):
                 raise  # 编程缺陷/确定性冲突不伪装成库不可用（与 S2 同口径）
             except OSError as exc:

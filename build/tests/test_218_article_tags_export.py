@@ -3,9 +3,9 @@
 
 个人任务在默认（桌面）模式、团队任务在服务器模式下走真实接口。钉住：
 
-- 不带参数：回答和不带标签的旧导出逐字节一致（表头正好是既有 11 列）；带上
+- 不带参数：仅导出筛选结果和题录信息；带上
   参数但开关关着、或任务里一个标签组都没建过：同样一字节不变；
-- 带上参数（开关开着、任务里有标签组）：既有 11 列原样在前，其后每个标签一列
+- 带上参数（开关开着、任务里有标签组）：基础列原样在前，其后每个标签一列
   0/1（列名 ``标签_<组的导出名>_<标签的显示名>``，顺序 = 组序 × 组内标签序），
   最后一列（列名 ``标签``）是「组名:标签名；…」的合并写法（用页面显示名）；
 - 停用：停用且本人还有文献带着的标签保留列，停用且一个标记都没有的不出列；
@@ -287,20 +287,19 @@ class ArticleTagExportTests(unittest.TestCase):
             explicit_off = self.export(self.owner, task_id, with_tags=False)
             self.assertEqual(explicit_off, plain, "显式 with_tags=false 和不带参数相同")
             header, *rows = csv_rows(plain)
-            self.assertEqual(header, list(DECISION_COLUMNS), "表头正好是既有 11 列")
+            self.assertEqual(header, list(DECISION_COLUMNS), "表头正好是基础列")
             self.assertEqual([row[0] for row in rows], ["SR01", "SR02", "SR03"],
                              "只有做了决定的文献")
             with mock.patch.object(runtime_switches, "ARTICLE_TAGS", False):
                 switched_off = self.export(self.owner, task_id, with_tags=True)
             self.assertEqual(switched_off, plain, "开关关着时带上参数和不带相同")
             self.assertEqual(csv_rows(switched_off)[0], list(DECISION_COLUMNS))
-            # 老的自由文本 tags 列还在原位、原值（界面没用过，但导出照旧）。
-            self.assertEqual(header[5], "tags")
+            self.assertNotIn("tags", header)
             saved = self.decide(self.owner, task_id, "SR01", tags="old, free text")
             self.assertEqual(saved.status_code, 200)
             kept = self.export(self.owner, task_id)
-            self.assertEqual(csv_rows(kept)[0][5], "tags")
-            self.assertEqual(csv_rows(kept)[1][5], "old, free text")
+            self.assertNotIn("tags", csv_rows(kept)[0])
+            self.assertNotIn(b"old, free text", kept)
 
     def test_no_tag_groups_means_no_extra_columns(self):
         with self._mode("desktop"):
@@ -322,26 +321,26 @@ class ArticleTagExportTests(unittest.TestCase):
             tagged = self.export(self.owner, task_id, with_tags=True)
             header, *rows = csv_rows(tagged)
             self.assertEqual(header, list(DECISION_COLUMNS) + columns,
-                             "既有 11 列原样在前，其后每个标签一列 0/1，最后一列合并写法")
+                             "基础列原样在前，其后每个标签一列 0/1，最后一列合并写法")
             self.assertEqual([row[0] for row in rows], ["SR01", "SR02", "SR03"],
                              "没做决定的文献不在文件里（SR04 打过标签但没决定）")
-            self.assertEqual([row[11:15] for row in rows], [
+            self.assertEqual([row[-5:-1] for row in rows], [
                 ["1", "0", "1", "0"],
                 ["0", "0", "0", "0"],
                 ["0", "1", "0", "0"],
             ])
-            self.assertEqual([row[15] for row in rows],
+            self.assertEqual([row[-1] for row in rows],
                              ["研究设计:RCT；用途:重点", "", "研究设计:队列"])
             plain_rows = csv_rows(plain)[1:]
-            self.assertEqual([row[:11] for row in rows], plain_rows,
-                             "带标签时既有 11 列的取值和不带时逐格相同")
+            self.assertEqual([row[:len(DECISION_COLUMNS)] for row in rows], plain_rows,
+                             "带标签时基础列的取值和不带时逐格相同")
             self.assertNotIn("SR04", tagged.decode("utf-8-sig"))
             # 停用且没标记的标签（背景）不出列；打过的停用标签（队列）保留。
             self.assertIn("标签_study_design_队列", header)
             self.assertNotIn("标签_用途_背景", ",".join(header))
             # 同一个文献键在 0/1 列和合并写法里说的是同一件事。
-            self.assertEqual(rows[0][15], "研究设计:RCT；用途:重点")
-            self.assertEqual(rows[2][15], "研究设计:队列")
+            self.assertEqual(rows[0][-1], "研究设计:RCT；用途:重点")
+            self.assertEqual(rows[2][-1], "研究设计:队列")
 
     def test_stage2_export_with_tag_columns(self):
         with self._mode("desktop"):
@@ -351,16 +350,16 @@ class ArticleTagExportTests(unittest.TestCase):
             self.decide(self.owner, task_id, keys[2], stage="fulltext")
             plain = self.export(self.owner, task_id, stage="stage2")
             self.assertEqual(csv_rows(plain)[0], list(DECISION_COLUMNS),
-                             "复筛不带参数：表头正好是既有 11 列")
+                             "复筛不带参数：表头正好是基础列")
             self.assertEqual([row[0] for row in csv_rows(plain)[1:]], ["SR01", "SR03"])
             tagged = self.export(self.owner, task_id, with_tags=True, stage="stage2")
             header, *rows = csv_rows(tagged)
             self.assertEqual(header, list(DECISION_COLUMNS) + columns)
-            self.assertEqual([row[11:15] for row in rows], [
+            self.assertEqual([row[-5:-1] for row in rows], [
                 ["1", "0", "1", "0"],
                 ["0", "1", "0", "0"],
             ])
-            self.assertEqual([row[15] for row in rows],
+            self.assertEqual([row[-1] for row in rows],
                              ["研究设计:RCT；用途:重点", "研究设计:队列"])
 
     def test_deactivated_group_uses_the_same_column_rule(self):
@@ -375,16 +374,16 @@ class ArticleTagExportTests(unittest.TestCase):
             self.patch(self.owner, task_id, f"groups/{design['group_id']}", {"active": False})
             tagged = self.export(self.owner, task_id, with_tags=True)
             header, *rows = csv_rows(tagged)
-            self.assertEqual(header[11:], ["标签_研究设计_RCT", "标签"],
+            self.assertEqual(header[len(DECISION_COLUMNS):], ["标签_研究设计_RCT", "标签"],
                              "组停用后没标记的标签不出列，有标记的保留")
-            self.assertEqual(rows[0][11:], ["1", "研究设计:RCT"])
+            self.assertEqual(rows[0][len(DECISION_COLUMNS):], ["1", "研究设计:RCT"])
             # 组恢复：没标记的标签又有列了。
             self.patch(self.owner, task_id, f"groups/{design['group_id']}", {"active": True})
             again = self.export(self.owner, task_id, with_tags=True)
             header_again, *rows_again = csv_rows(again)
-            self.assertEqual(header_again[11:],
+            self.assertEqual(header_again[len(DECISION_COLUMNS):],
                              ["标签_研究设计_RCT", "标签_研究设计_队列", "标签"])
-            self.assertEqual(rows_again[0][11:13], ["1", "0"])
+            self.assertEqual(rows_again[0][len(DECISION_COLUMNS):len(DECISION_COLUMNS)+2], ["1", "0"])
 
     def test_formula_prefix_names_are_escaped(self):
         with self._mode("desktop"):
@@ -397,9 +396,9 @@ class ArticleTagExportTests(unittest.TestCase):
             self.put_marks(self.owner, task_id, keys[0], add=[tag])
             tagged = self.export(self.owner, task_id, with_tags=True)
             header, *rows = csv_rows(tagged)
-            self.assertEqual(header[11:], ["标签_=desc_=标记", "标签"],
+            self.assertEqual(header[len(DECISION_COLUMNS):], ["标签_=desc_=标记", "标签"],
                              "列名以 = 开头的组导出名 / 标签名原样拼进固定前缀之后")
-            self.assertEqual(rows[0][12], "'=组:=标记",
+            self.assertEqual(rows[0][-1], "'=组:=标记",
                              "合并写法以 = 开头时照防公式规矩加撇前缀")
 
     def test_columns_that_would_share_a_name_are_told_apart(self):
@@ -415,15 +414,15 @@ class ArticleTagExportTests(unittest.TestCase):
             self.decide(self.owner, task_id, keys[0])
             self.put_marks(self.owner, task_id, keys[0], add=[first_tag])
             header, *rows = csv_rows(self.export(self.owner, task_id, with_tags=True))
-            self.assertEqual(header[11:], ["标签_x_y_z", "标签_x_y_z (2)", "标签_x_y_z (3)", "标签"],
+            self.assertEqual(header[len(DECISION_COLUMNS):], ["标签_x_y_z", "标签_x_y_z (2)", "标签_x_y_z (3)", "标签"],
                              "三个标签拼出来是两个名字：同名的后出现的加序号，序号接着往后数")
             self.assertEqual(len(header), len(set(header)), "表头里没有重复的列名")
-            self.assertEqual(rows[0][11:], ["1", "0", "0", "甲:y_z"],
+            self.assertEqual(rows[0][len(DECISION_COLUMNS):], ["1", "0", "0", "甲:y_z"],
                              "打了「甲:y_z」：是第一列，不是同名的第三列")
             self.put_marks(self.owner, task_id, keys[0], add=[numbered_tag, second_tag])
             header_again, *rows_again = csv_rows(self.export(self.owner, task_id, with_tags=True))
             self.assertEqual(header_again, header, "列名每次导出都一样")
-            self.assertEqual(rows_again[0][11:], ["1", "1", "1", "甲:y_z；甲:y_z (2)；乙:z"])
+            self.assertEqual(rows_again[0][len(DECISION_COLUMNS):], ["1", "1", "1", "甲:y_z；甲:y_z (2)；乙:z"])
 
     def test_a_damaged_mark_table_is_a_503_not_a_server_error(self):
         """本人库里的标记表结构不对：带上标签时照标签接口的口径回 503，不带参数照常。"""
@@ -462,11 +461,11 @@ class ArticleTagExportTests(unittest.TestCase):
         self.assertEqual(header, list(DECISION_COLUMNS) + ["标签_用途_重点", "标签"],
                          "停用且本人没有标记的标签不出列（哪怕别人带着它）")
         self.assertNotIn("OnlyC", mine.decode("utf-8-sig"), "回应里搜不到别人用过的标签名")
-        self.assertEqual(rows[0][11:13], ["1", "用途:重点"])
+        self.assertEqual(rows[0][len(DECISION_COLUMNS):len(DECISION_COLUMNS)+2], ["1", "用途:重点"])
         theirs = self.export(self.c, task_id, with_tags=True)
         header_c, *rows_c = csv_rows(theirs)
         self.assertEqual(header_c, list(DECISION_COLUMNS) + ["标签_用途_重点", "标签_用途_OnlyC", "标签"])
-        self.assertEqual(rows_c[0][11:14], ["0", "1", "用途:OnlyC"],
+        self.assertEqual(rows_c[0][-3:], ["0", "1", "用途:OnlyC"],
                          "本人导出的是自己的标记：重点没打是 0，OnlyC 打了是 1")
         owner_plain = self.export(self.owner, task_id)
         self.assertEqual(csv_rows(owner_plain)[0], list(DECISION_COLUMNS),
@@ -494,7 +493,7 @@ class ArticleTagExportTests(unittest.TestCase):
                     self.assertNotIn("标签", response.text)
         # 本人指名自己照常，文件里是自己的标签。
         mine = self.export(self.b, task_id, with_tags=True)
-        self.assertEqual(csv_rows(mine)[1][11:13], ["1", "用途:重点"])
+        self.assertEqual(csv_rows(mine)[1][len(DECISION_COLUMNS):len(DECISION_COLUMNS)+2], ["1", "用途:重点"])
 
     # =====================================================================
     # 导回来：标签列被忽略，决定照常，标记不变
@@ -525,7 +524,9 @@ class ArticleTagExportTests(unittest.TestCase):
                              decisions_before, "决定的业务字段照 CSV 原样恢复")
             with read_only(library) as conn:
                 columns = [column[1] for column in conn.execute("PRAGMA table_info(decisions)")]
-            self.assertIn("tags", columns, "老的自由文本 tags 列还在")
+            self.assertIn("tags", columns, "兼容列保留为空")
+            with read_only(library) as conn:
+                self.assertFalse(conn.execute("SELECT 1 FROM decisions WHERE tags != ''").fetchone())
 
     # -- 小工具 ---------------------------------------------------------------
     @staticmethod
