@@ -238,7 +238,7 @@ const workspaceScript = workspaceFile.slice(0, workspaceFile.indexOf(SCREENING_P
 /* A few words of the shared dictionary, so the labels read like the page's. */
 const WORDS = {
   'reading.all': '全部文献', 'reading.pending': '待筛（含跳过）', 'desk.count': '{0} / {1} 篇',
-  '标签': '标签', '已停用': '已停用', '未打标签': '未打标签', '纳入': '纳入', '排除': '排除',
+  '标签': '标签', '已停用': '已停用', '未添加标签': '未添加标签', '纳入': '纳入', '排除': '排除',
   'workspace.report_filtered': '当前阅读的文献不在筛选结果中', '无匹配记录': '无匹配记录',
 };
 
@@ -503,10 +503,10 @@ test('the tag group of the filter panel counts the rows of the list from memory,
   const groups = await view.openConditions();
   assert.ok(groups['标签 · 研究设计'], 'one section per group in use');
   same(view.optionsOf(groups['标签 · 用途']).map(option => [option.text, option.count]),
-    [[MINE, '2'], [MINE_TOO, '1'], [SHARED, '0'], ['未打标签', '3']],
+    [[MINE, '2'], [MINE_TOO, '1'], [SHARED, '0'], ['未添加标签', '3']],
     'each tag with the rows of the arbitrator that carry it, then the rows without one of the group');
   same(view.optionsOf(groups['标签 · 研究设计']).map(option => [option.text, option.count]),
-    [[ONLY_A, '0'], [ONLY_B, '0'], ['未打标签', '5']],
+    [[ONLY_A, '0'], [ONLY_B, '0'], ['未添加标签', '5']],
     'the names of the task groups are there, each counted 0: the arbitrator tagged none of them');
   /* A tag out of use is not a column. */
   assert.ok(!view.optionsOf(groups['标签 · 用途']).some(option => option.text === '旧标签'));
@@ -536,7 +536,7 @@ test('the tag group of the filter panel counts the rows of the list from memory,
   await view.openRow('Conflict four');
   const again = await view.openConditions();
   same(view.optionsOf(again['标签 · 用途']).map(option => [option.text, option.count, option.input.checked]),
-    [[MINE, '2', true], [MINE_TOO, '1', false], [SHARED, '0', false], ['未打标签', '3', false]], 'the counts stay');
+    [[MINE, '2', true], [MINE_TOO, '1', false], [SHARED, '0', false], ['未添加标签', '3', false]], 'the counts stay');
   assert.equal(again['标签 · 用途'].hidden, false, 'and the group is still on show');
   same(view.rowKeys(), ['Conflict two', 'Conflict four'], 'the list is still narrowed by the tag');
   await view.pick(again['标签 · 用途'], 'key', false);
@@ -565,7 +565,7 @@ test('a remembered tag condition is back with the page and narrows the list at o
   same(view.rowKeys(), ['Conflict two', 'Conflict four'], 'the condition is back with the page, and the list is narrowed by it');
   const back = await view.openConditions();
   same(view.optionsOf(back['标签 · 用途']).map(option => [option.text, option.input.checked]),
-    [[MINE, true], [MINE_TOO, false], ['未打标签', false]], 'the tag in use is still picked; the one out of use left with its pick');
+    [[MINE, true], [MINE_TOO, false], ['未添加标签', false]], 'the tag in use is still picked; the one out of use left with its pick');
   assert.equal(back['标签 · 用途'].hidden, false);
   assert.equal(view.calls.filter(call => call.url.endsWith('/article-tags/definitions')).length, 2, 'the groups were read again once');
   /* The tag that is picked now goes out of use as well: its pick leaves, and nothing narrows the list. */
@@ -576,7 +576,7 @@ test('a remembered tag condition is back with the page and narrows the list at o
   assert.equal(await view.page.RFArticleTags.refresh(), true);
   same(view.rowKeys(), every, 'no condition is left that the task still has');
   const last = await view.openConditions();
-  same(view.optionsOf(last['标签 · 用途']).map(option => [option.text, option.input.checked]), [[MINE, false], ['未打标签', false]],
+  same(view.optionsOf(last['标签 · 用途']).map(option => [option.text, option.input.checked]), [[MINE, false], ['未添加标签', false]],
     'the tag that went out of use is not a value any more, and nothing is picked in the group');
 });
 
@@ -704,7 +704,7 @@ test('before the conclusion no reveal is asked; after it each screener line carr
   same(view.rowTags('Conflict one'), [], 'the row still carries no tag of a screener');
   const groups = await view.openConditions();
   same(view.optionsOf(groups['标签 · 研究设计']).map(option => [option.text, option.count]),
-    [[ONLY_A, '0'], [ONLY_B, '0'], ['未打标签', '5']], 'the counts are the arbitrator own, as before');
+    [[ONLY_A, '0'], [ONLY_B, '0'], ['未添加标签', '5']], 'the counts are the arbitrator own, as before');
   view.searchInput().value = ONLY_A;
   view.searchInput().dispatchEvent({type: 'input'});
   await flush();

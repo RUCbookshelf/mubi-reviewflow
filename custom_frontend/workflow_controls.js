@@ -1011,7 +1011,7 @@
       /* 先切后存里没存上的决定：在这里列出来。「保存」把它们再发一次，「放弃」丢掉；
          要回到那一条重新判定，用页面上一直留着的那条提示。 */
       const unsavedDecisions=window.RFSaveQueue?.failed?.()||[];
-      if(unsavedDecisions.length)dialog.append(n('p',T('有 {0} 条决定没有存上：{1}',unsavedDecisions.length,unsavedDecisions.join(' ')),{class:'hint'}));
+      if(unsavedDecisions.length)dialog.append(n('p',T('有 {0} 条筛选决定尚未保存：{1}',unsavedDecisions.length,unsavedDecisions.join(' ')),{class:'hint'}));
       dialog.append(validationMessage);
       const finish=value=>{dialog.close();dialog.remove();dialogPromise=null;if(!value&&invokingElement?.isConnected)invokingElement.focus({preventScroll:true});resolve(value);};
       const saveButton=button('Save',()=>run(async()=>{

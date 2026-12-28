@@ -619,7 +619,7 @@ const cardState = page => page.evaluate(() => ({
           if (String(state) !== last) { last = String(state); window.__rankingStates.push(state); }
         }, 40);
       });
-      const clusterLine = '前面的文献已按主题排好，其余暂时按导入顺序';
+      const clusterLine = '列表前部的文献已按主题排序，其余文献暂按导入顺序排列。';
       /* The front of the order and the rest of it can come within a moment of each other, so what counts
          is that the line said the sentence next to the updating words (kept above, once per change), not
          that the page was looked at during that moment. The moment itself is looked at when it is still there. */

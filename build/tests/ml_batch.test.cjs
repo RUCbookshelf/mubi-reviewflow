@@ -89,7 +89,7 @@ test('while only the front of a cluster order is there the line above the card s
  await c.refreshALRank();
  for(let round=0;round<40&&c.S.al.pending;round++)await new Promise(resolve=>setTimeout(resolve,100));
  assert.deepEqual([c.S.al.pending,c.S.al.orderComplete,c.S.al.orderKeys.join(),c.ranks].join(),'false,true,whole,5');
- const clusterLine='前面的文献已按主题排好，其余暂时按导入顺序';
+ const clusterLine='列表前部的文献已按主题排序，其余文献暂按导入顺序排列。';
  /* 挂上那回说「排序更新中…」；开始等的时候手上还是上一份（完整的）回答，再说一遍；前段到了、
     接着等的每回都说那句话；又要了新的一版（第三回等的回答是完整的上一份）说回「排序更新中…」，
     接着等的时候再说一遍；整份到了不改话（那条行接着就撤了）。 */

@@ -4,7 +4,7 @@
    每个动作只发一个请求；后端的拒绝原样显示它那句话。改完让 article_tags.js 重新读定义，开着的阅读页跟着变。 */
 (() => {
   'use strict';
-  const hintKey = '一个任务最多 20 个标签组，每组最多 30 个标签。导出用的名字不填就用显示名。停用的标签组和标签保留已有的标记，可以重新启用。';
+  const hintKey = '每个任务最多可创建 20 个标签组，每组最多 30 个标签。未填写导出名称时，默认使用显示名称。停用标签组或标签后，已有标记仍会保留，标签组和标签可重新启用。';
   let dialog = null, list = null, status = null, busy = false, renaming = null;
   const tags = () => window.RFArticleTags;
   const root = () => taskApi() + '/article-tags';
@@ -117,7 +117,7 @@
       {method: 'POST', body: {group_ids: order(tags().groups(), item => item.group_id, at, step)}})));
     const changing = renaming === key;
     const meta = el('span', {class: 'rf-tags-manage-meta', 'data-rf-verbatim': ''});
-    meta.textContent = T('导出用的名字') + ': ' + group.export_name;
+    meta.textContent = T('导出名称') + ': ' + group.export_name;
     const row = el('div', {class: 'rf-tags-manage-row'}, up, down,
       changing ? renameForm(group.name, value => saveName(key, () => api(root() + '/groups/' + group.group_id,
         {method: 'PATCH', body: {name: value.trim()}})), key) : named(group.name),
@@ -126,7 +126,7 @@
       control(switchWord(group), () => run(() => api(root() + '/groups/' + group.group_id,
         {method: 'PATCH', body: {active: !group.active}})), key + ':switch'));
     /* A new tag goes to the end of the group. */
-    const input = field(T('新标签的名字'));
+    const input = field(T('新标签名称'));
     input.setAttribute('data-focus', key + ':add');
     const add = el('form', {class: 'rf-tags-add-tag'}, input, el('button', {type: 'submit', class: 'btn b-out sm', text: T('添加标签')}));
     const definition = field(T('desk.definition'), '2000');
@@ -163,15 +163,15 @@
   }
 
   function newGroupForm() {
-    const name = field(T('标签组的名字'));
+    const name = field(T('标签组名称'));
     name.setAttribute('data-focus', 'new:name');
-    const exportName = field(T('导出用的名字'), '60');
+    const exportName = field(T('导出名称'), '60');
     exportName.setAttribute('data-focus', 'new:export');
     const submit = el('button', {type: 'submit', class: 'btn b-out sm', text: T('新建标签组')});
     submit.setAttribute('data-focus', 'new:submit');
     const form = el('form', {class: 'rf-tags-new-group'},
-      el('label', {}, el('span', {text: T('标签组的名字')}), name),
-      el('label', {}, el('span', {text: T('导出用的名字')}), exportName), submit);
+      el('label', {}, el('span', {text: T('标签组名称')}), name),
+      el('label', {}, el('span', {text: T('导出名称')}), exportName), submit);
     const entries = el('div', {class:'arb-tag-entries'});
     const append = () => {
       const name = field(T('desk.tagName'));

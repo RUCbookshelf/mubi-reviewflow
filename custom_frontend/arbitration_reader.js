@@ -214,7 +214,7 @@
   const sameSpot = (before, after) => !!after && before.status === after.status
     && !!before.finalized === !!after.finalized;
   const announce = marked => {
-    if (marked) toast(T('他人让 {0} 条裁决生效了，列表已更新。', marked), 'info');
+    if (marked) toast(T('其他裁决员已确认 {0} 条裁决生效，列表已更新。', marked), 'info');
   };
 
   /* 重新打开会话而不打断输入（什么时候打开由下面的 watch 和回到标签页决定）：
@@ -961,7 +961,7 @@
      生效的分不出来是谁生效的，照旧说「已生效」。 ---- */
   const ARBITRATION_STATUS_LABELS = {
     pending: '待裁决', include: '已裁决·纳入', exclude: '已裁决·排除', finalized: '已生效', decided: '已裁决',
-    draft:'desk.draft', peer: '已由他人生效'};
+    draft:'desk.draft', peer: '其他裁决员已确认生效'};
   let workspaceMounted = false;
   const itemState = (session, item) => {
     if (item.finalized === true || !!session.finalized?.has(item.zotero_key)) {
@@ -1031,12 +1031,12 @@
     if (Array.isArray(stages) && stages.length) {
       guide.append(
         el('p', {class:'hint', role:'status',
-          text:T('还差这些筛选阶段没有暂停：{0}',
+          text:T('以下筛选阶段尚未暂停：{0}',
             stages.map(stage => T(STAGE_LABEL[stage] || stage)).join('、'))}),
         el('p', {class:'hint', text:T('只有任务负责人能暂停筛选阶段。')}),
         el('p', {class:'hint', text:error.params.can_pause
-          ? T('你是负责人：去任务流程设置里暂停这些阶段。')
-          : T('你不是负责人：请负责人暂停后回来。')}));
+          ? T('您是任务负责人，请在任务流程设置中暂停上述阶段。')
+          : T('您不是任务负责人。请联系负责人暂停上述阶段，再返回本页。')}));
     } else {
       guide.append(el('p', {class:'hint', role:'status', text:errorText(error)}));
     }
@@ -1048,7 +1048,7 @@
      一句说明加「返回」，不是报错。 */
   function renderNotArbiterNote(session) {
     const note = el('section', {id:'rf-arbitration-not-arbiter'},
-      el('p', {class:'hint', role:'status', text:T('这个任务里你不是裁决员。')}));
+      el('p', {class:'hint', role:'status', text:T('您在此任务中没有裁决员权限。')}));
     note.append(button('返回', () => { dispose(); void go('home', {guarded:true}); }, session.busy));
     return note;
   }
@@ -1056,7 +1056,7 @@
   /* 重载没能放回去的那段理由：它那一条已由他人生效，字亮在这里，可以复制。 */
   function renderKept(session) {
     const note = el('section', {id: 'rf-arbitration-kept', 'data-rf-key': session.kept.key});
-    note.append(node('p', '你正在输入的理由还在这里，可以复制：', {class:'hint', role:'status'}),
+    note.append(node('p', '已保留正在编辑的理由，可复制以下内容。', {class:'hint', role:'status'}),
       literal('p', session.kept.text, {class:'rf-arbitration-kept-draft'}));
     note.append(button('知道了', () => { session.kept = null; render(session); }, session.busy));
     return note;
@@ -1163,7 +1163,7 @@
       if (session.busy) body.append(node('p', '正在载入当前保存的工作…', {role:'status'}));
       else if (session.error) {
         const empty = document.getElementById('rf-reading-list-arbitration')?.querySelector('.rf-reading-empty');
-        if (empty) empty.textContent = session.error.status === 403 ? T('这个任务里你不是裁决员。') : errorText(session.error);
+        if (empty) empty.textContent = session.error.status === 403 ? T('您在此任务中没有裁决员权限。') : errorText(session.error);
       }
       return;
     }
@@ -1368,7 +1368,7 @@
   if (!window.RFArbitrationPending && document.createElement) {
     try {
       const panel = document.createElement('script');
-      panel.src = './arbitration_pending.js?v=20261213-arbws8-count-only';
+      panel.src = './arbitration_pending.js?v=20261228-reading-zh';
       panel.async = true;
       panel.onload = () => { if (view && isCurrent(view)) render(view); };
       (document.head || document.documentElement).append(panel);

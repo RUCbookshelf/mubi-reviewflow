@@ -199,7 +199,7 @@
     e.stop = j.add('button','rfkl-stop',aside,t('停用高亮')); e.stop.type='button';
     const right = j.add('div','rfkl-editor',workspace);
     j.move(setList,right); j.mark(setList,'rfkl-set-list');
-    e.empty = j.add('p','rfkl-empty',right,t('还没有词组。点击“新建词组”开始。'));
+    e.empty = j.add('p','rfkl-empty',right,t('暂无词组。请点击“新建词组”。'));
     const editorActions = j.add('div','rfkl-editor-actions',right);
     e.common = j.add('button','btn b-out sm',editorActions,t('添加常用词')); e.common.type='button';
     e.note = j.add('p','rfkl-note',fields);

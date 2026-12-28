@@ -126,7 +126,7 @@ test('the arabic table covers the new sentences and the name of the list filter'
     '已评估 {0} / {1}，未取得全文 {2}，待筛 {3}',
     '当前范围没有待筛的全文报告；{0} 篇未取得全文，见“全部文献”。',
     '有早先的判定，不计入统计',
-    '这篇报告未取得全文，不能记录全文决定。请先把取得状态改为已取得。',
+    '该报告尚未取得全文，无法记录复筛决定。请先将全文获取状态改为「已取得」。',
     '未取得全文', '编辑取得状态', '全部文献',
   ]) {
     assert.ok(typeof arabic.get(source) === 'string' && arabic.get(source).trim(),

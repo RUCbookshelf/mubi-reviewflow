@@ -141,7 +141,7 @@
         for (const event of latest.values()) {
           const line = node('p', (event.event === 'assign' ? tr('有效', 'Active') : tr('已撤销', 'Revoked')) + ' · ' + event.report_ids.length + ' · ' + event.created_at + ' · #' + event.revision);
           if (event.event === 'assign') line.append(' ', button(tr('撤销分配', 'Revoke'), async () => {
-            const ok = await RFConfirm({message: tr('撤回后，这批报告会从对方的分配清单中移除；对方已保存的记录不受影响，权限也不变。需要时可以重新分配。',
+            const ok = await RFConfirm({message: tr('撤销分配后，系统将从该成员的分配清单中移除这批报告，已保存的记录和成员权限均不受影响。之后可重新分配。',
               'Once revoked, these reports leave the recipient’s assignment list. Saved work and access rights are unchanged, and you can assign them again later.')});
             if (!ok || !valid()) return;
             try { await api(base + '/' + encodeURIComponent(event.assignment_id) + '/revoke', {method:'POST', body:{expected_revision:event.revision}}); if (valid()) { status.textContent = tr('分配已撤销。', 'Assignment revoked.'); await audit(); } }
@@ -158,7 +158,7 @@
         }
       }
       const auditButton = button(tr('查看分配记录', 'View assignment history'), () => audit().catch(error => { if(valid()) status.textContent=error.message; }));
-      form.append(node('p', tr('选择成员、来源或报告后先预览。', 'Choose a member and sources or reports, then preview.')),
+      form.append(node('p', tr('请选择成员和阶段，再按来源或报告 ID 指定范围并预览分配结果。', 'Choose a member and sources or reports, then preview.')),
         recipient, stage, kind, sources, reports, previewButton, previewBox, status, auditButton, history);
       host.append(form);
     } catch (error) { if (valid()) host.replaceChildren(node('p', error.message, {role:'status'})); }

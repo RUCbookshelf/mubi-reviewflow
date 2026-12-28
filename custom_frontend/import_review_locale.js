@@ -520,7 +520,7 @@
     "검토한 메타데이터 변경"
   ],
   [
-    "此建议生成后当前信息已变化。可保留当前信息，但不能接受这一旧建议。",
+    "该建议生成后，文献信息已更新。可保留当前信息，原建议已无法采纳。",
     "Existing information changed since this proposal. Keep the current information; accepting this older proposal is unavailable.",
     "Les informations actuelles ont changé depuis cette proposition. Vous pouvez les conserver, mais cette ancienne proposition ne peut plus être acceptée.",
     "Текущие сведения изменились после создания предложения. Их можно сохранить, но принять устаревшее предложение нельзя.",
@@ -568,7 +568,7 @@
     "가져오기 목록"
   ],
   [
-    "打开批次以核验导入记录，已有保存工作仍可使用。",
+    "打开批次即可核验导入记录。已保存的数据仍可使用。",
     "Open a batch to review incoming records. Existing saved work stays available.",
     "Ouvrez un lot pour vérifier les notices importées. Le travail enregistré reste disponible.",
     "Откройте партию для проверки импортируемых записей. Сохранённая работа остаётся доступной.",
@@ -724,7 +724,7 @@
     "검토한 중복 그룹"
   ],
   [
-    "确认重复会保留所选记录；不是重复会保留双方；暂不判断会使相关导入继续暂存。",
+    "确认重复后，系统保留所选记录。判定为不同文献时，各条记录分别保留。暂不判断时，相关导入记录将继续暂存。",
     "Confirm duplicate retains the selected record. Not duplicates keeps both; Leave undecided keeps the affected imports staged.",
     "Confirmer le doublon conserve la notice choisie. « Pas des doublons » conserve les deux ; « Laisser indécis » maintient les imports concernés en attente.",
     "Подтверждение дубликата сохраняет выбранную запись. «Не дубликаты» сохраняет обе; «Оставить нерешённым» оставляет связанные записи в ожидании.",

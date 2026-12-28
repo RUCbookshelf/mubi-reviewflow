@@ -20,15 +20,15 @@
   const STALE = 10000;                     // 回到这一页时，上一次读已经这么久：再读一次
   const FRESH_MS = 5 * 60 * 1000;          // 五分钟以内做完的算「刚刚整理完」
   const UNFINISHED = new Set(['queued', 'running']);
-  const STEPS = {check: '正在整理：检查记录…', size: '正在整理：估算…', backup: '正在整理：留原件…',
-    verify: '正在整理：核对…'};
+  const STEPS = {check: '正在整理：检查记录…', size: '正在检查待处理记录数…', backup: '正在备份任务库…',
+    verify: '正在检查任务库完整性…'};
   /* 失败原因（error.code）各一句；不认识的原因只说前一句，不把代码给用户看。 */
   const REASONS = {
-    insufficient_disk_space: '磁盘剩余空间不够，这次没有整理。',
-    backup_failed: '原件没有留成。',
-    backup_unverified: '原件核对没有通过。',
-    library_busy: '任务库一直被占用。',
-    integrity_check: '整理之后任务库核对没有通过。'};
+    insufficient_disk_space: '磁盘空间不足，本次未执行整理。',
+    backup_failed: '无法创建任务库备份。',
+    backup_unverified: '任务库备份未通过验证。',
+    library_busy: '任务库持续被占用。',
+    integrity_check: '整理后的任务库未通过完整性检查。'};
   let switchedOn = false;
 
   const scopeNow = () => JSON.stringify([S.user?.user_id || '', S.task?.task_id || '']);
@@ -46,12 +46,12 @@
   const words = (tone, lines, {spinner = false, bar = null} = {}) => ({tone, spinner, bar, lines});
   function describe(view, now = Date.now()) {
     const state = typeof view?.state === 'string' ? view.state : '';
-    if (state === 'queued') return words('busy', [T('排队中，马上开始。')], {spinner: true});
+    if (state === 'queued') return words('busy', [T('已加入队列，等待整理。')], {spinner: true});
     if (state === 'running') {
       const total = number(view.records_total);
       if (view.phase === 'compact' && total !== null) {
         const done = Math.max(0, Math.min(total, number(view.records_done) || 0));
-        return words('busy', [T('正在整理，已处理 {0} / 共 {1} 条', done, total)], {bar: {done, total}});
+        return words('busy', [T('正在整理，已处理 {0} 条记录，共 {1} 条', done, total)], {bar: {done, total}});
       }
       return words('busy', [T(STEPS[view.phase] || '正在整理…')], {spinner: true});
     }
@@ -61,21 +61,21 @@
       const ended = Date.parse(view.finished_at || '');
       const fresh = !Number.isFinite(ended) || (now - ended >= 0 && now - ended < FRESH_MS);
       const lines = [fresh
-        ? T('刚刚整理完。处理了 {0} 条，清掉了 {1} 处内容。', handled, cleared)
-        : T('上次整理：{0}。处理了 {1} 条，清掉了 {2} 处内容。', theTime(view.finished_at), handled, cleared)];
-      if (view.vacuum?.done === false) lines.push(T('这次没有整理碎片，空间要等下次手动整理才还回来。'));
-      if (view.backup_kept === true) lines.push(T('原件留着，下次打开任务时核对后自动清掉。'));
+        ? T('整理完成。已处理 {0} 条记录，清除 {1} 处冗余内容。', handled, cleared)
+        : T('上次整理时间为 {0}，共处理 {1} 条记录，清除 {2} 处冗余内容。', theTime(view.finished_at), handled, cleared)];
+      if (view.vacuum?.done === false) lines.push(T('本次未整理数据库碎片。可手动整理任务库以释放磁盘空间。'));
+      if (view.backup_kept === true) lines.push(T('已保留整理前的备份。后续打开任务时，系统会在任务库通过检查后自动删除备份。'));
       return words(fresh ? 'fresh' : 'ok', lines);
     }
     if (state === 'nothing_to_do') return words('ok', [T('没有需要整理的记录。')]);
     if (state === 'needs_manual') return words('warn', [
-      T('要处理的记录有 {0} 条，超过自动整理的上限（5 万条），请在方便的时候手动整理一次。', number(view.records_total) ?? 0)]);
+      T('待处理记录共 {0} 条，超过自动整理上限（5 万条）。请手动整理任务库。', number(view.records_total) ?? 0)]);
     if (state === 'failed') {
       const reason = view.error && typeof view.error.code === 'string' ? REASONS[view.error.code] : null;
-      return words('danger', [T('上次整理没有做完，任务库和整理前一样。'), ...(reason ? [T(reason)] : [])]);
+      return words('danger', [T('上次任务库整理未完成。'), ...(reason ? [T(reason)] : [])]);
     }
-    if (state === 'interrupted') return words('warn', [T('上次整理中途停下了，下次打开任务时会重新检查。')]);
-    return words('idle', [T('还没有整理过。')]);
+    if (state === 'interrupted') return words('warn', [T('上次整理已中断。下次打开任务时，系统将重新检查任务库。')]);
+    return words('idle', [T('尚未整理任务库。')]);
   }
 
   /* 把一份说法画到一个状态容器里（转圈、一句一行、它后面那根进度条）。 */
@@ -242,9 +242,9 @@
      做完了才说「整理完了」；没做完、中途停下按实情说。别的结束（要处理的记录太多、自动整理没接；
      读不出是什么状态）都说「停下了」那一句：不说做完了，也不编原因。 */
   const ENDED = {
-    done: ['fresh', '任务库整理完了，可以重新导入了。'],
-    failed: ['warn', '整理停下了，任务库和整理前一样，可以重新导入了。'],
-    interrupted: ['warn', '整理中途停下了，下次打开任务时会重新检查；现在可以重新导入了。'],
+    done: ['fresh', '任务库整理完成，可重新导入文献。'],
+    failed: ['warn', '任务库整理已停止，可重新导入文献。'],
+    interrupted: ['warn', '任务库整理已中断，现可重新导入文献。下次打开任务时，系统将重新检查任务库。'],
   };
   const endedWords = state => ENDED[state === 'nothing_to_do' ? 'done' : state] || ENDED.failed;
   const importShown = () => !!refused.node && refused.node.isConnected && S.page === 'import' && !document.hidden;

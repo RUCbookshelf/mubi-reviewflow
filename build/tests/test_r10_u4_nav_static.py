@@ -65,7 +65,7 @@ R10_KEYS = (
     "将前往：{0}",
     "未识别的链接，已返回首页。",
     "查看帮助",
-    "你已注册为独立用户：可新建任务，或等任务属主邀请加入。",
+    "已注册为独立用户。你可以新建任务，也可以接受任务负责人的邀请加入团队任务。",
 )
 
 
@@ -307,7 +307,7 @@ def test_f11_register_hint_is_register_only():
     assert "toast(T('欢迎，{0}', d.user.username), 'inc');" in body, "原有欢迎语必须保留（对照组）"
     register_hint = (
         "if (mode === 'register') "
-        "toast(T('你已注册为独立用户：可新建任务，或等任务属主邀请加入。'), 'info', 9000);"
+        "toast(T('已注册为独立用户。你可以新建任务，也可以接受任务负责人的邀请加入团队任务。'), 'info', 9000);"
     )
     assert register_hint in body, "角色/去向提示仅用于本次提交的注册模式"
     assert body.index("await enterApp();") < body.index(register_hint), \

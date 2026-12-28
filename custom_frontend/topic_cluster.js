@@ -30,7 +30,7 @@
     const cluster = S.al.strategy === 'cluster';
     button.querySelector('span').textContent = T(cluster ? 'al.strategy.cluster' : 'Machine Learning');
     button.title = T(cluster ? 'al.strategy.cluster.hint' :
-      '机器学习排序：基于你的筛选决策，按当前策略排列待筛文献');
+      '机器学习排序根据您的筛选决定和当前策略排列待筛文献。');
     window.RFALProfiles?.syncStrategy();
   }
 

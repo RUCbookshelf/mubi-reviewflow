@@ -159,7 +159,7 @@ function job(state, extra = {}) {
     cleared_original_json: 0, mismatched: 0, unbuildable: 0, backup_kept: false, vacuum: null,
     started_at: '2026-12-14T07:00:00.000+00:00', finished_at: '2026-12-14T07:30:00.000+00:00', error: null, ...extra};
 }
-const refusal = (code = 'library_compaction_in_progress', message = '任务库正在后台整理，请稍等片刻再试。') =>
+const refusal = (code = 'library_compaction_in_progress', message = '系统正在后台整理任务库，请稍后重试。') =>
   Object.assign(new Error(message), {status: 409, errorCode: code, messageKey: code, params: {}});
 
 /* The fake elements close over this one document; the sandbox gets the same object. */
@@ -195,7 +195,7 @@ async function openPage({switch: on = true, canManage = true, answer = () => bas
     T: (key, ...args) => args.length ? key.replace(/\{(\d)\}/g, (_, index) => args[+index] ?? '') : key,
     RFLang: {get: () => 'zh-CN'},
     RFServerMessage: (key, params) => key === 'library_compaction_in_progress'
-      ? '任务库正在后台整理，请稍等片刻再试。' + (params && Object.keys(params).length ? ' ' + JSON.stringify(params) : '') : null,
+      ? '系统正在后台整理任务库，请稍后重试。' + (params && Object.keys(params).length ? ' ' + JSON.stringify(params) : '') : null,
     S, taskApi: () => '/api/tasks/' + encodeURIComponent(S.task.task_id),
     WorkflowControls: {settings: () => policy},
     ImportExportWorkspace: {refreshQueue: () => { queue.rendered += 1; }, clearQueue: () => { queue.cleared += 1; }},
@@ -311,7 +311,7 @@ test('the switch off (or not reported): no block, not one request, and a refused
 });
 
 test('a server that stopped the tidying while the page is open hides the block and asks nothing more', async () => {
-  const view = await openPage({answer: () => { throw refusal('library_compaction_disabled', '这台服务器上没有开启任务库整理。'); }});
+  const view = await openPage({answer: () => { throw refusal('library_compaction_disabled', '此服务器未启用任务库整理功能。'); }});
   await enter(view);
   assert.equal(view.block().hidden, true, 'nothing of the block is on show');
   assert.equal(view.status().textContent, '', 'and it says nothing, not even the reason');
@@ -325,7 +325,7 @@ test('a server that stopped the tidying while the page is open hides the block a
   assert.equal(view.block().hidden, true, 'and nothing of it is on show');
   same(view.timers.size, 0);
   /* Said off by the start as well: the same. */
-  const later = await openPage({post: () => { throw refusal('library_compaction_disabled', '这台服务器上没有开启任务库整理。'); }});
+  const later = await openPage({post: () => { throw refusal('library_compaction_disabled', '此服务器未启用任务库整理功能。'); }});
   await enter(later);
   await later.button().dispatchEvent({type: 'click'});
   await flush();
@@ -403,50 +403,50 @@ test('without a workflow policy (not read, or no task) nobody sees the block', a
 /* ---------- what every state says ---------- */
 
 const STATE_CASES = [
-  ['idle', base(), {tone: 'idle', spinner: false, bar: false, lines: ['还没有整理过。']}],
-  ['queued', job('queued'), {tone: 'busy', spinner: true, bar: false, lines: ['排队中，马上开始。']}],
+  ['idle', base(), {tone: 'idle', spinner: false, bar: false, lines: ['尚未整理任务库。']}],
+  ['queued', job('queued'), {tone: 'busy', spinner: true, bar: false, lines: ['已加入队列，等待整理。']}],
   ['running, checking', job('running', {phase: 'check'}), {tone: 'busy', spinner: true, bar: false, lines: ['正在整理：检查记录…']}],
-  ['running, sizing', job('running', {phase: 'size', records_total: 900}), {tone: 'busy', spinner: true, bar: false, lines: ['正在整理：估算…']}],
-  ['running, keeping the original', job('running', {phase: 'backup', records_total: 900}), {tone: 'busy', spinner: true, bar: false, lines: ['正在整理：留原件…']}],
-  ['running, verifying', job('running', {phase: 'verify', records_total: 900, records_done: 900}), {tone: 'busy', spinner: true, bar: false, lines: ['正在整理：核对…']}],
+  ['running, sizing', job('running', {phase: 'size', records_total: 900}), {tone: 'busy', spinner: true, bar: false, lines: ['正在检查待处理记录数…']}],
+  ['running, keeping the original', job('running', {phase: 'backup', records_total: 900}), {tone: 'busy', spinner: true, bar: false, lines: ['正在备份任务库…']}],
+  ['running, verifying', job('running', {phase: 'verify', records_total: 900, records_done: 900}), {tone: 'busy', spinner: true, bar: false, lines: ['正在检查任务库完整性…']}],
   ['running, tidying', job('running', {phase: 'compact', records_total: 50100, records_done: 22100}),
-    {tone: 'busy', spinner: false, bar: true, done: 22100, total: 50100, lines: ['正在整理，已处理 22100 / 共 50100 条']}],
+    {tone: 'busy', spinner: false, bar: true, done: 22100, total: 50100, lines: ['正在整理，已处理 22100 条记录，共 50100 条']}],
   ['done', job('done', {records_total: 1200, records_done: 1200, cleared_article_json: 1200, cleared_original_json: 1180}),
     {tone: 'ok', spinner: false, bar: false,
-     lines: [`上次整理：${shownAt('2026-12-14T07:30:00.000+00:00')}。处理了 1200 条，清掉了 2380 处内容。`]}],
+     lines: [`上次整理时间为 ${shownAt('2026-12-14T07:30:00.000+00:00')}，共处理 1200 条记录，清除 2380 处冗余内容。`]}],
   ['done without vacuum and with the original kept',
    job('done', {records_total: 1200, records_done: 1200, cleared_article_json: 1200, cleared_original_json: 1180,
      vacuum: {done: false, note: 'skipped_by_caller'}, backup_kept: true}),
     {tone: 'ok', spinner: false, bar: false,
-     lines: [`上次整理：${shownAt('2026-12-14T07:30:00.000+00:00')}。处理了 1200 条，清掉了 2380 处内容。`,
-       '这次没有整理碎片，空间要等下次手动整理才还回来。', '原件留着，下次打开任务时核对后自动清掉。']}],
+     lines: [`上次整理时间为 ${shownAt('2026-12-14T07:30:00.000+00:00')}，共处理 1200 条记录，清除 2380 处冗余内容。`,
+       '本次未整理数据库碎片。可手动整理任务库以释放磁盘空间。', '已保留整理前的备份。后续打开任务时，系统会在任务库通过检查后自动删除备份。']}],
   ['done, vacuum ran', job('done', {records_total: 5, records_done: 5, vacuum: {done: true, note: null}}),
     {tone: 'ok', spinner: false, bar: false,
-     lines: [`上次整理：${shownAt('2026-12-14T07:30:00.000+00:00')}。处理了 5 条，清掉了 0 处内容。`]}],
+     lines: [`上次整理时间为 ${shownAt('2026-12-14T07:30:00.000+00:00')}，共处理 5 条记录，清除 0 处冗余内容。`]}],
   ['done a moment ago', job('done', {records_total: 300, records_done: 300, cleared_article_json: 300, cleared_original_json: 300,
      finished_at: new Date(NOW - 60_000).toISOString()}),
-    {tone: 'fresh', spinner: false, bar: false, lines: ['刚刚整理完。处理了 300 条，清掉了 600 处内容。']}],
+    {tone: 'fresh', spinner: false, bar: false, lines: ['整理完成。已处理 300 条记录，清除 600 处冗余内容。']}],
   ['nothing_to_do', job('nothing_to_do', {records_total: 0}), {tone: 'ok', spinner: false, bar: false, lines: ['没有需要整理的记录。']}],
   ['needs_manual', job('needs_manual', {trigger: 'auto', records_total: 80214}),
-    {tone: 'warn', spinner: false, bar: false, lines: ['要处理的记录有 80214 条，超过自动整理的上限（5 万条），请在方便的时候手动整理一次。']}],
+    {tone: 'warn', spinner: false, bar: false, lines: ['待处理记录共 80214 条，超过自动整理上限（5 万条）。请手动整理任务库。']}],
   ['failed, disk', job('failed', {records_total: 900, error: {code: 'insufficient_disk_space', detail: 'x'}}),
-    {tone: 'danger', spinner: false, bar: false, lines: ['上次整理没有做完，任务库和整理前一样。', '磁盘剩余空间不够，这次没有整理。']}],
+    {tone: 'danger', spinner: false, bar: false, lines: ['上次任务库整理未完成。', '磁盘空间不足，本次未执行整理。']}],
   ['failed, backup', job('failed', {error: {code: 'backup_failed', detail: 'x'}}),
-    {tone: 'danger', spinner: false, bar: false, lines: ['上次整理没有做完，任务库和整理前一样。', '原件没有留成。']}],
+    {tone: 'danger', spinner: false, bar: false, lines: ['上次任务库整理未完成。', '无法创建任务库备份。']}],
   ['failed, backup unverified', job('failed', {error: {code: 'backup_unverified', detail: 'x'}}),
-    {tone: 'danger', spinner: false, bar: false, lines: ['上次整理没有做完，任务库和整理前一样。', '原件核对没有通过。']}],
+    {tone: 'danger', spinner: false, bar: false, lines: ['上次任务库整理未完成。', '任务库备份未通过验证。']}],
   ['failed, busy', job('failed', {error: {code: 'library_busy', detail: 'database is locked'}}),
-    {tone: 'danger', spinner: false, bar: false, lines: ['上次整理没有做完，任务库和整理前一样。', '任务库一直被占用。']}],
+    {tone: 'danger', spinner: false, bar: false, lines: ['上次任务库整理未完成。', '任务库持续被占用。']}],
   ['failed, integrity', job('failed', {error: {code: 'integrity_check', detail: 'row 3 missing'}}),
-    {tone: 'danger', spinner: false, bar: false, lines: ['上次整理没有做完，任务库和整理前一样。', '整理之后任务库核对没有通过。']}],
+    {tone: 'danger', spinner: false, bar: false, lines: ['上次任务库整理未完成。', '整理后的任务库未通过完整性检查。']}],
   ['failed, a reason the page does not know', job('failed', {error: {code: 'compaction_failed', detail: 'boom'}}),
-    {tone: 'danger', spinner: false, bar: false, lines: ['上次整理没有做完，任务库和整理前一样。']}],
-  ['failed without an error', job('failed'), {tone: 'danger', spinner: false, bar: false, lines: ['上次整理没有做完，任务库和整理前一样。']}],
+    {tone: 'danger', spinner: false, bar: false, lines: ['上次任务库整理未完成。']}],
+  ['failed without an error', job('failed'), {tone: 'danger', spinner: false, bar: false, lines: ['上次任务库整理未完成。']}],
   ['interrupted', job('interrupted', {records_total: 900, records_done: 400, error: {code: 'task_deleted', detail: null}}),
-    {tone: 'warn', spinner: false, bar: false, lines: ['上次整理中途停下了，下次打开任务时会重新检查。']}],
+    {tone: 'warn', spinner: false, bar: false, lines: ['上次整理已中断。下次打开任务时，系统将重新检查任务库。']}],
   ['a state the page does not know', {state: 'paused', phase: 'weird', error: {code: 'weird'}},
-    {tone: 'idle', spinner: false, bar: false, lines: ['还没有整理过。']}],
-  ['no answer at all', null, {tone: 'idle', spinner: false, bar: false, lines: ['还没有整理过。']}],
+    {tone: 'idle', spinner: false, bar: false, lines: ['尚未整理任务库。']}],
+  ['no answer at all', null, {tone: 'idle', spinner: false, bar: false, lines: ['尚未整理任务库。']}],
 ];
 
 test('every state says its sentence; the progress bar is there only in the tidying step', async () => {
@@ -487,7 +487,7 @@ test('the tidying step without numbers yet shows the turning circle, not a bar a
   }
   const view = await openPage({answer: () => job('running', {phase: 'compact', records_total: 300, records_done: 450})});
   await enter(view);
-  same(view.lines(), ['正在整理，已处理 300 / 共 300 条'], 'the page never says more was done than there is');
+  same(view.lines(), ['正在整理，已处理 300 条记录，共 300 条'], 'the page never says more was done than there is');
   assert.equal(view.track().firstElementChild.style.width, '100%');
 });
 
@@ -495,17 +495,17 @@ test('"just finished" is five minutes; the line of the finished pass carries the
   const view = await openPage();
   const done = extra => view.page.RFLibraryCompaction.describe(job('done', {records_total: 700, cleared_article_json: 700,
     cleared_original_json: 650, finished_at: new Date(NOW - 4 * 60_000).toISOString(), ...extra}), NOW);
-  same(done({records_done: 700}).lines, ['刚刚整理完。处理了 700 条，清掉了 1350 处内容。']);
+  same(done({records_done: 700}).lines, ['整理完成。已处理 700 条记录，清除 1350 处冗余内容。']);
   /* records_done is missing: the count of the pass stands in. */
-  same(done({records_done: null}).lines, ['刚刚整理完。处理了 700 条，清掉了 1350 处内容。']);
-  same(done({records_done: '12'}).lines, ['刚刚整理完。处理了 12 条，清掉了 1350 处内容。'], 'a number that comes as text');
+  same(done({records_done: null}).lines, ['整理完成。已处理 700 条记录，清除 1350 处冗余内容。']);
+  same(done({records_done: '12'}).lines, ['整理完成。已处理 12 条记录，清除 1350 处冗余内容。'], 'a number that comes as text');
   const later = page_time => view.page.RFLibraryCompaction.describe(job('done', {records_total: 700, records_done: 700,
     finished_at: new Date(page_time).toISOString()}), NOW);
-  same(later(NOW - 5 * 60_000).lines, [`上次整理：${shownAt(new Date(NOW - 5 * 60_000).toISOString())}。处理了 700 条，清掉了 0 处内容。`],
+  same(later(NOW - 5 * 60_000).lines, [`上次整理时间为 ${shownAt(new Date(NOW - 5 * 60_000).toISOString())}，共处理 700 条记录，清除 0 处冗余内容。`],
     'five minutes or more: the time');
-  same(later(NOW + 60_000).lines[0].startsWith('上次整理：'), true, 'a clock that runs behind: the time, not "just finished"');
+  same(later(NOW + 60_000).lines[0].startsWith('上次整理时间为 '), true, 'a clock that runs behind: the time, not "just finished"');
   same(view.page.RFLibraryCompaction.describe(job('done', {records_total: 700, records_done: 700, finished_at: 'not a time'}), NOW).lines,
-    ['刚刚整理完。处理了 700 条，清掉了 0 处内容。'], 'no time to show: the sentence without a time');
+    ['整理完成。已处理 700 条记录，清除 0 处冗余内容。'], 'no time to show: the sentence without a time');
 });
 
 /* ---------- the button ---------- */
@@ -520,22 +520,22 @@ test('"tidy now" sends the start, shows what came back and follows the pass to i
   await view.button().dispatchEvent({type: 'click'});
   await flush();
   same(view.posts().map(call => [call.method, call.url]), [['POST', STATUS]], 'one start, nothing else is sent');
-  same(view.lines(), ['排队中，马上开始。'], 'what the start answered is on show');
+  same(view.lines(), ['已加入队列，等待整理。'], 'what the start answered is on show');
   assert.equal(view.button().disabled, true);
   assert.equal(view.button().textContent, '正在整理…');
   assert.equal(view.button().getAttribute('aria-busy'), 'true');
   same([...view.timers.values()].map(timer => timer.delay), [1500], 'the status is read again in a second and a half');
-  for (const expected of [['正在整理：留原件…'], ['正在整理，已处理 0 / 共 300 条'], ['正在整理，已处理 180 / 共 300 条']]) {
+  for (const expected of [['正在备份任务库…'], ['正在整理，已处理 0 条记录，共 300 条'], ['正在整理，已处理 180 条记录，共 300 条']]) {
     assert.equal(await view.fire(), true);
     same(view.lines(), expected);
-    assert.equal(view.track().hidden, expected[0].includes('留原件'));
+    assert.equal(view.track().hidden, expected[0].includes('备份任务库'));
     assert.equal(view.posts().length, 1, 'the button sends nothing more while the pass runs');
     assert.equal(await view.button().dispatchEvent({type: 'click'}), undefined);
     await flush();
     assert.equal(view.posts().length, 1, 'pressed while it runs: no second start');
   }
   assert.equal(await view.fire(), true);
-  same(view.lines(), ['刚刚整理完。处理了 300 条，清掉了 590 处内容。', '原件留着，下次打开任务时核对后自动清掉。'], 'it ends on the result');
+  same(view.lines(), ['整理完成。已处理 300 条记录，清除 590 处冗余内容。', '已保留整理前的备份。后续打开任务时，系统会在任务库通过检查后自动删除备份。'], 'it ends on the result');
   assert.equal(view.block().classList.contains('is-fresh'), true, 'seen finishing on this page: the line is marked as just done');
   assert.equal(view.button().disabled, false, 'the button is back');
   assert.equal(view.button().textContent, '现在整理');
@@ -552,7 +552,7 @@ test('the start refused because a pass is already on its way: the status is read
   await view.button().dispatchEvent({type: 'click'});
   await flush();
   assert.equal(view.reads(), 2, 'the status is read again at once');
-  same(view.lines(), ['正在整理，已处理 12 / 共 40 条']);
+  same(view.lines(), ['正在整理，已处理 12 条记录，共 40 条']);
   assert.equal(view.button().disabled, true);
   same(view.toasts, [], 'the refusal of the start is not a toast: the pass on its way is on show');
   await view.fire();
@@ -562,7 +562,7 @@ test('the start refused because a pass is already on its way: the status is read
 });
 
 test('the start refused because the tidying is off on this server: the block goes and nothing more is asked', async () => {
-  const view = await openPage({post: () => { throw refusal('library_compaction_disabled', '这台服务器上没有开启任务库整理。'); }});
+  const view = await openPage({post: () => { throw refusal('library_compaction_disabled', '此服务器未启用任务库整理功能。'); }});
   await enter(view);
   await view.button().dispatchEvent({type: 'click'});
   await flush();
@@ -585,7 +585,7 @@ test('any other refusal of the start is said the way the page says errors, and t
   same(view.toasts, [['服务器拒绝了这一次。', 'warn']], 'the sentence of the server');
   assert.equal(view.block().hidden, false);
   assert.equal(view.button().disabled, false);
-  same(view.lines(), ['还没有整理过。'], 'the status stays what it was');
+  same(view.lines(), ['尚未整理任务库。'], 'the status stays what it was');
   const offline = await openPage({post: () => { throw Object.assign(new Error('无法连接服务'), {status: 0}); }});
   await enter(offline);
   await offline.button().dispatchEvent({type: 'click'});
@@ -646,7 +646,7 @@ test('leaving the page stops the reading; coming back reads again and follows on
   view.S.page = 'home';
   await view.emit('reviewflow:workspace-changed');
   assert.equal(view.reads(), 2, 'coming back reads once');
-  same(view.lines(), ['正在整理，已处理 90 / 共 300 条']);
+  same(view.lines(), ['正在整理，已处理 90 条记录，共 300 条']);
   assert.equal(view.timers.size, 1, 'and follows on');
   await view.fire();
   assert.equal(view.reads(), 3);
@@ -659,7 +659,7 @@ test('leaving the page stops the reading; coming back reads again and follows on
   view.compaction.wake();
   await flush();
   assert.equal(view.reads(), 4);
-  same(view.lines(), ['刚刚整理完。处理了 300 条，清掉了 0 处内容。']);
+  same(view.lines(), ['整理完成。已处理 300 条记录，清除 0 处冗余内容。']);
   assert.equal(view.timers.size, 0);
 });
 
@@ -683,7 +683,7 @@ test('a read on its way when the page is left: its answer arriving later is not 
   release();
   await flush();
   assert.equal(view.reads(), 2);
-  same(view.lines(), ['正在整理：估算…']);
+  same(view.lines(), ['正在检查待处理记录数…']);
   same(view.timers.size, 0, 'the answer of the page that was left plans no next read');
   /* Back on the page: read again and follow on. */
   view.clock.now += 2000;
@@ -718,7 +718,7 @@ test('another browser tab on top: nothing is read meanwhile; back on this one th
   view.page.document.hidden = false;
   await view.emit('visibilitychange');
   assert.equal(view.reads(), 2, 'visible again: read at once');
-  same(view.lines(), ['刚刚整理完。处理了 8 条，清掉了 0 处内容。']);
+  same(view.lines(), ['整理完成。已处理 8 条记录，清除 0 处冗余内容。']);
   same(view.timers.size, 0);
 });
 
@@ -738,10 +738,10 @@ test('another task: the block goes at once, a late answer of the old task is dro
   await flush();
   assert.equal(view.reads(), 2, 'the new task is read at once, the old read not being back is no hindrance');
   same(view.calls.map(call => call.url), [STATUS, '/api/tasks/NEXT/library-compaction']);
-  same(view.lines(), ['要处理的记录有 60000 条，超过自动整理的上限（5 万条），请在方便的时候手动整理一次。']);
+  same(view.lines(), ['待处理记录共 60000 条，超过自动整理上限（5 万条）。请手动整理任务库。']);
   give(job('running', {phase: 'compact', records_total: 99, records_done: 1}));
   await flush();
-  same(view.lines(), ['要处理的记录有 60000 条，超过自动整理的上限（5 万条），请在方便的时候手动整理一次。'], 'the old answer changed nothing');
+  same(view.lines(), ['待处理记录共 60000 条，超过自动整理上限（5 万条）。请手动整理任务库。'], 'the old answer changed nothing');
   same(view.timers.size, 0, 'the pass of the old task is not followed');
 });
 
@@ -763,7 +763,7 @@ test('the status that cannot be read is said in the line; a read that fails does
   view.clock.now += 11_000;
   view.compaction.wake();
   await flush();
-  same(view.lines(), ['上次整理中途停下了，下次打开任务时会重新检查。']);
+  same(view.lines(), ['上次整理已中断。下次打开任务时，系统将重新检查任务库。']);
 });
 
 test('a page that changes its language says everything in the new words', async () => {
@@ -778,8 +778,8 @@ test('a page that changes its language says everything in the new words', async 
   assert.equal(view.button().textContent, 'EN:现在整理');
   assert.ok(view.block().querySelector('.rf-libcomp-about').textContent.startsWith('EN:系统在打开任务时和文献导入完成后自动整理任务库'));
   same(view.lines().map(line => line.slice(0, 3)), ['EN:', 'EN:']);
-  assert.equal(view.lines()[0], 'EN:上次整理：' + new Date('2026-12-14T07:30:00.000+00:00').toLocaleString('en', {dateStyle: 'medium', timeStyle: 'short'})
-    + '。处理了 12 条，清掉了 24 处内容。', 'the sentence is translated again, with its numbers and the time in the new language');
+  assert.equal(view.lines()[0], 'EN:上次整理时间为 ' + new Date('2026-12-14T07:30:00.000+00:00').toLocaleString('en', {dateStyle: 'medium', timeStyle: 'short'})
+    + '，共处理 12 条记录，清除 24 处冗余内容。', 'the sentence is translated again, with its numbers and the time in the new language');
   assert.equal(view.track().getAttribute('aria-label'), 'EN:任务库整理进度');
 });
 
@@ -800,19 +800,19 @@ test('a refused import: the sentence of the server, under it the progress; the b
     assert.equal(notice.hidden, false);
     assert.equal(notice.parentElement.id, 'io-upload');
     assert.equal(notice.nextElementSibling.className, 'upload-submit', 'under the chosen files, above the import button');
-    assert.equal(notice.querySelector('.rf-libcomp-import-said').textContent, '任务库正在后台整理，请稍等片刻再试。', 'the sentence of the server, as it came');
+    assert.equal(notice.querySelector('.rf-libcomp-import-said').textContent, '系统正在后台整理任务库，请稍后重试。', 'the sentence of the server, as it came');
     assert.equal(notice.querySelector('.rf-libcomp-import-said').hidden, false, 'on show while the pass runs');
-    same(view.noticeLines(), ['正在整理，已处理 60 / 共 300 条'], 'the progress, in the words of the block');
+    same(view.noticeLines(), ['正在整理，已处理 60 条记录，共 300 条'], 'the progress, in the words of the block');
     assert.equal(view.compaction.importHeld(), true, 'the import button waits');
     assert.ok(view.queue.rendered >= 1, 'the list of files was drawn again with the button waiting');
     assert.equal(view.queue.cleared, 0, 'the chosen files are not cleared');
     assert.equal(files.textContent, chosen, 'the files are still listed');
     assert.equal(view.timers.size, 1, 'the pass is followed');
     await view.fire();
-    same(view.noticeLines(), ['正在整理：核对…'], 'the step without numbers: no bar');
+    same(view.noticeLines(), ['正在检查任务库完整性…'], 'the step without numbers: no bar');
     await view.fire();
     assert.equal(view.timers.size, 0, 'the pass is over');
-    same(view.noticeLines(), ['任务库整理完了，可以重新导入了。']);
+    same(view.noticeLines(), ['任务库整理完成，可重新导入文献。']);
     /* The sentence of the server says the tidying is on its way: once the pass is over it would
        contradict the line under it, so it is taken off show. */
     assert.equal(view.notice().querySelector('.rf-libcomp-import-said').hidden, true, 'the sentence of the server is taken off show when the pass is over');
@@ -830,7 +830,7 @@ test('the status cannot be read: only the sentence of the server, no line of pro
   assert.equal(view.compaction.importRefused(refusal()), true);
   await flush();
   assert.equal(view.notice().hidden, false);
-  assert.equal(view.notice().querySelector('.rf-libcomp-import-said').textContent, '任务库正在后台整理，请稍等片刻再试。');
+  assert.equal(view.notice().querySelector('.rf-libcomp-import-said').textContent, '系统正在后台整理任务库，请稍后重试。');
   same(view.noticeLines(), []);
   assert.equal(view.compaction.importHeld(), false);
   same(view.timers.size, 0, 'nothing is followed');
@@ -843,9 +843,9 @@ test('the status cannot be read: only the sentence of the server, no line of pro
    one that did not finish or stopped halfway says so; any other end (too many records for the automatic pass,
    no pass on record, a state the page does not know) says that the tidying stopped and the library is as it
    was. In every case the button is let go, the files stay and nothing is imported again by itself. */
-const DONE = '任务库整理完了，可以重新导入了。';
-const STOPPED = '整理停下了，任务库和整理前一样，可以重新导入了。';
-const HALTED = '整理中途停下了，下次打开任务时会重新检查；现在可以重新导入了。';
+const DONE = '任务库整理完成，可重新导入文献。';
+const STOPPED = '任务库整理已停止，可重新导入文献。';
+const HALTED = '任务库整理已中断，现可重新导入文献。下次打开任务时，系统将重新检查任务库。';
 const END_LINES = [
   ['done', job('done', {records_total: 3, records_done: 3}), DONE],
   ['nothing to do', job('nothing_to_do'), DONE],
@@ -891,7 +891,7 @@ test('the pass is followed and does not finish: the line says the tidying stoppe
       const chosen = files.textContent;
       assert.equal(view.compaction.importRefused(refusal()), true);
       await flush();
-      same(view.noticeLines(), ['正在整理，已处理 6 / 共 30 条'], 'while the pass runs: its progress');
+      same(view.noticeLines(), ['正在整理，已处理 6 条记录，共 30 条'], 'while the pass runs: its progress');
       assert.equal(view.notice().querySelector('.rf-libcomp-import-said').hidden, false, 'while the pass runs: the sentence of the server is on show');
       assert.equal(view.compaction.importHeld(), true, 'the import button waits');
       await view.fire();
@@ -926,7 +926,7 @@ test('a second refusal after the pass was over: the sentence of the server is on
   assert.equal(view.compaction.importRefused(refusal()), true, 'a second refusal');
   await flush();
   assert.equal(view.notice().querySelector('.rf-libcomp-import-said').hidden, false, 'the sentence of the server is back');
-  assert.equal(view.notice().querySelector('.rf-libcomp-import-said').textContent, '任务库正在后台整理，请稍等片刻再试。');
+  assert.equal(view.notice().querySelector('.rf-libcomp-import-said').textContent, '系统正在后台整理任务库，请稍后重试。');
   same(view.noticeLines(), ['正在整理：检查记录…'], 'the pass is followed');
   assert.equal(view.compaction.importHeld(), true);
   assert.equal(view.notice().classList.contains('is-over'), false);
@@ -945,7 +945,7 @@ test('the status cannot be read after a refusal: the sentence of the server stay
   assert.equal(view.compaction.importRefused(refusal()), true);
   await flush();
   assert.equal(view.notice().querySelector('.rf-libcomp-import-said').hidden, false);
-  assert.equal(view.notice().querySelector('.rf-libcomp-import-said').textContent, '任务库正在后台整理，请稍等片刻再试。');
+  assert.equal(view.notice().querySelector('.rf-libcomp-import-said').textContent, '系统正在后台整理任务库，请稍后重试。');
   same(view.noticeLines(), []);
   assert.equal(view.notice().classList.contains('is-over'), false);
 });
@@ -962,7 +962,7 @@ test('only the refusal of a running pass is taken; anything else is left to the 
   assert.equal(view.notice(), null, 'no notice was put in the page');
   same(view.calls, []);
   /* The key alone (a server that names the message but not the code) is enough. */
-  assert.equal(view.compaction.importRefused(Object.assign(new Error('任务库正在后台整理，请稍等片刻再试。'), {status: 409, messageKey: 'library_compaction_in_progress'})), true);
+  assert.equal(view.compaction.importRefused(Object.assign(new Error('系统正在后台整理任务库，请稍后重试。'), {status: 409, messageKey: 'library_compaction_in_progress'})), true);
   assert.equal(view.notice().hidden, false);
 });
 
@@ -983,7 +983,7 @@ test('leaving the import page while the pass runs: nothing is read meanwhile; ba
   assert.equal(view.timers.size, 1, 'back: read again at once, then follow on');
   await view.fire();
   await view.fire();
-  same(view.noticeLines(), ['任务库整理完了，可以重新导入了。']);
+  same(view.noticeLines(), ['任务库整理完成，可重新导入文献。']);
   assert.equal(view.compaction.importHeld(), false);
   same(view.timers.size, 0);
 });
@@ -1006,9 +1006,9 @@ test('a second refusal while the first is followed starts afresh; the notice goe
   view.S.page = 'import';
   view.compaction.importRefused(refusal());
   await flush();
-  same(view.noticeLines(), ['正在整理：留原件…']);
+  same(view.noticeLines(), ['正在备份任务库…']);
   view.page.api = async (url, init = {}) => { view.calls.push({url, method: 'GET', body: undefined}); throw new Error('读不到'); };
-  view.compaction.importRefused(Object.assign(new Error('任务库正在后台整理，请稍等片刻再试。'), {status: 409, errorCode: 'library_compaction_in_progress'}));
+  view.compaction.importRefused(Object.assign(new Error('系统正在后台整理任务库，请稍后重试。'), {status: 409, errorCode: 'library_compaction_in_progress'}));
   await flush();
   same(view.noticeLines(), [], 'the second refusal: read again, and this time nothing came');
   assert.equal(view.compaction.importHeld(), false);

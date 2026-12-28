@@ -3,7 +3,7 @@
  * 筛选页「机器学习模型」设置区（位于 🧠 AI 开关旁）：
  *   - 下拉列出 GET /api/tasks/{id}/al/profiles 返回的预设（默认「经典模式」=
  *     响应的 default 字段）；选项文案/描述来自后端 profiles.py，经 T() 走字典。
- *   - 切换时必须弹确认框：「切换模型将重置 机器学习排序，已有的筛选标签不受影响。」
+ *   - 切换时必须弹确认框：「切换模型将重置机器学习排序，已保存的筛选决定不受影响。」
  *     （§10 不变量 6：模型切换不得静默变更）；取消则回退下拉框、不发请求。
  *   - 确认后 PUT /api/tasks/{id}/al/profile（W11 路由，按登录成员保存 al_profile）。
  *
@@ -30,7 +30,7 @@
     // 字符二元组当作 cjk 独有能力（旧文案留在界面上就是虚假卖点）。两串都是
     // workflow_locale.js 的十语言词条键，改动须同步词典。
     const PRESET_LABELS = {"legacy": "经典预设", "tuned": "优化朴素贝叶斯预设", "cjk": "中文兼容预设", "svm": "线性 SVM 预设"};
-    const PRESET_DESCRIPTIONS = {"legacy": "保留原有朴素贝叶斯配置，用于兼容旧任务。", "tuned": "调整文本特征、朴素贝叶斯参数和类别平衡；效果取决于当前任务的数据与标签。", "cjk": "与 SVM 模式运行时完全相同（字符二元组本就是所有预设的默认特征），保留该名称用于兼容已选择它的任务。", "svm": "线性 SVM，使用文本特征与类别平衡；效果取决于当前任务的数据与标签。"};
+    const PRESET_DESCRIPTIONS = {"legacy": "保留原有朴素贝叶斯配置，用于兼容旧任务。", "tuned": "调整文本特征、朴素贝叶斯参数和类别平衡；效果取决于当前任务的文献数据和筛选决定。", "cjk": "与 SVM 模式运行时完全相同（字符二元组本就是所有预设的默认特征），保留该名称用于兼容已选择它的任务。", "svm": "线性 SVM，使用文本特征与类别平衡；效果取决于当前任务的文献数据和筛选决定。"};
     let version = 0;            // 异步票据：任务切换后丢弃过期响应
     let handledTaskId;          // 已初始化下拉的任务（重复 task-loaded 去重）
     let current = null;         // 会话内经确认生效的预设（null=未设置→显示默认）
@@ -56,7 +56,7 @@
     /* ---- 控件（XSS 安全：全部 el()/textContent 构造） ---- */
     const cap = el('span', { class: 'al-profile-cap', text: T('机器学习模型预设') });
     const select = el('select', { id: 'alProfileSel', class: 'input', disabled: '', 'aria-label': T('机器学习模型预设') });
-    const wrap = el('label', { class: 'al-profile-picker', for: 'alProfileSel', title: T('机器学习模型预设：切换需确认，已有的筛选标签不受影响') },
+    const wrap = el('label', { class: 'al-profile-picker', for: 'alProfileSel', title: T('切换机器学习模型需确认，已保存的筛选决定不受影响') },
       cap, select);
     anchor.after(wrap);
     const homeSelect = el('select', {id:'alHomeProfileSel',class:'input',disabled:'','aria-label':T('机器学习模型预设')});
@@ -133,7 +133,7 @@
         const info = profiles[next] || {};
         const taskId = (typeof S !== 'undefined' && S.task) ? S.task.task_id : null;
         const confirmationVersion=version;
-        const ok = await RFConfirm(T('切换模型将重置 机器学习排序，已有的筛选标签不受影响。'));
+        const ok = await RFConfirm(T('切换模型将重置机器学习排序，已保存的筛选决定不受影响。'));
         if(confirmationVersion!==version||taskId!==S.task?.task_id)return;
         if (!ok) { select.value = effective; return; }
         if (!taskId || typeof api !== 'function' || typeof taskApi !== 'function') { select.value = effective; return; }
@@ -163,7 +163,7 @@
         cap.textContent = T('机器学习模型预设');
         homeCap.textContent = T('机器学习模型预设');
         homeSelect.setAttribute('aria-label', T('机器学习模型预设'));
-        wrap.title = T('机器学习模型预设：切换需确认，已有的筛选标签不受影响');
+        wrap.title = T('切换机器学习模型需确认，已保存的筛选决定不受影响');
         renderOptions();
       } catch (e2) {}
     });

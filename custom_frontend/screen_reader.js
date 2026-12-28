@@ -300,14 +300,14 @@
     tipBar.hidden=cluster;
     tipBar.style.display=cluster?'none':'';
     tipBar.querySelector('span').textContent=T(cluster?'al.strategy.cluster.hint':'可以切换为机器学习排序：按模型预测的纳入概率排列待筛文献');
-    tipBar.querySelector('.btn').textContent=T(cluster?'al.strategy.cluster':'试试机器学习排序');
+    tipBar.querySelector('.btn').textContent=T(cluster?'al.strategy.cluster':'启用机器学习排序');
   }
   function buildTip(){
     if(tipBar||tipSeen())return;
     const close=(dismiss)=>{try{localStorage.setItem(TIP_KEY,'1');}catch(e){}tipBar?.remove();tipBar=null;if(dismiss==='try')aiButton.click();};
     tipBar=el('div',{class:'rf-screen-ml-tip',role:'note'},
       el('span',{text:T(S.al.strategy==='cluster'?'al.strategy.cluster.hint':'可以切换为机器学习排序：按模型预测的纳入概率排列待筛文献')}),
-      el('button',{type:'button',class:'btn b-out sm',text:T(S.al.strategy==='cluster'?'al.strategy.cluster':'试试机器学习排序'),onclick:()=>close('try')}),
+      el('button',{type:'button',class:'btn b-out sm',text:T(S.al.strategy==='cluster'?'al.strategy.cluster':'启用机器学习排序'),onclick:()=>close('try')}),
       el('button',{type:'button',class:'rf-screen-ml-tip-close','aria-label':T('关闭提示'),text:'✕',onclick:()=>close('dismiss')}));
     mlStatus.before(tipBar);
     syncTip();
@@ -321,7 +321,7 @@
      幂等（失票、失败、成功都调用），重排落定后静默恢复。指示条只存在有重排
      的时段，避免常驻噪音。 */
   /* 主题聚类行数多的时候服务器先只送前面的那一段：那时在「排序更新中…」旁边多一句，写明后面的还是导入顺序。 */
-  const CLUSTER_LINE='前面的文献已按主题排好，其余暂时按导入顺序';
+  const CLUSTER_LINE='列表前部的文献已按主题排序，其余文献暂按导入顺序排列。';
   let rankingRow=null,rankingTickets=0;
   function ranking(on){
     if(on){

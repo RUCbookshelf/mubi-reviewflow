@@ -557,19 +557,19 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
     await waitFor(page, () => document.querySelector('dialog.rf-personal-note-dialog')?.open, 'the note dialog is open');
     const field = dialog.locator('textarea, input[type="text"]').first();
     await field.fill('A note being written while another save is on its way.');
-    await waitFor(page, () => (document.getElementById('rfSaveQueueNotice')?.textContent || '').includes('去处理'), 'the lasting notice', { timeout: 20000 });
+    await waitFor(page, () => (document.getElementById('rfSaveQueueNotice')?.textContent || '').includes('查看未保存的决定'), 'the lasting notice', { timeout: 20000 });
     saves.fail.delete(failed);
     assert.equal(await currentKey(page), other, 'the page did not jump: the reader stays on the record with the note');
     assert.equal(await dialog.evaluate(node => node.open), true, 'the note dialog is still open');
     assert.equal(await field.inputValue(), 'A note being written while another save is on its way.', 'the note is not lost');
     assert.equal(await savedDecision(token, failed), null, 'the record has no decision on the server');
-    assert.ok((await noticeText(page)).includes('有 1 条决定没有存上'), `the notice says what was not saved: ${await noticeText(page)}`);
+    assert.ok((await noticeText(page)).includes('有 1 条筛选决定尚未保存'), `the notice says what was not saved: ${await noticeText(page)}`);
     await shot(page, 'switch-3b-note-kept-and-notice');
     await dialog.locator('button:not([type="submit"])').first().click();     // close the note without saving it
     await waitFor(page, () => !document.querySelector('dialog.rf-personal-note-dialog')?.open, 'the note dialog is closed');
     await page.locator('#rfSaveQueueNotice button').click();
     await backOn(page, failed);
-    assert.ok((await noticeText(page)).includes('有 1 条决定没有存上'), 'the decision counts as not saved until it is decided again');
+    assert.ok((await noticeText(page)).includes('有 1 条筛选决定尚未保存'), 'the decision counts as not saved until it is decided again');
     await decide(page, 'include');
     await movedOn(page, failed);
     await queueIdle(page);
@@ -948,7 +948,7 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
     await page.evaluate(() => window.RFReadingWorkspace.openNote('screen'));
     const note = page.locator('dialog.rf-personal-note-dialog');
     await waitFor(page, () => document.querySelector('dialog.rf-personal-note-dialog')?.open, 'the note dialog is open');
-    await waitFor(page, () => (document.getElementById('rfSaveQueueNotice')?.textContent || '').includes('去处理'), 'the lasting notice', { timeout: 20000 });
+    await waitFor(page, () => (document.getElementById('rfSaveQueueNotice')?.textContent || '').includes('查看未保存的决定'), 'the lasting notice', { timeout: 20000 });
     assert.equal(await currentKey(page), next);
     assert.equal((await savedDecision(token, record)).decision, 'include', 'the server holds the decision');
     assert.equal(await page.evaluate(key => S.decisions[key], record), undefined, 'the page could not ask the server: the decision counts as not saved');
@@ -984,7 +984,7 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
     await page.evaluate(() => window.RFReadingWorkspace.openNote('screen'));
     const note = page.locator('dialog.rf-personal-note-dialog');
     await waitFor(page, () => document.querySelector('dialog.rf-personal-note-dialog')?.open, 'the note dialog is open');
-    await waitFor(page, () => (document.getElementById('rfSaveQueueNotice')?.textContent || '').includes('去处理'), 'the lasting notice', { timeout: 20000 });
+    await waitFor(page, () => (document.getElementById('rfSaveQueueNotice')?.textContent || '').includes('查看未保存的决定'), 'the lasting notice', { timeout: 20000 });
     saves.fail.delete(waiting);
     await note.locator('button:not([type="submit"])').first().click();
     await waitFor(page, () => !document.querySelector('dialog.rf-personal-note-dialog')?.open, 'the note dialog is closed');
@@ -1000,7 +1000,7 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
     assert.equal((await savedDecision(token, refused)), null);
     assert.equal(postsFor(refused).length, 1, 'a refusal is not retried; the save had been sent, so the page was on its way to the next record');
     assert.equal(await asksOf(refused), 0, 'and the server is not asked: a refusal means it was not written');
-    assert.ok((await noticeText(page)).includes('有 1 条决定没有存上'), `the other decision still waits in the notice: ${await noticeText(page)}`);
+    assert.ok((await noticeText(page)).includes('有 1 条筛选决定尚未保存'), `the other decision still waits in the notice: ${await noticeText(page)}`);
     // 500 after its three retries, on the same record, while the notice still lists another decision. (The record
     // that waits in the notice is the first undecided one: as soon as a record is decided again, the page comes to it.)
     const record = refused, postsBefore = postsFor(record).length, asksBefore = await asksOf(record);
@@ -1013,7 +1013,7 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
     assert.equal((await savedDecision(token, record)), null);
     assert.equal(postsFor(record).length, postsBefore + 4, 'one attempt and three retries');
     assert.equal(await asksOf(record), asksBefore + 1, 'then the server was asked about that record');
-    assert.ok((await noticeText(page)).includes('有 1 条决定没有存上'), `the other decision still waits in the notice: ${await noticeText(page)}`);
+    assert.ok((await noticeText(page)).includes('有 1 条筛选决定尚未保存'), `the other decision still waits in the notice: ${await noticeText(page)}`);
     await shot(page, 'switch-11-jumped-back-notice-kept');
     // The waiting decision is dealt with: its notice brings the reader back.
     await decide(page, 'include');

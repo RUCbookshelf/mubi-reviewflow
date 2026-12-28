@@ -16,7 +16,7 @@ const script = html.slice(start, html.indexOf('\nasync function refreshTeam', st
 const vocabulary = fs.readFileSync(path.join(root, 'custom_frontend/interface_locale.js'), 'utf8');
 const arabic = fs.readFileSync(path.join(root, 'custom_frontend/arabic_locale.js'), 'utf8');
 
-const NOTICE = '团队流程暂停：{0} 的库文件现在不在了或者读不出来。先把文件恢复好。|ada';
+const NOTICE = '{0} 的库文件缺失或无法读取。团队流程已暂停，请先恢复该文件。|ada';
 const ROW = {user_id: 4, username: 'ada', stage1: {completed: 0, total: 0, updated_at: null},
   stage2: {completed: 0, total: 0, updated_at: null}, coding: {completed: 0, total: 0, updated_at: null}};
 const UNREADABLE_ROW = {...ROW, library_state: 'file_unreadable'};
@@ -114,6 +114,6 @@ test('the new sentence for a member whose own library file is damaged is in both
   for (const cell of cells.slice(1)) assert.ok(cell.length > 20, cell);
   assert.ok(arabic.includes(`'${sentence}': '`), 'the Arabic row');
   /* The page still has the sentence for a library that is only missing or unreadable. */
-  assert.ok(vocabulary.includes('["团队流程暂停：{0} 的库文件现在不在了或者读不出来。先把文件恢复好。",'));
-  assert.ok(arabic.includes("'团队流程暂停：{0} 的库文件现在不在了或者读不出来。先把文件恢复好。': '"));
+  assert.ok(vocabulary.includes('["{0} 的库文件缺失或无法读取。团队流程已暂停，请先恢复该文件。",'));
+  assert.ok(arabic.includes("'{0} 的库文件缺失或无法读取。团队流程已暂停，请先恢复该文件。': '"));
 });

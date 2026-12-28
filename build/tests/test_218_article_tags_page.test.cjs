@@ -421,7 +421,7 @@ test('the block sits between the abstract and the decision row; a legacy group h
     same(view.workspace, [['openFilters', 'screen']], 'a picked tag opens the filter panel');
     assert.equal(view.block().querySelector('.rf-tags-status').hidden, true);
     assert.equal(view.block().querySelector('.rf-tags-undo').hidden, true, 'nothing to undo yet');
-    assert.equal(view.block().querySelector('.rf-tags-undo').textContent, '撤销刚才的修改');
+    assert.equal(view.block().querySelector('.rf-tags-undo').textContent, '撤销上次修改');
   });
 
 test('a grey box of a tag out of use can only be unticked: the mark goes, and the box does not come back', async () => {
@@ -497,7 +497,7 @@ test('a tick is saved at once; a refusal puts the box back and says why', async 
   assert.equal(view.box('重点').checked, false, 'the box is back');
   const status = view.block().querySelector('.rf-tags-status');
   assert.equal(status.hidden, false);
-  assert.equal(status.textContent, '标签没有保存，已改回原来的样子。 服务器拒绝了这一次。');
+  assert.equal(status.textContent, '标签未保存，已恢复至修改前的状态。 服务器拒绝了这一次。');
   same(view.picked().querySelectorAll('.chip'), [], 'nothing picked under the title');
   assert.equal(view.block().querySelector('.rf-tags-undo').hidden, true, 'a refused tick leaves nothing to undo');
   /* A tick that goes through: the page is told, and the box stays ticked. */
@@ -521,10 +521,10 @@ test('a refusal because the task is read-only, answered with its code and no sen
   assert.equal(view.box('重点').checked, false, 'the box is back');
   const status = view.block().querySelector('.rf-tags-status');
   assert.equal(status.hidden, false);
-  assert.equal(status.textContent, '标签没有保存，已改回原来的样子。 任务现在是只读的，改不了标签。');
+  assert.equal(status.textContent, '标签未保存，已恢复至修改前的状态。 当前任务为只读，无法修改标签。');
   same(view.picked().querySelectorAll('.chip'), [], 'nothing picked under the title');
   /* The sentence is in the dictionary of the ten languages and in the Arabic one, under its Chinese wording. */
-  const words = '任务现在是只读的，改不了标签。';
+  const words = '当前任务为只读，无法修改标签。';
   const row = read('interface_locale.js').split('\n').find(line => line.trim().startsWith(`["${words}",`));
   assert.ok(row, 'a row of the ten languages');
   assert.equal(vm.runInNewContext(`[${row.trim().replace(/,$/, '')}]`)[0].length, 10);
@@ -572,7 +572,7 @@ for (const [code, sentence] of CODE_ALONE) {
     assert.equal(status.hidden, false);
     /* Words come back as their key here, so the sentence is the one workflow_controls.js keeps for the code. */
     assert.equal(REASONS[code], sentence, 'the code has its sentence in workflow_controls.js');
-    assert.equal(status.textContent, '标签没有保存，已改回原来的样子。 ' + sentence);
+    assert.equal(status.textContent, '标签未保存，已恢复至修改前的状态。 ' + sentence);
     same(view.picked().querySelectorAll('.chip'), [], 'nothing picked under the title');
     assert.deepEqual(view.marks.K1, [], 'nothing of it is saved');
     /* That sentence is in the dictionary of the ten languages and in the Arabic one. */
@@ -591,7 +591,7 @@ test('a refusal with a code the page keeps no sentence for says the status numbe
   await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
   await tick(view.box('重点'), true);
   assert.equal(view.box('重点').checked, false, 'the box is back');
-  assert.equal(view.block().querySelector('.rf-tags-status').textContent, '标签没有保存，已改回原来的样子。 请求失败（409）');
+  assert.equal(view.block().querySelector('.rf-tags-status').textContent, '标签未保存，已恢复至修改前的状态。 请求失败（409）');
 });
 
 test('a refusal the server words itself, code or no code, is said as the server said it', async () => {
@@ -604,7 +604,7 @@ test('a refusal the server words itself, code or no code, is said as the server 
     await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
     await tick(view.box('重点'), true);
     assert.equal(view.box('重点').checked, false, 'the box is back');
-    assert.equal(view.block().querySelector('.rf-tags-status').textContent, '标签没有保存，已改回原来的样子。 这篇文献不在这一步的范围里，服务器是这么说的。');
+    assert.equal(view.block().querySelector('.rf-tags-status').textContent, '标签未保存，已恢复至修改前的状态。 这篇文献不在这一步的范围里，服务器是这么说的。');
   }
 });
 
@@ -880,10 +880,10 @@ test('the filter panel gets a section per tag group with its counts and "no tag"
     board.conditions.open();
     same(names(board).slice(-2), ['标签 · 研究设计', '标签 · 用途']);
     same(values(sectionOf(board, '研究设计')).map(row => row.textContent),
-      ['随机对照2', '队列1', '综述0', '未打标签21'], 'every tag with its count, 0 included, then the reports without one');
+      ['随机对照2', '队列1', '综述0', '未添加标签21'], 'every tag with its count, 0 included, then the reports without one');
     assert.equal(sectionOf(board, '研究设计').querySelector('input[type="search"]').hidden, true, 'a tag section has no search box');
     await pick(sectionOf(board, '研究设计'), '队列');
-    await pick(sectionOf(board, '研究设计'), '未打标签');
+    await pick(sectionOf(board, '研究设计'), '未添加标签');
     await pick(sectionOf(board, '用途'), '重点');
     assert.equal(board.change.length, 3, 'each pick asks for the list again');
     same(board.conditions.query('', 'all').tags, {groups: [
@@ -899,7 +899,7 @@ test('the filter panel gets a section per tag group with its counts and "no tag"
     /* The bar names the picks. */
     board.conditions.summarize(2, 24, true, {value: ''}, {value: 'all'}, {}, '', null);
     same(document.querySelectorAll('.rf-reading-condition-chip').map(chip => chip.title),
-      ['研究设计: 队列', '研究设计: 未打标签', '用途: 重点']);
+      ['研究设计: 队列', '研究设计: 未添加标签', '用途: 重点']);
   });
 
 test('nothing picked: the request is the one of before, with no tag key at all', async () => {
@@ -931,7 +931,7 @@ test('a remembered tag narrowing comes back by the ids of its tags', async () =>
   again.conditions.setTagFacets(FACETS());
   again.conditions.open();
   same(values(sectionOf(again, '用途')).map(row => row.textContent + (row.querySelector('input').checked ? '+' : '')),
-    ['重点3+', '背景0', '方法参考0', '未打标签21'], 'the section of the group appears with the tick on its tag');
+    ['重点3+', '背景0', '方法参考0', '未添加标签21'], 'the section of the group appears with the tick on its tag');
 });
 
 test('a remembered tag condition whose tag or group is out of use leaves before the server is asked', async () => {
@@ -973,7 +973,7 @@ test('a group the server no longer counts leaves the panel with its picks', asyn
   assert.ok(!('tags' in board.conditions.query('', 'all')), 'its pick went with it');
   assert.equal(board.conditions.tagsActive(), false);
   /* And a pick whose tag went out of use goes without a word; the pick of the reports without a tag stays. */
-  await pick(sectionOf(board, '用途'), '未打标签');
+  await pick(sectionOf(board, '用途'), '未添加标签');
   await pick(sectionOf(board, '用途'), '背景');
   assert.ok('tags' in board.conditions.query('', 'all'));
   board.conditions.setTagFacets(FACETS().map(block => ({...block, tags: block.tags.filter(tag => tag.tag_id !== 'background')})));
@@ -983,7 +983,7 @@ test('a group the server no longer counts leaves the panel with its picks', asyn
   board.conditions.setTagFacets(FACETS().map(block => ({...block, tags: block.tags.filter(tag => tag.tag_id !== 'background')})));
   same(board.conditions.query('', 'all').tags, {groups: [{group_id: 'G2', tag_ids: ['key'], untagged: true}]});
   same(values(sectionOf(board, '用途')).map(row => row.textContent + (row.querySelector('input').checked ? '+' : '')),
-    ['重点3+', '方法参考0', '未打标签21+'], 'the tag out of use is no longer a value; the ticks are where they were');
+    ['重点3+', '方法参考0', '未添加标签21+'], 'the tag out of use is no longer a value; the ticks are where they were');
 });
 
 test('a server that did not count the tags leaves the panel as it was; the counts of the other groups do not wipe the tag options',
@@ -998,7 +998,7 @@ test('a server that did not count the tags leaves the panel as it was; the count
     board.conditions.open();
     board.conditions.setFacets({year: {values: [{value: '2024', count: 3}]}});
     same(values(sectionOf(board, '研究设计')).map(row => row.textContent),
-      ['随机对照2', '队列1', '综述0', '未打标签21']);
+      ['随机对照2', '队列1', '综述0', '未添加标签21']);
   });
 
 /* ---------- the page that manages the groups ---------- */
@@ -1038,7 +1038,7 @@ test('the way to the page that manages the groups: on show for whom the server s
   assert.equal(dialog().querySelector('h2').textContent, '管理标签组');
   same(rowNames(dialog()), ['研究设计', '用途'], 'a group each, in the order of the task, those out of use included');
   same(tagNames(dialog()), ['随机对照', '队列', '综述', '重点', '背景', '方法参考', '旧标签']);
-  same(textsOf(dialog(), '.rf-tags-manage-meta'), ['导出用的名字: design', '导出用的名字: use']);
+  same(textsOf(dialog(), '.rf-tags-manage-meta'), ['导出名称: design', '导出名称: use']);
   assert.equal(onLine('重新启用', '旧标签') && onLine('重新启用', '旧标签').parentElement.querySelector('.rf-tags-manage-off').textContent,
     '已停用', 'a tag out of use says so and says how to get it back');
   /* The switch off: nothing of it, for the same reader. */
@@ -1119,14 +1119,14 @@ test('while the server is asked nothing on the page that manages the groups can 
 
 test('a new group is asked for with its name and how many a record may carry; an export name only when one is typed', async () => {
   const refuse = body => body.name === '第 21 个';
-  refuse.message = '一个任务最多建 20 个标签组。';
+  refuse.message = '每个任务最多可创建 20 个标签组。';
   const view = await openPage({canManage: true, refuse});
   await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
   view.page.RFArticleTagsManage.open();
   const form = dialog().querySelector('.rf-tags-new-group');
   const [name, exportName] = form.querySelectorAll('input');
   assert.equal(form.querySelector('select'), null);
-  same(textsOf(form, 'label span'), ['标签组的名字', '导出用的名字']);
+  same(textsOf(form, 'label span'), ['标签组名称', '导出名称']);
   await submit(form);
   same(writes(view), [], 'nothing typed as a name: nothing asked');
   name.value = '  全文获取  ';
@@ -1157,7 +1157,7 @@ test('a new group is asked for with its name and how many a record may carry; an
   name.value = '第 21 个';
   await submit(form);
   assert.equal(statusOf().hidden, false);
-  assert.equal(statusOf().textContent, '一个任务最多建 20 个标签组。');
+  assert.equal(statusOf().textContent, '每个任务最多可创建 20 个标签组。');
   assert.equal(statusOf().getAttribute('role'), 'alert');
   assert.equal(name.value, '第 21 个');
   assert.equal(dialog().getAttribute('aria-busy'), null, 'the page can be used again');
@@ -1382,8 +1382,8 @@ test('the page opened with the switch on: the option "export the tags" is on sho
 
 test('the trace page knows the two tag records and names a tag as the reading card does', () => {
   const source = read('research_trace.js');
-  assert.match(source, /actions\.article_tag_added='打上标签';/);
-  assert.match(source, /actions\.article_tag_removed='去掉标签';/);
+  assert.match(source, /actions\.article_tag_added='已添加标签';/);
+  assert.match(source, /actions\.article_tag_removed='已移除标签';/);
   assert.equal((source.match(/if\(isTag\(value\)\)return tagText\(value\);/g) || []).length, 2,
     'in the table of the records and in the change of one record');
   assert.match(source, /const tagText=value=>\[value\.group_name\?value\.group_name\+': '\+value\.name:value\.name,value\.active===false\?T\('已停用'\):null\]/);

@@ -327,7 +327,7 @@ const voteFromPage = (page, taskId) => page.evaluate(async id => {
       return !box.hidden && !!box.querySelector('p');
     }, 'the notice is shown to the member');
     const state = await repairState(memberPage);
-    assert.deepEqual(state.notices, [`团队流程暂停：${owner.username} 的库文件和登记的对不上（换过文件）。等负责人处理。`]);
+    assert.deepEqual(state.notices, [`${owner.username} 的库文件已更换，与登记信息不符。团队流程已暂停，需由任务负责人处理。`]);
     assert.deepEqual(state.buttons, []);
     await shot(memberPage, 'member-1-notice-without-button');
   });
@@ -346,7 +346,7 @@ const voteFromPage = (page, taskId) => page.evaluate(async id => {
       return !box.hidden && !!box.querySelector('button');
     }, 'the button is shown to the owner');
     const state = await repairState(ownerPage);
-    assert.deepEqual(state.notices, [`团队流程暂停：${owner.username} 的库文件和登记的对不上（换过文件）。等负责人处理。`]);
+    assert.deepEqual(state.notices, [`${owner.username} 的库文件已更换，与登记信息不符。团队流程已暂停，需由任务负责人处理。`]);
     assert.deepEqual(state.buttons, [['确认并重新登记', false]]);
     await shot(ownerPage, 'owner-1-notice-and-button');
   });
@@ -355,7 +355,7 @@ const voteFromPage = (page, taskId) => page.evaluate(async id => {
     await ownerPage.locator('#teamRepair button').click();
     await dialog(ownerPage).waitFor({ state: 'visible', timeout: 6000 });
     const asked = await ownerPage.locator('#rf-confirm-message').textContent();
-    assert.equal(asked, `现在这个文件会当作 ${owner.username} 在这个任务里的库，接着用。原来登记的那一份作废，留下记录。确定吗？`);
+    assert.equal(asked, `是否将当前文件登记为 ${owner.username} 在此任务中的个人库？原登记将失效，系统会保留历史记录。`);
     await shot(ownerPage, 'owner-2-question');
     await answerDialog(ownerPage, 'cancel');
     assert.equal(confirmations(ownerPage).length, before, 'nothing must be sent to confirm');
@@ -374,7 +374,7 @@ const voteFromPage = (page, taskId) => page.evaluate(async id => {
     ]);
     assert.equal(response.status(), 200, (await response.text()).slice(0, 300));
     assert.equal((await response.json()).changed, true);
-    await waitFor(ownerPage, () => window.__toasts.includes('已重新登记，团队流程恢复'), 'the confirmation toast');
+    await waitFor(ownerPage, () => window.__toasts.includes('已重新登记成员库，团队流程已恢复。'), 'the confirmation toast');
     await waitFor(ownerPage, () => document.getElementById('teamRepair').hidden, 'the notice is gone');
     await ownerPage.waitForTimeout(700);
     await shot(ownerPage, 'owner-3-re-registered');
@@ -420,7 +420,7 @@ const voteFromPage = (page, taskId) => page.evaluate(async id => {
       return !box.hidden && !!box.querySelector('p[data-library-unavailable]');
     }, 'the missing file is named on the owner page');
     const state = await repairState(missingPage);
-    assert.deepEqual(state.notices, [`团队流程暂停：${member.username} 的库文件现在不在了或者读不出来。先把文件恢复好。`]);
+    assert.deepEqual(state.notices, [`${member.username} 的库文件缺失或无法读取。团队流程已暂停，请先恢复该文件。`]);
     assert.deepEqual(state.buttons, []);
     await shot(missingPage, 'owner-5-missing-file-without-button');
   });

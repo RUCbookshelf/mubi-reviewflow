@@ -124,8 +124,8 @@ test('any other failure of the team panel leaves it as it was', async () => {
 
 test('the three sentences of the button are translated in the ten interface languages', () => {
   for (const source of ['重新登记负责人',
-    '这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务；其他参加过它的人要等你重新邀请才能再用。继续吗？',
-    '已重新登记负责人。', '待找回', '创建于团队功能上线之前，还没有负责人。']) {
+    '此任务创建于团队功能推出前，尚未登记负责人。登记后，你将成为任务负责人，可管理任务和成员。原有参与者需经你重新邀请才能再次访问此任务。是否继续登记？',
+    '已重新登记负责人。', '待找回', '此任务创建于团队功能推出前，尚未登记负责人。']) {
     const row = vocabulary.split('\n').find(line => line.startsWith(`["${source}",`));
     assert.ok(row, `no dictionary row for: ${source}`);
     const cells = vm.runInNewContext(`[${row.trim().replace(/,$/, '')}]`)[0];
@@ -178,7 +178,7 @@ test('a task to recover is a card with the mark, the explanation and only the bu
   assert.equal(card.children[0].textContent, 'Old task');
   const [mark, , explanation] = card.children[1].children;
   assert.equal([mark.tag, mark.attrs.class, mark.textContent].join(' '), 'span recover-mark 待找回');
-  assert.equal(explanation, '创建于团队功能上线之前，还没有负责人。');
+  assert.equal(explanation, '此任务创建于团队功能推出前，尚未登记负责人。');
   assert.deepEqual(card.children[3].children.map(button => button.attrs.text), ['重新登记负责人']);
 });
 

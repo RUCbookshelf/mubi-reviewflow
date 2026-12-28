@@ -446,7 +446,7 @@ test('when the reader is writing something on another record, a failed save does
   assert.equal(errors(x), 1);
   const notice = x.notice();
   assert.ok(notice, 'a notice is on the page');
-  assert.equal(notice.textContent, '有 1 条决定没有存上：《Study A…》去处理');
+  assert.equal(notice.textContent, '有 1 条筛选决定尚未保存：《Study A…》查看未保存的决定');
   assert.equal(notice.attrs.role, 'status');
   assert.equal(x.queue().busy(), false, 'nothing is on its way');
   assert.equal(x.queue().pending(), true, 'but there is an unsaved decision');
@@ -454,10 +454,10 @@ test('when the reader is writing something on another record, a failed save does
   assert.equal(x.waiting(2600) + x.waiting(4500), 0, 'the notice does not fade like a toast');
   // The notice follows the reader to the other screening page.
   x.S.page = 'fulltext'; x.context.renderDecisionSaveNotice();
-  assert.equal(x.notice().textContent, '有 1 条决定没有存上：《Study A…》去处理');
+  assert.equal(x.notice().textContent, '有 1 条筛选决定尚未保存：《Study A…》查看未保存的决定');
   // "Go to it" goes back to the screening page and opens the record.
   const button = x.notice().children.find(child => child.tag === 'button');
-  assert.equal(button.textContent, '去处理');
+  assert.equal(button.textContent, '查看未保存的决定');
   await button.listeners.click[0]();
   assert.deepEqual(x.calls.go, ['screen']);
   assert.deepEqual(x.calls.opened, [['screen', 'A']], 'the failed record is opened');
@@ -481,7 +481,7 @@ test('a failed save does not jump back while a dialog is open', async () => {
   x.sent[0].reject(failure(409)); await flush(); await flush();
   assert.equal(x.shown(), 'B', 'the reader stays where they are');
   assert.equal(x.calls.render, 1, 'nothing is drawn again under the dialog');
-  assert.equal(x.notice()?.textContent, '有 1 条决定没有存上：《Study A…》去处理');
+  assert.equal(x.notice()?.textContent, '有 1 条筛选决定尚未保存：《Study A…》查看未保存的决定');
 });
 
 test('a failed save jumps back although other things are not saved: task settings and drafts of other pages do not hold the page', async () => {
@@ -526,7 +526,7 @@ test('a failed save draws nothing for a task the reader has left, and the decisi
   assert.equal(x.calls.render, 1, 'nothing is drawn for a task the reader has left');
   assert.deepEqual(plain(x.S.decisions), { A: { decision: 'exclude', reason: '人群不符' }, B: { decision: 'include' } },
     'the decisions the page holds now are not touched: they belong to another task or screener');
-  assert.equal(x.notice()?.textContent, '有 1 条决定没有存上：《Study A…》去处理', 'the reminder stays and names the task it belongs to');
+  assert.equal(x.notice()?.textContent, '有 1 条筛选决定尚未保存：《Study A…》查看未保存的决定', 'the reminder stays and names the task it belongs to');
   assert.equal(x.queue().pending(), true, 'the decision still counts as not saved');
 });
 
@@ -562,7 +562,7 @@ test('a temporary error (no connection, server error) is retried three times, a 
     x.sent[attempt - 1].reject(failure(attempt === 2 ? 503 : 0));
     await flush();
     assert.equal(x.sent.length, attempt, 'the next attempt waits');
-    assert.equal(x.notice()?.textContent, `《Study A…》还没有存上，正在重试（第 ${attempt} 次）`, 'the reader is told that it is being retried');
+    assert.equal(x.notice()?.textContent, `《Study A…》的筛选决定尚未保存，正在重试（第 ${attempt} 次）`, 'the reader is told that it is being retried');
     assert.equal(x.queue().busy(), true);
     assert.equal(x.waiting(wait), 1);
     await x.take(wait);
@@ -664,7 +664,7 @@ test('when the server cannot be asked, the decision counts as not saved and "Dis
   assert.equal(checked, false, 'no answer: this one is not discarded');
   assert.deepEqual(plain(x.queue().failed()), ['《Study A…》'], 'it is still there');
   assert.equal(x.toasts.at(-1)[0], 'warn');
-  assert.equal(x.toasts.at(-1)[1], '有 1 条决定没有存上：《Study A…》', 'the reader is told it is still not saved');
+  assert.equal(x.toasts.at(-1)[1], '有 1 条筛选决定尚未保存：《Study A…》', 'the reader is told it is still not saved');
   // The server answers: it holds the decision after all. It counts as saved, and is not dropped.
   checked = 'not yet';
   draft.check().then(value => { checked = value; });
@@ -961,7 +961,7 @@ test('a full-text save that fails takes the decision back and jumps to that repo
   x.elements['#ftReason'].value = '主题不符合';          // something unsaved is picked on it
   x.sent[1].reject(failure(409)); await flush(); await flush();
   assert.equal(x.S.ftIdx, 1);
-  assert.equal(x.notice()?.textContent, '有 1 条决定没有存上：《Study A…》去处理');
+  assert.equal(x.notice()?.textContent, '有 1 条筛选决定尚未保存：《Study A…》查看未保存的决定');
 });
 
 /* ---------- "Skip for now" ---------- */
@@ -1130,7 +1130,7 @@ test('a decision that was not saved counts as unsaved work: the leave guard list
   assert.equal(settled, 'not yet', 'the guard asks instead of letting the reader through');
   const dialog = x.context.document.body.children.find(child => child.tag === 'dialog');
   assert.ok(dialog?.open, 'the unsaved-changes dialog is open');
-  assert.ok(dialog.textContent.includes('有 1 条决定没有存上：《Study A…》'), 'it says which decision was not saved');
+  assert.ok(dialog.textContent.includes('有 1 条筛选决定尚未保存：《Study A…》'), 'it says which decision was not saved');
   // "Save" in the dialog sends the failed decision again.
   const save = dialog.children.find(child => child.listeners.click && child.textContent === 'Save');
   save.listeners.click[0](); await flush(); await flush();
@@ -1193,7 +1193,7 @@ test('the new sentences are in the dictionary in all ten interface languages and
   const rows = [];
   const RFLang = { register: list => rows.push(...list) };
   vm.runInNewContext(read('screening_save_locale.js'), { window: { RFLang }, RFLang });
-  const source = ['有 {0} 条决定没有存上：{1}', '去处理', '{0}还没有存上，正在重试（第 {1} 次）'];
+  const source = ['有 {0} 条筛选决定尚未保存：{1}', '查看未保存的决定', '{0}的筛选决定尚未保存，正在重试（第 {1} 次）'];
   assert.equal(rows.length, source.length);
   for (const sentence of source) {
     const row = rows.find(item => item[0] === sentence);
@@ -1210,6 +1210,6 @@ test('the new sentences are in the dictionary in all ten interface languages and
   vm.runInNewContext(read('arabic_locale.js'), { window, RFLang: window.RFLang });
   for (const sentence of source) {
     assert.ok(window.RFArabic.get(sentence), sentence + ' has an Arabic wording');
-    assert.equal(window.RFArabic.get('去处理') !== undefined, true);
+    assert.equal(window.RFArabic.get('查看未保存的决定') !== undefined, true);
   }
 });

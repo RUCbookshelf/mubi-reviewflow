@@ -480,7 +480,7 @@ async function main() {
       return input && !input.checked && document.querySelector('#scrBody .rf-tags-status').textContent.length > 0;
     }, 'the box is back and the block says why');
     const status = await page.locator('#scrBody .rf-tags-status').textContent();
-    assert.ok(status.startsWith('标签没有保存，已改回原来的样子。'), status);
+    assert.ok(status.startsWith('标签未保存，已恢复至修改前的状态。'), status);
     note('refusal said', status);
     await shot(page, 'tags-1280-refused');
   });
@@ -554,12 +554,12 @@ async function main() {
         assert.ok(summaries.includes(name), 'the panel lost a group of before: ' + name + ' in ' + summaries.join(' | '));
       }
       assert.deepEqual(await section.locator('.rf-reading-values label').allTextContents(),
-        ['重点3', '背景0', '方法参考0', '未打标签21'], 'every tag is a value with its count, then "no tag"');
+        ['重点3', '背景0', '方法参考0', '未添加标签21'], 'every tag is a value with its count, then "no tag"');
       assert.ok((await page.locator(PANEL + ' summary').allTextContents()).includes('标签 · 研究设计'), 'each tag group has a section');
       const answered = () => page.waitForResponse(response => response.url().includes('/work-queue/screen/filter')
         && response.request().method() === 'POST' && response.status() === 200, { timeout: 15000 });
       const keyBox = section.locator('.rf-reading-values label', { hasText: '重点' }).locator('input');
-      const noTagBox = section.locator('.rf-reading-values label', { hasText: '未打标签' }).locator('input');
+      const noTagBox = section.locator('.rf-reading-values label', { hasText: '未添加标签' }).locator('input');
       let waiting = answered();
       await keyBox.check();
       assert.deepEqual((await waiting).request().postDataJSON().tags,
@@ -585,7 +585,7 @@ async function main() {
   await check('under a tag filter a report whose tag is taken off leaves the list, and comes back on undo',
     async () => {
       const section = await useSection(page);
-      const none = section.locator('.rf-reading-values label', { hasText: '未打标签' }).locator('input');
+      const none = section.locator('.rf-reading-values label', { hasText: '未添加标签' }).locator('input');
       if (await none.isChecked()) await none.uncheck();
       const picked = section.locator('.rf-reading-values label', { hasText: '重点' }).locator('input');
       if (!(await picked.isChecked())) await picked.check();
@@ -835,7 +835,7 @@ async function main() {
       .map(node => node.textContent)), order, 'the page lists the groups in the order of the task');
   });
 
-  await check('what the server refuses is on show as the server said it, and what was typed stays', async () => {
+  await check('the localized server refusal is visible and the typed name stays', async () => {
     page_ = page;
     const form = page.locator(DIALOG + ' .rf-tags-new-group');
     const status = page.locator(DIALOG + ' .rf-tags-dialog-status');
@@ -844,7 +844,7 @@ async function main() {
     await form.locator('button[type="submit"]').click();
     assert.equal((await waiting).status(), 409);
     await status.waitFor({ state: 'visible', timeout: 5000 });
-    assert.equal(await status.textContent(), '已经有一个同名的标签组。');
+    assert.equal(await status.textContent(), '已存在同名标签组。');
     assert.equal(await status.getAttribute('role'), 'alert');
     assert.equal(await form.locator('input').nth(0).inputValue(), '用途', 'what was typed stays');
     await shot(page, 'tags-manage-refused-1280');
@@ -854,7 +854,7 @@ async function main() {
     await group().locator('.rf-tags-add-tag button[type="submit"]').click();
     assert.equal((await waiting).status(), 409);
     /* The line was on show with the sentence before: wait for the sentence of this refusal. */
-    await page.locator(DIALOG + ' .rf-tags-dialog-status', { hasText: '这个组里已经有一个同名的标签。' }).waitFor({ timeout: 5000 });
+    await page.locator(DIALOG + ' .rf-tags-dialog-status', { hasText: '该组中已存在同名标签。' }).waitFor({ timeout: 5000 });
     assert.equal(await page.locator(DIALOG).evaluate(node => node.getAttribute('aria-busy')), null, 'the page can be used again');
     await form.locator('input').nth(0).fill('');
     await page.locator(DIALOG + ' .rf-tags-manage-close').click();
@@ -994,16 +994,16 @@ async function main() {
     await page.locator('#researchTracePage [role="tab"]', { hasText: '记录明细' }).click();
     await page.locator('#researchTracePage .trace-table').first().waitFor({ state: 'visible', timeout: 15000 });
     const words = await page.locator('#researchTracePage .trace-table').first().innerText();
-    assert.ok(words.includes('打上标签') && words.includes('用途: 背景'), 'the putting on is a row with the tag as the reading card names it');
-    assert.ok(words.includes('去掉标签'), 'the taking off is a row too');
+    assert.ok(words.includes('已添加标签') && words.includes('用途: 背景'), 'the putting on is a row with the tag as the reading card names it');
+    assert.ok(words.includes('已移除标签'), 'the taking off is a row too');
     const filters = await page.locator('#researchTracePage select').last().locator('option').allTextContents();
-    assert.ok(filters.includes('打上标签') && filters.includes('去掉标签'), 'both can be picked as the kind of record');
+    assert.ok(filters.includes('已添加标签') && filters.includes('已移除标签'), 'both can be picked as the kind of record');
     /* Only the taking off, for the picture. */
     await page.locator('#researchTracePage select').last().selectOption('article_tag_removed');
     await page.locator('#researchTracePage').getByRole('button', { name: '查询', exact: true }).click();
     await waitFor(page, () => {
       const rows = [...document.querySelectorAll('#researchTracePage .trace-table tbody tr')];
-      return rows.length > 0 && rows.every(row => row.textContent.includes('去掉标签'));
+      return rows.length > 0 && rows.every(row => row.textContent.includes('已移除标签'));
     }, 'only the taking off is listed');
     await shot(page, 'tags-trace-1280');
     await page.evaluate(() => go('screen'));
@@ -1117,7 +1117,7 @@ async function main() {
        (workflow_controls.js, as under the read-only form of the coding page). The three refusals of the
        same kind (a report not eligible for its stage, outside the sources of the stage, without its full
        text) are the business of test_218_article_tags_page.test.cjs. */
-    const expected = [['zh', '标签没有保存，已改回原来的样子。 当前阶段已暂停。'],
+    const expected = [['zh', '标签未保存，已恢复至修改前的状态。 当前阶段已暂停。'],
       ['en', 'The tags were not saved and were changed back. This stage is paused.'],
       ['ar', 'لم تُحفظ الوسوم وأُعيدت إلى ما كانت عليه. هذه المرحلة متوقفة مؤقتًا.']];
     for (const [name, sentence] of expected) {

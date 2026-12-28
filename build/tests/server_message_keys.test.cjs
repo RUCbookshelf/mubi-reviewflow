@@ -288,7 +288,7 @@ test('句子行逐字来自后端源码；(b) 按键行必须带 文件:行 依�
   const blocksWithEv = aliasOnlyBlocks.filter(b => /[\w\\/]+\.py:\d+/.test(b));
   assert.equal(blocksWithEv.length, aliasOnlyBlocks.length,
     '存在缺 文件:行 依据的 (b) 按键行');
-  // 逐字检查用注册后的槽位数据（zh 或 en 必须逐字命中后端源码）；
+  // 中文界面另有显示值时，逐字核对它保留的服务器原句。其他情况核对 zh 或 en。
   // 运行期两段拼接句（_map_reason_family 的 message+后缀）按「前半+后半各自
   // 命中」放行；confirm_required 的确认令牌为模块常量（team_repair_api.py:51/53，
   // f-string 渲染），列入手工核对白名单。
@@ -299,17 +299,22 @@ test('句子行逐字来自后端源码；(b) 按键行必须带 文件:行 依�
     return false;
   };
   const sentenceFailures = [];
+  const originalByDisplay = new Map();
   for (const entry of fresh.registered) {
-    const [zh, en] = entry;
+    const [display, en] = entry;
+    const zh = entry.aliases?.[0] ?? display;
+    if (zh !== display) originalByDisplay.set(display, zh);
     if (verbatim(zh) || (en && verbatim(en))) continue;
     if (verbatimSplit(zh) || (en && verbatimSplit(en))) continue;
     if (VERBATIM_MANUAL.has(zh)) continue;
     sentenceFailures.push(zh.slice(0, 40));
   }
   assert.deepEqual(sentenceFailures, [], '以下句子未在后端源码逐字命中');
-  const descriptive = fresh.aliasRows.filter(entry =>
-    !verbatim(entry[0]) && !(entry[1] && verbatim(entry[1])) &&
-    !verbatimSplit(entry[0]) && !VERBATIM_MANUAL.has(entry[0]));
+  const descriptive = fresh.aliasRows.filter(entry => {
+    const zh = originalByDisplay.get(entry[0]) ?? entry[0];
+    return !verbatim(zh) && !(entry[1] && verbatim(entry[1])) &&
+      !verbatimSplit(zh) && !VERBATIM_MANUAL.has(zh);
+  });
   assert.equal(descriptive.length, aliasOnlyBlocks.length,
     '(b) 描述行数量与 aliasOnly 块不一致');
 });
@@ -399,15 +404,47 @@ test('按键行十槽非空、aliasOnly；占位符逐语言一致', () => {
   }
 });
 
+test('服务器原句、中文显示值和固定消息键指向同一组译文', () => {
+  const harness = loadBaseline(makeHarness());
+  const before = harness.registered.length;
+  const keyedBefore = harness.aliasRows.length;
+  const arabic = harness.window.RFArabic;
+  const originalArabic = new Map(arabic);
+  loadNewCorpus(harness);
+  const displayRows = harness.registered.slice(before).filter(row => row.aliases?.length);
+  assert.equal(displayRows.length, 25);
+  const displays = new Set();
+  for (const row of displayRows) {
+    const [display] = row;
+    const [original] = row.aliases;
+    assert.notEqual(display, original);
+    assert.equal(harness.dict.get(original), harness.dict.get(display));
+    assert.equal(harness.dict.get(original)[0], display);
+    assert.ok(originalArabic.get(original));
+    assert.equal(arabic.get(original), originalArabic.get(original));
+    assert.equal(arabic.get(display), originalArabic.get(original));
+    displays.add(display);
+  }
+  assert.equal(displays.size, 25);
+  const keyed = harness.aliasRows.slice(keyedBefore).filter(row => displays.has(row[0]));
+  assert.equal(keyed.length, 19);
+  for (const entry of keyed) {
+    for (const key of entry.aliases) {
+      assert.deepEqual(harness.dict.get(key), harness.dict.get(entry[0]), key);
+    }
+  }
+});
+
 test('新语料的中文源串都有阿语条目，且阿语无拉丁字母/中日韩字符', () => {
   const harness = loadBaseline(makeHarness());
   const arabic = harness.window.RFArabic;
   assert.ok(arabic && typeof arabic.get === 'function',
     'arabic_locale.js 应挂载 RFArabic'); // vm 跨 realm，不做 instanceof Map
-  const fresh = loadNewCorpus(makeHarness());
+  const before = harness.aliasRows.length;
+  loadNewCorpus(harness);
   const stripAllowed = text => text.replace(/\{[A-Za-z_]\w*\}/g, '')
     .replace(/\b(?:GLS|REML|DOI|PDF|ID|F1|F2)\b/g, '');
-  for (const entry of fresh.aliasRows) {
+  for (const entry of harness.aliasRows.slice(before)) {
     const translated = arabic.get(entry[0]);
     assert.ok(translated && translated.trim(), `阿语缺条目：${entry[0].slice(0, 30)}`);
     const stripped = stripAllowed(translated);
@@ -531,12 +568,12 @@ test('Arabic task, coding and analysis messages retain their technical abbreviat
     '启用 AI 抽取建议（默认关闭）',
     '共享 API Key 已启用：{0}',
     '保存任务 AI 设置',
-    '任务已启用 AI 建议（使用你的个人 API Key）。',
-    '任务已启用 AI，你尚未配置可用 API Key（个人或共享）。',
+    '本任务已启用 AI 建议，使用个人 API Key。',
+    '本任务已启用 AI，当前没有可用的个人或任务共享 API Key。',
     '当前浏览器不支持全屏 API',
     '持有订阅链接即可查看任务 ID、提醒时间和五个进度数字。服务端只存令牌的 SHA-256 摘要，链接仅生成时显示。题录、摘要、全文、决定和理由不会出现在订阅中。撤销或成员退出立即使链接失效，日历下次刷新时收到 404。',
     '成员的令牌 ID',
-    '仅访问 ERIC 官方 API（api.ies.ed.gov）获取题录与摘要；不向其他地址发送数据。检索与导入都由你手动触发。',
+    '系统仅通过 ERIC 官方 API（api.ies.ed.gov）获取题录与摘要，不向其他地址发送数据。检索与导入均须手动启动。',
     '效应估计（95% CI）',
     '合成口径：{0} 模型 · {1} 项研究 · 合并效应 {2}（95% CI {3} 至 {4}）· I²={5}%',
   ];
@@ -607,7 +644,7 @@ test('Reproduction limitations and the running version have Arabic labels', () =
     "缺少各组原始输入，无法重新计算效应量。",
     "部分效应量缺少各组原始输入，无法重新计算。",
     "输入快照不完整，脚本只使用已保存的效应值。",
-    "尚无与此配置完全对应的独立 R 对照记录（零格校正：{zero}，SMD J：{smd}）。这里只提供 R 复算的起点，结果尚未复现。",
+    "尚无与此配置完全对应的独立 R 对照记录（零格校正：{zero}，SMD J：{smd}）。此处仅提供 R 复算的起点，结果尚未复现。",
   ]);
 });
 
@@ -617,16 +654,16 @@ test('Arabic translations remain available for risk of bias assessment and sensi
     '比较组',
     '结局',
     '此处按研究、比较、结局和时间点保存人工域判断。编码工作台的完整评价按文献和工具保存题目作答；两套记录不会自动合并。',
-    '该来源报告不在当前编码队列。请先选择或纳入对应报告，再打开「文献评价」；不会打开另一篇报告来代替。',
+    '该来源报告不在当前编码队列中。请先选择或纳入对应报告，再打开「文献评价」。系统不会自动打开其他报告。',
     '载入并编辑',
     '已恢复当前任务和账号的未保存评估。',
     '切换评估',
-    '当前评估尚未保存，放弃这些修改并载入所选评估？',
+    '当前评估尚未保存。是否放弃修改并载入所选评估？',
     '已载入评估。保持研究、比较、结局、时间点和工具不变时，保存会修订这一条记录。',
     '填写新的评估；已有同一范围记录时，保存会修订该记录。',
     '确认评估范围变化',
     '研究、比较、结局、时间点或工具已改变。保存会新建另一条记录，原评估保留。继续？',
-    '当前范围对应另一条已存评估。保存会修订那条记录，原先载入的评估保留。继续？',
+    '当前范围对应另一条已保存的评估。继续保存将更新该记录，原先载入的评估保持不变。是否继续？',
     '正在保存评估…',
     '评估已保存；可在下方核对已存内容。',
     '先前提交的输入已保存；保存期间的新修改仍保留为草稿。',
@@ -716,7 +753,7 @@ test('Arabic translations remain available for risk of bias assessment and sensi
     '所选结果或版本不可用，请刷新后重新选择。',
     '结果版本与评估范围不一致。',
     '绘图前请选择具体结果及其版本。',
-    '找不到所选结果的具体版本。',
+    '未找到所选结果的指定版本。',
     '当前评估者无权修改他人的独立评估。',
     '评估版本已变更，请刷新后重试。',
     '更新评估时需指定当前修订版本，请刷新后重试。',
@@ -735,7 +772,7 @@ test('Arabic translations remain available for risk of bias assessment and sensi
     '按偏倚风险排除的敏感性分析',
     '任务名',
     '筛选员',
-    '使用当前分析的比较组、结局、时间点和效应指标，以及当前评价者保存的整体判断。选择要排除的标签；完整与限制样本使用相同模型。每项研究存在多个已保存结果变体时，尚无法明确对应偏倚风险评价，故拒绝分析。',
+    '使用当前分析的比较组、结局、时间点和效应指标，以及当前评价者保存的整体判断。请选择要排除的偏倚风险等级。排除前后使用相同的分析模型。若同一研究保存了多个结果版本，系统无法确定对应的偏倚风险评价，因而无法进行分析。',
     '随机效应（PM）',
     '比较完整样本与排除后样本',
     '偏倚风险判断不是数值化质量权重。偏倚评价与敏感性分析请核对 Cochrane Handbook 第 8、10 章；引用评价框架、合并方法和研究报告。排除研究会改变分析样本，不能据此确证偏倚导致了结果。',
@@ -835,7 +872,7 @@ test('Arabic translations remain available for sign in and home task management'
     '当前筛选员：{0}（双盲：只读本人数据库）',
     '已退出登录',
     '欢迎，{0}',
-    '还没有任务 —— 上方输入名称即可创建第一个任务。',
+    '暂无任务。请在上方输入任务名称，点击“新建任务”。',
     '筛选员：{0}',
     '创建 {0} · 上次使用 {1}',
     ' · 已归档',
@@ -881,7 +918,7 @@ test('Arabic translations remain available for sign in and home task management'
     '你尚未获得参与本任务筛选的权限，请联系任务负责人开启「允许参与筛选」后再试。',
     '筛选参与权状态暂时无法确认，请稍后重试。',
     '此成员没有可移除的协作权限。',
-    '确定将 {0} 从此任务中移除吗？对方将不再看到此任务。',
+    '确定从此任务中移除 {0} 吗？移除后，该成员将无法再查看此任务。',
     '已将 {0} 从任务中移除',
     '你已被加入团队任务“{0}”，任务列表已更新',
     '你已被移出团队任务“{0}”',
@@ -904,7 +941,7 @@ test('Arabic translations remain available for sign in and home task management'
     '已还原全文 {n} 条，跳过 {m} 条。',
     '已清除 {n} 条未随包迁移的旧全文路径。',
     '包内有全文文件缺失，导入后可在任务中重新上传。',
-    '无法从任务目录读取该 PDF。未迁移的旧平铺库可先迁移，已建任务可重新上传 PDF。',
+    '无法从任务目录读取该 PDF。如使用旧版平铺库，请先完成迁移。如已创建任务，可重新上传 PDF。',
     'PDF 获取端点不能指向链路本地、运营商级 NAT 或云元数据地址。',
     '删除任务',
     '移入回收站（默认）',
@@ -930,7 +967,7 @@ test('Arabic translations remain available for sign in and home task management'
     '更多使用说明。',
     '团队进度',
     '此服务器保存任务数据',
-    '这里只显示完成数量。每个人的筛选决定仍由本人保存；仲裁结果单独记录。',
+    '此处仅显示已完成的数量。各成员的筛选决定由本人保存，仲裁结果单独记录。',
     '已注册用户的用户名',
     '协作权限',
     'Coder',
@@ -940,7 +977,7 @@ test('Arabic translations remain available for sign in and home task management'
     '请输入用户名。',
     '该账号不存在。请对方先在此服务器注册。',
     '裁决员默认不参与筛选；任务负责人可在成员卡上按成员开启「允许参与筛选」（仲裁权始终保留）。',
-    '你已注册为独立用户：可新建任务，或等任务属主邀请加入。',
+    '已注册为独立用户。你可以新建任务，也可以接受任务负责人的邀请加入团队任务。',
     '暂停来源',
     '标题与摘要筛选',
     '各阶段允许处理的来源',
@@ -951,7 +988,7 @@ test('Arabic translations remain available for sign in and home task management'
     '正在载入任务…',
     '记住我选项在下次登录时生效',
     '请在终端运行以下命令',
-    '先填写上方用户名，再复制命令',
+    '请先在上方输入用户名，再复制重置命令。',
     '复制重置命令',
     '已复制命令',
     '打开安装目录，在终端运行命令，随后将显示的重置码粘贴到此页。',
@@ -1041,8 +1078,8 @@ test('Arabic translations remain available for screening policy and coding setti
     '保存 机器学习排序设置',
     '模型预测相关性，策略决定阅读顺序。模型、策略和排序更新间隔按当前成员保存；首页与初筛使用同一设置。',
     '机器学习排序获取失败：',
-    '已训练于 {0} 条标签',
-    '可用标签不足（{0} / 最少 {1}），暂按导入顺序展示',
+    '已使用 {0} 条筛选决定训练模型',
+    '可用于训练的筛选决定不足（现有 {0} 条，至少需要 {1} 条），暂按导入顺序显示。',
     '⚠️ 已连续排除 {0} 条 — 建议暂停，复查最近决策或调整检索策略',
     '机器学习排序：{0}（seed {1}）· 连续排除 {2} 条',
     '机器学习排序已开启：按当前策略重排，每次决策后自动刷新',
@@ -1058,7 +1095,7 @@ test('Arabic translations remain available for screening policy and coding setti
     '主题聚类 (cluster)',
     '此按钮保存当前任务的阶段来源与证据要求。排除理由、来源名称和机器学习设置分别保存。显示偏好自动保存在本浏览器。',
     '排序更新间隔（条）',
-    '默认每 20 条决定更新排序；设为 1 则每条更新。',
+    '默认每完成 20 条筛选决定更新一次排序。设为 1 时，每次筛选后都会更新排序。',
     '每 {0} 条决定更新排序 · 待更新 {1} 条',
     '机器学习排序已开启：按设定间隔更新排序',
     '个人常用排除原因',
@@ -1085,16 +1122,16 @@ test('Arabic translations remain available for screening policy and coding setti
     '中文兼容预设',
     '线性 SVM 预设',
     '保留原有朴素贝叶斯配置，用于兼容旧任务。',
-    '调整文本特征、朴素贝叶斯参数和类别平衡；效果取决于当前任务的数据与标签。',
+    '调整文本特征、朴素贝叶斯参数和类别平衡；效果取决于当前任务的文献数据和筛选决定。',
     '与 SVM 模式运行时完全相同（字符二元组本就是所有预设的默认特征），保留该名称用于兼容已选择它的任务。',
-    '线性 SVM，使用文本特征与类别平衡；效果取决于当前任务的数据与标签。',
+    '线性 SVM，使用文本特征与类别平衡；效果取决于当前任务的文献数据和筛选决定。',
     '隐藏机器学习分数',
     '隐藏机器学习分数（默认开启）',
     '请输入 {0} 至 {1} 的整数。',
-    '决定下一篇读哪条：相关度优先＝先看模型最可能纳入的；混合探索＝在已排序的基础上留出随机抽样；不确定性优先＝先看模型最没把握的',
-    '连续排除这么多篇后提示你暂停复查，避免机械式连点漏掉该纳入的文献；填 0 关闭该提示',
-    '混合探索模式下的随机起点。同一个种子得到同一套抽样顺序，便于复现；一般不需要改动',
-    '每做多少条决策后重新计算一次排序。越小越贴合最新判断，但每次重排都要等一会儿',
+    '相关度优先时，预测纳入概率最高的文献排在前面。混合探索在排序中加入随机抽样。不确定性优先时，模型最难判断是否纳入的文献排在前面。',
+    '连续排除的文献数达到设定值时，系统会提示暂停筛选并复查，以减少误排。设为 0 可关闭提示。',
+    '随机种子用于混合探索。在其他条件相同时，使用相同的随机种子可复现抽样顺序。通常无需修改。',
+    '每完成指定数量的筛选决定，系统就会更新排序。间隔越短，排序越能及时反映最新决定，但也可能增加等待时间。',
     '样本量',
     '保存设置',
     '综述路径与综合方法（可选）',
@@ -1124,7 +1161,7 @@ test('Arabic translations remain available for screening policy and coding setti
     '该文献既无全文 PDF 也无摘要，无法生成建议。',
     '任务未启用 AI 建议。',
     '以下字段未开放：{0}',
-    '{0} 条建议因缺少原文引文被丢弃。',
+    '已忽略 {0} 条缺少原文引文的建议。',
     '原文过长，已截断 {0} 字。',
     'AI 服务调用失败：{0}',
     'PDF 尚未加载，无法跳转。',
@@ -1148,11 +1185,11 @@ test('Arabic translations remain available for screening policy and coding setti
     '测试连接',
     '删除 API Key',
     '连接正常 · 延迟 {0} ms',
-    'API Key 仅保存在数据目录（桌面版为本机、服务器版为服务器；权限 0600 尽力而为，一期不加密），不会保存在浏览器、任务目录或导出包。',
+    'API Key 仅保存在数据目录中（桌面版存于本机，服务器版存于服务器）。当前版本不加密存储，系统会尝试将文件权限设为 0600。浏览器、任务目录和导出包均不保存 API Key。',
     '任务 AI 设置（负责人）',
     '启用 AI 抽取建议（默认关闭）',
     'API Key 模式',
-    '个人 API Key（各成员自带）',
+    '个人 API Key（由各成员自行配置）',
     '任务共享 API Key（全员可用）',
     '共享 API Key 已启用：{0}',
     '未配置共享 API Key。',
@@ -1166,11 +1203,11 @@ test('Arabic translations remain available for screening policy and coding setti
     '保存任务 AI 设置',
     '设置已被修改（乐观锁冲突），请刷新后重试。',
     '成员偏好（本人）',
-    '我想用自己的 Key（未配置时自动使用任务共享 API Key）',
+    '优先使用个人 API Key（未配置时自动使用任务共享 API Key）',
     '触发方式',
     '手动（点击按钮生成）',
     '进入文献自动获取',
-    '建议字段（不选=任务允许的全部字段）',
+    '建议字段（未勾选时使用任务允许的全部字段）',
     '呈现方式',
     '常驻卡片',
     '收纳为角标（仅计数，点击展开）',
@@ -1189,21 +1226,21 @@ test('Arabic translations remain available for screening policy and coding setti
     '服务商与 API Key 不能为空。',
     '确认删除个人 API Key？',
     '确认删除任务共享 API Key？',
-    '有建议因引文未能在原文中定位被丢弃。',
+    '部分建议的引文无法在原文中定位，系统已忽略这些建议。',
     '已复制并采纳',
     '请按 Ctrl+C 复制选中内容后再采纳。',
     '自动复制失败：已选中建议值，请按 Ctrl+C，再点击“已复制并采纳”。',
     '此任务为升级前创建（无负责人）。该任务的历史参与者可在服务器模式下重新登记负责人以恢复管理；协作库损坏时先执行协作库修复。也可在桌面版打开同一数据目录重建任务协作。',
-    '任务已启用 AI 建议（使用你的个人 API Key）。',
+    '本任务已启用 AI 建议，使用个人 API Key。',
     '我已手动复制，采纳',
     '部分核验',
     '引文核验',
     '来源：摘要（无页码）',
-    '有建议因引文过短或按可核验前缀放行（部分核验）。',
-    '任务已启用 AI，你尚未配置可用 API Key（个人或共享）。',
+    '部分建议的引文过短或仅核验了引文开头，已按部分核验结果保留相关建议。',
+    '本任务已启用 AI，当前没有可用的个人或任务共享 API Key。',
     '统计载入中…',
     '本人已生成 {0} 条 · 采纳 {1} · 编辑后采纳 {2} · 忽略 {3}',
-    '建议先在 20–50 篇人工编码样本上核对建议质量，再放开批量使用（先验证后放量）。',
+    '批量使用前，建议选取 20–50 篇已完成人工编码的文献，核对 AI 建议的质量。',
     'PDF 自动获取（DOI→Unpaywall）',
     '启用 PDF 自动获取',
     '联系 email（Unpaywall 要求，非密钥）',
@@ -1225,7 +1262,7 @@ test('Arabic translations remain available for screening policy and coding setti
     '开放获取链接指向本机或内网地址，已拒绝访问。',
     '当前阶段已暂停或该文献不在当前来源范围内，暂不能写入全文。',
     '连续无法连接上游，剩余文献已跳过。',
-    '没有可获取的文献（需要有 DOI）。',
+    '暂无可获取的文献（仅支持有 DOI 的文献）。',
     '元数据建议',
     '建议仅供预览，不会写入数据库；采纳请通过既有编辑路径。',
     'PDF 获取未启用',
@@ -1238,7 +1275,7 @@ test('Arabic translations remain available for screening policy and coding setti
     '后端服务暂不可用，请稍后重试。',
     '自托管端点被安全策略拒绝，请检查配置。',
     '无法连接服务器，请检查网络。',
-    '你没有执行该操作的权限。',
+    '当前账号无权执行此操作。',
     '浏览器拦截了弹出窗口，请允许本站弹出窗口后重试。',
     '缺少有效 DOI {0}',
     '缺少联系 email，请负责人在任务设置中补填。',
@@ -1407,8 +1444,8 @@ test('Arabic translations remain available for screening and full text review', 
     '该文献不在当前队列中，请重新载入初筛后再查看。',
     '预测纳入概率 {0}%',
     '基于 {0} 条已标注',
-    '预测纳入概率 = 模型对该文献给出“纳入”的概率估计 P(include)，基于已完成的筛选决策训练；它不是相关度评分，也不代替你的判断',
-    '已选择机器学习排序，当前标签不足，暂按导入顺序',
+    '模型根据已完成的筛选决定进行训练，估计该文献被判为“纳入”的概率 P(include)。该概率不代表相关度评分，也不能替代人工判断。',
+    '已选择机器学习排序。因筛选决定数量不足，暂按导入顺序显示。',
     '当前：{0}',
     '还没有任务',
     '创建任务以导入文献并开始筛选。',
@@ -1497,7 +1534,7 @@ test('Arabic translations remain available for screening and full text review', 
     '方案尚未定义关键术语。',
     '尚无约定释义',
     '暂时无法读取标准，请稍后重试。',
-    '你没有权限查看本任务的标准。',
+    '您无权查看本任务的筛选标准。',
     '训练作答与正式筛选数据分开保存。',
     '请重新登录后查看筛选标准。',
     '任务已不存在，无法读取标准。',
@@ -1537,8 +1574,8 @@ test('Arabic translations remain available for screening and full text review', 
     '高亮请求的题录标识无效。',
     '请选择需要高亮的题录字段。',
     '关键词高亮仅适用于标题和摘要。',
-    '你没有权限使用本任务的关键词高亮。',
-    '找不到要高亮的题录。',
+    '您无权在此任务中使用关键词高亮。',
+    '未找到需要高亮的题录。',
     '个人目标与提醒',
     '每日目标（篇）',
     '未设置每日目标',
@@ -1762,7 +1799,7 @@ test('Arabic translations remain available for file imports and duplicate review
     '新建来源',
     '创建来源',
     '请输入来源名称。',
-    '追加记录暂存期间，已有保存工作仍可使用。',
+    '追加记录暂存期间，仍可使用已保存的数据。',
     '按所选来源导入',
     '待核验并激活的导入',
     '导入元数据',
@@ -1832,11 +1869,11 @@ test('Arabic translations remain available for file imports and duplicate review
     '尚未核验的当前与导入书目信息差异。',
     '尚未解决的重复候选组，每组可能包含多条记录。',
     '已核验的信息变更',
-    '此建议生成后当前信息已变化。可保留当前信息，但不能接受这一旧建议。',
+    '该建议生成后，文献信息已更新。可保留当前信息，原建议已无法采纳。',
     '需先核验或激活关联记录，已有文献仍可使用。',
     '显示第 {0}–{1} 条，共 {2} 条记录',
     '您的导入批次',
-    '打开批次以核验导入记录，已有保存工作仍可使用。',
+    '打开批次即可核验导入记录。已保存的数据仍可使用。',
     '已完成的导入',
     '导入 RIS 文件以开始。',
     '导入详情',
@@ -1848,7 +1885,7 @@ test('Arabic translations remain available for file imports and duplicate review
     '需处理记录',
     '已核验重复候选组（{0}）',
     '已核验重复候选组',
-    '确认重复会保留所选记录；不是重复会保留双方；暂不判断会使相关导入继续暂存。',
+    '确认重复后，系统保留所选记录。判定为不同文献时，各条记录分别保留。暂不判断时，相关导入记录将继续暂存。',
     '激活会加入已解决记录或来源关联；未解决记录继续暂存，重复激活不会重复增加工作。',
     '导入仍在准备中',
     '本次导入需要重试',
@@ -1858,7 +1895,7 @@ test('Arabic translations remain available for file imports and duplicate review
     '标题核验：已解决 {0}/{1} 组',
     '正在加载首批记录',
     '加载中断',
-    '首批就绪即可开始',
+    '首批记录加载后即可开始核验',
     '已加载全部记录',
     '已加载的记录仍可核验',
     '可先核验当前记录',
@@ -1869,7 +1906,7 @@ test('Arabic translations remain available for file imports and duplicate review
     '研究结果',
     '团队导入历史',
     '个人原文件',
-    '导入核验是本页的子功能。需人工确认的记录在此处理；已通过核验的记录可在“待加入任务”查看。',
+    '请在本页核验需人工确认的记录。已通过核验的记录可在“待加入任务”中查看。',
     '导入核验保留已有筛选决定和编码。操作会记录在轨迹中。',
     '启用保留已有筛选决定、编码与证据。未解决的导入记录继续暂存。',
     '立即核验',
@@ -1880,14 +1917,14 @@ test('Arabic translations remain available for file imports and duplicate review
     '改用导入书目',
     '逐文件解析与来源',
     '启用前请核验',
-    '先选择一批导入记录。',
+    '请先选择导入批次。',
     '本任务重复候选核验',
     '选择一条记录，在当前位置核验。',
     '正在生成文件…',
     '已发起下载，保存位置由浏览器决定。',
     '导出失败，请检查连接后重试。',
     '导入信息已变化，请准备好后刷新；当前选择已保留。',
-    '加入任务后，本轮导入核验操作的撤销窗口即关闭。',
+    '记录加入任务后，无法撤销本轮导入核验操作。',
     '取消导入',
     '取消仅停止本页等待；已上传的文件可能仍在服务器处理。',
     '已取消等待导入结果。已上传的文件可能仍在服务器处理，稍后可在导入批次列表查看。',
@@ -1897,14 +1934,14 @@ test('Arabic translations remain available for file imports and duplicate review
     '请移除超过 100 MB 的文件后继续。',
     '这些文件超过单文件上限 100 MB，未上传：',
     '正在上传文件…',
-    '进度暂不可知（已用 {0} 分 {1} 秒）；导入仍在进行，可稍候或取消等待。',
+    '暂时无法获取进度（已用 {0} 分 {1} 秒）。导入仍在进行，可继续等待或取消等待。',
     '不支持的文件扩展名。允许的类型：CSV（.csv）、RIS（.ris）、纯文本（.txt）、制表符分隔文本（.tsv）。',
     '此文件包含二进制内容，不是有效的 CSV/RIS 文本。请确认导出的是文本格式，而不是 Excel 工作簿、EndNote 库文件或压缩包。',
     '此文件不是有效的 UTF-8 文本。请将文件另存为 UTF-8 编码后重试；NoteExpress、EndNote 等工具导出时可以选择编码。',
     '无标题记录',
     '正在加载核验记录…',
     '选择保留现有文献信息，或采用导入的文献信息。',
-    '多个库内已有记录无法在这里合并，其已保存的研究记录仍然保留。',
+    '此处无法合并文献库中已有的多条记录。各条记录中已保存的研究数据将保留。',
     '只有任务所有者可以导入来源文件。',
     '导入文件，核验存疑记录，再启用已确认的新增文献。',
     '原始文件名标识来源；文献信息差异需要明确核验。',
@@ -1926,25 +1963,25 @@ test('Arabic translations remain available for file imports and duplicate review
     '{0} 条记录',
     '待处理项',
     '已核验 {0} / {1}',
-    '待你处理 {0} 项；已核验 {1} / {2}。',
+    '待处理 {0} 项，已核验 {1} / {2}。',
     '已保存 ✓',
     '已保存。在记录加入任务前可撤销本次操作。',
-    '确认后立即生效：文献库记录现在就会更新，不必等加入任务；加入任务前可撤销。',
-    '采用导入书目会立即更新文献库（不必等加入任务），并替换上方字段；加入任务前可撤销。',
-    '记录已加入任务。此前核验操作的撤销窗口现已关闭。',
-    '加入任务已关闭撤销窗口；此前的核验操作无法再撤销。',
+    '确认后，文献库记录将立即更新。记录加入任务前可撤销本次操作。',
+    '采用导入的书目信息后，系统将立即替换文献库中上方所列字段的值。记录加入任务前可撤销本次操作。',
+    '记录已加入任务，无法再撤销此前的核验操作。',
+    '记录加入任务后，此前的核验操作将无法撤销。',
     '暂无可撤销的操作',
     '只有任务所有者才能撤销导入核验',
-    '撤销窗口在加入任务、再次保存核验或他人改动数据后结束。',
+    '记录加入任务、再次保存核验结果或其他人修改数据后，均无法撤销本次核验。',
     '本次将把 {0} 条已核验记录加入任务。',
     '加入任务会把已解决的记录或来源链接加入任务；这不是纳入决定；未解决记录继续暂存，重复执行不会加入重复工作。',
-    '组结论已保存；其中仍暂存的成员记录已移到「待加入任务」。',
-    '本次批量提交可作为一个步骤整体撤销（加入任务前）。',
+    '已保存本组的核验结论。组内仍暂存的记录已移至「待加入任务」。',
+    '记录加入任务前，可一次撤销本次批量提交的全部操作。',
     '关联记录必须先加入任务或完成核验；已有文献仍可使用。',
     '共 {0} 项，本次批量操作前 {1} 项。',
     '需先处理关联批次',
     '仅保存在本浏览器',
-    '任务级核对已决组不属于本批次，需在任务级核验中查看。',
+    '已完成任务级核验的候选组不属于本批次。请在任务级核验中查看。',
     '任务级（不属于本批次）',
     '已加入任务',
     '组结论已存；全部成员已加入任务',
@@ -1956,7 +1993,7 @@ test('Arabic translations remain available for file imports and duplicate review
     '不同报告，分别保留',
     '已确认为同一报告。',
     '已确认为不同报告。',
-    '仅连接本机 Zotero（127.0.0.1:23119）读取你选择的集合；不访问 Zotero 云端，也不向任何外部地址发送数据。每次连接都由你手动触发。',
+    '系统仅连接本机 Zotero（127.0.0.1:23119）以读取所选集合，不访问 Zotero 云端，也不向任何外部地址发送数据。每次连接均须手动启动。',
     '正在连接本机 Zotero…',
     '已连接本机 Zotero（{0} ms）。',
     '无法连接本机 Zotero。请确认 Zotero 7 正在本机运行；若仍失败，请在 Zotero 的 设置 → 高级 中勾选「允许本计算机上的其他应用程序与 Zotero 通信」后重试。',
@@ -1974,12 +2011,12 @@ test('Arabic translations remain available for file imports and duplicate review
     '所选集合在本机 Zotero 中已不存在，请刷新集合列表后重试。',
     '所选集合条目过多，无法一次导入。请只选择部分集合（或改用子集合）分批导入。',
     '本机 Zotero 返回了无法识别的响应。请确认 127.0.0.1:23119 指向 Zotero 7（该端口可能被其他程序占用）。',
-    '本机 Zotero 拒绝了这次请求（HTTP 错误）。请确认该端口确是 Zotero 7 本地 API。',
+    '本机 Zotero 拒绝了本次请求（HTTP 错误）。请确认该端口对应 Zotero 7 本地 API。',
     '本机 Zotero 的响应超出读取上限，已停止读取。请改用子集合分批导入。',
     '集合标识无效，请刷新集合列表后重试。',
     '请求地址无效，已拒绝发送。',
     '从本机 Zotero 读取失败，请稍后重试或改用导出文件导入。',
-    '仅访问 ERIC 官方 API（api.ies.ed.gov）获取题录与摘要；不向其他地址发送数据。检索与导入都由你手动触发。',
+    '系统仅通过 ERIC 官方 API（api.ies.ed.gov）获取题录与摘要，不向其他地址发送数据。检索与导入均须手动启动。',
     '正在检索 ERIC…',
     '命中 {0} 条；以下为前 {1} 条题录。',
     'ERIC 检索命中 0 条。请调整检索式后重试。',
@@ -2536,7 +2573,7 @@ test('Arabic translations remain available for exports, task archives and PRISMA
     '当前编码图片 {n} 张。缺失 {skipped} 张。',
     '“撤销上次保存”只适用于导入后在新任务中的保存。',
     '旧版任务包未保存编码图片文件。',
-    '任务包超过 {n} 个成员的上限。',
+    '任务包内的文件数超过上限（{n} 个）。',
     '原始检索迁移备份缺失；已保存的检索数据仍会导出。',
     '任务操作进行中…',
     '只有任务属主可以导出任务整包或全文归档。',
@@ -2546,9 +2583,9 @@ test('Arabic translations remain available for exports, task archives and PRISMA
     '任务整包超过大小上限（{limit_bytes} 字节）。',
     '全文归档超过大小上限（{limit_bytes} 字节）。请缩小导出范围。',
     '任务整包校验未通过（{reason}）。',
-    '整包成员校验值不匹配：{member}',
+    '任务包内文件的校验值不匹配：{member}',
     '上传的整包与预览文件不一致。请重新预览。',
-    '无法读取导出成员 {member}（{reason}）。',
+    '无法读取待导出的文件 {member}（{reason}）。',
     '未能完成整包导入（{reason}）。',
     '另一个整包操作正在进行，请稍后重试',
     '全文归档导出',
@@ -2561,7 +2598,7 @@ test('Arabic translations remain available for exports, task archives and PRISMA
     '当前范围内没有可导出的全文（已生成空包）。',
     '文件缺失 {n} 条。',
     '文件不可读 {n} 条。',
-    '全部全文的预计体积超过 2 GB。请选择更小的范围。',
+    '所有全文文件的预计总大小超过 2 GB。请缩小导出范围。',
     '整包导出',
     '包含全文 PDF（默认包含）',
     '整包体检结果',
@@ -2569,7 +2606,7 @@ test('Arabic translations remain available for exports, task archives and PRISMA
     '全文 PDF：{n} 个；跳过 {skipped} 个。',
     '全文体积：{bytes}',
     '预计包体积：{bytes}',
-    '包体积超过 2 GB，请关闭「包含全文 PDF」后重试。',
+    '任务包大小超过 2 GB，请关闭「包含全文 PDF」后重试。',
     '排除 PDF 后，整包仍超过 2 GB。',
     '排除 PDF 重试',
     '整包已下载。{n} 个成员，{pdfs} 份 PDF，跳过 {skipped} 份，共 {bytes}。',

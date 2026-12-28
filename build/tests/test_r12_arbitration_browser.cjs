@@ -788,7 +788,7 @@ let TASK_ID = '';
       assert.equal(await row.locator('select').isDisabled(), true, '已生效的行改不了');
       assert.equal(await row.locator('select').inputValue(), 'exclude', '结论照生效的那一个显示');
       assert.equal(await adjPage.locator('#mergeSave').isDisabled(), true, '没有可保存的行');
-      assert.match(await adjPage.locator('#mergeSaveStatus').innerText(), /没有可保存的行/);
+      assert.match(await adjPage.locator('#mergeSaveStatus').innerText(), /没有可保存的记录/);
     });
 
     await check('6 desktop 模式服务器加载入口隐藏/禁用，CSV 流程不变', async () => {

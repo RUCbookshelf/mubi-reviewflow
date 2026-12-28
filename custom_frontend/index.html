@@ -1086,7 +1086,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <div class="hubgrid" id="hubGrid"></div>
   <section class="card" id="teamPanel" hidden aria-labelledby="teamTitle">
     <div class="team-heading"><h3 id="teamTitle" style="margin:0">团队进度</h3><span class="hint" id="teamStorage" style="margin-left:auto">此服务器保存任务数据</span></div>
-    <p class="hint">这里只显示完成数量。每个人的筛选决定仍由本人保存；仲裁结果单独记录。</p>
+    <p class="hint">此处仅显示已完成的数量。各成员的筛选决定由本人保存，仲裁结果单独记录。</p>
     <div class="team-repair" id="teamRepair" hidden></div>
     <div class="team-settled-rule" id="teamSettledRule" hidden role="group" aria-label="新成员免筛条件（已裁决文献均免筛）"></div>
     <p class="hint" id="teamArbitrationReadiness" role="status" hidden></p>
@@ -1133,20 +1133,20 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <div class="card">
     <div class="row al-settings-grid">
       <div><label class="lbl" for="alStrategy">排序策略</label>
-        <select class="input" id="alStrategy" title="决定下一篇读哪条：相关度优先＝先看模型最可能纳入的；混合探索＝在已排序的基础上留出随机抽样；不确定性优先＝先看模型最没把握的">
+        <select class="input" id="alStrategy" title="相关度优先时，预测纳入概率最高的文献排在前面。混合探索在排序中加入随机抽样。不确定性优先时，模型最难判断是否纳入的文献排在前面。">
           <option value="max">相关度优先 (max)</option>
           <option value="mixed">混合探索 (mixed)</option>
           <option value="uncertainty">不确定性优先 (uncertainty)</option>
         </select></div>
       <div><label class="lbl" for="alStopThreshold">停止建议阈值（连续排除次数；0 关闭建议）</label>
-        <input class="input" id="alStopThreshold" type="number" min="0" max="10000" step="1" required value="10" title="连续排除这么多篇后提示你暂停复查，避免机械式连点漏掉该纳入的文献；填 0 关闭该提示">
+        <input class="input" id="alStopThreshold" type="number" min="0" max="10000" step="1" required value="10" title="连续排除的文献数达到设定值时，系统会提示暂停筛选并复查，以减少误排。设为 0 可关闭提示。">
       </div>
       <div><label class="lbl" for="alSeed">随机种子（seed）</label>
-        <input class="input" id="alSeed" type="number" min="-2147483648" max="2147483647" step="1" required value="42" title="混合探索模式下的随机起点。同一个种子得到同一套抽样顺序，便于复现；一般不需要改动">
+        <input class="input" id="alSeed" type="number" min="-2147483648" max="2147483647" step="1" required value="42" title="随机种子用于混合探索。在其他条件相同时，使用相同的随机种子可复现抽样顺序。通常无需修改。">
       </div>
       <div><label class="lbl" for="alReorderInterval">排序更新间隔（条）</label>
-        <input class="input" id="alReorderInterval" type="number" min="1" max="1000" step="1" required value="20" aria-describedby="alReorderHelp" title="每做多少条决策后重新计算一次排序。越小越贴合最新判断，但每次重排都要等一会儿">
-        <p class="hint" id="alReorderHelp" style="margin:4px 0 0">默认每 20 条决定更新排序；设为 1 则每条更新。</p></div>
+        <input class="input" id="alReorderInterval" type="number" min="1" max="1000" step="1" required value="20" aria-describedby="alReorderHelp" title="每完成指定数量的筛选决定，系统就会更新排序。间隔越短，排序越能及时反映最新决定，但也可能增加等待时间。">
+        <p class="hint" id="alReorderHelp" style="margin:4px 0 0">默认每完成 20 条筛选决定更新一次排序。设为 1 时，每次筛选后都会更新排序。</p></div>
     </div>
     <div class="row" style="margin-bottom:0">
       <button class="btn b-inc" id="alSaveSettings">保存 机器学习排序设置</button>
@@ -1207,7 +1207,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <div id="wf-binary-reset" class="card" hidden></div>
   <div class="al-mode">
     <button id="alModeImport" class="on" title="按 Zotero 导入顺序逐篇筛选"><svg class="al-import-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M8 4H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M7 10h1m3 0h6M7 14h1m3 0h6M7 18h1m3 0h6"/></svg><span>导入顺序</span></button>
-    <button id="alModeAI" title="机器学习排序：基于你的筛选决策，按当前策略排列待筛文献"><svg class="rf-pearl-companion" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><g class="rf-pearl-motion"><path class="rf-pearl-shell" d="M24 3C12 3 3.5 11.2 3.5 23.5S10.4 44 24 44s20.5-8.2 20.5-20.5S36 3 24 3Z"/><path class="rf-pearl-shine" d="M10 16c2-5.8 6.6-9 12-9"/><g class="rf-pearl-cheeks"><ellipse cx="12" cy="29" rx="2.2" ry="1.15"/><ellipse cx="36" cy="29" rx="2.2" ry="1.15"/></g><g class="rf-pearl-face calm"><g class="rf-pearl-eyes"><ellipse cx="16.5" cy="24" rx="2.4" ry="3.25"/><ellipse cx="31.5" cy="24" rx="2.4" ry="3.25"/></g><path d="M21 29q3 3.5 6 0"/></g><g class="rf-pearl-face happy"><path d="M13 24q3-5 6 0m10 0q3-5 6 0M21 28.5q3 5 6 0"/></g><g class="rf-pearl-face wink"><ellipse cx="16.5" cy="24" rx="2.4" ry="3.25"/><path d="M29 24q3-3 6 0M21 29q3 3.5 6 0"/></g><g class="rf-pearl-face curious"><ellipse cx="16.5" cy="25" rx="2.4" ry="3.1"/><ellipse cx="31.5" cy="22.5" rx="2.4" ry="3.7"/><path d="M22 30q2.8 2.2 5-.7"/></g></g></svg><span>机器学习排序</span></button>
+    <button id="alModeAI" title="机器学习排序根据您的筛选决定和当前策略排列待筛文献。"><svg class="rf-pearl-companion" viewBox="0 0 48 48" aria-hidden="true" focusable="false"><g class="rf-pearl-motion"><path class="rf-pearl-shell" d="M24 3C12 3 3.5 11.2 3.5 23.5S10.4 44 24 44s20.5-8.2 20.5-20.5S36 3 24 3Z"/><path class="rf-pearl-shine" d="M10 16c2-5.8 6.6-9 12-9"/><g class="rf-pearl-cheeks"><ellipse cx="12" cy="29" rx="2.2" ry="1.15"/><ellipse cx="36" cy="29" rx="2.2" ry="1.15"/></g><g class="rf-pearl-face calm"><g class="rf-pearl-eyes"><ellipse cx="16.5" cy="24" rx="2.4" ry="3.25"/><ellipse cx="31.5" cy="24" rx="2.4" ry="3.25"/></g><path d="M21 29q3 3.5 6 0"/></g><g class="rf-pearl-face happy"><path d="M13 24q3-5 6 0m10 0q3-5 6 0M21 28.5q3 5 6 0"/></g><g class="rf-pearl-face wink"><ellipse cx="16.5" cy="24" rx="2.4" ry="3.25"/><path d="M29 24q3-3 6 0M21 29q3 3.5 6 0"/></g><g class="rf-pearl-face curious"><ellipse cx="16.5" cy="25" rx="2.4" ry="3.1"/><ellipse cx="31.5" cy="22.5" rx="2.4" ry="3.7"/><path d="M22 30q2.8 2.2 5-.7"/></g></g></svg><span>机器学习排序</span></button>
     <span class="chip al-trained" id="alBadge" style="display:none"></span>
     <span class="hint" id="alHint" style="margin:0"></span>
   </div>
@@ -1492,7 +1492,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <p id="anLoadStatus" class="hint" role="status" aria-live="polite" hidden></p>
   <div class="card" id="anStartHint" hidden>
     <b>先导入文献</b>
-    <p class="hint">当前任务还没有导入文献。导入来源后，再建立研究与报告的关联。</p>
+    <p class="hint">当前任务尚未导入文献。请先导入来源，再建立研究与报告的关联。</p>
     <button class="btn b-inc" type="button" data-nav="import">导入文献</button>
   </div>
   <p class="hint">一项研究可关联多篇报告；每个结局与时间点只纳入一项研究的一条效应结果。</p>
@@ -4113,7 +4113,7 @@ function createBackground(canvas) {
   ["此区间没有可用的标准误，只供查看；不能据此反推标准误或纳入逆方差合并。","This interval has no usable standard error and is for display only. Do not derive an SE from its limits or use it in inverse-variance pooling.","Cet intervalle ne fournit pas d’erreur-type utilisable et sert seulement à l’affichage. N’en déduisez pas une erreur-type et ne l’utilisez pas dans une synthèse par variance inverse.","У этого интервала нет пригодной стандартной ошибки; он только для просмотра. Не выводите ошибку из его границ и не используйте в объединении с обратной дисперсией.","Este intervalo no tiene un error estándar utilizable y es solo para consulta. No derive un error estándar de sus límites ni lo use en una combinación por varianza inversa.","この区間には利用可能な標準誤差がなく、表示専用です。上下限から標準誤差を逆算したり、逆分散法の統合に使ったりしないでください。","Este intervalo não tem erro-padrão utilizável e serve apenas para exibição. Não deduza o erro-padrão dos limites nem o use em combinação por variância inversa.","Dieses Intervall hat keinen nutzbaren Standardfehler und dient nur der Anzeige. Keinen Standardfehler aus den Grenzen ableiten oder es für inverse Varianzgewichtung verwenden.","Овај интервал нема употребљиву стандардну грешку и служи само за приказ. Не изводите грешку из граница нити га користите за обједињавање инверзном варијансом.","이 구간에는 사용할 수 있는 표준오차가 없어 표시용입니다. 구간 경계로 표준오차를 역산하거나 역분산 통합에 사용하지 마세요."],
   ["NNT 取决于目标人群的对照组事件风险（CER）；使用前请按实际 CER 重算。","NNT depends on the target population’s control event rate (CER). Recalculate it using the actual CER before use.","Le NNT dépend du risque d’événement du groupe témoin (CER) dans la population cible. Recalculez-le avec le CER réel avant utilisation.","NNT зависит от риска события в контрольной группе целевой популяции (CER). Перед использованием пересчитайте его с фактическим CER.","El NNT depende del riesgo de eventos del grupo control (CER) en la población objetivo. Recálculelo con el CER real antes de usarlo.","NNT は対象集団の対照群イベントリスク（CER）に依存します。使用前に実際の CER で再計算してください。","O NNT depende do risco de evento no grupo controle (CER) da população-alvo. Recalcule com o CER real antes de usar.","Die NNT hängt vom Ereignisrisiko der Kontrollgruppe (CER) in der Zielpopulation ab. Vor Verwendung mit dem tatsächlichen CER neu berechnen.","NNT зависи од ризика догађаја у контролној групи (CER) циљне популације. Прерачунајте га са стварним CER пре употребе.","NNT는 대상 집단 대조군의 사건 위험(CER)에 따라 달라집니다. 사용 전에 실제 CER로 다시 계산하세요."],
   ["先导入文献","Import records first","Importez d’abord les références","Сначала импортируйте записи","Importe primero los registros","まず文献をインポート","Importe os registros primeiro","Zuerst Einträge importieren","Прво увезите записе","먼저 문헌을 가져오세요"],
-  ["当前任务还没有导入文献。导入来源后，再建立研究与报告的关联。","This task has no imported records. Import sources, then link each study to its reports.","Cette tâche ne contient aucune référence importée. Importez les sources, puis associez chaque étude à ses rapports.","В этой задаче нет импортированных записей. Импортируйте источники, затем свяжите исследования с отчетами.","Esta tarea no tiene registros importados. Importe las fuentes y después vincule cada estudio con sus informes.","このタスクには文献がまだありません。まず取り込み、その後で研究と報告を関連付けてください。","Esta tarefa ainda não tem registros importados. Importe as fontes e depois vincule cada estudo aos relatórios.","Diese Aufgabe enthält noch keine importierten Einträge. Importieren Sie Quellen und verknüpfen Sie danach Studien mit Berichten.","У овом задатку још нема увезених записа. Увезите изворе, па повежите студије са извештајима.","이 작업에는 가져온 문헌이 없습니다. 출처를 가져온 뒤 연구와 보고서를 연결하세요."],
+  ["当前任务尚未导入文献。请先导入来源，再建立研究与报告的关联。","This task has no imported records. Import sources, then link each study to its reports.","Cette tâche ne contient aucune référence importée. Importez les sources, puis associez chaque étude à ses rapports.","В этой задаче нет импортированных записей. Импортируйте источники, затем свяжите исследования с отчетами.","Esta tarea no tiene registros importados. Importe las fuentes y después vincule cada estudio con sus informes.","このタスクには文献がまだありません。まず取り込み、その後で研究と報告を関連付けてください。","Esta tarefa ainda não tem registros importados. Importe as fontes e depois vincule cada estudo aos relatórios.","Diese Aufgabe enthält noch keine importierten Einträge. Importieren Sie Quellen und verknüpfen Sie danach Studien mit Berichten.","У овом задатку још нема увезених записа. Увезите изворе, па повежите студије са извештајима.","이 작업에는 가져온 문헌이 없습니다. 출처를 가져온 뒤 연구와 보고서를 연결하세요."],
   ["按原文数据查找录入方式","Find an entry method from reported data","Trouver une méthode de saisie à partir des données publiées","Подобрать способ ввода по данным, указанным в источнике","Buscar un método de entrada según los datos publicados","報告データから入力方法を探す","Encontrar uma forma de entrada pelos dados publicados","Eingabemethode anhand der berichteten Daten finden","Пронађите начин уноса према подацима наведеним у извору","보고된 자료로 입력 방법 찾기"],
   ["先保存研究并关联报告，再按原文中的数据选择录入方式。","Save the study and link its report, then choose an entry method for the reported data.","Enregistrez l'étude et liez son rapport, puis choisissez une méthode de saisie adaptée aux données.","Сохраните исследование и свяжите его с отчётом, затем выберите способ ввода для данных, указанных в источнике.","Guarde el estudio y vincule su informe; después elija cómo introducir los datos publicados.","研究を保存して報告を関連付け、記載されたデータに合う入力方法を選んでください。","Salve o estudo e vincule seu relatório; depois escolha como inserir os dados publicados.","Speichern Sie die Studie und verknüpfen Sie den Bericht. Wählen Sie danach die passende Eingabemethode.","Сачувајте студију и повежите је са извештајем, па изаберите начин уноса за податке наведене у извору.","연구를 저장하고 보고서를 연결한 뒤, 보고된 자료에 맞는 입력 방법을 선택하세요."],
   ["研究编号","Study ID","Identifiant de l'étude","Идентификатор исследования","ID del estudio","研究 ID","ID do estudo","Studien-ID","Идентификатор студије","연구 ID"],
@@ -4334,7 +4334,7 @@ function createBackground(canvas) {
   ["已退出登录","Logged out","Déconnecté","Вы вышли из системы","Sesión cerrada","ログアウトしました","Sessão encerrada","Abgemeldet","Одјављени сте", "로그아웃됨"],
   ["欢迎，{0}","Welcome, {0}","Bienvenue, {0}","Добро пожаловать, {0}","Bienvenido, {0}","ようこそ、{0} さん","Bem-vindo, {0}","Willkommen, {0}","Добродошли, {0}", "환영합니다, {0}"],
   ["当前用户：{0}","Current user: {0}","Utilisateur actuel : {0}","Текущий пользователь: {0}","Usuario actual: {0}","現在のユーザー：{0}","Usuário atual: {0}","Aktueller Benutzer: {0}","Текући корисник: {0}", "현재 사용자: {0}"],
-  ["还没有任务 —— 上方输入名称即可创建第一个任务。","No tasks yet — type a name above to create your first task.","Aucune tâche — saisissez un nom ci-dessus pour créer la première.","Задач пока нет — введите название выше, чтобы создать первую.","Aún no hay tareas — escriba un nombre arriba para crear la primera.","タスクがまだありません。上に名前を入力して最初のタスクを作成してください。","Nenhuma tarefa ainda — digite um nome acima para criar a primeira.","Noch keine Aufgaben — oben einen Namen eingeben, um die erste anzulegen.","Још нема задатака — унесите назив изнад да направите први.", "작업이 없습니다. 위에 이름을 입력하세요."],
+  ["暂无任务。请在上方输入任务名称，点击“新建任务”。","No tasks yet — type a name above to create your first task.","Aucune tâche — saisissez un nom ci-dessus pour créer la première.","Задач пока нет — введите название выше, чтобы создать первую.","Aún no hay tareas — escriba un nombre arriba para crear la primera.","タスクがまだありません。上に名前を入力して最初のタスクを作成してください。","Nenhuma tarefa ainda — digite um nome acima para criar a primeira.","Noch keine Aufgaben — oben einen Namen eingeben, um die erste anzulegen.","Још нема задатака — унесите назив изнад да направите први.", "작업이 없습니다. 위에 이름을 입력하세요."],
   ["筛选员：{0}","Screeners: {0}","Évaluateurs : {0}","Отборщики: {0}","Revisores: {0}","スクリーナー：{0}","Revisores: {0}","Screener: {0}","Чланови тима за одабир: {0}", "선별자: {0}"],
   ["创建 {0} · 上次使用 {1}","Created {0} · last used {1}","Créée {0} · dernière utilisation {1}","Создана {0} · последнее использование {1}","Creada {0} · último uso {1}","作成 {0} · 最終使用 {1}","Criada {0} · último uso {1}","Erstellt {0} · zuletzt genutzt {1}","Направљен {0} · последња употреба {1}", "생성 {0} · 마지막 사용 {1}"],
   [" · 已归档"," · archived"," · archivée"," · в архиве"," · archivada"," · アーカイブ済み"," · arquivada"," · archiviert"," · архивиран", " · 보관됨"],
@@ -4354,8 +4354,8 @@ function createBackground(canvas) {
   ["任务名不能为空","Task name cannot be empty","Le nom de la tâche ne peut pas être vide","Название задачи не может быть пустым","El nombre de la tarea no puede estar vacío","タスク名は空にできません","O nome da tarefa não pode ficar vazio","Aufgabenname darf nicht leer sein","Назив задатка не сме бити празан", "작업 이름 필수"],
   ["（已归档）"," (archived)"," (archivée)"," (в архиве)"," (archivada)","（アーカイブ済み）"," (arquivada)"," (archiviert)"," (архивиран)", "(보관됨)"],
   ["机器学习排序获取失败：", "Failed to fetch Machine Learning ranking: ", "Échec de la récupération du classement par apprentissage automatique : ", "Не удалось получить сортировку на основе машинного обучения: ", "Error al obtener la ordenación por aprendizaje automático: ", "機械学習順序の取得に失敗：", "Falha ao obter ordenação por aprendizado de máquina: ", "ML-Ranking konnte nicht geladen werden: ", "Није успело преузимање рангирања машинским учењем: ", "머신러닝 정렬 불러오기 실패:"],
-  ["已训练于 {0} 条标签","Trained on {0} labels","Entraîné sur {0} étiquettes","Обучено на {0} метках","Entrenado con {0} etiquetas","{0} 件のラベルで訓練済み","Treinado com {0} rótulos","Trainiert auf {0} Labels","Обучено на {0} ознака", "라벨 {0}개로 학습됨"],
-  ["可用标签不足（{0} / 最少 {1}），暂按导入顺序展示","Not enough labels ({0} / min {1}) — showing import order for now","Étiquettes insuffisantes ({0} / min {1}) — ordre d'import pour l'instant","Меток недостаточно ({0} / мин {1}) — пока в порядке импорта","Etiquetas insuficientes ({0} / mín {1}) — de momento en orden de importación","ラベルが不足しています（{0} / 最少 {1}）。当面は取り込み順で表示","Rótulos insuficientes ({0} / mín {1}) — exibindo ordem de importação","Zu wenig Labels ({0} / min {1}) — vorerst Importreihenfolge","Нема довољно ознака ({0} / мин {1}) — привремено по реду увоза", "사용 가능한 라벨 부족 ({0} / 최소 {1}). 당분간 가져온 순서로 표시합니다"],
+  ["已使用 {0} 条筛选决定训练模型","Trained on {0} screening decisions","Entraîné sur {0} étiquettes","Обучено на {0} метках","Entrenado con {0} etiquetas","{0} 件のラベルで訓練済み","Treinado com {0} rótulos","Trainiert auf {0} Labels","Обучено на {0} ознака", "라벨 {0}개로 학습됨"],
+  ["可用于训练的筛选决定不足（现有 {0} 条，至少需要 {1} 条），暂按导入顺序显示。","Too few screening decisions for training ({0} of {1} required). Showing import order.","Étiquettes insuffisantes ({0} / min {1}) — ordre d'import pour l'instant","Меток недостаточно ({0} / мин {1}) — пока в порядке импорта","Etiquetas insuficientes ({0} / mín {1}) — de momento en orden de importación","ラベルが不足しています（{0} / 最少 {1}）。当面は取り込み順で表示","Rótulos insuficientes ({0} / mín {1}) — exibindo ordem de importação","Zu wenig Labels ({0} / min {1}) — vorerst Importreihenfolge","Нема довољно ознака ({0} / мин {1}) — привремено по реду увоза", "사용 가능한 라벨 부족 ({0} / 최소 {1}). 당분간 가져온 순서로 표시합니다"],
   ["⚠️ 已连续排除 {0} 条 — 建议暂停，复查最近决策或调整检索策略","⚠️ {0} consecutive exclusions — consider pausing to review recent decisions or adjust the search strategy","⚠️ {0} exclusions consécutives — pensez à faire une pause, relire vos décisions ou ajuster la stratégie de recherche","⚠️ {0} исключений подряд — стоит приостановиться, перепроверить решения или скорректировать стратегию поиска","⚠️ {0} exclusiones consecutivas — conviene pausar, revisar las últimas decisiones o ajustar la estrategia de búsqueda","⚠️ 連続 {0} 件の除外 — 一時停止して最近の判定を見直すか検索戦略を調整してください","⚠️ {0} exclusões seguidas — considere pausar e revisar decisões ou ajustar a estratégia de busca","⚠️ {0} Ausschlüsse in Folge — Pause empfohlen: letzte Entscheidungen prüfen oder Suchstrategie anpassen","⚠️ {0} узастопних искључења — размислите о паузи, прегледајте одлуке или прилагодите стратегију претраге", "⚠️ {0}편을 연속 제외했습니다 — 잠시 멈추고 최근 결정을 검토하거나 검색 전략을 조정해 보세요"],
   ["机器学习排序：{0}（seed {1}）· 连续排除 {2} 条", "Machine Learning ranking: {0} (seed {1}) · {2} consecutive exclusions", "Classement par apprentissage automatique : {0} (graine {1}) · {2} exclusions consécutives", "Сортировка на основе машинного обучения: {0} (seed {1}) · {2} исключений подряд", "Ordenación por aprendizaje automático: {0} (semilla {1}) · {2} exclusiones consecutivas", "機械学習順序付け：{0}（seed {1}）· 連続除外 {2} 件", "Ordenação por aprendizado de máquina: {0} (semente {1}) · {2} exclusões seguidas", "ML-Ranking: {0} (Seed {1}) · {2} Ausschlüsse in Folge", "Рангирање машинским учењем: {0} (seed {1}) · {2} узастопних искључења", "머신러닝 정렬: {0} (seed {1}) · 연속 제외 {2}편"],
   ["机器学习排序已开启：按当前策略重排，每次决策后自动刷新", "Machine Learning ranking is on: the current strategy reorders the queue and refreshes after each decision", "Classement par apprentissage automatique activé : la stratégie actuelle réordonne la file après chaque décision", "Сортировка на основе машинного обучения включена: текущая стратегия обновляет порядок после каждого решения", "Ordenación con aprendizaje automático activada: la estrategia actual reordena la cola tras cada decisión", "機械学習 並べ替えを有効化：現在の方針で並べ替え、判定ごとに更新します", "Ordenação por aprendizado de máquina ativada: a estratégia atual reordena a fila após cada decisão", "ML-Sortierung aktiv: Die aktuelle Strategie ordnet die Liste nach jeder Entscheidung neu", "Рангирање машинским учењем је укључено: тренутна стратегија мења редослед после сваке одлуке", "머신러닝 정렬 활성화: 현재 전략으로 정렬하며 판정 후 갱신합니다"],
@@ -5125,7 +5125,7 @@ function createBackground(canvas) {
   ["© 2026 木笔 ReviewFlow", "© 2026 Mubi ReviewFlow", "© 2026 Mubi ReviewFlow", "© 2026 Mubi ReviewFlow", "© 2026 Mubi ReviewFlow", "© 2026 木笔 ReviewFlow", "© 2026 Mubi ReviewFlow", "© 2026 Mubi ReviewFlow", "© 2026 Mubi ReviewFlow", "© 2026 Mubi ReviewFlow"],
   ["木笔ReviewFlow · 协同文献筛选", "Mubi ReviewFlow · Collaborative screening", "Mubi ReviewFlow · Sélection collaborative", "Mubi ReviewFlow · Совместный отбор", "Mubi ReviewFlow · Cribado colaborativo", "木笔ReviewFlow · 協同スクリーニング", "Mubi ReviewFlow · Triagem colaborativa", "Mubi ReviewFlow · Kollaboratives Screening", "Mubi ReviewFlow · Колаборативни одабир", "Mubi ReviewFlow · 공동 문헌 선별"],
   ["木笔WriteLab 图标", "Mubi WriteLab icon", "Icône Mubi WriteLab", "Значок Mubi WriteLab", "Icono de Mubi WriteLab", "木笔WriteLab アイコン", "Ícone Mubi WriteLab", "Mubi WriteLab-Symbol", "Икона Mubi WriteLab", "Mubi WriteLab 아이콘"],
-  ["机器学习排序：基于你的筛选决策，按当前策略排列待筛文献", "Machine Learning ranking: uses your screening decisions and the current strategy to order unscreened references", "Classement par apprentissage automatique : utilise vos décisions et la stratégie actuelle pour ordonner les références à examiner", "Сортировка на основе машинного обучения: упорядочивает непроверенные работы по вашим решениям и текущей стратегии", "Ordenación con aprendizaje automático: utiliza tus decisiones y la estrategia actual para ordenar las referencias pendientes", "機械学習 並べ替え：あなたの判定と現在の方針で未選別の文献を並べます", "Ordenação por aprendizado de máquina: usa suas decisões e a estratégia atual para ordenar referências pendentes", "ML-Sortierung: ordnet ungeprüfte Literatur anhand Ihrer Entscheidungen und der aktuellen Strategie", "Рангирање машинским учењем: користи ваше одлуке и тренутну стратегију за редослед непрегледаних радова", "머신러닝 정렬: 본인 판정과 현재 전략으로 미검토 문헌을 정렬합니다"],
+  ["机器学习排序根据您的筛选决定和当前策略排列待筛文献。", "Machine Learning ranking: uses your screening decisions and the current strategy to order unscreened references", "Classement par apprentissage automatique : utilise vos décisions et la stratégie actuelle pour ordonner les références à examiner", "Сортировка на основе машинного обучения: упорядочивает непроверенные работы по вашим решениям и текущей стратегии", "Ordenación con aprendizaje automático: utiliza tus decisiones y la estrategia actual para ordenar las referencias pendientes", "機械学習 並べ替え：あなたの判定と現在の方針で未選別の文献を並べます", "Ordenação por aprendizado de máquina: usa suas decisões e a estratégia atual para ordenar referências pendentes", "ML-Sortierung: ordnet ungeprüfte Literatur anhand Ihrer Entscheidungen und der aktuellen Strategie", "Рангирање машинским учењем: користи ваше одлуке и тренутну стратегију за редослед непрегледаних радова", "머신러닝 정렬: 본인 판정과 현재 전략으로 미검토 문헌을 정렬합니다"],
   ["PDF 原文", "Original PDF", "PDF original", "Исходный PDF", "PDF original", "PDF 原文", "PDF original", "PDF-Original", "Оригинални PDF", "원문 PDF"],
   ["关闭本次提示", "Dismiss this notice", "Masquer cette notification", "Скрыть это уведомление", "Descartar este aviso", "この通知を閉じる", "Fechar este aviso", "Hinweis schließen", "Затвори ово обавештење", "이 알림 닫기"],
   ["按 Zotero 导入顺序逐篇筛选", "Screen one by one in Zotero import order", "Sélectionner un par un dans l'ordre d'import Zotero", "Проводите скрининг записей по одной в порядке импорта Zotero", "Cribar uno a uno en el orden de importación de Zotero", "Zotero の取り込み順に 1 件ずつスクリーニング", "Triar um a um na ordem de importação do Zotero", "Eintrag für Eintrag in Zotero-Importreihenfolge sichten", "Одабирати један по један у редоследу Zotero увоза", "Zotero 가져온 순서로 선별"],
@@ -5150,7 +5150,7 @@ function createBackground(canvas) {
   ["已更新维度「{0}」", "Dimension “{0}” updated", "Dimension « {0} » mise à jour", "Измерение «{0}» обновлено", "Dimensión “{0}” actualizada", "次元「{0}」を更新しました", "Dimensão “{0}” atualizada", "Dimension „{0}“ aktualisiert", "Димензија „{0}“ је ажурирана", "‘{0}’ 차원 업데이트됨"],
   ["撤销分配", "Revoke", "Révoquer", "Отозвать", "Revocar", "取り消す", "Revogar", "Widerrufen", "Опозови", "철회"],
   ["分配已撤销。", "Assignment revoked.", "Affectation révoquée.", "Назначение отозвано.", "Asignación revocada.", "割り当てを取り消しました。", "Atribuição revogada.", "Zuweisung widerrufen.", "Додела је опозвана.", "할당이 철회되었습니다."],
-  ["撤回后，这批报告会从对方的分配清单中移除；对方已保存的记录不受影响，权限也不变。需要时可以重新分配。", "Once revoked, these reports leave the recipient’s assignment list. Saved work and access rights are unchanged, and you can assign them again later.", "Une fois retirée, cette série de rapports quitte la liste de la personne assignée. Son travail enregistré et ses droits d’accès ne changent pas ; vous pourrez l’assigner de nouveau.", "После отзыва эти отчёты исчезнут из списка назначений получателя. Сохранённая работа и права доступа не изменятся; назначение можно создать заново.", "Tras revocar, estos informes saldrán de la lista de asignaciones de la persona. Su trabajo guardado y sus permisos no cambian; podrá asignarlos de nuevo.", "取り消すと、この一連の報告は相手の割り当て一覧から外れます。保存済みの作業や権限は変わりません。必要になったら再度割り当てできます。", "Após revogar, estes relatórios saem da lista de atribuições da pessoa. O trabalho salvo e as permissões não mudam; é possível atribuir novamente.", "Nach dem Widerruf verschwinden diese Berichte aus der Zuweisungsliste der Person. Gespeicherte Arbeit und Berechtigungen bleiben unverändert; sie kann neu zugewiesen werden.", "По опозиву ови извештаји излазе са списка додела. Сачувани рад и права приступа остају непромењени; додела се може поново направити.", "철회하면 이 보고들이 상대방의 할당 목록에서 사라집니다. 저장한 작업과 권한은 그대로이며, 나중에 다시 할당할 수 있습니다."],
+  ["撤销分配后，系统将从该成员的分配清单中移除这批报告，已保存的记录和成员权限均不受影响。之后可重新分配。", "Once revoked, these reports leave the recipient’s assignment list. Saved work and access rights are unchanged, and you can assign them again later.", "Une fois retirée, cette série de rapports quitte la liste de la personne assignée. Son travail enregistré et ses droits d’accès ne changent pas ; vous pourrez l’assigner de nouveau.", "После отзыва эти отчёты исчезнут из списка назначений получателя. Сохранённая работа и права доступа не изменятся; назначение можно создать заново.", "Tras revocar, estos informes saldrán de la lista de asignaciones de la persona. Su trabajo guardado y sus permisos no cambian; podrá asignarlos de nuevo.", "取り消すと、この一連の報告は相手の割り当て一覧から外れます。保存済みの作業や権限は変わりません。必要になったら再度割り当てできます。", "Após revogar, estes relatórios saem da lista de atribuições da pessoa. O trabalho salvo e as permissões não mudam; é possível atribuir novamente.", "Nach dem Widerruf verschwinden diese Berichte aus der Zuweisungsliste der Person. Gespeicherte Arbeit und Berechtigungen bleiben unverändert; sie kann neu zugewiesen werden.", "По опозиву ови извештаји излазе са списка додела. Сачувани рад и права приступа остају непромењени; додела се може поново направити.", "철회하면 이 보고들이 상대방의 할당 목록에서 사라집니다. 저장한 작업과 권한은 그대로이며, 나중에 다시 할당할 수 있습니다."],
 ];
   rows.push(...APP_ROWS, ...PRISMA_ROWS);
   const dictionary = new Map(rows.map(row => [row[0], row]));
@@ -5418,20 +5418,20 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261228-settings-io"></script>
-<script src="./analysis_locale.js?v=20261220-live-analysis"></script>
-<script src="./interface_locale.js?v=20261228-settings-io"></script>
+<script src="./arabic_locale.js?v=20261228-reading-zh"></script>
+<script src="./analysis_locale.js?v=20261228-reading-zh"></script>
+<script src="./interface_locale.js?v=20261228-reading-zh"></script>
 <script src="./research_trace_locale.js?v=20261215-srfix18"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
 <script src="./title_duplicate_locale.js?v=20261206-review-records-download"></script>
 <script src="./import_progress_locale.js?v=20261005-fuzzy-progress1"></script>
-<script src="./import_jobs_locale.js?v=20261211-import-jobs"></script>
-<script src="./import_notice_locale.js?v=20261212-import-notice-restart"></script>
+<script src="./import_jobs_locale.js?v=20261228-reading-zh"></script>
+<script src="./import_notice_locale.js?v=20261228-reading-zh"></script>
 <script src="./update_check_locale.js?v=20261121-dictionary"></script>
 <script src="./restart_app_locale.js?v=20261006-power1"></script>
-<script src="./batch6_locale.js?v=20261228-settings-io"></script>
-<script src="./help_locale.js?v=20261215-srfix9"></script>
-<script src="./navigation_locale.js?v=20261215-team-rob-label"></script>
+<script src="./batch6_locale.js?v=20261228-reading-zh"></script>
+<script src="./help_locale.js?v=20261228-reading-zh"></script>
+<script src="./navigation_locale.js?v=20261228-reading-zh"></script>
 <script src="./workflow-progress-locale.js?v=20261206-progress-templates-v2"></script>
 <script src="./navigation_registry.js?v=20261215-team-rob-tool"></script>
 <script src="./app_module_loader.js?v=20261112-ui-polish"></script>
@@ -6397,22 +6397,22 @@ async function changeSettledRule(taskId, rule, current, showCurrent) {
    检查接口，都够了就说现在可以开始裁决，不够就逐条说差什么（missing 里的每个代码一句）。
    检查接口不给（开关关着、老服务器回 404、没权限）或者读不出来：这一行不显示，不报错。 */
 const ARBITRATION_READINESS_SENTENCES = Object.freeze({
-  task_not_registered: '任务还没完成团队设置。',
-  team_arbitration_roster_unavailable: '能筛选的成员不到两位。',
-  arbitration_screening_not_paused: '筛选还没全部暂停，要先暂停才能裁决。',
-  no_conflicts: '筛选员现在没有意见不一致的文献，不需要裁决。',
-  team_arbitration_state_unavailable: '团队的数据现在读不出来，稍后再看。'});
+  task_not_registered: '此任务的团队设置尚未完成。',
+  team_arbitration_roster_unavailable: '需参与筛选的成员不足两人。',
+  arbitration_screening_not_paused: '请先暂停所有筛选阶段，再开始裁决。',
+  no_conflicts: '当前没有需要裁决的筛选分歧。',
+  team_arbitration_state_unavailable: '暂时无法读取团队数据，请稍后重试。'});
 function arbitrationReadinessNodes(answer) {
   /* 每条句子各占一个 span，中间隔一个空格（不另加样式）。 */
-  if (answer.ready) return [el('span', {text:T('现在可以开始裁决。')})];
-  const nodes = [el('span', {text:T('现在还不能开始裁决，还差这些：')})];
+  if (answer.ready) return [el('span', {text:T('可以开始裁决。')})];
+  const nodes = [el('span', {text:T('暂时无法开始裁决。')})];
   for (const code of answer.missing) {
     const sentence = ARBITRATION_READINESS_SENTENCES[code];
     if (!sentence) continue;
     nodes.push(' ', el('span', {'data-missing':code, text:T(sentence)}));
     /* 能暂停的人（负责人）旁边给一个去暂停的入口；不能暂停的人只看到这句话。 */
     if (code === 'arbitration_screening_not_paused' && answer.screening?.can_pause) {
-      const button = el('button', {type:'button', class:'btn b-out sm', text:T('去暂停筛选')});
+      const button = el('button', {type:'button', class:'btn b-out sm', text:T('前往暂停筛选')});
       button.addEventListener('click', goToScreeningPause);
       nodes.push(' ', button);
     }
@@ -6461,7 +6461,7 @@ function replacedLibraries(data) {
 function libraryReplacementEntry(taskId, data, entry) {
   const name = String(entry.username || entry.user_id);
   const notice = el('p', {class:'hint', 'data-library-replaced':String(entry.user_id),
-    text:T('团队流程暂停：{0} 的库文件和登记的对不上（换过文件）。等负责人处理。', name)});
+    text:T('{0} 的库文件已更换，与登记信息不符。团队流程已暂停，需由任务负责人处理。', name)});
   if (!data.can_manage) return [notice];
   const button = el('button', {type:'button', class:'btn b-out', 'data-library-reregister':String(entry.user_id),
     text:T('确认并重新登记')});
@@ -6485,7 +6485,7 @@ function unavailableLibraries(data) {
 function libraryUnavailableEntry(entry) {
   const name = String(entry.username || entry.user_id);
   return el('p', {class:'hint', 'data-library-unavailable':String(entry.user_id),
-    text:T('团队流程暂停：{0} 的库文件现在不在了或者读不出来。先把文件恢复好。', name)});
+    text:T('{0} 的库文件缺失或无法读取。团队流程已暂停，请先恢复该文件。', name)});
 }
 /* 负责人点了「确认并重新登记」：先看清点（只读），再问一句；点「取消」不发请求，确定后才
    请服务器重新登记。看清点说这间库里有矛盾的记录：不问「确定吗」，把那几条文献列出来，
@@ -6506,8 +6506,8 @@ async function reregisterTeamLibrary(taskId, entry, button) {
   if (!stock) { button.disabled = false; return; }
   if (stock.status === 'blocked') {
     const keys = stock.clashing_item_keys || [];
-    const closed = RFConfirm({title:T('先处理这些记录'), danger:false,
-      message:T('这间库里有 {0} 条文献的记录和现有的对不上，先处理这些记录：{1}', keys.length, keys.join('、')),
+    const closed = RFConfirm({title:T('请先处理记录冲突'), danger:false,
+      message:T('该库中有 {0} 条文献的完成记录与现有记录冲突。请先处理以下文献的冲突记录：{1}', keys.length, keys.join('、')),
       cancelLabel:T('知道了')});
     /* 确认框是问「确定吗」用的；这里只需要「知道了」，把「确定」那个按钮拿掉。 */
     document.getElementById('rf-confirm-dialog')?.querySelector('.rf-confirm-actions .btn:last-child')?.remove();
@@ -6520,15 +6520,15 @@ async function reregisterTeamLibrary(taskId, entry, button) {
     const unreadable = stock.status === 'file_missing' || stock.status === 'file_unreadable';
     try { await refreshTeam(); } catch (_) { /* 面板下一次轮询还会换新 */ }
     if (unreadable && S.task?.task_id === taskId) {
-      $('#teamMessage').textContent = T('{0} 的库文件现在不在了或者读不出来，这个入口处理不了；先把文件恢复好。', name);
+      $('#teamMessage').textContent = T('{0} 的库文件缺失或无法读取，暂时无法重新登记。请先恢复该文件。', name);
     }
     return;
   }
-  const agreed = await RFConfirm({message:T('现在这个文件会当作 {0} 在这个任务里的库，接着用。原来登记的那一份作废，留下记录。确定吗？', name)});
+  const agreed = await RFConfirm({message:T('是否将当前文件登记为 {0} 在此任务中的个人库？原登记将失效，系统会保留历史记录。', name)});
   if (!agreed || teamMutationTaskId || S.task?.task_id !== taskId) { button.disabled = false; return; }
   await mutateTeamMember(taskId,
     () => api(exit, {method:'POST', body:{user_id: entry.user_id}}),
-    T('已重新登记，团队流程恢复'));
+    T('已重新登记成员库，团队流程已恢复。'));
 }
 
 async function refreshTeam() {
@@ -6624,7 +6624,7 @@ function renderOwnerRegistration(taskId, error) {
    登记成了先把任务列表换新（首页上它变回普通任务）；列表没取回来不算登记失败。 */
 async function registerAsTaskOwner(taskId, button, stillThere) {
   /* 问的时候把后果说全：登记的人成为负责人，别的人（包括原来参加过的）要等他重新邀请才能再用这个任务。 */
-  const agreed = await RFConfirm({ message: T('这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务；其他参加过它的人要等你重新邀请才能再用。继续吗？') });
+  const agreed = await RFConfirm({ message: T('此任务创建于团队功能推出前，尚未登记负责人。登记后，你将成为任务负责人，可管理任务和成员。原有参与者需经你重新邀请才能再次访问此任务。是否继续登记？') });
   if (!agreed || teamMutationTaskId || !stillThere()) return false;
   button.disabled = true;
   try {
@@ -6658,7 +6658,7 @@ function recoverableTaskCard(t) {
   return el('div', { class:'hubcard', 'data-owner-record':'owner_missing' },
     el('h3', { text: t.name, translate:'no' }),
     el('div', { class:'meta' },
-      el('span', { class:'recover-mark', text: T('待找回') }), ' ', T('创建于团队功能上线之前，还没有负责人。')),
+      el('span', { class:'recover-mark', text: T('待找回') }), ' ', T('此任务创建于团队功能推出前，尚未登记负责人。')),
     el('div', { class: 'meta' },
       el('span', { text: T('筛选员：{0}', (t.screeners || []).join('、') || '—') }),
       el('br'), el('span', { text: T('创建 {0} · 上次使用 {1}', formatTaskDate(t.created_at), formatTaskDate(t.last_used_at)) }),
@@ -6684,7 +6684,7 @@ async function removeTeamMember(taskId, member, grants) {
   if (teamMutationTaskId || S.task?.task_id !== taskId) return;
   const roles = [...new Set(grants.filter(grant => grant.user_id === member.user_id).map(grant => grant.role))];
   if (!roles.length) { $('#teamMessage').textContent = T('此成员没有可移除的协作权限。'); return; }
-  if (!await RFConfirm({ message: T('确定将 {0} 从此任务中移除吗？对方将不再看到此任务。', member.username) })) return;
+  if (!await RFConfirm({ message: T('确定从此任务中移除 {0} 吗？移除后，该成员将无法再查看此任务。', member.username) })) return;
   await mutateTeamMember(taskId, async () => {
     const data = await api('/api/tasks/' + encodeURIComponent(taskId) + '/team-progress');
     const currentRoles = data.grants.filter(grant => grant.user_id === member.user_id).map(grant => grant.role);
@@ -6873,7 +6873,7 @@ function renderHub() {
   const showArchived = $('#showArchived').checked;
   const list = S.tasks.filter(t => showArchived || !t.archived);
   if (!list.length) {
-    grid.append(el('div', { class: 'hubcard hint', text: T('还没有任务 —— 上方输入名称即可创建第一个任务。') }));
+    grid.append(el('div', { class: 'hubcard hint', text: T('暂无任务。请在上方输入任务名称，点击“新建任务”。') }));
     return;
   }
   for (const t of list) {
@@ -7032,11 +7032,11 @@ function setImportBusy(active, phase = 'parse', percent = 1, stalled = false, fr
         : phase === 'fuzzy' ? T('精确匹配已完成，正在分段查找标题和作者相似候选…')
           : phase === 'save' ? T('匹配已完成，正在保存导入结果…')
             : phase === 'queued' ? T('文件已收到，排队等待处理…')
-              : phase === 'recheck' ? T('文献目录在比对期间变了，正在按最新的目录重新比对…')
+              : phase === 'recheck' ? T('比对期间文献目录已更新，正在按最新目录重新比对…')
                 : T('正在解析文件并准备去重…');
     const elapsed = Math.max(0, Math.floor((performance.now() - importBusyStarted) / 1000));
     $('#importBusyMessage').textContent = stalled
-      ? T('进度暂不可知（已用 {0} 分 {1} 秒）；导入仍在进行，可稍候或取消等待。', Math.floor(elapsed / 60), elapsed % 60)
+      ? T('暂时无法获取进度（已用 {0} 分 {1} 秒）。导入仍在进行，可继续等待或取消等待。', Math.floor(elapsed / 60), elapsed % 60)
       : message;
     $('#importBusyTitle').textContent = T('正在导入文献');
     $('#importBusyTrack').setAttribute('aria-label', T('导入与去重进度'));
@@ -7087,7 +7087,7 @@ function showFileList(files) {
 }
 function renderImportReport(d) {
   $('#repHint').textContent = (d.staged ? T('导入已暂存，等待核验与激活。') : '解析与去重完成：')
-    + (d.rechecked ? ' ' + T('中途目录变过，已按最新的目录自动重算。') : '');
+    + (d.rechecked ? ' ' + T('导入期间文献目录已更新，系统已按最新目录重新计算。') : '');
   const isBatch = Array.isArray(d.files);
   $('#batchFilesWrap').style.display = isBatch ? '' : 'none';
   const cross = d.cross_file_duplicates || [];
@@ -7205,7 +7205,7 @@ function rememberImportJob(job) {
 /* 没做完就丢了（服务器重启、任务被删）：不是导入出错，给一句话说明。 */
 function importInterrupted(reason) {
   const error = new ApiError(409, T(reason === 'task_deleted'
-    ? '任务被删除时这次导入停了，没有导入任何文献。' : '服务器重启了，这次导入没有完成，请重新导入。'));
+    ? '任务已删除，本次导入已中止，未导入任何文献。' : '服务器重启导致本次导入中断。请重新导入。'));
   error.importInterrupted = true;
   return error;
 }
@@ -7348,7 +7348,7 @@ async function resumeImportJobs() {
     await followImportJob(job, {ticket: version, taskId, screener, abort, files, batch});
   } catch (e) {
     if (importAbort !== abort || S.user !== user || S.task?.task_id !== taskId || S.screener !== screener) return;
-    if (e && e.name === 'AbortError') toast(T('已停止查看进度。导入在服务器上继续进行；完成后打开这个任务的「导入」页就能看到结果。'), 'warn');
+    if (e && e.name === 'AbortError') toast(T('已停止查看进度。服务器将继续导入，完成后可在该任务的「导入」页查看结果。'), 'warn');
     else if (e && e.importInterrupted) showImportInterruption(e, taskId, job);
     else toast(e.status === 0 ? e.message : T('导入失败：') + e.message, 'warn');
   } finally {
@@ -7437,7 +7437,7 @@ async function realImport(files, {holdForReplacement = false} = {}) {
       /* 用户主动取消：恢复交互由 finally 的 setImportBusy(false) 完成；
          如实告知服务器端可能仍在处理，结果稍后可在批次列表查看。服务器已经
          收下文件、给了任务号的（后台导入）：导入照旧进行，说清回头在哪里看结果。 */
-      toast(accepted.job ? T('已停止查看进度。导入在服务器上继续进行；完成后打开这个任务的「导入」页就能看到结果。')
+      toast(accepted.job ? T('已停止查看进度。服务器将继续导入，完成后可在该任务的「导入」页查看结果。')
         : T('已取消等待导入结果。已上传的文件可能仍在服务器处理，稍后可在导入批次列表查看。'), 'warn');
     } else if (e && e.importInterrupted) {
       showImportInterruption(e, taskId, accepted.record);
@@ -7714,7 +7714,7 @@ function alRankNotice() {
      最新的顺序已经到了就不改它的话了：那条行马上要撤掉。 */
   if (!S.al.pending) return;
   window.RFScreenReason?.rankingText?.(S.al.orderComplete === false
-    ? '前面的文献已按主题排好，其余暂时按导入顺序' : '排序更新中…');
+    ? '列表前部的文献已按主题排序，其余文献暂按导入顺序排列。' : '排序更新中…');
 }
 async function watchALRank(rankTicket, decisionsAtRank, askingAgain = false) {
   /* 最新的那一版排序还在后台算：页面先按上一次的顺序（第一次时是导入顺序）用着，这个
@@ -7828,12 +7828,12 @@ function renderALChrome() {
   const badge = $('#alBadge');
   if (ai && S.al.available) {
     badge.style.display = '';
-    badge.textContent = cluster ? T('al.strategy.cluster') : T('已训练于 {0} 条标签', S.al.nLabeled);
+    badge.textContent = cluster ? T('al.strategy.cluster') : T('已使用 {0} 条筛选决定训练模型', S.al.nLabeled);
   } else badge.style.display = 'none';
   /* 最新的排序还在后台算的时候这里什么都不写：那时候不是「标签不足」，卡片上方
      那条「排序更新中…」（等排序的请求挂着的时候一直在）已经说明了。 */
   $('#alHint').textContent = ai && !cluster && !S.al.available && !S.al.pending
-    ? T('可用标签不足（{0} / 最少 {1}），暂按导入顺序展示', S.al.currentLabels, S.al.minLabeled)
+    ? T('可用于训练的筛选决定不足（现有 {0} 条，至少需要 {1} 条），暂按导入顺序显示。', S.al.currentLabels, S.al.minLabeled)
     : '';
   const showStop = ai && S.al.suggestStop && S.al.dismissStreak !== S.al.streak;
   $('#alStopBanner').style.display = showStop ? '' : 'none';
@@ -7863,7 +7863,7 @@ async function setALMode(mode) {
         /* 最新的排序还在后台算的时候别说成「标签不足」：那时候只是还没有算好的顺序。 */
         toast(T(S.al.available ? '机器学习排序已开启：按设定间隔更新排序'
           : S.al.pending ? '排序更新中…'
-          : '已选择机器学习排序，当前标签不足，暂按导入顺序'), 'inc');
+          : '已选择机器学习排序。因筛选决定数量不足，暂按导入顺序显示。'), 'inc');
       }
     }
     return;
@@ -7881,7 +7881,7 @@ async function setALMode(mode) {
     } else {
       toast(T(S.al.available || S.al.currentLabels >= S.al.minLabeled
         ? '机器学习排序已开启：按设定间隔更新排序'
-        : '已选择机器学习排序，当前标签不足，暂按导入顺序'), 'inc');
+        : '已选择机器学习排序。因筛选决定数量不足，暂按导入顺序显示。'), 'inc');
       await refreshALRank();
     }
   } else {
@@ -8118,7 +8118,7 @@ async function renderScreen() {
       r.year != null && r.year !== '' ? el('span', { class: 'chip scr-year', title:String(r.year), text: String(r.year) }) : null,
       el('span', { class: 'chip scr-type', title:nz(r.item_type), text: nz(r.item_type) || '—' }),
       nz(r.doi) ? el('span', { class: 'chip scr-doi', title:T('DOI {0}', nz(r.doi)), text: T('DOI {0}', nz(r.doi)) }) : null),
-    typeof score === 'number' ? el('div', { class: 'al-score', title: T('预测纳入概率 = 模型对该文献给出“纳入”的概率估计 P(include)，基于已完成的筛选决策训练；它不是相关度评分，也不代替你的判断') },
+    typeof score === 'number' ? el('div', { class: 'al-score', title: T('模型根据已完成的筛选决定进行训练，估计该文献被判为“纳入”的概率 P(include)。该概率不代表相关度评分，也不能替代人工判断。') },
       el('div', { class: 'bar' }, el('i', { style: 'width:' + Math.round(score * 100) + '%' })),
       el('span', { class: 'num', text: T('预测纳入概率 {0}%', (score * 100).toFixed(1)) }),
       el('span', { class: 'al-score-basis', text: T('基于 {0} 条已标注', S.al.nLabeled || 0) })) : null,
@@ -8381,7 +8381,7 @@ function registerDecisionSaveDraft() {
         else if (has === null) kept++;
         else job.unverified = false;
       }
-      if (kept) toast(T('有 {0} 条决定没有存上：{1}', kept,
+      if (kept) toast(T('有 {0} 条筛选决定尚未保存：{1}', kept,
         decisionSavesFailed().filter(job => job.unverified).map(decisionSaveName).join(' ')), 'warn');
       return kept === 0;
     },
@@ -8397,10 +8397,10 @@ function renderDecisionSaveNotice() {
   if (!decisionSaveNotice) decisionSaveNotice = el('div', {id:'rfSaveQueueNotice', class:'card', role:'status',
     style:'margin:8px 0;padding:8px 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap'});
   decisionSaveNotice.replaceChildren();
-  if (retrying) decisionSaveNotice.append(el('span', {text:T('{0}还没有存上，正在重试（第 {1} 次）', decisionSaveName(retrying), retrying.retries)}));
+  if (retrying) decisionSaveNotice.append(el('span', {text:T('{0}的筛选决定尚未保存，正在重试（第 {1} 次）', decisionSaveName(retrying), retrying.retries)}));
   if (failed.length) decisionSaveNotice.append(
-    el('span', {text:T('有 {0} 条决定没有存上：{1}', failed.length, failed.map(decisionSaveName).join(' '))}),
-    el('button', {type:'button', class:'btn b-out sm', text:T('去处理'), onclick:() => openFailedDecisionSave(failed[0])}));
+    el('span', {text:T('有 {0} 条筛选决定尚未保存：{1}', failed.length, failed.map(decisionSaveName).join(' '))}),
+    el('button', {type:'button', class:'btn b-out sm', text:T('查看未保存的决定'), onclick:() => openFailedDecisionSave(failed[0])}));
   if (decisionSaveNotice.parentElement !== page) page.insertBefore(decisionSaveNotice,
     page.querySelector('#wf-binary-reset') || page.querySelector('.rf-reading-workspace') || null);
 }
@@ -10054,7 +10054,7 @@ function renderMergeResult(d) {
   $('#mergeCard').style.display = '';
 }
 const mergeReasonHint = '请先为所有「排除」裁决填写理由，再保存。';
-const mergeAllLockedHintText = '没有可保存的行：有冲突的文献都已有生效的裁决。';
+const mergeAllLockedHintText = '所有冲突文献的裁决均已生效，没有可保存的记录。';
 let mergeSavePending = false;
 /* 裁决已生效的行：服务器在合并表的行上标了 finalized（开关关着、老服务器不带这个键，
    那就什么都不锁，和从前一样）。这些行的结论改不了，保存时也不带它们。 */
@@ -10123,7 +10123,7 @@ function renderConf() {
         ...['include','exclude'].map(option => el('option', {value:option, text:T(DEC_LABEL[option])})));
       if (value && !['include','exclude'].includes(value)) decision.append(el('option', {value, text:value}));
       decision.value = value;
-      const note = T('这篇的裁决已生效，改不了；要改请走「更正已生效裁决」。');
+      const note = T('该文献的裁决已生效，无法直接修改。如需调整，请使用「更正已生效裁决」。');
       arb.append(el('div', {class:'row', style:'margin:0', 'data-finalized':''}, decision,
           el('input', {class:'input', disabled:'', placeholder:'—', 'aria-label':note})),
         el('div', {class:'hint', style:'margin:0', 'data-finalized-note':'', text:note}));
@@ -10184,7 +10184,7 @@ function mergeSaveRefusal(error, merged) {
     const row = rows.find(item => item.zotero_key === key);
     return row?.title ? key + '（' + row.title + '）' : key;
   };
-  return error.message + ' ' + T('已生效、改不了的是：{0}', keys.map(named).join('、'));
+  return error.message + ' ' + T('以下文献的裁决已生效，无法直接修改：{0}', keys.map(named).join('、'));
 }
 $('#mergeStage').addEventListener('change', () => {
   S.merge = null;
@@ -11695,7 +11695,7 @@ function updateResetCommand() {
   if(/Mac/i.test(platform)){command='"/Applications/ReviewFlow.app/Contents/MacOS/ReviewFlow" --reset-user '+posix(name);hint='macOS：打开“终端”，运行以下命令';}
   else if(/Win/i.test(platform)){command="& './runtime/pythonw.exe' './windows_start.py' --reset-user '"+name.replace(/'/g,"''")+"'";hint='Windows：在安装目录运行以下命令';}
   else {command='./ReviewFlow.AppImage --reset-user '+posix(name);hint='Linux：在 AppImage 所在目录打开终端（请替换文件名）';}
-  $('#authResetSteps').textContent=T(name ? hint : '先填写上方用户名，再复制命令');
+  $('#authResetSteps').textContent=T(name ? hint : '请先在上方输入用户名，再复制重置命令。');
   $('#authResetCommand').textContent=name ? command : '';
   $('#authResetCopy').disabled=!name;
   $('#authResetCopyStatus').textContent='';
@@ -11754,7 +11754,7 @@ $('#authForm').addEventListener('submit', async e => {
     /* F11（修复）：新注册用户不知道「我是谁／下一步干嘛」——注册成功再补一句
        角色与去向（独立用户可新建任务，或等任务属主邀请）。注册与登录共用同一
        submit 分支，只在 authMode==='register' 时提示；文案已注册十语言。 */
-    if (mode === 'register') toast(T('你已注册为独立用户：可新建任务，或等任务属主邀请加入。'), 'info', 9000);
+    if (mode === 'register') toast(T('已注册为独立用户。你可以新建任务，也可以接受任务负责人的邀请加入团队任务。'), 'info', 9000);
     /* R6-C1（复审）：消费登录响应 warnings（保留名撞库账号的改名指引）——
        此前响应里有 warnings 但前端只取 token/username，用户得不到任何提示 */
     if (Array.isArray(d.warnings)) d.warnings.forEach(w => toast(String(w), 'warn', 9000));
@@ -12622,7 +12622,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_network_ranks.js?v=20261030-r8fl5"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_network_node_split.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_network_arms.js?v=20260929-ui3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_input_review_locale.js?v=20261215-srfix3"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_input_review_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_result_variants.js?v=20261126-irl"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_single_group_counts.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_peters.js?v=20260929-ui3"></script>
@@ -12633,7 +12633,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./review_corrections.css?v=20261126-irl-status-r2">
 <link rel="stylesheet" href="./import_library.css?v=20261228-settings-io">
 <link rel="stylesheet" href="./analysis_study_graph.css?v=20261126-irl-graph">
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction_locale.js?v=20261220-live-repro"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction.js?v=20261220-live-limits"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_complex_runs_locale.js?v=20261215-srfix2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_complex_runs.js?v=20261126-irl-r3"></script>
@@ -12653,12 +12653,12 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_shell.js?v=20261222-hub-nav"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./sidebar_sheet.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_interface.js?v=20260929-ui3"></script>
-<script src="./workflow_locale.js?v=20261228-settings-io"></script>
+<script src="./workflow_locale.js?v=20261228-reading-zh"></script>
 <script src="./screening_skip_locale.js?v=20261216-srf14"></script>
-<script src="./screening_save_locale.js?v=20261215-srfix20"></script>
-<script src="./server_messages_locale.js?v=20261228-settings-io"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./research_trace.js?v=20261213-tags-r2-trace"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_locale.js?v=20261215-srfix11"></script>
+<script src="./screening_save_locale.js?v=20261228-reading-zh"></script>
+<script src="./server_messages_locale.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./research_trace.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_model.js?v=20261028-r7-frontsec1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_guide.js?v=20261127-import-library"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./review_corrections_locale.js?v=20261216-srf11"></script>
@@ -12667,32 +12667,32 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./review_corrections.js?v=20261205-source-captions"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph_locale.js?v=20261215-srfix5"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph.js?v=20261126-irl-graph-r3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_history.js?v=20261212-import-history-keeps-report"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_history.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./local_storage.js?v=20261205-restart-move"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./connection_repair.js?v=20261003-repair1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./update_check.js?v=20261112-ui-polish"></script>
 <!-- AL 模型升级前端三件套（规格书 2026-09-30 §7；追加式接入，各自独立容错） -->
-<script type="application/x-reviewflow-workspace" data-rf-app src="./al_profile_selector.js?v=20261112-ui-polish"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./al_profile_selector.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./al_stop_panel.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./al_blind_mode.js?v=20261012-home-wording1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./screen_reader.js?v=20261212-cluster-line-beside"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./screen_reader.js?v=20261228-reading-zh"></script>
 <!-- 衍生产品前端三件套（规格书 2026-09-30 §1.5/§2.5/§3.5；追加式接入，各自独立容错） -->
-<script type="application/x-reviewflow-workspace" data-rf-app src="./screening_tools_locale.js?v=20261215-srfix21"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./screening_tools_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./criteria_panel.js?v=20261129-criteria2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./daily_nudge.js?v=20261110-215-polish1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./keyword_highlight.js?v=20261221-arb-desk"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./abstract_annotations.js?v=20261223-compact-annotations"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./protocol_designer.js?v=20261210-recoverable-tasks"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./protocol_designer.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./extraction_workbench.js?v=20261217-design-list-order"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_layouts.js?v=20261223-touch"></script>
 <link rel="stylesheet" href="./workflow_controls.css?v=20261127-queue-progress">
 <link rel="stylesheet" href="./prisma_snapshot_ui.css?v=20261215-prisma-figure-hidden">
 <link rel="stylesheet" href="./report_split.css?v=20261126">
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261228-settings-io"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=20261212-entries-followups1"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_hub_locale.js?v=20261222-adjudication-sr"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_hub.js?v=20261222-hub-view"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261222-hub-reader"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening_locale.js?v=20261216-srf2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review_locale.js?v=20261216-srf12"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review.js?v=20261121-216"></script>
@@ -12701,36 +12701,36 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_evidence.js?v=20261223-quote"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_evidence.js?v=20261223-linked-quotes"></script>
 <link rel="stylesheet" href="./import_review.css?v=20261127-selection">
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_locale.js?v=20261220-footer-version"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_help_locale.js?v=20261121-dictionary"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_locale.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_help_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_workspace.js?v=20261220-live-version-2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_loading.js?v=2.1.4-r4"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_refined_locale.js?v=20261216-srf13"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_refined_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_updates.js?v=20261126-irl-corrections-r2"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_quality_locale.js?v=20261216-srf3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./ai_providers_locale.js?v=20261216-srf8"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_aiux_locale.js?v=20261222-import-review-terms"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_quality_locale.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./ai_providers_locale.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_aiux_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./ai_providers_catalog.js?v=20261112-ui-polish"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_ai.js?v=20261222-review-setup"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_ai.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./unified_import_workspace.js?v=20261218-batch-queue"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_library_locale.js?v=20261215-srfix10"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_library.js?v=20261127-import-dock"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./team_prisma_locale.js?v=20261207-draft-source"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_task_ui.js?v=20261220-reason-source"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_locale.js?v=20261215-srfix15"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_ui.js?v=20261212-issue-labels-ten-languages"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_locale.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_ui.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_undo.js?v=20261211-switch-then-save"></script>
 <!-- review67 L-38：注册风险偏倚契约错误。 -->
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_locale.js?v=20261112-r67"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor_locale.js?v=20261121-dictionary"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_locale.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor.js?v=20261217-sync-study-defaults"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_shared_locale.js?v=20261219-owner-role"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_shared_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_shared.js?v=20261219-assessor-permission"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./assessment_tables_locale.js?v=20261228-settings-io"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_grade.js?v=20261128-merge"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_grade.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./appraisal_workspace.js?v=20261217-appraisal-focus"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./coding_worklist.js?v=20261216-worklist-elsewhere-group"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./coding_review_locale.js?v=20261216-dsc3"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./coding_review_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./coding_review.js?v=20261216-freeze-confirm-by-name"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./table_wizards_polish_locale.js?v=20261220-note-phrases"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./table_wizards.js?v=20261228-settings-io"></script>
@@ -12748,7 +12748,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./search_quality_m4_locale.js?v=20261216-srf6"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./search_quality_press.js?v=20261126-3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./search_strategy.js?v=20261220-live-search"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./living_review.js?v=20261128-merge"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./living_review.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./evidence_mapper.js?v=20261128-merge"></script>
 <link rel="stylesheet" href="./mobile_concept.css?v=20261206-task-context-tap">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_concept_locale.js?v=20261206-mobile-labels-full-rows"></script>
@@ -12762,21 +12762,21 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence_locale.js?v=20261215-srfix31"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence.js?v=20261217-evidence-signout"></script>
 <!-- AI 抽取建议（BYOK）：建议卡+逐条确认流+设置页（任务 B7；追加式接入，自带十语言词条，独立容错） -->
-<script type="application/x-reviewflow-workspace" data-rf-app src="./ai_suggest.js?v=20261121-dictionary"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./ai_suggest.js?v=20261228-reading-zh"></script>
 <!-- W1 Zotero 直连（2.1.4-r8）：导入页「从本机 Zotero 导入」入口+集合选择对话框（回环 127.0.0.1:23119，仅显式点击触发；自带十语言词条，textContent 渲染，独立容错） -->
-<script type="application/x-reviewflow-workspace" data-rf-app src="./zotero_import.js?v=20261212-keeps-report"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./zotero_import.js?v=20261228-reading-zh"></script>
 <!-- R11 ERIC 教育检索（2.1.4-r11）：导入页「从 ERIC 检索文献」入口+命中预览+检索并导入（api.ies.ed.gov 官方 API，仅显式点击触发；自带十语言词条，textContent 渲染，独立容错） -->
-<script type="application/x-reviewflow-workspace" data-rf-app src="./eric_search.js?v=20261102-r11eric1-keeps-report"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./eric_search.js?v=20261228-reading-zh"></script>
 <!-- W2 PDF 自动获取（2.1.4-r8）：初筛文献卡「获取全文」+任务设置卡开关/批量入口（DOI→Unpaywall；联网默认关、仅显式点击触发；自带十语言词条，textContent 渲染，独立容错） -->
-<script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_fetch.js?v=20261127-workspace-queries"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_fetch.js?v=20261228-reading-zh"></script>
 <!-- W4 预置分类器（2.1.4-r8）：初筛卡研究设计徽标+排除理由预填不代存（纯本地规则端点，无联网；自带十语言词条，textContent 渲染，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=20261213-arbws8-design-shared"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261223-member-source"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261222-screening-desk"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261228-tags-link"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags.js?v=20261228-tags-link"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags_manage.js?v=20261228-tags-link"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./library_compaction.js?v=20261228-settings-io"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags_manage.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./library_compaction.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress.js?v=20261212-cursor-refetch"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./study_design_badge.js?v=20261121-dictionary"></script>
 <!-- W5 PWA 离线壳（2.1.4-r8）：离线只读快照提示条模块（自包含 IIFE＋十语言词条，textContent 渲染）＋ Service Worker 注册（相对路径；本组独占文档最末锚点） -->
@@ -12784,9 +12784,9 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./task_transfer.js?v=20261228-settings-io"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./task_delete.js?v=2.1.5-polish1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./retraction_watch.js?v=2.1.5-polish1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./topic_cluster.js?v=2.1.5"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./topic_cluster.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./evidence-layout.js?v=20261206-evidence-arabic"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./keyword-layout.js?v=20261206-keyword-editor-labels"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./keyword-layout.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./home-layout.js?v=20261206-home-arabic-labels"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261223-edition"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile-app-layout.js?v=20261223-touch"></script>
@@ -12801,7 +12801,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./screening_personal.js?v=20261222-screening-notes"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./screening_desk.js?v=20261222-screening-progress"></script>
 <script src="./theme-suites.js?v=20261113-ui-approved2"></script>
-<script src="./typography-settings.js?v=20261220-live-fonts"></script>
+<script src="./typography-settings.js?v=20261228-reading-zh"></script>
 <script src="./pending_screening_store.js?v=20261129-idb-outbox"></script>
 <script src="./offline_reading.js?v=20261129-idb-outbox"></script>
 <script src="./offline_banner.js?v=20261129-reading-package"></script>

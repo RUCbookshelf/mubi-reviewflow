@@ -14,7 +14,7 @@ test('an already visible ML hint follows asynchronously loaded/saved cluster str
   c.buildTip();assert.equal(currentTip.hidden,false);assert.match(currentTip.querySelector('span').textContent,/纳入概率/);
   c.S.al.strategy='cluster';assert.equal(typeof events.get('reviewflow:al-settings-loaded'),'function');events.get('reviewflow:al-settings-loaded')();
   assert.equal(currentTip.hidden,true);assert.equal(currentTip.style.display,'none');assert.match(currentTip.querySelector('span').textContent,/al.strategy.cluster.hint/);
-  c.S.al.strategy='max';events.get('reviewflow:al-settings-saved')();assert.equal(currentTip.hidden,false);assert.equal(currentTip.style.display,'');assert.match(currentTip.querySelector('.btn').textContent,/试试机器学习排序/);
+  c.S.al.strategy='max';events.get('reviewflow:al-settings-saved')();assert.equal(currentTip.hidden,false);assert.equal(currentTip.style.display,'');assert.match(currentTip.querySelector('.btn').textContent,/启用机器学习排序/);
   locale='fr';events.get('reviewflow:language-changed')();assert.match(currentTip.querySelector('span').textContent,/^fr:/);
   currentTip.children[2].onclick();assert.equal(currentTip,null);events.get('reviewflow:al-settings-saved')();c.buildTip();assert.equal(currentTip,null,'A dismissed hint must not reappear on later setting loads.');
 });
@@ -28,15 +28,15 @@ test('the "updating the ranking" line keeps its words while it is up and adds on
   const c={el,T:key=>'T:'+key,mlStatus:{after(node){line=node;}}};
   const start=source.indexOf('  /* ---- F59');
   vm.runInNewContext(source.slice(start,source.indexOf('  /* ---- F28',start)),c);
-  c.rankingText('前面的文献已按主题排好，其余暂时按导入顺序');
+  c.rankingText('列表前部的文献已按主题排序，其余文献暂按导入顺序排列。');
   assert.equal(line,null,'no line is up: nothing to change and no error');
   const done=c.ranking(true);
   assert.equal(line.children[1].textContent,'T:排序更新中…');
   assert.ok(line.children[2].hidden,'nothing is said about the rest while the whole order is still being counted');
-  c.rankingText('前面的文献已按主题排好，其余暂时按导入顺序');
+  c.rankingText('列表前部的文献已按主题排序，其余文献暂按导入顺序排列。');
   assert.equal(line.children[1].textContent,'T:排序更新中…','the updating words stay where they are');
   assert.equal(line.children[2].hidden,false);
-  assert.equal(line.children[2].textContent,'T:前面的文献已按主题排好，其余暂时按导入顺序');
+  assert.equal(line.children[2].textContent,'T:列表前部的文献已按主题排序，其余文献暂按导入顺序排列。');
   c.rankingText('排序更新中…');
   assert.equal(line.children[1].textContent,'T:排序更新中…');
   assert.equal(line.children[2].hidden,true,'the added sentence goes once it no longer applies');

@@ -508,7 +508,7 @@
         if (!taskId && anchoredTaskId) taskId = anchoredTaskId;
         if (!taskId) {
           if (!isSave) {
-            const ok = await RFConfirm(T('生成检索式需要先把方案保存到一个任务。将创建新任务《{0}》，是否继续？', body.title));
+            const ok = await RFConfirm(T('生成检索式前，需将方案保存至任务。系统将创建新任务《{0}》，是否继续？', body.title));
             if (!ok || ticket!==version || revision!==formRevision) return;
           }
           try {
@@ -627,7 +627,7 @@
       try {
         if (typeof api !== 'function') return;
         const taskId = targetSel.value === '__new__' ? anchoredTaskId : targetSel.value;
-        if (!taskId) { toast(T('请先保存方案（导出需要已保存方案的任务）。'), 'warn'); return; }
+        if (!taskId) { toast(T('请先将方案保存至任务，再导出方案。'), 'warn'); return; }
         const blob = await api(taskBase(taskId) + '/protocol/export?format=markdown', { blob: true });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);

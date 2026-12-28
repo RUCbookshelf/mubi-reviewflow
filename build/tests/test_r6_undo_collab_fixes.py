@@ -383,8 +383,8 @@ class StaticGuardTests(unittest.TestCase):
         # the read-only task sentence of the tags block; re-pinned after the Serbian columns and this sentence met on the line
         # serbian cyrillic repairs of english and brand cells
         # New-member screening exemptions, library compaction and personal tag export copy.
-        pinned_token = '20261228-settings-io'
-        pinned_sha256 = 'cc982fe105d962b54df2867ec06c1fb556f0476993c7b7d1e695bc18b8d328f8'
+        pinned_token = '20261228-reading-zh'
+        pinned_sha256 = '268d7438212295cbe5722d775ed646a984ca694cf00807e60f9d73f3fad2c478'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')

@@ -2,7 +2,7 @@
   'use strict';
   window.RFLang?.register([
     Object.assign(["双源交叉验证","Cross-check with two sources","Vérifier avec deux sources","Перекрёстная проверка по двум источникам","Verificar con dos fuentes","2つのソースで照合","Verificar com duas fontes","Mit zwei Quellen abgleichen","Унакрсна провера из два извора","두 소스로 교차 검증"], {aliases: ['ai_import.cross_check']}),
-    Object.assign(["需配置不同厂商的个人和任务共享通用模型 API Key。结果一致时提高置信度，不一致时标记为不确定。","Configure personal and shared LLM keys from different providers. Agreement raises confidence. Disagreement marks the result as uncertain.","Configurez des clés LLM personnelle et partagée chez des fournisseurs différents. L’accord augmente la confiance. Un désaccord rend le résultat incertain.","Настройте личный и общий ключи LLM от разных поставщиков. Совпадение повышает уверенность. Расхождение помечает результат как неопределённый.","Configura claves LLM personal y compartida de proveedores distintos. La coincidencia aumenta la confianza. El desacuerdo marca el resultado como incierto.","異なる提供元の個人用と共有用の LLM キーを設定してください。一致すれば信頼度が上がり、不一致なら不確実と表示されます。","Configure chaves LLM pessoal e compartilhada de fornecedores diferentes. A concordância aumenta a confiança. A discordância marca o resultado como incerto.","Richten Sie persönliche und geteilte LLM-Schlüssel verschiedener Anbieter ein. Übereinstimmung erhöht die Konfidenz. Abweichungen markieren das Ergebnis als unsicher.","Подесите лични и дељени LLM кључ различитих добављача. Слагање повећава поузданост. Неслагање означава исход као неизвестан.","서로 다른 제공업체의 개인 및 공유 LLM 키를 설정하세요. 결과가 일치하면 신뢰도가 높아지고 불일치하면 불확실로 표시됩니다."], {aliases: ['ai_import.cross_check_help']}),
+    Object.assign(["个人与任务共享的通用模型 API Key 须来自不同厂商。两项判定一致时提高置信度，不一致时标记为不确定。","Configure personal and shared LLM keys from different providers. Agreement raises confidence. Disagreement marks the result as uncertain.","Configurez des clés LLM personnelle et partagée chez des fournisseurs différents. L’accord augmente la confiance. Un désaccord rend le résultat incertain.","Настройте личный и общий ключи LLM от разных поставщиков. Совпадение повышает уверенность. Расхождение помечает результат как неопределённый.","Configura claves LLM personal y compartida de proveedores distintos. La coincidencia aumenta la confianza. El desacuerdo marca el resultado como incierto.","異なる提供元の個人用と共有用の LLM キーを設定してください。一致すれば信頼度が上がり、不一致なら不確実と表示されます。","Configure chaves LLM pessoal e compartilhada de fornecedores diferentes. A concordância aumenta a confiança. A discordância marca o resultado como incerto.","Richten Sie persönliche und geteilte LLM-Schlüssel verschiedener Anbieter ein. Übereinstimmung erhöht die Konfidenz. Abweichungen markieren das Ergebnis als unsicher.","Подесите лични и дељени LLM кључ различитих добављача. Слагање повећава поузданост. Неслагање означава исход као неизвестан.","서로 다른 제공업체의 개인 및 공유 LLM 키를 설정하세요. 결과가 일치하면 신뢰도가 높아지고 불일치하면 불확실로 표시됩니다."], {aliases: ['ai_import.cross_check_help']}),
     Object.assign(["高置信（≥0.90）","High confidence (≥0.90)","Confiance élevée (≥0,90)","Высокая уверенность (≥0,90)","Confianza alta (≥0,90)","高信頼度（≥0.90）","Alta confiança (≥0,90)","Hohe Konfidenz (≥0,90)","Висока поузданост (≥0,90)","높은 신뢰도(≥0.90)"], {aliases: ['ai_import.high_confidence']}),
     Object.assign(["待复核（置信度 ≥0.60 且 <0.90，或判定为不确定）","Needs review (confidence ≥0.60 and <0.90, or uncertain)","À vérifier (confiance ≥0,60 et <0,90, ou résultat incertain)","Нужна проверка (уверенность ≥0,60 и <0,90 или результат неопределён)","Requiere revisión (confianza ≥0,60 y <0,90, o resultado incierto)","要確認（信頼度が ≥0.60 かつ <0.90、または判定が不確実）","Requer revisão (confiança ≥0,60 e <0,90, ou resultado incerto)","Prüfung nötig (Konfidenz ≥0,60 und <0,90 oder Ergebnis unsicher)","За преглед (поузданост ≥0,60 и <0,90 или неизвестан исход)","검토 필요(신뢰도 ≥0.60 및 <0.90 또는 불확실)"], {aliases: ['ai_import.needs_review']}),
     Object.assign(["已降级","Degraded","Résultat dégradé","Результат понижен","Resultado degradado","信頼度を引き下げ","Resultado degradado","Ergebnis herabgestuft","Смањена поузданост","신뢰도 하향"], {aliases: ['ai_import.degraded']}),
@@ -21,7 +21,7 @@
     Object.assign(["第二个 AI 来源调用失败。","The request to the second AI source failed.","La requête à la deuxième source d’IA a échoué.","Запрос ко второму источнику ИИ не удался.","Falló la solicitud a la segunda fuente de IA.","2つ目の AI ソースへのリクエストに失敗しました。","A solicitação à segunda fonte de IA falhou.","Die Anfrage an die zweite KI-Quelle ist fehlgeschlagen.","Захтев другом извору ВИ није успео.","두 번째 AI 소스 요청에 실패했습니다."], {aliases: ['ai_import.secondary_failed']}),
     Object.assign(["两个 AI 来源的判定不一致。","The two AI sources disagreed.","Les deux sources d’IA ne sont pas d’accord.","Два источника ИИ дали разные оценки.","Las dos fuentes de IA no coincidieron.","2つの AI ソースの判定が一致しませんでした。","As duas fontes de IA discordaram.","Die beiden KI-Quellen stimmen nicht überein.","Два извора ВИ нису дала исту процену.","두 AI 소스의 판단이 일치하지 않습니다."], {aliases: ['ai_import.sources_disagree']}),
     Object.assign(["请刷新批次后重新预览。","Refresh the batch and open the preview again.","Actualisez le lot, puis rouvrez l’aperçu.","Обновите пакет и снова откройте предварительный просмотр.","Actualiza el lote y abre de nuevo la vista previa.","バッチを更新してからプレビューを開き直してください。","Atualize o lote e reabra a prévia.","Aktualisieren Sie den Stapel und öffnen Sie die Vorschau erneut.","Освежите серију и поново отворите преглед.","배치를 새로 고친 뒤 미리 보기를 다시 여세요."], {aliases: ['ai_import.refresh_preview']}),
-    Object.assign(["共享钥匙状态由任务统一显示。","The shared key status is shown for the task.","L’état de la clé partagée est affiché pour la tâche.","Состояние общего ключа показывается для задачи.","El estado de la clave compartida se muestra para la tarea.","共有キーの状態はタスク単位で表示されます。","O estado da chave compartilhada é exibido por tarefa.","Der Status des geteilten Schlüssels wird pro Aufgabe angezeigt.","Стање дељеног кључа приказује се за задатак.","공유 키 상태는 작업 단위로 표시됩니다."], {aliases: ['ai_import.shared_key_scope']}),
+    Object.assign(["共享 API Key 的状态在任务中统一显示。","The shared key status is shown for the task.","L’état de la clé partagée est affiché pour la tâche.","Состояние общего ключа показывается для задачи.","El estado de la clave compartida se muestra para la tarea.","共有キーの状態はタスク単位で表示されます。","O estado da chave compartilhada é exibido por tarefa.","Der Status des geteilten Schlüssels wird pro Aufgabe angezeigt.","Стање дељеног кључа приказује се за задатак.","공유 키 상태는 작업 단위로 표시됩니다."], {aliases: ['ai_import.shared_key_scope']}),
   ]);
 })();
 
@@ -39,7 +39,7 @@ window.RFLang?.register([
     "설정을 새로 고쳤습니다. 다시 시도"
   ],
   [
-    "选择本页项目；之前页面的选择列在下方。",
+    "请选择本页项目。其他页面已选的项目列于下方。",
     "Select items on this page; earlier selections appear below.",
     "Sélectionnez les éléments de cette page ; les sélections précédentes figurent ci-dessous.",
     "Выберите элементы этой страницы; предыдущий выбор показан ниже.",
@@ -111,7 +111,7 @@ window.RFLang?.register([
     "대기를 취소할 수 있습니다. 전송된 요청은 서버에서 완료되어 감사 기록에 남을 수 있습니다."
   ],
   [
-    "仅适用于重复组。第二来源状态尚无法预先核验；请先配置个人与任务共享的不同厂商通用模型 API Key。第二源不可用时仅返回主源结果。",
+    "仅适用于重复组。个人与任务共享的通用模型 API Key 须来自不同厂商。系统无法预先核验第二个 AI 来源的状态。该来源不可用时，仅返回主要来源的结果。",
     "Duplicate groups only. The second source cannot be checked in advance. Configure personal and task-shared general-model API Keys from different providers. If the second source is unavailable, only the primary result is returned.",
     "Groupes de doublons uniquement. La deuxième source ne peut pas être vérifiée à l’avance. Configurez des clés de modèle général personnelle et partagée de fournisseurs différents. Si la deuxième source est indisponible, seul le résultat principal est renvoyé.",
     "Только группы дубликатов. Второй источник нельзя проверить заранее. Настройте личный и общий API Key универсальной модели разных поставщиков. Если второй источник недоступен, вернётся только основной результат.",
@@ -159,7 +159,7 @@ window.RFLang?.register([
     "일괄 적용은 신뢰도 높은 중복 판정에 적용됩니다. 병합 필드 제안은 읽기 카드에서 개별 확인하세요."
   ],
   [
-    "每次提交最多 100 项。分块提交时只能撤销最后成功的一块。",
+    "每次最多提交 100 项。分批提交时，仅可撤销最后一批成功提交的项目。",
     "Each request submits at most 100 items. Only the last successful chunk can be undone.",
     "Chaque requête contient au plus 100 éléments. Seul le dernier bloc réussi peut être annulé.",
     "За запрос отправляется до 100 элементов. Отменить можно только последний успешный блок.",

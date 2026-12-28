@@ -337,7 +337,7 @@ const SERVER_ERROR_TEXTS = ['服务暂时无法完成请求', 'Service temporari
       return !box.hidden && !!box.querySelector('p[data-library-unavailable]');
     }, 'the notice is shown to the owner');
     const state = await repairState(ownerPage);
-    assert.deepEqual(state.notices, [`团队流程暂停：${member.username} 的库文件现在不在了或者读不出来。先把文件恢复好。`]);
+    assert.deepEqual(state.notices, [`${member.username} 的库文件缺失或无法读取。团队流程已暂停，请先恢复该文件。`]);
     assert.deepEqual(state.buttons, []);
     assert.equal(await teamMessage(ownerPage), '', 'no error text in the team panel');
     const shown = await ownerPage.evaluate(() => document.getElementById('appMain').innerText);
@@ -385,7 +385,7 @@ const SERVER_ERROR_TEXTS = ['服务暂时无法完成请求', 'Service temporari
       return !box.hidden && !!box.querySelector('p[data-library-unavailable]');
     }, 'the notice is shown on the member page');
     const state = await repairState(memberPage);
-    assert.deepEqual(state.notices, [`团队流程暂停：${member.username} 的库文件现在不在了或者读不出来。先把文件恢复好。`]);
+    assert.deepEqual(state.notices, [`${member.username} 的库文件缺失或无法读取。团队流程已暂停，请先恢复该文件。`]);
   });
 
   await check('member: the new sentence is on the page', async () => {

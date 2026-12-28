@@ -341,7 +341,7 @@ test('the button says that a note is saved for an article that has one, and not 
  * keeps "updating the ranking" and says next to it that the rest follows the import order.
  * The line itself is exercised in screen_reader_e10.test.cjs; here it is the sentence and the page.
  * ------------------------------------------------------------------ */
-const CLUSTER_LINE = '前面的文献已按主题排好，其余暂时按导入顺序';
+const CLUSTER_LINE = '列表前部的文献已按主题排序，其余文献暂按导入顺序排列。';
 
 test('the sentence about the rest of a topic order is translated in the ten interface languages and in Arabic', () => {
   const cells = dictionaryCells('workflow_locale.js', CLUSTER_LINE);

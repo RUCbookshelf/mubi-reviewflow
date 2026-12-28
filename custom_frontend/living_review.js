@@ -83,7 +83,7 @@
       RFLang.register([
         ["立即检查更新（PubMed）", "Check now (PubMed)", "Vérifier maintenant (PubMed)", "Проверить сейчас (PubMed)", "Comprobar ahora (PubMed)", "今すぐ確認（PubMed）", "Verificar agora (PubMed)", "Jetzt prüfen (PubMed)", "Провери одмах (PubMed)", "지금 확인(PubMed)"],
         ["自动检查中…", "Automatic check running…", "Vérification automatique en cours…", "Выполняется автоматическая проверка…", "Comprobación automática en curso…", "自動確認を実行中…", "Verificação automática em andamento…", "Automatische Prüfung läuft…", "Аутоматска провера у току…", "자동 확인 실행 중…"],
-        ["✓ 已拉取 {0} 条，进入导入核验待审。", "✓ Fetched {0} records; staged in import review.", "✓ {0} notices récupérées ; en attente dans la révision d’importation.", "✓ Получено записей: {0}; переданы в импорт-проверку.", "✓ {0} registros obtenidos; en espera en la revisión de importación.", "✓ {0} 件を取得し、インポート審査で待機中です。", "✓ {0} registros obtidos; pendentes na revisão de importação.", "✓ {0} Datensätze abgerufen; zur Importprüfung vorgemerkt.", "✓ Преузето {0} записа; чекају у прегледу увоза.", "✓ {0}건을 가져와 임포트 검토에서 대기 중입니다."],
+        ["✓ 已获取 {0} 条记录，等待导入核验。", "✓ Fetched {0} records; staged in import review.", "✓ {0} notices récupérées ; en attente dans la révision d’importation.", "✓ Получено записей: {0}; переданы в импорт-проверку.", "✓ {0} registros obtenidos; en espera en la revisión de importación.", "✓ {0} 件を取得し、インポート審査で待機中です。", "✓ {0} registros obtidos; pendentes na revisão de importação.", "✓ {0} Datensätze abgerufen; zur Importprüfung vorgemerkt.", "✓ Преузето {0} записа; чекају у прегледу увоза.", "✓ {0}건을 가져와 임포트 검토에서 대기 중입니다."],
         ["✓ 自 {0} 起无新增。", "✓ No new records since {0}.", "✓ Aucune nouvelle notice depuis {0}.", "✓ Нет новых записей после {0}.", "✓ Sin registros nuevos desde {0}.", "✓ {0} 以降の新規はありません。", "✓ Nenhum registro novo desde {0}.", "✓ Keine neuen Datensätze seit {0}.", "✓ Нема нових записа од {0}.", "✓ {0} 이후 새 레코드가 없습니다."],
         ["保存的进度保持原值。请核对下次检查的起始日期。", "Saved progress is unchanged. Check the start date for the next search.", "La progression enregistrée reste inchangée. Vérifiez la date de début de la prochaine recherche.", "Сохранённый прогресс остался прежним. Проверьте дату начала следующего поиска.", "El progreso guardado sigue igual. Revisa la fecha de inicio de la próxima búsqueda.", "保存済みの進捗はそのままです。次回の検索開始日を確認してください。", "O progresso salvo permanece igual. Confira a data de início da próxima busca.", "Der gespeicherte Fortschritt bleibt unverändert. Prüfen Sie das Startdatum der nächsten Suche.", "Сачувани напредак је остао исти. Проверите датум почетка следеће претраге.", "저장된 진행 상태가 그대로입니다. 다음 검색의 시작 날짜를 확인하세요."],
         ["PubMed 检查失败：", "PubMed check failed: ", "Échec de la vérification PubMed : ", "Проверка PubMed не удалась: ", "Fallo al comprobar PubMed: ", "PubMedの確認に失敗：", "Falha na verificação do PubMed: ", "PubMed-Prüfung fehlgeschlagen: ", "Провера PubMed није успела: ", "PubMed 확인 실패: "],
@@ -626,7 +626,7 @@
       checkBtn.disabled = true;
       try {
         statusLine.textContent = T(opts.auto ? '自动检查中…' : source === 'eric'
-          ? 'living_review.eric.check_pending' : '正在通过 PubMed 插件拉取增量…');
+          ? 'living_review.eric.check_pending' : '正在通过 PubMed 插件获取新增记录…');
         const d = await api(base + '/living-review/check-now', { method: 'POST', body });
         if (checkTicket !== ticket || task !== S.task?.task_id) return;
         if (Array.isArray(d.search_records)) records = d.search_records;
@@ -646,7 +646,7 @@
           }
         } else {
           statusLine.textContent = d.fetched
-            ? T('✓ 已拉取 {0} 条，进入导入核验待审。', String(d.fetched))
+            ? T('✓ 已获取 {0} 条记录，等待导入核验。', String(d.fetched))
             : T('✓ 自 {0} 起无新增。', since);
           if (d.cursor_advanced === false) {
             statusLine.textContent += ' ' + T('保存的进度保持原值。请核对下次检查的起始日期。');

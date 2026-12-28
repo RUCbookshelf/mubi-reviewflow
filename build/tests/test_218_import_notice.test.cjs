@@ -48,7 +48,7 @@ const script = html.slice(start, end);
 
 const KEYS = ['{0} 正在导入：解析文件（{1}%）', '{0} 正在导入：精确去重（{1}%）', '{0} 正在导入：相似比对（{1}%）',
   '{0} 正在导入：保存结果（{1}%）', '{0} 正在导入：按最新的目录重新比对（{1}%）', '{0} 排队等待处理', '{0} 导入完成',
-  '{0} 导入失败：{1}', '中途目录变过，已按最新的目录自动重算。'];
+  '{0} 导入失败：{1}', '导入期间文献目录已更新，系统已按最新目录重新计算。'];
 const RUNNING = { job_id: 'job-1', task_id: 'task-a', task_name: 'Task A', status: 'running', phase: 'fuzzy', percent: 45 };
 const DONE = { ...RUNNING, status: 'done', phase: 'complete', percent: 100, finished_at: '2026-12-11T05:00:00.000+00:00' };
 const FAILED = { ...RUNNING, status: 'failed', finished_at: '2026-12-11T05:00:00.000+00:00',
@@ -392,11 +392,11 @@ test('the import report and the import history say when an import was matched ag
   const context = { T, $: selector => nodes[selector] || (nodes[selector] = { textContent: '' }) };
   vm.runInNewContext(`${html.slice(from, to)}\n}`, context);
   context.renderImportReport({ staged: false, rechecked: { again: 1 } });
-  assert.match(nodes['#repHint'].textContent, /中途目录变过，已按最新的目录自动重算。$/);
+  assert.match(nodes['#repHint'].textContent, /导入期间文献目录已更新，系统已按最新目录重新计算。$/);
   context.renderImportReport({ staged: false });
   assert.doesNotMatch(nodes['#repHint'].textContent, /中途目录变过/);
   assert.match(read('import_history.js'),
-    /if\(r\.rechecked\)section\.append\(text\('p',T\('中途目录变过，已按最新的目录自动重算。'\)\)\)/);
+    /if\(r\.rechecked\)section\.append\(text\('p',T\('导入期间文献目录已更新，系统已按最新目录重新计算。'\)\)\)/);
 });
 
 test('the new sentences are in the dictionary in ten languages and in the Arabic table, and the page loads both afresh', () => {

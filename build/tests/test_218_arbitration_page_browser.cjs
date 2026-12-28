@@ -152,11 +152,11 @@ async function chooseLanguage(page, code) {
       const guide = owner.page.locator('#rf-arbitration-guide');
       await waitFor(owner.page, 'the guidance page is shown', () => guide.isVisible().catch(() => false));
       const text = await guide.textContent();
-      assert.ok(text.includes('还差这些筛选阶段没有暂停：'), text);
+      assert.ok(text.includes('以下筛选阶段尚未暂停：'), text);
       assert.ok(text.includes('文献初筛'), 'the open stage is named in words');
       assert.ok(!text.includes('文献复筛'), 'the paused stage is not named');
       assert.ok(text.includes('只有任务负责人能暂停筛选阶段。'), text);
-      assert.ok(text.includes('你是负责人：去任务流程设置里暂停这些阶段。'), text);
+      assert.ok(text.includes('您是任务负责人，请在任务流程设置中暂停上述阶段。'), text);
       assert.equal(await guide.locator('button').textContent(), '重新检查');
       assert.equal(await owner.page.locator('#rf-arbitration-body [role="alert"]').count(), 0,
         'the guidance is not an error card');
@@ -201,7 +201,7 @@ async function chooseLanguage(page, code) {
       await openTask(member.page, 'arbitration');
       const note = member.page.locator('#rf-arbitration-not-arbiter');
       await waitFor(member.page, 'the note is shown', () => note.isVisible().catch(() => false));
-      assert.equal(await note.locator('p').first().textContent(), '这个任务里你不是裁决员。');
+      assert.equal(await note.locator('p').first().textContent(), '您在此任务中没有裁决员权限。');
       assert.equal(await member.page.locator('#rf-arbitration-body [role="alert"]').count(), 0,
         'not shown as an error');
       await member.page.locator('#rf-arbitration-not-arbiter button', { hasText: '返回' }).click();

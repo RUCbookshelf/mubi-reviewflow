@@ -22,16 +22,16 @@
     {reason: 'not_sealed', codes: ['not_sealed', 'not_ready']}
   ];
   const REASON_WORDS = {
-    votes_changed: '筛选意见变了，请重新裁决', pending_screening: '有筛选员还没投',
-    unavailable: '流程这边没准备好', not_sealed: '这次没签上'};
+    votes_changed: '筛选意见已变更，请重新裁决', pending_screening: '部分筛选员尚未提交意见',
+    unavailable: '工作流程尚未就绪', not_sealed: '本次裁决未能确认生效'};
   const WHAT_TO_DO = {
-    votes_changed: '点一篇文献，回到那条重新裁决。',
-    pending_screening: '等筛选员都投过这篇，重新打开本页时会自动生效。',
-    unavailable: '请任务负责人检查团队设置；之后重新打开本页会自动重试。',
-    not_sealed: '重新打开本页会自动重试；如果一直出现，请任务负责人检查团队设置。'};
+    votes_changed: '请选择相应文献，重新裁决。',
+    pending_screening: '所有筛选员提交该文献的筛选意见后，重新打开本页，裁决将自动生效。',
+    unavailable: '请联系任务负责人检查团队设置。重新打开本页后，系统将自动重试。',
+    not_sealed: '重新打开本页后，系统将自动重试。如问题仍未解决，请联系任务负责人检查团队设置。'};
   /* The arbitrator's own conclusion of a reference, in the words of the list. */
   const OWN_WORDS = {include: '已裁决·纳入', exclude: '已裁决·排除', decided: '已裁决'};
-  const NOT_LISTED = '（这篇已不在当前的裁决列表里）';
+  const NOT_LISTED = '（该文献已不在当前裁决列表中）';
 
   /* Every not-yet-in-effect reference with its reason code. The server groups
      by reason when it can (pending_groups); an older server gives the reason of

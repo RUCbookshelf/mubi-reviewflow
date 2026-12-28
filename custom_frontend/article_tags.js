@@ -123,7 +123,7 @@
     const manage = el('button', {type: 'button', class: 'btn b-out sm rf-tags-manage', text: T('管理标签组'), hidden: ''});
     manage.addEventListener('click', () => window.RFArticleTagsManage?.open?.());
     const undo = el('button', {type: 'button', class: 'btn b-out sm rf-tags-undo',
-      text: T(inspector ? 'desk.undo' : '撤销刚才的修改'), hidden: ''});
+      text: T(inspector ? 'desk.undo' : '撤销上次修改'), hidden: ''});
     const groups = el('div', {class: 'rf-tags-groups', 'data-rf-verbatim': ''});
     const caption = inspector ? el('button', {type:'button', class:'btn arb-fold',
       'aria-expanded':'true', 'aria-controls':'arb-tag-groups'}, title) : title;
@@ -386,7 +386,7 @@
      too). A refusal the server words itself is said as the server said it. ``stage`` only matters
      for the one code whose sentence depends on it. */
   function refusal(error, stage) {
-    if (error.code === 'task_read_only') return T('任务现在是只读的，改不了标签。');
+    if (error.code === 'task_read_only') return T('当前任务为只读，无法修改标签。');
     const onlyStatus = error.message === T('请求失败（{0}）', error.status);
     const reason = onlyStatus && error.code && window.WorkflowControls ? window.WorkflowControls.reason(error.code, stage) : '';
     return reason && reason !== error.code ? reason : error.message;
@@ -431,7 +431,7 @@
         }
         if (state.key !== key) return;
         rollback?.();
-        state.status.textContent = (rollback ? T('标签没有保存，已改回原来的样子。') + ' ' : '') + refusal(error, state.page);
+        state.status.textContent = (rollback ? T('标签未保存，已恢复至修改前的状态。') + ' ' : '') + refusal(error, state.page);
         state.status.hidden = false;
       } finally {
         state.busy--;
@@ -666,7 +666,7 @@
       const inspector = state.page === 'arbitration';
       state.title.textContent = T(inspector ? 'desk.tags' : '标签');
       state.manage.textContent = T('管理标签组');
-      state.undo.textContent = T(inspector ? 'desk.undo' : '撤销刚才的修改');
+      state.undo.textContent = T(inspector ? 'desk.undo' : '撤销上次修改');
       state.undo.title = state.undo.textContent;
       state.built = '';
       if (!state.node.hidden) { state.status.textContent = ''; state.status.hidden = true; sync(state); }

@@ -108,7 +108,7 @@
   }
 
   function optionLabel(field, value, label) {
-    if (isTag(field)) return value === noTags ? T('未打标签') : label === value ? T('已停用') : label;
+    if (isTag(field)) return value === noTags ? T('未添加标签') : label === value ? T('已停用') : label;
     if (field === 'doi') return title(value);
     if (field === 'fulltext_availability') return title('fulltext_' + value);
     if (field === 'attachment_state') return T('workspace.attachment_' + (value || 'unavailable'));

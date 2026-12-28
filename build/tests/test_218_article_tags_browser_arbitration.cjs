@@ -657,10 +657,10 @@ async function finish(browser) {
       assert.equal(count(KEY), '1', 'the report the arbitrator tagged');
       assert.equal(count(BACKGROUND), '1');
       assert.equal(count(FULLTEXT), '0');
-      assert.equal(count('未打标签'), String(CONFLICTS.length - 1));
+      assert.equal(count('未添加标签'), String(CONFLICTS.length - 1));
       assert.ok(!options.some(([text]) => text === HIDDEN), 'a tag out of use is not a column');
       const design = await optionsOf(await tagSection(page, DESIGN));
-      assert.ok(design.filter(([text]) => text !== '未打标签').every(([, number]) => number === '0'),
+      assert.ok(design.filter(([text]) => text !== '未添加标签').every(([, number]) => number === '0'),
         'the tags only the screeners used are counted 0: ' + JSON.stringify(design));
       await shot(page, 'arb-tags-filter-1280');
       await tickOption(page, use, KEY);
@@ -700,7 +700,7 @@ async function finish(browser) {
       const design = await optionsOf(await tagSection(page, DESIGN));
       note('the counts of the group ' + DESIGN + ' after the save', design);
       assert.equal(countIn(design, REVIEW), '1', 'the group counts the tag just saved');
-      assert.equal(countIn(design, '未打标签'), String(CONFLICTS.length - 1), 'one report fewer without a tag of the group');
+      assert.equal(countIn(design, '未添加标签'), String(CONFLICTS.length - 1), 'one report fewer without a tag of the group');
       assert.deepEqual(await namesOnServer(CONFLICTS[2]), [REVIEW], 'it is in the store of the arbitrator');
       await shot(page, 'arb-tags-saved-1280');
       assert.deepEqual(page.pageErrors, []);
@@ -784,7 +784,7 @@ async function finish(browser) {
         assert.deepEqual(held, { method: 'PUT', body: { stage: 'arbitration', add: [ids[REVIEW]], remove: [] } }, 'the one save request was held');
         /* The server answers a task that is read-only with its code alone, no sentence: the block
          says what happened in its own words, not the status number. */
-        const seen = await readWhen(page, one => unticked(one) && one.status === '标签没有保存，已改回原来的样子。 任务现在是只读的，改不了标签。',
+        const seen = await readWhen(page, one => unticked(one) && one.status === '标签未保存，已恢复至修改前的状态。 当前任务为只读，无法修改标签。',
           'the tick went back, the block says the task is read-only');
         note('the words of the block after the refusal', seen.status);
         assert.deepEqual(rowOf(seen, CONFLICTS[2]).tags, [], 'the row did not learn the refused tick');
@@ -885,11 +885,11 @@ async function finish(browser) {
         await shot(page, 'arb-tags-reveal-' + name);
         const use = await optionsOf(await tagSection(page, USE));
         note('the counts of the group ' + USE + ' at ' + width, use);
-        assert.deepEqual(use.map(([text]) => text), [KEY, BACKGROUND, FULLTEXT, '未打标签'], 'the group names the tags in use and the reports without one');
+        assert.deepEqual(use.map(([text]) => text), [KEY, BACKGROUND, FULLTEXT, '未添加标签'], 'the group names the tags in use and the reports without one');
         assert.deepEqual(use.map(([, number]) => number), ['1', '1', '0', String(CONFLICTS.length - 1)], 'the counts are the arbitrator own');
         const design = await optionsOf(await tagSection(page, DESIGN));
         note('the counts of the group ' + DESIGN + ' at ' + width, design);
-        assert.deepEqual(design.map(([text]) => text), [RCT, COHORT, REVIEW, '未打标签'], 'no tag out of use, nothing else');
+        assert.deepEqual(design.map(([text]) => text), [RCT, COHORT, REVIEW, '未添加标签'], 'no tag out of use, nothing else');
         assert.deepEqual(design.map(([, number]) => number), ['0', '0', '0', String(CONFLICTS.length)], 'the tags only the screeners used are counted 0');
         const panel = await page.locator(PANEL).evaluate(node => {
           const rect = node.getBoundingClientRect();

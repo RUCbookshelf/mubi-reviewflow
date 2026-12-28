@@ -255,8 +255,8 @@ button,input,select{font:inherit}.row{display:flex;gap:8px;flex-wrap:wrap}
   await check('F25 状态徽标与标签不足提示在卡片上方常驻，不在阅读帮助弹层内', async () => {
     await page.evaluate(() => {
       const badge = document.getElementById('alBadge');
-      badge.style.display = ''; badge.textContent = '已训练于 12 条标签';
-      document.getElementById('alHint').textContent = '可用标签不足（3 / 最少 5），暂按导入顺序展示';
+      badge.style.display = ''; badge.textContent = '已使用 12 条筛选决定训练模型';
+      document.getElementById('alHint').textContent = '可用于训练的筛选决定不足（现有 3 条，至少需要 5 条），暂按导入顺序显示。';
     });
     await page.waitForTimeout(80);
     const host = await page.evaluate(() => {
@@ -267,7 +267,7 @@ button,input,select{font:inherit}.row{display:flex;gap:8px;flex-wrap:wrap}
     assert.equal(host.inHelp, false, 'alBadge 不得再被收进阅读帮助弹层');
     assert.equal(host.hidden, false);
     assert.equal(host.beforeCard, 'scrCard', '状态行必须在卡片正上方');
-    assert.match(host.text, /已训练于 12 条标签/);
+    assert.match(host.text, /已使用 12 条筛选决定训练模型/);
   });
   await check('F59 重排指示出现后落定即移除', async () => {
     const during = await page.evaluate(() => {

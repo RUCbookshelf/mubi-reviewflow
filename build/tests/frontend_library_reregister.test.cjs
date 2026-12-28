@@ -18,7 +18,7 @@ const arabic = fs.readFileSync(path.join(root, 'custom_frontend/arabic_locale.js
 const EXIT = '/api/tasks/task-9/collaboration/repair/source-reregister';
 const MISMATCH = {user_id: 4, username: 'ada', issue: 'library_mismatch',
   registered_library_id: 'a'.repeat(32), current_library_id: 'b'.repeat(32)};
-const NOTICE = '团队流程暂停：{0} 的库文件和登记的对不上（换过文件）。等负责人处理。|ada';
+const NOTICE = '{0} 的库文件已更换，与登记信息不符。团队流程已暂停，需由任务负责人处理。|ada';
 const READY = {status: 'ready', user_id: 4, username: 'ada', clashing_item_keys: []};
 
 /* The page's own element builder: text, then the children that were given. */
@@ -102,7 +102,7 @@ test('nothing is said when every library file matches its registration', () => {
 
 /* The team is paused just the same when a library file is missing or cannot be read, but this
    exit cannot deal with that (the server refuses it): the panel says so and offers no button. */
-const MISSING = '团队流程暂停：{0} 的库文件现在不在了或者读不出来。先把文件恢复好。|ada';
+const MISSING = '{0} 的库文件缺失或无法读取。团队流程已暂停，请先恢复该文件。|ada';
 
 test('a library file that is missing or cannot be read is named for everyone, with nothing to click', () => {
   for (const issue of ['not_regular_file', 'library_unverifiable']) {
@@ -148,7 +148,7 @@ test('the stocktake is read first; cancelling the question sends nothing else', 
   await button.click();
   assert.deepEqual(calls, [{url: EXIT + '?user_id=4'}]);
   assert.equal(asked.length, 1);
-  assert.equal(asked[0].message, '现在这个文件会当作 {0} 在这个任务里的库，接着用。原来登记的那一份作废，留下记录。确定吗？|ada');
+  assert.equal(asked[0].message, '是否将当前文件登记为 {0} 在此任务中的个人库？原登记将失效，系统会保留历史记录。|ada');
   assert.equal(button.disabled, false, 'the question can be asked again');
 });
 
@@ -158,7 +158,7 @@ test('confirming re-registers the library and says that the team workflow resume
   /* Objects made inside the page's realm have another prototype: compare them as text. */
   assert.equal(JSON.stringify(calls), JSON.stringify([{url: EXIT + '?user_id=4'}, {mutating: 'task-9'},
     {url: EXIT, options: {method: 'POST', body: {user_id: 4}}},
-    {refreshed: 'team'}, {toast: ['已重新登记，团队流程恢复', 'inc']}]));
+    {refreshed: 'team'}, {toast: ['已重新登记成员库，团队流程已恢复。', 'inc']}]));
 });
 
 test('nothing is confirmed once the person left the task while the question was open', async () => {
@@ -174,8 +174,8 @@ test('when the stocktake finds clashing records the dialog lists them, keeps onl
   const button = buttonOf(box);
   await button.click();
   assert.equal(asked.length, 1);
-  assert.equal(asked[0].title, '先处理这些记录');
-  assert.equal(asked[0].message, '这间库里有 {0} 条文献的记录和现有的对不上，先处理这些记录：{1}|2,SR01、SR02');
+  assert.equal(asked[0].title, '请先处理记录冲突');
+  assert.equal(asked[0].message, '该库中有 {0} 条文献的完成记录与现有记录冲突。请先处理以下文献的冲突记录：{1}|2,SR01、SR02');
   assert.equal(asked[0].cancelLabel, '知道了');
   assert.equal(asked[0].danger, false);
   assert.deepEqual(removed, ['.rf-confirm-actions .btn:last-child'], 'the "Confirm" button is taken out');
@@ -213,7 +213,7 @@ test('a file that went missing after the panel was drawn is said so and the pane
   const {box, message, calls, asked} = await open({can_manage: true, source_mismatches: [MISMATCH]},
     {stock: {...READY, status: 'file_missing'}});
   await buttonOf(box).click();
-  assert.equal(message.textContent, '{0} 的库文件现在不在了或者读不出来，这个入口处理不了；先把文件恢复好。|ada');
+  assert.equal(message.textContent, '{0} 的库文件缺失或无法读取，暂时无法重新登记。请先恢复该文件。|ada');
   assert.equal(asked.length, 0);
   assert.deepEqual(calls, [{url: EXIT + '?user_id=4'}, {refreshed: 'team'}]);
 });
@@ -228,13 +228,13 @@ test('a library that matches again is not asked about; the panel is just renewed
 
 test('the sentences of the notices, the question and the refusals are translated in the ten interface languages', () => {
   for (const source of [
-    '团队流程暂停：{0} 的库文件和登记的对不上（换过文件）。等负责人处理。', '确认并重新登记',
-    '先处理这些记录', '这间库里有 {0} 条文献的记录和现有的对不上，先处理这些记录：{1}', '知道了',
-    '现在这个文件会当作 {0} 在这个任务里的库，接着用。原来登记的那一份作废，留下记录。确定吗？',
-    '已重新登记，团队流程恢复', '{0} 的库文件现在不在了或者读不出来，这个入口处理不了；先把文件恢复好。',
-    '团队流程暂停：{0} 的库文件现在不在了或者读不出来。先把文件恢复好。',
-    '这个库现在不需要重新登记。', '只有任务负责人能重新登记库。',
-    '这间库里的完成记录现在核对不了，请稍后再试。']) {
+    '{0} 的库文件已更换，与登记信息不符。团队流程已暂停，需由任务负责人处理。', '确认并重新登记',
+    '请先处理记录冲突', '该库中有 {0} 条文献的完成记录与现有记录冲突。请先处理以下文献的冲突记录：{1}', '知道了',
+    '是否将当前文件登记为 {0} 在此任务中的个人库？原登记将失效，系统会保留历史记录。',
+    '已重新登记成员库，团队流程已恢复。', '{0} 的库文件缺失或无法读取，暂时无法重新登记。请先恢复该文件。',
+    '{0} 的库文件缺失或无法读取。团队流程已暂停，请先恢复该文件。',
+    '当前无需重新登记此库。', '只有任务负责人能重新登记库。',
+    '暂时无法核对此库中的完成记录，请稍后重试。']) {
     const row = vocabulary.split('\n').find(line => line.trim().startsWith(`["${source}",`));
     assert.ok(row, `no dictionary row for: ${source}`);
     const cells = vm.runInNewContext(`[${row.trim().replace(/,$/, '')}]`)[0];

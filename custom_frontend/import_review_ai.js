@@ -217,7 +217,7 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
     const view=dialog(host,ui+'entry');
     showDisclosure(view.content);
     const list=n('div',null,{class:'rf-import-ai-selection'}),outside=n('div',null,{class:'rf-import-ai-outside'});
-    view.content.append(n('p','选择本页项目；之前页面的选择列在下方。'));
+    view.content.append(n('p','请选择本页项目。其他页面已选的项目列于下方。'));
     const clear=b('清空本批次选择',()=>{for(const [key,ref] of selected)if(ref.batch_id===batchId)selected.delete(key);for(const input of list.querySelectorAll('input'))input.checked=false;update();});
     const indicator=n('p',null,{role:'status'});
     for(const [item,ref] of refs){
@@ -233,10 +233,10 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
     const crossCheck=n('input',null,{type:'checkbox','aria-describedby':'rf-import-cross-check-help'});
     const crossLabel=n('label');
     crossLabel.append(crossCheck,n('span','双源交叉验证'));
-    view.content.append(indicator,clear,list,outside,crossLabel,n('p','需配置不同厂商的个人和任务共享通用模型 API Key。结果一致时提高置信度，不一致时标记为不确定。',{
+    view.content.append(indicator,clear,list,outside,crossLabel,n('p','个人与任务共享的通用模型 API Key 须来自不同厂商。两项判定一致时提高置信度，不一致时标记为不确定。',{
       class:'hint',id:'rf-import-cross-check-help'
     }));
-    view.content.append(n('p','仅适用于重复组。第二来源状态尚无法预先核验；请先配置个人与任务共享的不同厂商通用模型 API Key。第二源不可用时仅返回主源结果。',{class:'hint'}),b(ui+'keys',()=>{view.close();keyDialog(host,redraw);}));
+    view.content.append(n('p','仅适用于重复组。个人与任务共享的通用模型 API Key 须来自不同厂商。系统无法预先核验第二个 AI 来源的状态。该来源不可用时，仅返回主要来源的结果。',{class:'hint'}),b(ui+'keys',()=>{view.close();keyDialog(host,redraw);}));
     const selectedRefs=()=>[...selected.values()].filter(ref=>ref.batch_id===batchId);
     const generate=b(ui+'generate',async()=>{
       const refs=selectedRefs();
@@ -495,7 +495,7 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
       view.content.append(n('h3',isShared?'任务共享 API Key（全员可用）':'个人 API Key（全局）'));
       if(result.status==='rejected'){view.content.append(l('p',message(result.reason)));return;}
       const aggregate=isShared&&!result.value?.llm&&!result.value?.decision;
-      if(aggregate)view.content.append(n('p','共享槽详细状态暂不可用；无法显示各槽的服务商、模型和用量。',{class:'hint'}));
+      if(aggregate)view.content.append(n('p','暂时无法获取共享 API Key 的详细状态，无法显示各项配置的服务商、模型和用量。',{class:'hint'}));
       for(const kind of ['llm','decision'])view.content.append(keyForm(endpoint,keys.slot(result.value,kind),isShared,kind,aggregate));
     }
     function keyForm(endpoint,meta,isShared,kind,aggregate){
@@ -514,7 +514,7 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
       const inputs=[provider,secret,url,model,verify];
       const add=(label,input)=>{input.setAttribute('aria-label',T(label));const control=n('label');control.append(n('span',label),input);section.append(control);};
       section.append(wizard.element);
-      if(kind==='decision')section.append(n('p','决策模型 API Key 仅用于导入复核的同判定建议；AI 抽取和合并字段建议使用通用模型 API Key。',{class:'hint'}));
+      if(kind==='decision')section.append(n('p','决策模型 API Key 仅用于在导入复核时判断题录是否指向同一文献。AI 抽取建议和合并字段建议使用通用模型 API Key。',{class:'hint'}));
       add('自定义服务商 ID',provider);add('API Key（仅保存在数据目录）',secret);add('API 接口地址',url);add('模型 ID',model);add('保存前验证连通性',verify);
       const draft=keyDrafts.get(id);
       if(draft){inputs.forEach((input,index)=>{if(input.type==='checkbox')input.checked=!!draft.values[index];else input.value=draft.values[index]??'';});keys.restoreWizards?.(section,draft.wizards);}
@@ -528,7 +528,7 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
       },'primary'));
       if(meta?.configured||aggregate)addTest();
       if(meta?.configured||aggregate)actions.append(b(aggregate?'清除此槽配置':isShared?'删除共享 API Key':'删除 API Key',async()=>{
-        const accepted=await RFConfirm({title:T('删除 API Key'),message:T(aggregate?'共享槽详细状态暂不可用。确认清除此槽配置？其他槽不受影响。':isShared?'确认删除任务共享 API Key？':'确认删除个人 API Key？'),danger:true});
+        const accepted=await RFConfirm({title:T('删除 API Key'),message:T(aggregate?'暂时无法获取共享 API Key 的详细状态。是否清除当前配置？其他配置不受影响。':isShared?'确认删除任务共享 API Key？':'确认删除个人 API Key？'),danger:true});
         if(!accepted||scope!==scopeKey()||!view.panel.open)return;
         return execute(id,async()=>{await api(endpoint+'?kind='+kind,{method:'DELETE'});await keysChanged(id);return T(aggregate?'清除请求已完成。':'已删除。');});
       }));
@@ -629,7 +629,7 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
     const scope=scopeKey(),path=batchPath(batchId),view=dialog(host,'Confirm bulk review');
     let policyVersion=W.version(),applied=0,steps=0,failed=false;
     const list=n('div',null,{class:'bulk-list'}),entries=[];
-    view.content.append(n('p','import.review.bulk_authority'),n('p','仅批量应用高置信的重复判定；合并字段建议请在阅读卡逐条确认。'),n('p','每次提交最多 100 项。分块提交时只能撤销最后成功的一块。',{class:'hint'}),list);
+    view.content.append(n('p','import.review.bulk_authority'),n('p','仅批量应用高置信的重复判定；合并字段建议请在阅读卡逐条确认。'),n('p','每次最多提交 100 项。分批提交时，仅可撤销最后一批成功提交的项目。',{class:'hint'}),list);
     const submit=b('Confirm bulk review',async()=>{
       if(scope!==scopeKey()||failed)return;
       const chosen=entries.filter(entry=>entry.check.checked&&!entry.done);
@@ -975,7 +975,7 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
           updatePreview();
         };
         label.append(select,n('span','勾选本页同类项'));
-        results.append(label,n('p','每次提交最多 100 项。分块提交时只能撤销最后成功的一块。',{class:'hint'}));
+        results.append(label,n('p','每次最多提交 100 项。分批提交时，仅可撤销最后一批成功提交的项目。',{class:'hint'}));
         updateSubmit();view.actions.append(apply);
       }
       reviewCards(list,rows,pageBox);results.append(list);

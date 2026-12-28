@@ -987,7 +987,7 @@ if (require.main === module) (async () => {
       assert.equal(await control.getAttribute('aria-controls'), 'rf-arbitration-pending');
       const groups = await panelGroups(page);
       assert.deepEqual(groups.map(group => [group.reason, group.heading, group.count, group.advice]), [
-        ['pending_screening', '有筛选员还没投', String(PENDING_COUNT), '等筛选员都投过这篇，重新打开本页时会自动生效。']],
+        ['pending_screening', '部分筛选员尚未提交意见', String(PENDING_COUNT), '所有筛选员提交该文献的筛选意见后，重新打开本页，裁决将自动生效。']],
         'the reason is named by the page and says what to do');
       assert.deepEqual(groups[0].rows, pending.waiting.map(key => ({
         title: pending.titles[key], meta: `${pending.years[key]} · 已裁决·纳入`, button: null })),
@@ -1023,7 +1023,7 @@ if (require.main === module) (async () => {
       await pendingPanel(page).waitFor({ state: 'visible' });
       const groups = await panelGroups(page);
       assert.deepEqual(groups.map(group => [group.reason, group.heading, group.count, group.advice]), [
-        ['unavailable', '流程这边没准备好', '2', '请任务负责人检查团队设置；之后重新打开本页会自动重试。']]);
+        ['unavailable', '工作流程尚未就绪', '2', '请联系任务负责人检查团队设置。重新打开本页后，系统将自动重试。']]);
       assert.deepEqual(groups[0].rows.map(row => row.title), notReady.waiting.map(key => notReady.titles[key]));
       assert.deepEqual(await panelFits(page), []);
       await page.context().close();
@@ -1074,16 +1074,16 @@ if (require.main === module) (async () => {
       await pendingPanel(page).waitFor({ state: 'visible' });
       const groups = await panelGroups(page);
       assert.deepEqual(groups.map(group => [group.reason, group.heading, group.count]), [
-        ['votes_changed', '筛选意见变了，请重新裁决', '1'],
-        ['pending_screening', '有筛选员还没投', '2'],
-        ['unavailable', '流程这边没准备好', '1'],
-        ['not_sealed', '这次没签上', '1']], 'four groups in the order of who acts: the arbitrator first');
+        ['votes_changed', '筛选意见已变更，请重新裁决', '1'],
+        ['pending_screening', '部分筛选员尚未提交意见', '2'],
+        ['unavailable', '工作流程尚未就绪', '1'],
+        ['not_sealed', '本次裁决未能确认生效', '1']], 'four groups in the order of who acts: the arbitrator first');
       assert.deepEqual(groups[0].rows, [{ title: pending.titles[changed], button: '重新裁决', meta: `${pending.years[changed]} · 已裁决·纳入` }],
         'the reference whose votes changed carries the way back to it');
       assert.equal(await pendingPanel(page).locator('button').count(), 1, 'no other group holds a button');
       assert.deepEqual(groups.slice(1).map(group => group.advice), [
-        '等筛选员都投过这篇，重新打开本页时会自动生效。', '请任务负责人检查团队设置；之后重新打开本页会自动重试。',
-        '重新打开本页会自动重试；如果一直出现，请任务负责人检查团队设置。'], 'every other group says who does what');
+        '所有筛选员提交该文献的筛选意见后，重新打开本页，裁决将自动生效。', '请联系任务负责人检查团队设置。重新打开本页后，系统将自动重试。',
+        '重新打开本页后，系统将自动重试。如问题仍未解决，请联系任务负责人检查团队设置。'], 'every other group says who does what');
       await shot(page, 'arbws-pending-four-reasons');
       /* The keyboard reaches the way back from the panel, and Escape still closes it. */
       assert.equal(await focusedId(page), 'rf-arbitration-pending');
@@ -1205,7 +1205,7 @@ if (require.main === module) (async () => {
       await waitFor(page, wanted => {
         const row = Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record'))
           .find(entry => entry.querySelector('.rf-reading-record-title')?.textContent === wanted);
-        return (row?.querySelector('.rf-reading-record-meta')?.textContent || '').includes('已由他人生效');
+        return (row?.querySelector('.rf-reading-record-meta')?.textContent || '').includes('其他裁决员已确认生效');
       }, 'the row of the reference the other arbitrator made effective is marked', { timeout: 45000, arg: decided });
       const sent = (await page.evaluate(() => window.__rfRequests)).slice(before);
       assert.ok(sent.some(request => request.method === 'GET' && /session\?stage=stage1/.test(request.url)),
@@ -1217,14 +1217,14 @@ if (require.main === module) (async () => {
         'the focus never left the input');
       assert.equal(await custom.evaluate(node => !node.disabled), true, 'the input stays usable');
       assert.equal(await cardTitle(page), waiting, 'the arbitrator stays on the reference they were typing for');
-      assert.deepEqual(await rowMeta(page, decided), { meta: '2021 · 已由他人生效', state: 'peer' });
+      assert.deepEqual(await rowMeta(page, decided), { meta: '2021 · 其他裁决员已确认生效', state: 'peer' });
       assert.deepEqual((await listRows(page)).map(row => row.title), [decided, waiting],
         'the reference the other arbitrator decided differently left the list');
       assert.deepEqual(await statusOptions(page), ['全部文献 · 2', '待裁决 · 1', '草稿 · 1', '已裁决 · 1'], 'the counts follow');
       assert.equal(await progressText(page), '裁决进度 1 / 2 · 剩余 1');
       assert.equal((await badge(page)).text, '2 / 2');
       assert.ok((await page.evaluate(() => document.getElementById('toasts')?.textContent || ''))
-        .includes('他人让 1 条裁决生效了，列表已更新。'), 'one line says what happened');
+        .includes('其他裁决员已确认 1 条裁决生效，列表已更新。'), 'one line says what happened');
       await custom.type(PEER_MORE, { delay: 12 });
       assert.equal(await custom.inputValue(), PEER_TYPED + PEER_MORE, 'typing goes on where it was');
       await shot(page, 'arbws-peer-typing');
@@ -1267,9 +1267,9 @@ if (require.main === module) (async () => {
       assert.equal(await note.getAttribute('data-rf-key'), own.keys[2], 'named after the reference it was typed for');
       assert.equal(await page.locator('#rf-arbitration-kept .rf-arbitration-kept-draft').textContent(), PEER_TYPED,
         'word for word');
-      assert.equal(await page.locator('#rf-arbitration-kept p').first().textContent(), '你正在输入的理由还在这里，可以复制：');
+      assert.equal(await page.locator('#rf-arbitration-kept p').first().textContent(), '已保留正在编辑的理由，可复制以下内容。');
       assert.equal(await page.locator('#rf-arbitration-custom:visible').count(), 0, 'it is not put into another reference');
-      assert.deepEqual(await rowMeta(page, kept), { meta: '2021 · 已由他人生效', state: 'peer'},
+      assert.deepEqual(await rowMeta(page, kept), { meta: '2021 · 其他裁决员已确认生效', state: 'peer'},
         'the reference decided the same way stayed and is marked');
       assert.deepEqual((await listRows(page)).map(row => row.title), [kept]);
       await shot(page, 'arbws-peer-refused');

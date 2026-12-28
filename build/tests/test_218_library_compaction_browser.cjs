@@ -75,13 +75,13 @@ const LINES = BLOCK + ' .rf-libcomp-status .rf-libcomp-line';
 const START = BLOCK + ' .rf-libcomp-start';
 const TRACK = BLOCK + ' .rf-libcomp-track';
 const NOTICE = '#rf-libcomp-import';
-const SAID = '任务库正在后台整理，请稍等片刻再试。';
+const SAID = '系统正在后台整理任务库，请稍后重试。';
 /* What the line under the sentence of the server says once the pass that held the import is over.
    Only a pass that got done says the tidying is finished. */
 const ENDED = {
-  done: '任务库整理完了，可以重新导入了。',
-  failed: '整理停下了，任务库和整理前一样，可以重新导入了。',
-  interrupted: '整理中途停下了，下次打开任务时会重新检查；现在可以重新导入了。',
+  done: '任务库整理完成，可重新导入文献。',
+  failed: '任务库整理已停止，可重新导入文献。',
+  interrupted: '任务库整理已中断，现可重新导入文献。下次打开任务时，系统将重新检查任务库。',
 };
 const REFUSAL = {detail: {error_code: 'library_compaction_in_progress', message_key: 'library_compaction_in_progress', params: {}}};
 const DISABLED = {detail: {error_code: 'library_compaction_disabled', message_key: 'library_compaction_disabled', params: {}}};
@@ -107,19 +107,19 @@ const VIEWS = () => ({
 });
 /* What each state says. __TIME__ is the time of the answer in the words of the page. */
 const SAYS = {
-  idle: ['还没有整理过。'],
-  queued: ['排队中，马上开始。'],
+  idle: ['尚未整理任务库。'],
+  queued: ['已加入队列，等待整理。'],
   checking: ['正在整理：检查记录…'],
-  sizing: ['正在整理：估算…'],
-  'keeping-the-original': ['正在整理：留原件…'],
-  tidying: ['正在整理，已处理 22100 / 共 50100 条'],
-  verifying: ['正在整理：核对…'],
-  done: ['上次整理：__TIME__。处理了 1200 条，清掉了 2380 处内容。', '这次没有整理碎片，空间要等下次手动整理才还回来。',
-    '原件留着，下次打开任务时核对后自动清掉。'],
+  sizing: ['正在检查待处理记录数…'],
+  'keeping-the-original': ['正在备份任务库…'],
+  tidying: ['正在整理，已处理 22100 条记录，共 50100 条'],
+  verifying: ['正在检查任务库完整性…'],
+  done: ['上次整理时间为 __TIME__，共处理 1200 条记录，清除 2380 处冗余内容。', '本次未整理数据库碎片。可手动整理任务库以释放磁盘空间。',
+    '已保留整理前的备份。后续打开任务时，系统会在任务库通过检查后自动删除备份。'],
   'nothing-to-do': ['没有需要整理的记录。'],
-  'too-many': ['要处理的记录有 80214 条，超过自动整理的上限（5 万条），请在方便的时候手动整理一次。'],
-  failed: ['上次整理没有做完，任务库和整理前一样。', '磁盘剩余空间不够，这次没有整理。'],
-  interrupted: ['上次整理中途停下了，下次打开任务时会重新检查。'],
+  'too-many': ['待处理记录共 80214 条，超过自动整理上限（5 万条）。请手动整理任务库。'],
+  failed: ['上次任务库整理未完成。', '磁盘空间不足，本次未执行整理。'],
+  interrupted: ['上次整理已中断。下次打开任务时，系统将重新检查任务库。'],
 };
 const RUNNING = new Set(['queued', 'checking', 'sizing', 'keeping-the-original', 'tidying', 'verifying']);
 const WITH_BAR = new Set(['tidying']);
@@ -358,7 +358,7 @@ const sentenceIs = (page, expected, timeout = 15000) => waitFor(page, ([selector
   const got = [...document.querySelectorAll(selector)].map(node => node.textContent);
   return JSON.stringify(got) === JSON.stringify(expected_) ? got : null;
 }, 'the sentences of the block', { arg: [LINES, expected], timeout });
-const justDone = (page, status) => page.evaluate(arg => T('刚刚整理完。处理了 {0} 条，清掉了 {1} 处内容。', arg.done, arg.cleared),
+const justDone = (page, status) => page.evaluate(arg => T('整理完成。已处理 {0} 条记录，清除 {1} 处冗余内容。', arg.done, arg.cleared),
   { done: status.records_done, cleared: status.cleared_article_json + status.cleared_original_json });
 
 (async () => {
@@ -697,7 +697,7 @@ const justDone = (page, status) => page.evaluate(arg => T('刚刚整理完。处
       if (arabic) bothLinesInArabic(waiting, 'while waiting');
       else {
         assert.equal(waiting.said, SAID, 'the sentence of the server');
-        assert.equal(waiting.progress, '正在整理，已处理 60 / 共 300 条', 'under it the progress');
+        assert.equal(waiting.progress, '正在整理，已处理 60 条记录，共 300 条', 'under it the progress');
       }
       assert.equal(waiting.bar, true, 'with its bar');
       assert.equal(waiting.disabled, true, 'the import button waits');

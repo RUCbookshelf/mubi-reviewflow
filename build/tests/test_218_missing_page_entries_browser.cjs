@@ -271,7 +271,7 @@ const panelState = page => page.evaluate(() => {
     }, 'the re-register button is shown');
     const state = await panelState(page);
     assert.deepEqual(state.button, ['重新登记负责人']);
-    assert.equal(state.message, '这个任务还没有负责人记录，目前无法在服务器上管理。');
+    assert.equal(state.message, '此任务尚未登记负责人，暂时无法在服务器上管理。');
     assert.equal(state.inviteHidden, true);
     assert.equal(state.rows, 0);
     await shot(page, 'owner-1-button-with-error');
@@ -282,7 +282,7 @@ const panelState = page => page.evaluate(() => {
     await page.locator('#teamRepair button').click();
     await dialog(page).waitFor({ state: 'visible', timeout: 6000 });
     const asked = await page.locator('#rf-confirm-message').textContent();
-    assert.equal(asked, '这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务；其他参加过它的人要等你重新邀请才能再用。继续吗？');
+    assert.equal(asked, '此任务创建于团队功能推出前，尚未登记负责人。登记后，你将成为任务负责人，可管理任务和成员。原有参与者需经你重新邀请才能再次访问此任务。是否继续登记？');
     await shot(page, 'owner-2-question');
     await answerDialog(page, 'cancel');
     assert.equal(page.writes.length, before, 'nothing must be sent');
@@ -364,7 +364,7 @@ const panelState = page => page.evaluate(() => {
     const card = recoverCard(recoverPage, name);
     await card.waitFor({ state: 'visible', timeout: 6000 });
     assert.equal(await card.locator('.recover-mark').textContent(), '待找回');
-    assert.ok((await card.textContent()).includes('创建于团队功能上线之前，还没有负责人。'));
+    assert.ok((await card.textContent()).includes('此任务创建于团队功能推出前，尚未登记负责人。'));
     assert.deepEqual(await card.locator('button').allTextContents(), ['重新登记负责人']);
     // It cannot be opened before an owner is registered: it is not among the tasks to choose.
     const offered = await recoverPage.evaluate(id => ({
@@ -391,7 +391,7 @@ const panelState = page => page.evaluate(() => {
     await recoverCard(recoverPage, 'old-task-to-recover-').locator('button').click();
     await dialog(recoverPage).waitFor({ state: 'visible', timeout: 6000 });
     assert.equal(await recoverPage.locator('#rf-confirm-message').textContent(),
-      '这个任务创建于团队功能上线之前，还没有负责人。登记后你成为它的负责人，可以管理成员和任务；其他参加过它的人要等你重新邀请才能再用。继续吗？');
+      '此任务创建于团队功能推出前，尚未登记负责人。登记后，你将成为任务负责人，可管理任务和成员。原有参与者需经你重新邀请才能再次访问此任务。是否继续登记？');
     await answerDialog(recoverPage, 'cancel');
     assert.equal(recoverPage.writes.length, before, 'nothing must be sent');
     assert.equal(await recoverCard(recoverPage, 'old-task-to-recover-').locator('button').isDisabled(), false);

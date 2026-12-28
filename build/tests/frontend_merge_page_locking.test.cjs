@@ -37,17 +37,17 @@ const line = start => between(start, '\n');
 const plain = value => JSON.parse(JSON.stringify(value));
 const CJK = /[\u3400-\u9fff]/;
 const BASE = '/api/tasks/t1';
-const NOTE = '这篇的裁决已生效，改不了；要改请走「更正已生效裁决」。';
-const NOTHING = '没有可保存的行：有冲突的文献都已有生效的裁决。';
-const NAMED = '已生效、改不了的是：';
+const NOTE = '该文献的裁决已生效，无法直接修改。如需调整，请使用「更正已生效裁决」。';
+const NOTHING = '所有冲突文献的裁决均已生效，没有可保存的记录。';
+const NAMED = '以下文献的裁决已生效，无法直接修改：';
 const SAME_PACKAGE = 'bob 与 alice 的决策包内容相同；请检查是否重复导入';
-const INTRO = '现在还不能开始裁决，还差这些：';
+const INTRO = '暂时无法开始裁决。';
 const SENTENCES = {
-  task_not_registered: '任务还没完成团队设置。',
-  team_arbitration_roster_unavailable: '能筛选的成员不到两位。',
-  arbitration_screening_not_paused: '筛选还没全部暂停，要先暂停才能裁决。',
-  no_conflicts: '筛选员现在没有意见不一致的文献，不需要裁决。',
-  team_arbitration_state_unavailable: '团队的数据现在读不出来，稍后再看。'
+  task_not_registered: '此任务的团队设置尚未完成。',
+  team_arbitration_roster_unavailable: '需参与筛选的成员不足两人。',
+  arbitration_screening_not_paused: '请先暂停所有筛选阶段，再开始裁决。',
+  no_conflicts: '当前没有需要裁决的筛选分歧。',
+  team_arbitration_state_unavailable: '暂时无法读取团队数据，请稍后重试。'
 };
 
 /* ---------- a small fake page ---------- */
@@ -484,7 +484,7 @@ test('the owner of a team task sees that adjudication can start now', async () =
   const page = harness();
   await page.refresh();
   assert.equal(page.line().hidden, false);
-  assert.deepEqual(page.texts(), ['现在可以开始裁决。']);
+  assert.deepEqual(page.texts(), ['可以开始裁决。']);
   const [ask] = page.sent('/readiness');
   assert.equal(ask.url, BASE + '/screening-arbitrations/readiness?stage=stage1');
   assert.equal(ask.method, 'GET');
@@ -496,7 +496,7 @@ test('each thing that is missing gets its own sentence, in the order the server 
     const page = harness({ answers: { '/readiness': () => answer(200, notReady([code])) } });
     await page.refresh();
     assert.deepEqual(page.said(), [INTRO, text], code);
-    assert.equal(page.line().textContent, INTRO + ' ' + text + (page.pieces().some(child => child.tag === 'button') ? ' 去暂停筛选' : ''),
+    assert.equal(page.line().textContent, INTRO + ' ' + text + (page.pieces().some(child => child.tag === 'button') ? ' 前往暂停筛选' : ''),
       'the sentences are separated by a space, in every language');
     assert.equal(page.line().hidden, false, code);
   }
@@ -511,7 +511,7 @@ test('only whoever may pause gets the way to the pause controls, and it leads to
   await page.refresh();
   const [button] = page.line().children.filter(child => child.tag === 'button');
   assert.ok(button, 'the owner may pause, so there is a button');
-  assert.equal(button.textContent, '去暂停筛选');
+  assert.equal(button.textContent, '前往暂停筛选');
   assert.equal(button.attrs.type, 'button');
   assert.equal(page.nodes['#wf-policy select'].focused, false);
   await fire(button);
@@ -580,7 +580,7 @@ test('the line is asked again every time the panel refreshes, also when the team
   await page.refresh();
   assert.equal(page.sent('/team-progress').length, 2);
   assert.equal(page.sent('/readiness').length, 2);
-  assert.deepEqual(page.texts(), ['现在可以开始裁决。']);
+  assert.deepEqual(page.texts(), ['可以开始裁决。']);
 });
 
 test('an answer that belongs to a task the user has left is dropped', async () => {

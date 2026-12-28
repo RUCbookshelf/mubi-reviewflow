@@ -393,7 +393,7 @@ test('a workspace without the page: nothing of the arbitration page reads the sc
   /* The fifth word (made effective by someone else while the page was open) came with
      the peer suite; the narrowing still holds the own four views. */
   assert.deepEqual({...source.statusLabels}, {pending: '待裁决', include: '已裁决·纳入',
-    exclude: '已裁决·排除', finalized: '已生效', decided: '已裁决', draft:'desk.draft', peer: '已由他人生效'});
+    exclude: '已裁决·排除', finalized: '已生效', decided: '已裁决', draft:'desk.draft', peer: '其他裁决员已确认生效'});
   assert.deepEqual([...source.statusOptions], ['all', 'pending', 'draft', 'decided'],
     'the status narrowing holds the own four views');
   assert.equal(source.ranked(), false, 'the conflicts keep their import order (judge first, show later)');

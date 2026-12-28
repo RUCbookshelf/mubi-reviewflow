@@ -348,7 +348,7 @@ const progressSentences = page => page.evaluate(keys => keys.map(key => T(key)),
     await firstJob(cancel, user.token);          // the server has the files: cancelling only stops watching
     await tab.locator('#importBusyCancel').click();
     await waitQuiet(tab, 'the overlay goes away', 15000);
-    const notice = (await toasts(tab)).find(text => text.startsWith('已停止查看进度。导入在服务器上继续进行'));
+    const notice = (await toasts(tab)).find(text => text.startsWith('已停止查看进度。服务器将继续导入'));
     assert.ok(notice, JSON.stringify(await toasts(tab)));
     const [job] = await recentJobs(cancel, user.token);
     assert.equal(job.status, 'running', 'the import was not stopped on the server');
@@ -389,7 +389,7 @@ const progressSentences = page => page.evaluate(keys => keys.map(key => T(key)),
     const deleted = await http(`/api/tasks/${doomed}`, { method: 'DELETE', token: user.token });
     assert.equal(deleted.status, 200, deleted.text.slice(0, 200));
     await waitQuiet(tab, 'the overlay goes away', 15000);
-    await waitFor(tab, () => window.__toasts.includes('任务被删除时这次导入停了，没有导入任何文献。'),
+    await waitFor(tab, () => window.__toasts.includes('任务已删除，本次导入已中止，未导入任何文献。'),
       'the sentence of the deleted task', { timeout: 15000 });
     assert.ok(!(await toasts(tab)).some(text => text.includes('导入失败')), JSON.stringify(await toasts(tab)));
     await shot(tab, 'import-background-5-deleted');
@@ -424,11 +424,11 @@ const progressSentences = page => page.evaluate(keys => keys.map(key => T(key)),
       await tab.unroute(match, delay);
     }
     await waitQuiet(tab, 'the old overlay goes away', 15000);
-    await waitFor(tab, () => window.__toasts.includes('任务被删除时这次导入停了，没有导入任何文献。'),
+    await waitFor(tab, () => window.__toasts.includes('任务已删除，本次导入已中止，未导入任何文献。'),
       'the interruption notice after the list refresh', { timeout: 15000 });
     await tab.evaluate(async () => loadTasks());
     const shown = await toasts(tab);
-    assert.equal(shown.filter(text => text === '任务被删除时这次导入停了，没有导入任何文献。').length, 1);
+    assert.equal(shown.filter(text => text === '任务已删除，本次导入已中止，未导入任何文献。').length, 1);
     assert.ok(!shown.some(text => text.includes('导入失败') || text.includes('已停止查看进度')));
     await shot(tab, 'import-background-6-refreshed');
     await pick(tab, live);

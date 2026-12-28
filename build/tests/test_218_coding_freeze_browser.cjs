@@ -119,27 +119,27 @@ const ACCESS = '/coding/review/access';
  * values in the shared store: to the one who may fetch the desk says that the fetch is missing. */
 const SENTENCES = {
   zh: {
-    noRecords: '还没有进入编码阶段的文献。',
-    noCoders: '还没有可核对的编码值：团队里要有角色为“编码员”的成员，并且他们已经在编码页保存过。',
-    notFetched: '还没有取过数：点「取最新编码」。',
+    noRecords: '暂无进入编码阶段的文献。',
+    noCoders: '暂无可核对的编码值。请确认团队中有成员担任「编码员」，且已在编码页保存编码。',
+    notFetched: '尚未获取编码。请点击「获取最新编码」。',
     saved: '已保存核对结果。',
-    pickRequired: '先选一位编码员的值，或者手改。',
-    rationaleRequired: '请先写理由。',
-    staleInputs: '编码员的值在你核对期间更新了。这一格已刷新，请看过新值再保存。',
-    fetched: (updated, unchanged, skipped) => `已取数：${updated} 格有更新，${unchanged} 格没变化，${skipped} 格跳过。`,
+    pickRequired: '请选择一位编码员的编码值，或手动修改。',
+    rationaleRequired: '请填写理由。',
+    staleInputs: '编码员在核对期间更新了编码值。当前单元格已刷新，请核对新值后再保存。',
+    fetched: (updated, unchanged, skipped) => `编码获取完成。已更新 ${updated} 格，${unchanged} 格无变化，已跳过 ${skipped} 格。`,
     range: (from, to, total) => `第 ${from}–${to} 条，共 ${total} 条`,
     title: (title, field, at, of) => `核对：${title} · ${field} 第 ${at} / ${of} 格`,
-    lastResult: value => `上次定下的值：${value}`,
+    lastResult: value => `上次核对结果为 ${value}`,
     adoptReason: '编码员取值一致，直接采纳',
-    adoptAsk: count => `将把 ${count} 个“编码员完全一致”的格子定为核对结果，理由统一写“编码员取值一致，直接采纳”。已核对过的格子不会改动。`,
+    adoptAsk: count => `将采纳 ${count} 个单元格中所有编码员一致的编码值，统一记录理由为“编码员取值一致，直接采纳”。已核对的单元格保持不变。`,
     adoptDone: count => `已采纳 ${count} 格。`,
-    keys: '键盘：Alt+J 下一格 · Alt+K 上一格 · Alt+1…9 用对应编码员的 · Alt+M 手改 · Alt+S 保存并下一格',
-    closeUnsaved: '理由还没保存。现在关掉核对台，这段理由就没了。',
+    keys: '快捷键　Alt+J 下一格 · Alt+K 上一格 · Alt+1…9 采纳对应编码员的值 · Alt+M 手动修改 · Alt+S 保存并转到下一格',
+    closeUnsaved: '理由尚未保存。关闭核对台后，未保存的理由将丢失。',
     freezeCounts: (records, fields, total, inside, outside) =>
-      `共 ${records} 篇 × ${fields} 个字段 = ${total} 格：已有核对结果 ${inside} 格会进这一版；还没有核对结果的 ${outside} 格不进。`,
-    freezeStale: count => `其中 ${count} 格在核对后编码员又改过，这一版记录的是上次的核对结果。`,
+      `共 ${records} 篇文献 × ${fields} 个字段 = ${total} 格。本版将纳入已有核对结果的 ${inside} 格，未核对的 ${outside} 格不计入本版。`,
+    freezeStale: count => `其中 ${count} 格的编码值在核对后有变更，本版仍采用上次核对结果。`,
     freezeDone: (name, version) => `已冻结：${name} · 第 ${version} 版。`,
-    freezeUncertain: '没能确认冻结是否成功。已为你刷新冻结列表：如果新版已经在列表里，就不要再点一次。',
+    freezeUncertain: '暂时无法确认冻结是否成功。冻结列表已刷新，如列表中已有新版本，请勿重复冻结。',
   },
   en: {
     noRecords: 'No reports have reached the coding stage yet.',
@@ -653,8 +653,8 @@ const WORKLIST = 'dialog[aria-labelledby="rf-coding-worklist-title"]';
 /* What the choice of the version says, and what the button of the desk and the shared mode of the
    worklist are called. */
 const CITED_WORDS = {
-  zh: { none: '不引用', cited: '依据的编码冻结', hint: '冻结只作为“当时编码已定稿”的凭证记在这次分析里，不改变计算结果。',
-    newer: number => `这个名字已经有更新的第 ${number} 版。`,
+  zh: { none: '不引用', cited: '引用的编码冻结版本', hint: '本次分析仅将冻结版本记录为编码已定稿的凭证，计算结果不受影响。',
+    newer: number => `该名称下已有更新版本（第 ${number} 版）。`,
     option: (name, version, when) => `${name} · 第 ${version} 版 · ${when}`,
     openDesk: '打开核对台', shared: '团队编码核对（需权限）' },
   en: { none: 'None', cited: 'Coding freeze cited',
@@ -1300,7 +1300,7 @@ async function onRun(browser) {
       const desk = await openDesk(read);
       note('the desk for the owner who is not an adjudicator', desk);
       assert.equal(desk.noticeHidden, false, 'the sentence for the owner is shown');
-      assert.equal(desk.notice, '你是任务负责人，可以查看核对进度和冻结记录；写核对结果、冻结需要“裁决员”角色。');
+      assert.equal(desk.notice, '任务负责人可查看核对进度和冻结记录。保存核对结果或冻结版本需要「裁决员」角色。');
       assert.equal(desk.readOnly, true);
       assert.equal(desk.title, '编码核对台', 'the title of the desk is not marked');
       await shot(read, 'coding-review-5b-desk-owner-readonly');
@@ -1385,13 +1385,13 @@ async function onRun(browser) {
       assert.equal(desk.coders, '', 'no coder is named before anything was fetched');
       assert.equal(await listCount(page), 50, 'a page of the list holds fifty records');
       assert.equal(await rangeText(page), SENTENCES.zh.range(1, 50, CODED_COUNT));
-      assert.deepEqual(await tableText(page), [['Study design', '没人填'], ['Sample size（people）', '没人填'], ['Population', '没人填']],
+      assert.deepEqual(await tableText(page), [['Study design', '尚无人填写'], ['Sample size（people）', '尚无人填写'], ['Population', '尚无人填写']],
         'without the coders the table has the field and the state only');
       assert.equal(await page.locator(DESK + ' .rf-coding-review-tools .hint').textContent(), '', 'no moment of a fetch yet');
       await shot(page, 'coding-review-11a-not-fetched-zh');
       await quiet(page);
       await page.locator(DESK + ' #rf-coding-review-fetch').click();
-      const said = await waitStatus(page, '已取数|取数没完成', 'the fetch is done');
+      const said = await waitStatus(page, '编码获取完成|获取编码未完成', 'the fetch is done');
       note('the line after the fetch', said);
       assert.equal(said, SENTENCES.zh.fetched(8, 0, 0), 'four cells of two coders were brought');
       assert.match(await page.locator(DESK + ' .rf-coding-review-tools .hint').textContent(), /^数据截至 \d\d:\d\d$/, 'the moment of the fetch');
@@ -1416,8 +1416,8 @@ async function onRun(browser) {
       await page.waitForTimeout(300);
       assert.deepEqual(await tableText(page), [
         ['Study design', ...order.map(name => (name === coders[0].username ? 'RCT' : 'Cohort')), '有分歧'],
-        ['Sample size（people）', '120', '120', '还没核对'],
-        ['Population', 'Adults, Children', 'Adults, Children', '还没核对'],
+        ['Sample size（people）', '120', '120', '尚未核对'],
+        ['Population', 'Adults, Children', 'Adults, Children', '尚未核对'],
       ]);
       assert.deepEqual(await page.locator(DESK + ' .rf-coding-review-table thead th').allTextContents(), ['字段', ...order, '状态']);
       await shot(page, 'coding-review-11b-fetched-zh');
@@ -1425,7 +1425,7 @@ async function onRun(browser) {
 
     await check('the filter of the state and the pages of the list ask the server for what is shown', async () => {
       const filter = page.locator(DESK + ' .rf-coding-review-filters select').first();
-      assert.deepEqual(await filter.locator('option').allTextContents(), ['全部状态', '有分歧', '核对后编码员又改了', '还没核对', '字段改过，需重核', '没人填', '已核对']);
+      assert.deepEqual(await filter.locator('option').allTextContents(), ['全部状态', '有分歧', '编码员在核对后修改了编码', '尚未核对', '字段已变更，需重新核对', '尚无人填写', '已核对']);
       await quiet(page);
       await filter.selectOption('disagreement');
       await listHas(page, 1);
@@ -1444,8 +1444,8 @@ async function onRun(browser) {
       assert.equal(await listCount(page), 5, 'the last page holds what is left');
       assert.ok(sentTo(page, '/coding/review/cells?').some(request => request.path.endsWith('offset=50&limit=50')),
         'the next page is asked for by its offset');
-      assert.deepEqual(await tableText(page), [['Study design', '没填', '没填', '没人填'], ['Sample size（people）', '没填', '没填', '没人填'],
-        ['Population', '没填', '没填', '没人填']], 'a record nobody coded yet');
+      assert.deepEqual(await tableText(page), [['Study design', '未填写', '未填写', '尚无人填写'], ['Sample size（people）', '未填写', '未填写', '尚无人填写'],
+        ['Population', '未填写', '未填写', '尚无人填写']], 'a record nobody coded yet');
       await shot(page, 'coding-review-12b-page-two-zh');
       await pager.first().click();
       await listRangeIs(page, SENTENCES.zh.range(1, 50, 55));
@@ -1459,19 +1459,19 @@ async function onRun(browser) {
       assert.equal(await page.locator(DESK + ' .rf-coding-review-detail-head').textContent(), title);
       await cellButton(page, 'Study design').click();
       assert.equal(await page.locator(AREA + ' h4').textContent(), SENTENCES.zh.title(title, 'Study design', 1, 3));
-      assert.equal(await page.locator(AREA + ' textarea').getAttribute('placeholder'), '写清楚为什么这样定');
-      assert.equal(await action(page, '仍然用上次的核对结果').count(), 0, 'nothing to keep before any review');
+      assert.equal(await page.locator(AREA + ' textarea').getAttribute('placeholder'), '请说明选用该值的理由');
+      assert.equal(await action(page, '沿用上次核对结果').count(), 0, 'nothing to keep before any review');
       await shot(page, 'coding-review-13a-cell-to-review-zh');
-      await action(page, '保存这一格').click();
+      await action(page, '保存当前单元格').click();
       assert.equal(await statusText(page), SENTENCES.zh.pickRequired);
       /* The radio of the second coder as the desk lists them. */
       await page.locator(AREA + ' input[type="radio"]').nth(1).check();
-      await action(page, '保存这一格').click();
+      await action(page, '保存当前单元格').click();
       assert.equal(await statusText(page), SENTENCES.zh.rationaleRequired);
       assert.equal(sentTo(page, '/coding/consensus').length, 0, 'nothing went out without a reason');
       const reason = 'The second coder read the methods section more closely';
       await page.locator(AREA + ' textarea').fill(reason);
-      await action(page, '保存这一格').click();
+      await action(page, '保存当前单元格').click();
       assert.equal(await waitStatus(page, '已保存核对结果'), SENTENCES.zh.saved);
       const [saved] = sentTo(page, '/coding/consensus');
       note('what the page sent to save the cell', saved);
@@ -1493,7 +1493,7 @@ async function onRun(browser) {
       await page.locator(AREA + ' input[type="radio"][value="manual"]').check();
       await page.locator(AREA + ' input[type="number"]').fill('125');
       await page.locator(AREA + ' textarea').fill('Counted again from the flow diagram');
-      await action(page, '保存并下一格').click();
+      await action(page, '保存并转到下一格').click();
       assert.equal(await waitStatus(page, '已保存核对结果'), SENTENCES.zh.saved);
       const sent = sentTo(page, '/coding/consensus').at(-1);
       assert.deepEqual(sent.body, { item_key: coded.keys[0], field_key: String(coded.ids[owner.username]['Sample size']),
@@ -1518,7 +1518,7 @@ async function onRun(browser) {
       await coded.saveValue(coders[0], second, 'Study design', 'RCT');
       await coded.fetchCells([second]);
       await quiet(page);
-      await action(page, '保存这一格').click();
+      await action(page, '保存当前单元格').click();
       assert.equal(await waitStatus(page, '核对期间更新了'), SENTENCES.zh.staleInputs);
       assert.equal(await page.locator(AREA + ' textarea').inputValue(), 'A reason that must survive the refresh', 'what was typed stays');
       assert.equal(await page.locator(AREA + ' input[type="radio"]:checked').count(), 0, 'the record picked is taken back: it is no longer the latest one');
@@ -1528,7 +1528,7 @@ async function onRun(browser) {
       await shot(page, 'coding-review-15a-refused-while-reviewing-zh');
       /* The new value was seen: the second coder\'s is taken. */
       await page.locator(AREA + ' input[type="radio"]').nth(1).check();
-      await action(page, '保存这一格').click();
+      await action(page, '保存当前单元格').click();
       assert.equal(await waitStatus(page, '已保存核对结果'), SENTENCES.zh.saved);
       assert.equal(sentTo(page, '/coding/consensus').length, 4);
       assert.equal(await rowStatus(page, 'Study design'), '已核对');
@@ -1541,20 +1541,20 @@ async function onRun(browser) {
       assert.equal(await rowStatus(page, 'Study design'), '已核对', 'nothing is known of the change before the fetch');
       await quiet(page);
       await page.locator(DESK + ' #rf-coding-review-fetch').click();
-      const said = await waitStatus(page, '已取数', 'the second fetch is done');
+      const said = await waitStatus(page, '编码获取完成', 'the second fetch is done');
       note('the line after the second fetch', said);
-      assert.match(said, /^已取数：1 格有更新，\d+ 格没变化，0 格跳过。$/);
-      assert.equal(await rowStatus(page, 'Study design'), '核对后编码员又改了', 'the cell is marked as changed after its review');
+      assert.match(said, /^编码获取完成。已更新 1 格，\d+ 格无变化，已跳过 0 格。$/);
+      assert.equal(await rowStatus(page, 'Study design'), '编码员在核对后修改了编码', 'the cell is marked as changed after its review');
       await cellButton(page, 'Study design').click();
-      assert.equal(await action(page, '仍然用上次的核对结果').count(), 1, 'the result of the last review can be kept');
+      assert.equal(await action(page, '沿用上次核对结果').count(), 1, 'the result of the last review can be kept');
       await shot(page, 'coding-review-16a-stale-keep-previous-zh');
-      await action(page, '仍然用上次的核对结果').click();
+      await action(page, '沿用上次核对结果').click();
       assert.equal(await waitStatus(page, '已保存核对结果'), SENTENCES.zh.saved);
       const kept = sentTo(page, '/coding/consensus').at(-1);
       assert.equal(kept.body.value, 'Cohort');
       assert.equal(kept.body.rationale, 'The second coder read the methods section more closely');
       assert.equal(await rowStatus(page, 'Study design'), '已核对');
-      assert.equal(await action(page, '仍然用上次的核对结果').count(), 0, 'nothing to keep once it is reviewed');
+      assert.equal(await action(page, '沿用上次核对结果').count(), 0, 'nothing to keep once it is reviewed');
       await shot(page, 'coding-review-16b-kept-zh');
       await closeDesk(page);
     });
@@ -1609,9 +1609,9 @@ async function onRun(browser) {
       const first = await cards.first().textContent();
       assert.ok(first.includes('Study design') && first.includes('Case report') && first.includes('Cohort') && first.includes('已核对'), first);
       await shot(phone, 'coding-review-18a-phone-cards-390');
-      await cards.nth(2).getByRole('button', { name: '核对这一格' }).click();
+      await cards.nth(2).getByRole('button', { name: '核对当前单元格' }).click();
       assert.equal(await phone.locator(AREA + ' h4').textContent(), SENTENCES.zh.title(coded.titles[0], 'Population', 3, 3));
-      assert.equal(await action(phone, '保存这一格').isVisible(), true, 'the review area is there, below the cards');
+      assert.equal(await action(phone, '保存当前单元格').isVisible(), true, 'the review area is there, below the cards');
       const box = await phone.locator(AREA).boundingBox();
       assert.ok(box.x >= -0.5 && box.x + box.width <= 390.5, 'the review area is as wide as the window, not wider: ' + JSON.stringify(box));
       await shot(phone, 'coding-review-18b-phone-review-390');
@@ -1697,12 +1697,12 @@ async function onRun(browser) {
       await openDesk(page);
       const filter = page.locator(DESK + ' .rf-coding-review-filters select').first();
       await filter.selectOption('disagreement');
-      assert.equal(await waitStatus(page, '当前筛选下没有文献', 'nothing is left to disagree on'), '当前筛选下没有文献。');
+      assert.equal(await waitStatus(page, '没有符合当前筛选条件的文献', 'nothing is left to disagree on'), '没有符合当前筛选条件的文献。');
       assert.equal(await page.locator(DESK + ' .rf-coding-review-list-pane .rf-coding-review-pager').isHidden(), true, 'no pager row under a filter that shows nothing');
       await quiet(page);
       const before = sentTo(page, '/coding/review/cells?').length;
       await page.locator(DESK + ' #rf-coding-review-fetch').click();
-      await waitStatus(page, '已取数|取数没完成', 'the fetch under a filter is done');
+      await waitStatus(page, '编码获取完成|获取编码未完成', 'the fetch under a filter is done');
       assert.deepEqual(sentTo(page, '/coding/review/cells?').slice(before).map(request => request.path.replace(/^.*\?/, '')),
         ['offset=0&limit=50&status=disagreement'], 'the list under its filter again: the keys do not come from the cells');
       assert.deepEqual(sentTo(page, '/coding/review/keys').map(request => request.path), [coded.base + '/coding/review/keys'],
@@ -1733,20 +1733,20 @@ async function onRun(browser) {
       pages.push(page);
       await codingPage(page, coded);
       await openDesk(page);
-      assert.equal(await page.locator(DESK + ' #rf-coding-review-adopt').textContent(), '把全部一致的格子定为核对结果');
+      assert.equal(await page.locator(DESK + ' #rf-coding-review-adopt').textContent(), '批量采纳一致的编码值');
       await quiet(page);
       await page.locator(DESK + ' #rf-coding-review-fetch').click();
-      await waitStatus(page, '已取数', 'the fetch is done');
+      await waitStatus(page, '编码获取完成', 'the fetch is done');
       await quiet(page);
       await page.locator(DESK + ' #rf-coding-review-adopt').click();
       /* Six cells alike, the population of the first report, and two cells of the report the coders
          differ on in another cell; the cleared cell and the differing cell are left alone. */
       await questionIs(page, 'zh', SENTENCES.zh.adoptAsk(9));
-      assert.deepEqual(await page.locator(ASK + ' .rf-coding-review-actions button').allTextContents(), ['取消', '把全部一致的格子定为核对结果']);
+      assert.deepEqual(await page.locator(ASK + ' .rf-coding-review-actions button').allTextContents(), ['取消', '批量采纳一致的编码值']);
       assert.equal(sentTo(page, '/coding/consensus/batch').length, 0, 'nothing is written before the answer');
       await shot(page, 'coding-review-21a-take-all-question-zh');
       await page.locator(ASK + ' .rf-coding-review-actions button').last().click();
-      assert.equal(await waitStatus(page, '已采纳|一键采纳没做完|没有可一键采纳', 'the taking is done'), SENTENCES.zh.adoptDone(9));
+      assert.equal(await waitStatus(page, '已采纳|批量采纳未完成|暂无可批量采纳', 'the taking is done'), SENTENCES.zh.adoptDone(9));
       await gone(page, ASK, 'the question is gone');
       const [batch] = sentTo(page, '/coding/consensus/batch');
       note('what the page sent to take the cells', batch);
@@ -1787,7 +1787,7 @@ async function onRun(browser) {
       /* Nothing alike is left: asking again says so. */
       await quiet(page);
       await page.locator(DESK + ' #rf-coding-review-adopt').click();
-      assert.equal(await waitStatus(page, '没有可一键采纳', 'nothing is left to take'), '没有可一键采纳的格子。');
+      assert.equal(await waitStatus(page, '暂无可批量采纳', 'nothing is left to take'), '暂无可批量采纳的编码值。');
       await closeDesk(page);
       assert.deepEqual(page.pageErrors, [], page.pageErrors.join('\n'));
     });
@@ -1805,7 +1805,7 @@ async function onRun(browser) {
       assert.equal(await page.locator(DESK + ' .rf-coding-review-foot .hint').textContent(), SENTENCES.zh.keys, 'the keys are told under the desk');
       await quiet(page);
       await page.locator(DESK + ' #rf-coding-review-fetch').click();
-      await waitStatus(page, '已取数', 'the fetch is done');
+      await waitStatus(page, '编码获取完成', 'the fetch is done');
       assert.equal(await page.evaluate(() => document.activeElement?.id), 'rf-coding-review-fetch', 'the focus comes back to the button that started the fetch');
       /* The order of the keyboard from the title: the close button, the fetch, the taking of cells. */
       const order = [];
@@ -1875,24 +1875,24 @@ async function onRun(browser) {
       await openDesk(page);
       await quiet(page);
       await page.locator(DESK + ' #rf-coding-review-fetch').click();
-      await waitStatus(page, '已取数', 'the fetch is done');
+      await waitStatus(page, '编码获取完成', 'the fetch is done');
       const latest = await must(coded.base + '/coding/review/latest-consensus', { token: owner.token });
       const reviewed = latest.total_cells;
       note('the latest review results as the server answers them', { reviewed, stale: latest.cells.filter(cell => cell.is_stale).length });
       assert.ok(reviewed > 7, 'cells were reviewed before: ' + reviewed);
       assert.equal(latest.cells.filter(cell => cell.is_stale).length, 1, 'one reviewed cell was changed by a coder since');
-      assert.equal(await page.locator(DESK + ' #rf-coding-review-freeze').textContent(), '冻结一版…');
+      assert.equal(await page.locator(DESK + ' #rf-coding-review-freeze').textContent(), '冻结当前版本…');
       const counted = await openFreeze(page);
       note('what the freeze dialog says', await page.locator(FREEZE).textContent());
       assert.equal(counted, SENTENCES.zh.freezeCounts(CODED_COUNT, 3, CODED_COUNT * 3, reviewed, CODED_COUNT * 3 - reviewed));
       assert.equal(await page.locator(FREEZE + ' p[role="note"]').isVisible(), true, 'the warning is shown');
       assert.equal(await page.locator(FREEZE + ' p[role="note"]').textContent(), SENTENCES.zh.freezeStale(1));
-      assert.equal(await page.locator(FREEZE + ' p').nth(3).textContent(), '冻结后不能修改、不能删除。');
+      assert.equal(await page.locator(FREEZE + ' p').nth(3).textContent(), '冻结后无法修改或删除。');
       assert.equal(await page.evaluate(() => document.activeElement?.id), 'rf-coding-review-freeze-name', 'the focus is in the box of the name');
       await shot(page, 'coding-review-23a-freeze-dialog-zh');
       /* Without a name nothing is written. */
       await page.locator(FREEZE + ' #rf-coding-review-freeze-send').click();
-      assert.equal(await page.locator(FREEZE + ' p[role="status"]').textContent(), '请先给这一版起个名字。');
+      assert.equal(await page.locator(FREEZE + ' p[role="status"]').textContent(), '请输入版本名称。');
       assert.equal(sentTo(page, '/coding/freezes').filter(request => request.method === 'POST').length, 0, 'nothing is written without a name');
       await page.locator(FREEZE + ' #rf-coding-review-freeze-name').fill('First pass');
       await page.locator(FREEZE + ' #rf-coding-review-freeze-send').click();
@@ -1997,7 +1997,7 @@ async function onRun(browser) {
       const filter = phone.locator(DESK + ' .rf-coding-review-filters select').first();
       /* The state no cell is in, whatever the checks before wrote. */
       await filter.selectOption('revision_mismatch');
-      assert.equal(await waitStatus(phone, '当前筛选下没有文献', 'nothing under the filter'), '当前筛选下没有文献。');
+      assert.equal(await waitStatus(phone, '没有符合当前筛选条件的文献', 'nothing under the filter'), '没有符合当前筛选条件的文献。');
       assert.equal(await phone.locator(DESK + ' .rf-coding-review-picker').isHidden(), true, 'no picker when the filter shows nothing');
       await filter.selectOption('');
       await phone.locator(DESK + ' .rf-coding-review-picker').waitFor({ state: 'visible', timeout: 12000 });
@@ -2097,7 +2097,7 @@ function keysLine(selector) {
       await listRangeIs(page, SENTENCES.zh.range(1, some, some));
       /* Nothing found. */
       await box.fill('no such title anywhere');
-      assert.equal(await waitStatus(page, '当前筛选下没有文献', 'nothing found'), '当前筛选下没有文献。');
+      assert.equal(await waitStatus(page, '没有符合当前筛选条件的文献', 'nothing found'), '没有符合当前筛选条件的文献。');
       assert.equal(await page.locator(DESK + ' .rf-coding-review-list-pane .rf-coding-review-pager').isHidden(), true, 'no pager row');
       assert.equal(await listCount(page), 0);
       await shot(page, 'coding-review-27b-search-nothing-zh');
@@ -2107,7 +2107,7 @@ function keysLine(selector) {
       await listRangeIs(page, SENTENCES.zh.range(1, again, again));
       await quiet(page);
       await page.locator(DESK + ' #rf-coding-review-fetch').click();
-      await waitStatus(page, '已取数', 'the fetch is done');
+      await waitStatus(page, '编码获取完成', 'the fetch is done');
       assert.ok(sentTo(page, '/coding/review/cells?').at(-1).path.endsWith('&q=report+1'), 'the list is read again as it is searched');
       assert.equal(await box.inputValue(), 'report 1', 'the box keeps its words');
       assert.equal(await rangeText(page), SENTENCES.zh.range(1, again, again));
@@ -2259,7 +2259,7 @@ function keysLine(selector) {
       assert.match(await page.locator(RECORDS + ' .rf-coding-review-picker .hint').textContent(), /^第 \d+ \/ \d+ 篇$/);
       let cells = await tableTexts(page, '.rf-coding-review-version');
       note('the cells of the report in the third version', cells);
-      assert.deepEqual(cells[0], ['字段', '定下的值', '理由']);
+      assert.deepEqual(cells[0], ['字段', '核对结果', '理由']);
       assert.ok(cells.some(row => row[0] === 'Sample size' && row[1] === '121' && row[2] === 'Counted again.'),
         'the changed cell with its value and its reason: ' + JSON.stringify(cells));
       await shot(page, 'coding-review-31b-version-zh');
@@ -2274,24 +2274,24 @@ function keysLine(selector) {
       await page.locator(RECORDS + ' .rf-coding-review-actions button').nth(2).click();
       await versionStated(page, 'First pass · 第 3 版');
       await page.locator(RECORDS + ' #rf-coding-review-compare').click();
-      await compareShown(page, '改了');
-      assert.equal(await page.locator(RECORDS + ' h3').textContent(), '和另一版对比');
-      assert.deepEqual((await page.locator(RECORDS + ' .rf-coding-review-filters label > span').allTextContents()).map(text => text.trim()), ['旧的一版', '新的一版']);
+      await compareShown(page, '已修改');
+      assert.equal(await page.locator(RECORDS + ' h3').textContent(), '与其他版本对比');
+      assert.deepEqual((await page.locator(RECORDS + ' .rf-coding-review-filters label > span').allTextContents()).map(text => text.trim()), ['旧版本', '新版本']);
       assert.equal(await page.locator(RECORDS + ' .rf-coding-review-filters select').nth(0).locator('option:checked').textContent(), 'First pass · 第 2 版');
       assert.equal(await page.locator(RECORDS + ' .rf-coding-review-filters select').nth(1).locator('option:checked').textContent(), 'First pass · 第 3 版');
       assert.equal(await page.locator(RECORDS + ' .rf-coding-review-records-view:not([hidden]) > p:not(.hint)').textContent(),
-        `没变 ${third.n_records - 1} 格 · 改了 1 格 · 新增 0 格 · 去掉 0 格`);
+        `未变更 ${third.n_records - 1} 格 · 已修改 1 格 · 新增 0 格 · 已移除 0 格`);
       const differences = await tableTexts(page, '.rf-coding-review-diff');
       note('the differences', differences);
       assert.deepEqual(differences, [['种类', '文献 · 字段', '旧值', '', '新值', '理由'],
-        ['改了', `${title} · Sample size`, was, '→', '121', 'Counted again.']], 'a head names the columns, then the difference');
+        ['已修改', `${title} · Sample size`, was, '→', '121', 'Counted again.']], 'a head names the columns, then the difference');
       await shot(page, 'coding-review-31c-compare-zh');
       /* Another version on the earlier side: compared again with it. */
       await page.locator(RECORDS + ' .rf-coding-review-filters select').nth(0).selectOption({ label: 'Final cut · 第 1 版' });
       await noteShown(page);
-      assert.equal(await page.locator(RECORDS + ' p[role="note"]').textContent(), '两版内容完全一样。');
+      assert.equal(await page.locator(RECORDS + ' p[role="note"]').textContent(), '两个版本的内容完全一致。');
       assert.equal(await page.locator(RECORDS + ' .rf-coding-review-records-view:not([hidden]) > p:not(.hint)').textContent(),
-        `没变 ${third.n_records} 格 · 改了 0 格 · 新增 0 格 · 去掉 0 格`);
+        `未变更 ${third.n_records} 格 · 已修改 0 格 · 新增 0 格 · 已移除 0 格`);
       assert.equal(await page.locator(RECORDS + ' .rf-coding-review-diff tr').count(), 0);
       await closeRecords(page);
       assert.equal(await page.locator(DESK + '[open]').count(), 1, 'the desk stays open under it');
@@ -2413,7 +2413,7 @@ function keysLine(selector) {
       await inside('the version');
       await shot(phone, 'coding-review-34b-version-phone-390');
       await phone.locator(RECORDS + ' #rf-coding-review-compare').click();
-      await compareShown(phone, '改了');
+      await compareShown(phone, '已修改');
       await inside('the comparison');
       assert.equal(await phone.locator(RECORDS + ' .rf-coding-review-diff tbody tr').count(), 1);
       await shot(phone, 'coding-review-34c-compare-phone-390');

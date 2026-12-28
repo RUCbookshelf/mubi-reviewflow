@@ -49,15 +49,15 @@ const CELLS = (total, coders) => ({coders, total, offset: 0, limit: 50, paused: 
 const NAMED = [{rater_id: '12', name: '张三'}, {rater_id: '15', name: '李四'}];
 const SOURCES = [{id: 'src-a', name: 'Imported in March', active: true, reserved: false},
   {id: 'src-b', name: 'Old import', active: false, reserved: false}];
-const OWNER_NOTICE = '你是任务负责人，可以查看核对进度和冻结记录；写核对结果、冻结需要“裁决员”角色。';
-const NO_CODERS = '还没有可核对的编码值：团队里要有角色为“编码员”的成员，并且他们已经在编码页保存过。';
-const NO_RECORDS = '还没有进入编码阶段的文献。';
-const NOT_FETCHED = '还没有取过数：点「取最新编码」。';
-const NO_ACCESS = '现在打不开核对台：需要“裁决员”角色，或者是任务的负责人。';
-const PICK_REQUIRED = '先选一位编码员的值，或者手改。';
+const OWNER_NOTICE = '任务负责人可查看核对进度和冻结记录。保存核对结果或冻结版本需要「裁决员」角色。';
+const NO_CODERS = '暂无可核对的编码值。请确认团队中有成员担任「编码员」，且已在编码页保存编码。';
+const NO_RECORDS = '暂无进入编码阶段的文献。';
+const NOT_FETCHED = '尚未获取编码。请点击「获取最新编码」。';
+const NO_ACCESS = '仅裁决员和任务负责人可打开编码核对台。';
+const PICK_REQUIRED = '请选择一位编码员的编码值，或手动修改。';
 const SAVED = '已保存核对结果。';
-const STALE_INPUTS = '编码员的值在你核对期间更新了。这一格已刷新，请看过新值再保存。';
-const fetched = (updated, unchanged, skipped) => `已取数：${updated} 格有更新，${unchanged} 格没变化，${skipped} 格跳过。`;
+const STALE_INPUTS = '编码员在核对期间更新了编码值。当前单元格已刷新，请核对新值后再保存。';
+const fetched = (updated, unchanged, skipped) => `编码获取完成。已更新 ${updated} 格，${unchanged} 格无变化，已跳过 ${skipped} 格。`;
 
 /* A cell and a record of the coding queue, as GET …/coding/review/cells answers them: the
    latest record of every coder (with the moment it was saved, in UTC), and the result of the
@@ -672,7 +672,7 @@ test('while the desk is loading, the sentence says so; when the page cannot be r
   await enter(page);
   await page.click(page.entry);
   assert.equal(page.dialog.open, true, 'the desk is not left closed by a failed read');
-  assert.equal(page.status.textContent, '没能读取核对台的数据：共享库读不出来。');
+  assert.equal(page.status.textContent, '无法读取核对台数据（共享库读不出来。）。');
   assert.equal(page.coders.textContent, '', 'no coder is named when nothing was read');
   assert.equal(page.list.children.length, 0, 'the list stays empty');
 });
@@ -707,7 +707,7 @@ test('the desk says what is empty: no report in the coding stage (said once, wha
   await none.change(none.statusFilter, 'revision_mismatch');
   none.answers.cells = PAGE_OF([]);
   await none.change(none.statusFilter, 'stale');
-  assert.equal(none.status.textContent, '当前筛选下没有文献。');
+  assert.equal(none.status.textContent, '没有符合当前筛选条件的文献。');
 });
 
 test('a coder whose account cannot be found is named as a member who left, not by a bare number and not by someone else', async () => {
@@ -747,7 +747,7 @@ test('a role taken away after the button appeared is honoured when the desk is o
   await other.click(other.entry);
   assert.equal(other.dialog.open, false);
   assert.equal(other.entry.hidden, false);
-  assert.deepEqual(other.toasts, [['没能读取核对台的数据：服务器没有回答', 'warn']]);
+  assert.deepEqual(other.toasts, [['无法读取核对台数据（服务器没有回答）。', 'warn']]);
 });
 
 test('closing and opening again at once goes right: the word of the first closing does not call off the second opening', async () => {
@@ -877,7 +877,7 @@ test('narrower than 900 pixels the dialog fills the window: the rule is in the s
 /* ---------- the list of the records ---------- */
 test('the list names every record with its state, says the range of the page, and turns the pages by asking for the next fifty', async () => {
   const page = await openDesk({cells: shelf(120)});
-  assert.deepEqual(texts(page.list), Array.from({length: 50}, (_, index) => `Report K${index + 1} · 没人填`));
+  assert.deepEqual(texts(page.list), Array.from({length: 50}, (_, index) => `Report K${index + 1} · 尚无人填写`));
   assert.deepEqual(plain(page.list.children.map(line => line.children[0].children[0].attrs['data-status'])), Array(50).fill('not_started'));
   assert.equal(page.list.children[0].attrs['aria-current'], 'true', 'the record on screen is the current one');
   assert.equal(page.list.children[1].attrs['aria-current'], undefined, 'and only that one');
@@ -889,7 +889,7 @@ test('the list names every record with its state, says the range of the page, an
   /* The next page: asked for by its offset; the first record of it is the one on screen. */
   await page.click(page.nextPage);
   assert.equal(page.calls.at(-1), '/api/tasks/T1/coding/review/cells?offset=50&limit=50');
-  assert.deepEqual(texts(page.list).slice(0, 1), ['Report K51 · 没人填']);
+  assert.deepEqual(texts(page.list).slice(0, 1), ['Report K51 · 尚无人填写']);
   assert.equal(page.range.textContent, '第 51–100 条，共 120 条');
   assert.equal(page.detailHead.textContent, 'Report K51');
   await page.click(page.nextPage);
@@ -907,7 +907,7 @@ test('the list names every record with its state, says the range of the page, an
 
 test('the filter of the state offers every state of a cell and asks the server with it; so does the filter of the source with the source', async () => {
   const page = await openDesk({cells: shelf(120)});
-  assert.deepEqual(texts(page.statusFilter), ['全部状态', '有分歧', '核对后编码员又改了', '还没核对', '字段改过，需重核', '没人填', '已核对']);
+  assert.deepEqual(texts(page.statusFilter), ['全部状态', '有分歧', '编码员在核对后修改了编码', '尚未核对', '字段已变更，需重新核对', '尚无人填写', '已核对']);
   assert.equal(page.statusFilter.value, '', 'every state is shown at first');
   await page.change(page.statusFilter, 'disagreement');
   assert.equal(page.calls.at(-1), '/api/tasks/T1/coding/review/cells?offset=0&limit=50&status=disagreement');
@@ -936,29 +936,29 @@ test('the record on screen is a table: the field, a column for every coder with 
   const rows = tableRows(page);
   assert.deepEqual(texts(head), ['字段', '张三', '李四', '状态'], 'the column of every coder, under the field');
   assert.deepEqual(texts(rows[0]), ['Study design', 'RCT', 'Cohort', '有分歧']);
-  assert.deepEqual(texts(rows[1]), ['Sample size（人）', '120', '没填', '还没核对'], 'the one who did not save this cell shows it as not filled');
+  assert.deepEqual(texts(rows[1]), ['Sample size（人）', '120', '未填写', '尚未核对'], 'the one who did not save this cell shows it as not filled');
   /* A reviewed cell says its result under the row, with the reason; a cell nobody filled says nothing more. */
   assert.deepEqual(texts(rows[2]), ['Notes', 'ok', 'ok', '已核对']);
   assert.equal(rows[3].children[0].attrs.colspan, '4', 'the note goes under the whole row');
-  assert.equal(rows[3].textContent, '上次定下的值：ok');
-  assert.deepEqual(texts(rows[4]), ['Later', '没填', '没填', '没人填']);
+  assert.equal(rows[3].textContent, '上次核对结果为 ok');
+  assert.deepEqual(texts(rows[4]), ['Later', '未填写', '未填写', '尚无人填写']);
   assert.equal(tableRows(page).length, 5, 'the empty cell has no note of its own');
   /* The field whose definition changed cannot be reviewed before the next fetch. */
   const changed = await openDesk({cells: PAGE_OF([ITEM('K9', [FIELD('design', {status: 'revision_mismatch',
     raters: [SEEN(12, 601, 'RCT')]})])])});
   await pickCell(changed, 0);
   assert.equal(changed.review.textContent, '核对：Report K9 · DESIGN 第 1 / 1 格编码员保存的值' +
-    `张三：RCT（${momentOf('2026-12-14T01:02:00Z')}）字段改过：先点「取最新编码」，再核对这一格。`);
-  assert.equal(changed.grid.textContent, '字段张三李四状态DESIGNRCT没填字段改过，需重核字段改过：先点「取最新编码」，再核对这一格。');
+    `张三：RCT（${momentOf('2026-12-14T01:02:00Z')}）字段已变更。请先点击「获取最新编码」，再核对当前单元格。`);
+  assert.equal(changed.grid.textContent, '字段张三李四状态DESIGNRCT未填写字段已变更，需重新核对字段已变更。请先点击「获取最新编码」，再核对当前单元格。');
 });
 
 test('before a cell is picked the area says so; a record without any field says that the owner set up none', async () => {
   const page = await openDesk();
-  assert.equal(page.review.textContent, '点一个格子开始核对。');
+  assert.equal(page.review.textContent, '请选择一个单元格开始核对。');
   await pickCell(page, 0);
   assert.equal(page.review.children[0].textContent, '核对：Report K1 · Study design 第 1 / 4 格');
   const bare = await openDesk({cells: PAGE_OF([ITEM('K1', [])])});
-  assert.equal(bare.grid.textContent, '负责人还没有设置编码字段。');
+  assert.equal(bare.grid.textContent, '任务负责人尚未设置编码字段。');
   assert.equal(bare.review.textContent, '');
 });
 
@@ -966,7 +966,7 @@ test('narrower than 700 pixels every field is a card with its own button; betwee
   const page = await openDesk({width: 800});
   assert.equal(page.listPane.hidden, true, 'no list in a narrow window');
   assert.equal(page.pickerPane.hidden, false);
-  assert.deepEqual(texts(page.picker), ['Report K1 · 有分歧', 'Report K2 · 没人填']);
+  assert.deepEqual(texts(page.picker), ['Report K1 · 有分歧', 'Report K2 · 尚无人填写']);
   assert.equal(page.picker.value, 'K1');
   assert.equal(page.position.textContent, '第 1 / 2 篇');
   assert.equal(page.previousRecord.disabled, true);
@@ -981,9 +981,9 @@ test('narrower than 700 pixels every field is a card with its own button; betwee
   await page.resize(390);
   const cards = page.grid.children;
   assert.equal(cards.length, 4);
-  assert.equal(cards[0].textContent, 'Study design有分歧张三RCT李四Cohort核对这一格');
-  assert.equal(cards[2].textContent, 'Notes已核对张三ok李四ok上次定下的值：ok核对这一格');
-  await page.click(buttonNamed(cards[1], '核对这一格'));
+  assert.equal(cards[0].textContent, 'Study design有分歧张三RCT李四Cohort核对当前单元格');
+  assert.equal(cards[2].textContent, 'Notes已核对张三ok李四ok上次核对结果为 ok核对当前单元格');
+  await page.click(buttonNamed(cards[1], '核对当前单元格'));
   assert.equal(page.review.children[0].textContent, '核对：Report K1 · Sample size 第 2 / 4 格');
   await page.resize(1280);
   assert.equal(page.listPane.hidden, false, 'wide again, the list is back');
@@ -1009,7 +1009,7 @@ test('fetching asks for the keys of the whole queue once, then sends them a hund
       skipped_members: batch === 1 ? [{rater_id: '15', reason: 'library_unavailable'}] : [],
       cleared: batch === 1 ? [{item_key: 'K1', field_key: 'f1'}] : []};
   }});
-  assert.equal(page.fetchButton.textContent, '取最新编码');
+  assert.equal(page.fetchButton.textContent, '获取最新编码');
   assert.equal(page.fetchButton.disabled, false);
   assert.equal(page.fetchedAt.textContent, '', 'nothing was fetched from this page yet');
   await page.click(page.fetchButton);
@@ -1027,11 +1027,11 @@ test('fetching asks for the keys of the whole queue once, then sends them a hund
   assert.notEqual(sent[0].requestId, sent[1].requestId, 'every request has its own number');
   assert.match(sent[0].requestId, /^req-\d+$/, 'the number is the one the page made');
   /* The counts are added over the requests; the members left out are named. */
-  assert.equal(page.status.textContent, fetched(3, 30, 1) + ' 1 位成员的编码没有取到（他们的角色没有配置好，或者他们的文献库现在读不了）。');
+  assert.equal(page.status.textContent, fetched(3, 30, 1) + ' 未能获取 1 位成员的编码。可能是成员角色配置有误，或暂时无法读取其文献库。');
   assert.match(page.fetchedAt.textContent, /^数据截至 \d\d:\d\d$/);
   assert.equal(page.calls.at(-1), '/api/tasks/T1/coding/review/cells?offset=0&limit=50', 'the page is read again after the fetch');
   /* A cell a coder cleared since is marked, as long as this page remembers the task. */
-  assert.equal(all(page.grid, child => child.classList.contains('rf-coding-review-note') && child.textContent === '编码员后来清空了这一格').length, 1,
+  assert.equal(all(page.grid, child => child.classList.contains('rf-coding-review-note') && child.textContent === '编码员已清空此单元格').length, 1,
     'the cleared cell of the record on screen is marked');
   /* Fetching again: the keys are asked for again, and the requests get new numbers. */
   const first = sent[0].requestId;
@@ -1054,7 +1054,7 @@ test('while the fetch runs the line says how far it is and the button cannot be 
   page.hold.snapshot = request => request.body.item_keys.length === 20 ? new Promise(resolve => { release = resolve; }) : null;
   page.press(page.fetchButton);
   await flush();
-  assert.equal(page.status.textContent, '正在取数（100 / 120）…', 'the records done so far, of all of them');
+  assert.equal(page.status.textContent, '正在获取编码（100 / 120）…', 'the records done so far, of all of them');
   assert.equal(page.fetchButton.disabled, true);
   await page.click(page.fetchButton);
   assert.equal(page.sent('snapshot').length, 2, 'the click while it runs asked for nothing');
@@ -1071,7 +1071,7 @@ test('a fetch that stopped is sent on where it stopped: the request that failed 
     return attempts === 2 ? new Error('网络断了') : null;
   }}});
   await page.click(page.fetchButton);
-  assert.equal(page.status.textContent, '取数没完成：网络断了。再试一次不会重复写入。');
+  assert.equal(page.status.textContent, '获取编码未完成（网络断了）。重试不会重复写入。');
   const firstRun = page.sent('snapshot');
   assert.deepEqual(plain(firstRun.map(request => request.body.item_keys.length)), [100, 100], 'it stopped at the second request');
   assert.equal(page.fetchButton.disabled, false, 'it can be asked again');
@@ -1102,7 +1102,7 @@ test('a refusal while the desk is open makes it read-only: the controls that wri
   await pickCell(page, 0);
   assert.equal(radios(page).length, 0);
   assert.equal(rationaleBox(page), null);
-  assert.equal(hasButton(page.review, '保存这一格'), false);
+  assert.equal(hasButton(page.review, '保存当前单元格'), false);
 });
 
 /* ---------- reviewing one cell ---------- */
@@ -1110,11 +1110,11 @@ test('picking a cell shows what the coders saved, each with its moment, and the 
   const page = await openDesk();
   await pickCell(page, 2);
   assert.equal(page.review.textContent, '核对：Report K1 · Notes 第 3 / 4 格编码员保存的值' +
-    `张三：ok（${momentOf('2026-12-14T01:02:00Z')}）李四：ok（${momentOf('2026-12-14T01:02:00Z')}）上次定下的值：ok理由: Both wrote the same.` +
-    ' 用张三的: ok 用李四的: ok 手改 理由（必填）保存这一格保存并下一格');
+    `张三：ok（${momentOf('2026-12-14T01:02:00Z')}）李四：ok（${momentOf('2026-12-14T01:02:00Z')}）上次核对结果为 ok理由: Both wrote the same.` +
+    ' 采纳 张三 的编码值: ok 采纳 李四 的编码值: ok 手动修改 理由（必填）保存当前单元格保存并转到下一格');
   /* The value of a list is read with commas. */
   assert.equal(page.desk.valueText(['a', 'b']), 'a, b');
-  assert.equal(page.desk.valueText([]), '没填');
+  assert.equal(page.desk.valueText([]), '未填写');
   assert.equal(page.desk.valueText(0), '0', 'zero is a value');
   assert.deepEqual([page.desk.needsReview(FIELD('x', {status: 'pending_review', raters: [SEEN(12, 1, 'a')]})),
     page.desk.needsReview(FIELD('x', {status: 'consensus', raters: [SEEN(12, 1, 'a')]})),
@@ -1126,19 +1126,19 @@ test('saving sends exactly what the server takes: the cell, the value picked, th
   const page = await openDesk();
   await pickCell(page, 0);
   /* Nothing is picked (two coders, two values): asked to pick first. */
-  await page.click(buttonNamed(page.review, '保存这一格'));
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
   assert.equal(page.status.textContent, PICK_REQUIRED);
   assert.equal(page.sent('consensus').length, 0);
   await page.change(radios(page)[1], undefined);
   /* The reason is required: a blank one is no reason. */
-  await page.click(buttonNamed(page.review, '保存这一格'));
-  assert.equal(page.status.textContent, '请先写理由。');
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
+  assert.equal(page.status.textContent, '请填写理由。');
   await page.type(rationaleBox(page), '   ');
-  await page.click(buttonNamed(page.review, '保存这一格'));
-  assert.equal(page.status.textContent, '请先写理由。');
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
+  assert.equal(page.status.textContent, '请填写理由。');
   assert.equal(page.sent('consensus').length, 0, 'nothing went out for a missing reason');
   await page.type(rationaleBox(page), ' 李四 读得更细 ');
-  await page.click(buttonNamed(page.review, '保存这一格'));
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
   const [sent] = page.sent('consensus');
   assert.equal(sent.path, '/api/tasks/T1/coding/consensus');
   assert.equal(sent.method, 'POST');
@@ -1159,10 +1159,10 @@ test('the value typed by hand is the one saved, in the form of its field: a choi
   await page.type(rationaleBox(page), 'Neither fits');
   const choice = find(page.review, child => child.tag === 'select');
   assert.deepEqual(texts(choice), ['', 'RCT', 'Cohort', 'Case report']);
-  await page.click(buttonNamed(page.review, '保存这一格'));
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
   assert.equal(page.status.textContent, PICK_REQUIRED, 'nothing typed is nothing picked');
   await page.change(choice, 'Case report');
-  await page.click(buttonNamed(page.review, '保存这一格'));
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
   assert.equal(page.sent('consensus').at(-1).body.value, 'Case report');
   /* Several choices: the boxes that are ticked, as a list. */
   const several = await openDesk({cells: PAGE_OF([ITEM('K4', [FIELD('tags', {dtype: 'choice', multi_select: true,
@@ -1175,19 +1175,19 @@ test('the value typed by hand is the one saved, in the form of its field: a choi
   boxes[1].checked = true;
   boxes[1].dispatchEvent({type: 'change'});
   await flush();
-  await several.click(buttonNamed(several.review, '保存这一格'));
+  await several.click(buttonNamed(several.review, '保存当前单元格'));
   assert.deepEqual(plain(several.sent('consensus')[0].body.value), ['b'], 'the one coder\'s value is not what is saved once a value is typed');
   const number = await openDesk({cells: PAGE_OF([ITEM('K5', [FIELD('size', {dtype: 'numeric', unit: '人', status: 'pending_review',
     raters: [SEEN(12, 801, 120)]})])])});
   await pickCell(number, 0);
   await number.type(rationaleBox(number), 'The coder counted');
-  await number.click(buttonNamed(number.review, '保存这一格'));
+  await number.click(buttonNamed(number.review, '保存当前单元格'));
   assert.equal(number.sent('consensus').at(-1).body.value, 120, 'the only coder\'s value is the one taken unless a value is typed');
   await number.change(radios(number).at(-1), undefined);
   await number.type(rationaleBox(number), 'Counted again');
   const counted = find(number.review, child => child.tag === 'input' && child.attrs.type === 'number');
   await number.type(counted, '3.5');
-  await number.click(buttonNamed(number.review, '保存这一格'));
+  await number.click(buttonNamed(number.review, '保存当前单元格'));
   assert.equal(number.sent('consensus').at(-1).body.value, 3.5, 'a number goes out as a number');
   await number.change(radios(number).at(-1), undefined);
   const text = await openDesk({cells: PAGE_OF([ITEM('K6', [FIELD('note', {status: 'pending_review', raters: [SEEN(12, 901, 'x'), SEEN(15, 902, 'y')]})])])});
@@ -1196,7 +1196,7 @@ test('the value typed by hand is the one saved, in the form of its field: a choi
   const box = find(text.review, child => child.tag === 'input' && child.attrs.type === 'text');
   await text.type(box, '  own words  ');
   await text.type(rationaleBox(text), 'r');
-  await text.click(buttonNamed(text.review, '保存这一格'));
+  await text.click(buttonNamed(text.review, '保存当前单元格'));
   assert.equal(text.sent('consensus')[0].body.value, 'own words', 'typed text is trimmed');
 });
 
@@ -1206,20 +1206,20 @@ test('"save and go to the next cell" saves, then shows the next cell that waits 
   await pickCell(page, 0);
   await page.change(radios(page)[0], undefined);
   await page.type(rationaleBox(page), 'r1');
-  await page.click(buttonNamed(page.review, '保存并下一格'));
+  await page.click(buttonNamed(page.review, '保存并转到下一格'));
   assert.equal(page.status.textContent, SAVED);
   assert.equal(page.review.children[0].textContent, '核对：Report K1 · Sample size 第 2 / 4 格',
     'the second cell waits for a review; the third is reviewed already, the fourth empty');
   assert.equal(rationaleBox(page).value, '', 'the reason starts empty for the next cell');
   await page.type(rationaleBox(page), 'r2');
-  await page.click(buttonNamed(page.review, '保存并下一格'));
+  await page.click(buttonNamed(page.review, '保存并转到下一格'));
   assert.equal(page.review.children[0].textContent, '核对：Report K2 · Size two 第 2 / 2 格', 'then the next record of the page');
   assert.equal(page.detailHead.textContent, 'Report K2');
   assert.equal(page.sent('consensus').length, 2);
   assert.deepEqual(plain(page.sent('consensus')[1].body.rater_record_ids), [503], 'with the numbers of the records seen');
   /* "Save" alone stays on the cell. */
   await page.type(rationaleBox(page), 'r3');
-  await page.click(buttonNamed(page.review, '保存这一格'));
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
   assert.equal(page.sent('consensus').length, 3);
   assert.equal(page.review.children[0].textContent, '核对：Report K2 · Size two 第 2 / 2 格');
 });
@@ -1237,7 +1237,7 @@ test('when a coder changed the value while the cell was reviewed, the cell is re
     FIELD('design', {name: 'Study design', dtype: 'choice', options: ['RCT', 'Cohort', 'Case report'], status: 'disagreement',
       raters: [SEEN(12, 511, 'Case report'), SEEN(15, 502, 'Cohort')]}),
   ], {status: 'disagreement'}), DESK.items[1]]);
-  await page.click(buttonNamed(page.review, '保存这一格'));
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
   assert.equal(page.sent('consensus').length, 1, 'the refused save is not sent again by itself');
   assert.equal(page.status.textContent, STALE_INPUTS);
   assert.equal(rationaleBox(page).value, 'RCT it is', 'the reason stays');
@@ -1245,7 +1245,7 @@ test('when a coder changed the value while the cell was reviewed, the cell is re
   assert.ok(page.review.textContent.includes('张三：Case report（'), 'the new value is shown');
   /* The next attempt is a new request. */
   await page.change(radios(page)[0], undefined);
-  await page.click(buttonNamed(page.review, '保存这一格'));
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
   assert.equal(page.sent('consensus').length, 2);
   assert.notEqual(page.sent('consensus')[1].requestId, page.sent('consensus')[0].requestId);
   assert.deepEqual(plain(page.sent('consensus')[1].body.rater_record_ids), [511, 502]);
@@ -1256,7 +1256,7 @@ test('when a coder changed the value while the cell was reviewed, the cell is re
   const choice = find(manual.review, child => child.tag === 'select');
   await manual.change(choice, 'Case report');
   await manual.type(rationaleBox(manual), 'typed');
-  await manual.click(buttonNamed(manual.review, '保存这一格'));
+  await manual.click(buttonNamed(manual.review, '保存当前单元格'));
   assert.equal(manual.status.textContent, STALE_INPUTS);
   assert.equal(radios(manual).at(-1).checked, true, 'what was typed is still what will be saved');
   assert.equal(find(manual.review, child => child.tag === 'select').value, 'Case report');
@@ -1267,10 +1267,10 @@ test('a save that did not go through for another reason is named, and sending it
   const page = await openDesk({failures: {consensus: () => { attempts += 1; return attempts === 1 ? new Error('网络断了') : null; }}});
   await pickCell(page, 1);
   await page.type(rationaleBox(page), 'counted');
-  await page.click(buttonNamed(page.review, '保存这一格'));
-  assert.equal(page.status.textContent, '没能保存核对结果：网络断了');
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
+  assert.equal(page.status.textContent, '无法保存核对结果（网络断了）。');
   assert.equal(page.sent('consensus').length, 1);
-  await page.click(buttonNamed(page.review, '保存这一格'));
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
   assert.equal(page.sent('consensus').length, 2);
   assert.equal(page.sent('consensus')[1].requestId, page.sent('consensus')[0].requestId, 'the same content goes out with the same number');
   assert.equal(page.status.textContent, SAVED);
@@ -1286,8 +1286,8 @@ test('for a cell the coders changed after its review, the result of that review 
       consensus: RESULT('ok', 'Both the same.', [604, 605])}),
   ], {status: 'stale'})])});
   await pickCell(page, 0);
-  assert.equal(hasButton(page.review, '仍然用上次的核对结果'), true);
-  await page.click(buttonNamed(page.review, '仍然用上次的核对结果'));
+  assert.equal(hasButton(page.review, '沿用上次核对结果'), true);
+  await page.click(buttonNamed(page.review, '沿用上次核对结果'));
   const [sent] = page.sent('consensus');
   assert.deepEqual(plain(sent.body), {item_key: 'K1', field_key: 'design', value: 'RCT', source: {page: 'coding_review'},
     rationale: 'The first one was right.', rater_record_ids: [601, 602]}, 'the latest records are cited, not the old ones');
@@ -1297,16 +1297,16 @@ test('for a cell the coders changed after its review, the result of that review 
      after that, then its note). */
   await pickCell(page, 2);
   assert.equal(page.review.children[0].textContent, '核对：Report K1 · SIZE 第 2 / 3 格');
-  assert.equal(hasButton(page.review, '仍然用上次的核对结果'), false);
+  assert.equal(hasButton(page.review, '沿用上次核对结果'), false);
   await pickCell(page, 3);
   assert.equal(page.review.children[0].textContent, '核对：Report K1 · NOTES 第 3 / 3 格');
-  assert.equal(hasButton(page.review, '仍然用上次的核对结果'), false, 'a reviewed cell the coders did not change has nothing to keep');
+  assert.equal(hasButton(page.review, '沿用上次核对结果'), false, 'a reviewed cell the coders did not change has nothing to keep');
 });
 
 test('the one who may only read sees the cells and what the coders saved, and none of the controls that write', async () => {
   const page = await openDesk({verdict: OWNER});
   assert.equal(page.fetchButton.hidden, true);
-  assert.equal(page.fetchButton.textContent, '取最新编码', 'the button keeps its name for when it is shown');
+  assert.equal(page.fetchButton.textContent, '获取最新编码', 'the button keeps its name for when it is shown');
   await pickCell(page, 0);
   assert.ok(page.review.textContent.includes('李四：Cohort'), 'the values are shown');
   assert.equal(radios(page).length, 0);
@@ -1361,7 +1361,7 @@ test('a save whose answer comes after the task changed reads nothing of the new 
   await page.type(rationaleBox(page), 'counted');
   let release;
   page.hold.consensus = () => new Promise(resolve => { release = resolve; });
-  page.click(buttonNamed(page.review, '保存这一格'));
+  page.click(buttonNamed(page.review, '保存当前单元格'));
   await flush();
   assert.equal(page.sent('consensus').length, 1);
   page.S.task = {task_id: 'T2'};
@@ -1380,7 +1380,7 @@ test('a save whose answer comes after the task changed reads nothing of the new 
   await page.click(page.entry);
   await pickCell(page, 1);
   await page.type(rationaleBox(page), 'counted');
-  await page.click(buttonNamed(page.review, '保存这一格'));
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
   assert.equal(page.sent('consensus').length, 2);
   assert.notEqual(page.sent('consensus')[1].requestId, page.sent('consensus')[0].requestId, 'the number of the attempt that never came back is not used again');
 });
@@ -1454,11 +1454,11 @@ const rows = total => (request, path) => {
   return {...PAGE_OF(items, total, offset), limit};
 };
 const cellTitle = page => page.review.children[0].textContent;
-const ADOPT_ASK = '将把 {0} 个“编码员完全一致”的格子定为核对结果，理由统一写“编码员取值一致，直接采纳”。已核对过的格子不会改动。';
-const ADOPT_YES = '把全部一致的格子定为核对结果';
-const FREEZE_COUNTS = '共 55 篇 × 4 个字段 = 220 格：已有核对结果 3 格会进这一版；还没有核对结果的 217 格不进。';
-const FREEZE_STALE = '其中 1 格在核对后编码员又改过，这一版记录的是上次的核对结果。';
-const FREEZE_UNCERTAIN = '没能确认冻结是否成功。已为你刷新冻结列表：如果新版已经在列表里，就不要再点一次。';
+const ADOPT_ASK = '将采纳 {0} 个单元格中所有编码员一致的编码值，统一记录理由为“编码员取值一致，直接采纳”。已核对的单元格保持不变。';
+const ADOPT_YES = '批量采纳一致的编码值';
+const FREEZE_COUNTS = '共 55 篇文献 × 4 个字段 = 220 格。本版将纳入已有核对结果的 3 格，未核对的 217 格不计入本版。';
+const FREEZE_STALE = '其中 1 格的编码值在核对后有变更，本版仍采用上次核对结果。';
+const FREEZE_UNCERTAIN = '暂时无法确认冻结是否成功。冻结列表已刷新，如列表中已有新版本，请勿重复冻结。';
 /* The desk with three reviewed cells (one of them changed by the coders since) on 55 records. */
 const frozenQueue = () => (request, path) => {
   const query = new URL('http://desk' + path).searchParams;
@@ -1613,7 +1613,7 @@ test('a request that is refused stops the taking there: the progress was told, t
   assert.equal(page.fetchButton.disabled, true, 'and so does the fetch');
   release();
   await flush();
-  assert.equal(page.status.textContent, '一键采纳没做完：A coder changed a cell。再点一次只采纳剩下的格子。 已采纳 500 格。');
+  assert.equal(page.status.textContent, '批量采纳未完成（A coder changed a cell）。重试时仅处理剩余单元格。 已采纳 500 格。');
   assert.equal(page.adoptButton.disabled, false);
   assert.equal(page.sent('cells').at(-1).path, '/api/tasks/T1/coding/review/cells?offset=0&limit=50', 'the list is read again after the refusal');
   /* Asking again reads the cells anew: the 500 that were written are reviewed now. */
@@ -1628,7 +1628,7 @@ test('when nothing can be taken it says so, asks nothing and writes nothing', as
   const page = await openDesk();
   await page.click(page.adoptButton);
   assert.equal(page.askDialog.open, false);
-  assert.equal(page.status.textContent, '没有可一键采纳的格子。');
+  assert.equal(page.status.textContent, '暂无可批量采纳的编码值。');
   assert.deepEqual(page.sent('batch'), []);
 });
 
@@ -1683,10 +1683,10 @@ test('when a fetch stopped half way, the desk says so when it is opened again, a
   const page = await openDesk({cells: shelf(250)});
   page.failures.snapshot = request => request.body.item_keys[0] === 'K101' ? Object.assign(new Error('Busy.'), {status: 503}) : null;
   await page.click(page.fetchButton);
-  assert.equal(page.status.textContent, '取数没完成：Busy.。再试一次不会重复写入。');
+  assert.equal(page.status.textContent, '获取编码未完成（Busy.）。重试不会重复写入。');
   await page.click(page.close);
   await page.click(page.entry);
-  assert.equal(page.status.textContent, '上一次取数没取完，点「取最新编码」接着取。');
+  assert.equal(page.status.textContent, '上次未能获取全部编码。点击「获取最新编码」继续。');
   page.failures.snapshot = null;
   await page.click(page.fetchButton);
   assert.equal(page.sent('cells').length, 3, 'the queue is not read again: the page of the list, three times (opened twice, once more when it is done)');
@@ -1697,7 +1697,7 @@ test('when a fetch stopped half way, the desk says so when it is opened again, a
   assert.notEqual(sent[3].requestId, sent[2].requestId, 'the batch after it has its own');
   assert.equal(page.status.textContent, fetched(0, 0, 0), 'the result counts the batches of both runs, as the job kept them');
   assert.equal(page.active(), page.fetchButton, 'the focus comes back to the button that started the fetch');
-  assert.doesNotMatch(page.status.textContent, /上一次取数没取完/, 'and the sentence of the fetch that stopped is gone');
+  assert.doesNotMatch(page.status.textContent, /上次未能获取全部编码/, 'and the sentence of the fetch that stopped is gone');
 });
 
 test('the keys of the desk are told under it, and no other shortcut of the page sits on Alt and the same letter or figure', () => {
@@ -1712,7 +1712,7 @@ test('the keys of the desk are told under it, and no other shortcut of the page 
 
 test('the keys of the desk are told under it, and they work from the dialog only with Alt held down', async () => {
   const page = await openDesk();
-  assert.equal(page.keysHint.textContent, '键盘：Alt+J 下一格 · Alt+K 上一格 · Alt+1…9 用对应编码员的 · Alt+M 手改 · Alt+S 保存并下一格');
+  assert.equal(page.keysHint.textContent, '快捷键　Alt+J 下一格 · Alt+K 上一格 · Alt+1…9 采纳对应编码员的值 · Alt+M 手动修改 · Alt+S 保存并转到下一格');
   assert.equal(page.active(), page.title, 'the focus is on the title when the desk opens');
   await pickCell(page, 0);
   await page.type(rationaleBox(page), 'keep');
@@ -1800,7 +1800,7 @@ test('Alt and the number of a coder picks that coder’s value; Alt+M picks the 
   await page.key(page.dialog, '9');
   assert.deepEqual(radios(page).map(control => control.checked), [false, true, false], 'there is no ninth coder: nothing changes');
   await page.type(rationaleBox(page), 'second coder it is');
-  await page.click(buttonNamed(page.review, '保存这一格'));
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
   assert.equal(page.sent('consensus')[0].body.value, 'Cohort', 'the value that was picked by key is the one saved');
   assert.equal(radios(page).length, 3, 'the cell stays on screen, reviewed');
   await page.key(page.dialog, 'm');
@@ -1810,7 +1810,7 @@ test('Alt and the number of a coder picks that coder’s value; Alt+M picks the 
   assert.equal(page.active(), box, 'the focus is in it');
   await page.type(box, 'Cohort');
   await page.type(rationaleBox(page), 'typed by hand');
-  await page.click(buttonNamed(page.review, '保存这一格'));
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
   assert.equal(page.sent('consensus')[1].body.value, 'Cohort', 'what was typed in the box is saved');
 });
 
@@ -1828,7 +1828,7 @@ test('Alt+S saves the cell and goes to the next one, and the focus lands on its 
   assert.equal(page.active(), radios(page)[0], 'the focus is on the first choice of the new cell');
   assert.equal(radios(page)[0].checked, true, 'the one coder’s value is the choice there');
   await page.type(rationaleBox(page), 'one coder');
-  await page.click(buttonNamed(page.review, '保存这一格'));
+  await page.click(buttonNamed(page.review, '保存当前单元格'));
   assert.equal(page.sent('consensus').length, 2);
   assert.equal(cellTitle(page), '核对：Report K1 · Sample size 第 2 / 4 格', 'a plain save stays on the cell');
   assert.equal(page.active(), radios(page)[0], 'and leaves the focus on its first choice, not on the button that was pressed');
@@ -1858,8 +1858,8 @@ test('Esc with a reason typed asks before the desk closes; without a reason it c
   assert.equal(page.escape(page.dialog).prevented, true, 'something typed: Esc is held back');
   await flush();
   assert.equal(page.askDialog.open, true);
-  assert.equal(page.askText.textContent, '理由还没保存。现在关掉核对台，这段理由就没了。');
-  assert.equal(page.askYes.textContent, '不保存，关掉');
+  assert.equal(page.askText.textContent, '理由尚未保存。关闭核对台后，未保存的理由将丢失。');
+  assert.equal(page.askYes.textContent, '放弃保存并关闭');
   await page.click(page.askNo);
   assert.equal(page.dialog.open, true, 'declining keeps the desk and what was typed');
   assert.equal(rationaleBox(page).value, 'not yet');
@@ -1915,7 +1915,7 @@ function versionList(rows) {
 
 test('the freeze dialog opens from the desk: it asks for the counts, says what goes into the version and what does not, warns about the cells coders changed since, and wants a name', async () => {
   const page = await openDesk({cells: frozenQueue(), latest: () => ({total_cells: 3, cells: REVIEWED})});
-  assert.equal(page.freezeButton.textContent, '冻结一版…');
+  assert.equal(page.freezeButton.textContent, '冻结当前版本…');
   await page.click(page.freezeButton);
   assert.equal(page.freezeDialog.open, true);
   assert.equal(page.sent('latest')[0].path, '/api/tasks/T1/coding/review/latest-consensus');
@@ -1924,15 +1924,15 @@ test('the freeze dialog opens from the desk: it asks for the counts, says what g
   assert.equal(page.freezeCounts.textContent, FREEZE_COUNTS);
   assert.equal(page.freezeWarning.hidden, false);
   assert.equal(page.freezeWarning.textContent, FREEZE_STALE);
-  assert.equal(page.freezeDialog.children[6].textContent, '冻结后不能修改、不能删除。');
-  assert.equal(page.freezeDialog.children[3].textContent, '同一个名字再冻一次，就是这个名字的新一版。');
+  assert.equal(page.freezeDialog.children[6].textContent, '冻结后无法修改或删除。');
+  assert.equal(page.freezeDialog.children[3].textContent, '使用相同名称再次冻结时，系统会在该名称下创建新版本。');
   assert.equal(page.freezeSend.textContent, '冻结');
   assert.equal(page.freezeSend.disabled, false);
   assert.equal(page.freezeStatus.textContent, '');
   assert.equal(page.freezeName.value, '');
   assert.equal(page.active(), page.freezeName, 'the focus is in the box of the name');
   await page.click(page.freezeSend);
-  assert.equal(page.freezeStatus.textContent, '请先给这一版起个名字。');
+  assert.equal(page.freezeStatus.textContent, '请输入版本名称。');
   assert.deepEqual(page.sent('freeze'), [], 'nothing is written without a name');
 });
 
@@ -1957,7 +1957,7 @@ test('without any review result nothing can be frozen; with more cells than a ve
   const none = await openDesk({latest: () => ({total_cells: 0, cells: []})});
   await none.click(none.freezeButton);
   assert.equal(none.freezeSend.disabled, true);
-  assert.equal(none.freezeStatus.textContent, '还没有任何核对结果，不能冻结。');
+  assert.equal(none.freezeStatus.textContent, '暂无核对结果，无法冻结。');
   await none.click(none.freezeSend);
   assert.deepEqual(none.sent('freeze'), []);
   const many = await openDesk({latest: () => ({total_cells: 10001, cells: []})});
@@ -2101,7 +2101,7 @@ test('a refusal of the freeze is told in the dialog and nothing more is read; a 
   await page.type(page.freezeName, 'Again');
   await page.click(page.freezeSend);
   assert.equal(page.freezeDialog.open, true);
-  assert.equal(page.freezeStatus.textContent, '冻结没成功：Name already used by a version that is open.');
+  assert.equal(page.freezeStatus.textContent, '冻结失败（Name already used by a version that is open.）。');
   assert.equal(page.sent('freezes').length, 1, 'the list of the versions is not read again for a refusal');
   assert.equal(page.freezeSend.disabled, false);
   const refused = await openDesk({latest: () => ({total_cells: 1, cells: [REVIEWED[0]]}),
@@ -2125,7 +2125,7 @@ test('Esc and the buttons do not close the freeze dialog while the version is be
   let release = null;
   page.hold.freeze = () => new Promise(resolve => { release = resolve; });
   await page.click(page.freezeSend);
-  assert.equal(page.freezeSend.textContent, '正在冻结，请不要关闭窗口。');
+  assert.equal(page.freezeSend.textContent, '正在冻结，请勿关闭窗口。');
   assert.equal(page.freezeSend.disabled, true);
   assert.equal(page.freezeDialog.children[0].children[1].disabled, true, 'the close button waits');
   assert.equal(page.escape(page.freezeDialog).prevented, true, 'Esc is held back while the request is on its way');
@@ -2207,7 +2207,7 @@ test('nothing found says so under the filters and shows no pager; the box keeps 
   const page = await openDesk({cells: searched});
   await page.type(page.searchBox, 'nothing like this');
   await pause(360);
-  assert.equal(page.status.textContent, '当前筛选下没有文献。', 'not "no report reached the coding stage": the words are what filters here');
+  assert.equal(page.status.textContent, '没有符合当前筛选条件的文献。', 'not "no report reached the coding stage": the words are what filters here');
   assert.equal(page.list.children.length, 0);
   assert.equal(page.listPane.children[1].hidden, true, 'no pager row');
   const box = page.searchBox;
@@ -2377,14 +2377,14 @@ test('a task without frozen versions says so, and a list that cannot be read say
   const page = await openDesk({freezes: () => ({freezes: [], total: 0})});
   await page.click(page.recordsButton);
   assert.equal(page.recordsTable.children.length, 1, 'the head of the list alone, without a row');
-  assert.equal(page.recordsStatus.textContent, '还没有冻结过。');
+  assert.equal(page.recordsStatus.textContent, '暂无冻结记录。');
   const failed = await openDesk({failures: {freezes: new Error('The store is busy')}});
   await failed.click(failed.recordsButton);
   assert.equal(failed.recordsDialog.open, true, 'the dialog stays open');
-  assert.equal(failed.recordsStatus.textContent, '没能读取核对台的数据：The store is busy');
+  assert.equal(failed.recordsStatus.textContent, '无法读取核对台数据（The store is busy）。');
   const refused = await openDesk({failures: {freezes: Object.assign(new Error('Task access denied.'), {status: 403})}});
   await refused.click(refused.recordsButton);
-  assert.equal(refused.recordsStatus.textContent, '现在打不开核对台：需要“裁决员”角色，或者是任务的负责人。');
+  assert.equal(refused.recordsStatus.textContent, '仅裁决员和任务负责人可打开编码核对台。');
 });
 
 test('a version opens from its row: who froze it and when, how big it is and its checksum; then one report at a time with the value and the reason of every cell, a field renamed since with its old name in brackets; and the ways to the version before it and after it', async () => {
@@ -2400,7 +2400,7 @@ test('a version opens from its row: who froze it and when, how big it is and its
   assert.equal(page.recordsTitle.textContent, '冻结详情');
   assert.equal(page.versionHead.textContent, ['Draft · 第 1 版', 'Boss 冻结', momentOf(FIRST.created_at), '2 篇 · 3 个字段 · 4 格', '校验码 111111…'].join(' · '));
   assert.equal(page.versionHead.title, FIRST.content_sha256, 'the whole checksum is at hand');
-  assert.deepEqual(texts(headRow(page.versionTable)), ['字段', '定下的值', '理由']);
+  assert.deepEqual(texts(headRow(page.versionTable)), ['字段', '核对结果', '理由']);
   assert.equal(page.versionReportTitle.textContent, 'Report K1', 'the title of the report, from the queue');
   assert.deepEqual(texts(page.versionPicker), ['Report K1', 'Report K2']);
   assert.equal(page.versionPosition.textContent, '第 1 / 2 篇');
@@ -2408,7 +2408,7 @@ test('a version opens from its row: who froze it and when, how big it is and its
   assert.equal(page.nextReport.disabled, false);
   assert.deepEqual(texts(versionRows(page)[0]), ['Study design', 'Cohort', 'Both wrote the same.']);
   assert.deepEqual(texts(versionRows(page)[1]), ['Arm', 'Treatment', 'Per protocol.'], 'a field the queue no longer has is named as it was frozen');
-  assert.deepEqual(texts(versionRows(page)[2]), ['Sample size（冻结时叫“Sample”）', '120', 'Counted.'], 'a field renamed since carries its name of now and the one it had when frozen');
+  assert.deepEqual(texts(versionRows(page)[2]), ['Sample size（冻结时的名称为“Sample”）', '120', 'Counted.'], 'a field renamed since carries its name of now and the one it had when frozen');
   await page.click(page.nextReport);
   assert.equal(page.versionReportTitle.textContent, 'Report K2');
   assert.equal(page.versionPicker.value, 'K2');
@@ -2428,7 +2428,7 @@ test('a version opens from its row: who froze it and when, how big it is and its
   assert.equal(page.previousVersion.hidden, false);
   assert.equal(page.nextVersion.hidden, true);
   assert.equal(page.versionPickerRow.hidden, true, 'one report only: no picker');
-  assert.equal(page.compareButton.textContent, '和另一版对比');
+  assert.equal(page.compareButton.textContent, '与其他版本对比');
   assert.equal(page.compareButton.disabled, false, 'two versions at least: the comparison can open');
 });
 
@@ -2466,23 +2466,23 @@ test('the version on screen is compared with the one before it under the same na
   await page.click(page.compareButton);
   assert.deepEqual(page.sent('compare').map(request => request.path), ['/api/tasks/T1/coding/freezes/compare?base=1&head=3'],
     'the earlier side is the version before it under the same name');
-  assert.equal(page.recordsTitle.textContent, '和另一版对比');
+  assert.equal(page.recordsTitle.textContent, '与其他版本对比');
   assert.equal(page.versionView.hidden, true);
   assert.equal(page.compareView.hidden, false);
-  assert.equal(page.compareBaseWrap.children[0].textContent, '旧的一版');
-  assert.equal(page.compareHeadWrap.children[0].textContent, '新的一版');
+  assert.equal(page.compareBaseWrap.children[0].textContent, '旧版本');
+  assert.equal(page.compareHeadWrap.children[0].textContent, '新版本');
   assert.equal(page.compareBase.value, '1');
   assert.equal(page.compareHead.value, '3');
   assert.deepEqual(texts(page.compareBase), ['Draft · 第 1 版', 'Draft · 第 2 版', 'Final · 第 1 版'], 'every version can be chosen, oldest first');
   assert.deepEqual(texts(page.compareHead), ['Draft · 第 1 版', 'Draft · 第 2 版', 'Final · 第 1 版']);
-  assert.equal(page.compareSummary.textContent, '没变 8 格 · 改了 2 格 · 新增 1 格 · 去掉 1 格');
+  assert.equal(page.compareSummary.textContent, '未变更 8 格 · 已修改 2 格 · 新增 1 格 · 已移除 1 格');
   assert.equal(page.compareNotice.hidden, true);
   assert.equal(page.compareNotice.textContent, '');
-  assert.deepEqual(texts(page.compareKind), ['全部', '改了', '新增', '去掉']);
-  assert.deepEqual(texts(differences(page)[0]), ['改了', 'Report K1 · Study design', 'Cohort', '→', 'RCT', 'Checked again.']);
+  assert.deepEqual(texts(page.compareKind), ['全部', '已修改', '新增', '已移除']);
+  assert.deepEqual(texts(differences(page)[0]), ['已修改', 'Report K1 · Study design', 'Cohort', '→', 'RCT', 'Checked again.']);
   assert.deepEqual(texts(differences(page)[1]), ['新增', 'Report K1 · arm', '—', '→', 'Control', 'New cell.'], 'a field the queue no longer has is named by its key');
-  assert.deepEqual(texts(differences(page)[2]), ['去掉', 'Report K2 · Study design', 'RCT', '→', '—', ''], 'a removed cell has no new value and no reason of its own');
-  assert.deepEqual(texts(differences(page)[3]), ['改了', 'Report K2 · Sample size', '6', '→', '12', 'Counted twice.'], 'the report by its title, the field by its name of now');
+  assert.deepEqual(texts(differences(page)[2]), ['已移除', 'Report K2 · Study design', 'RCT', '→', '—', ''], 'a removed cell has no new value and no reason of its own');
+  assert.deepEqual(texts(differences(page)[3]), ['已修改', 'Report K2 · Sample size', '6', '→', '12', 'Counted twice.'], 'the report by its title, the field by its name of now');
   assert.deepEqual(differenceHead(page), ['种类', '文献 · 字段', '旧值', '', '新值', '理由'],
     'a head names the columns: the kind, the report and the field, the old value, the new one and the reason (the arrow has no name)');
   assert.deepEqual(find(page.compareTable, child => child.tag === 'thead').children[0].children.map(cell => [cell.tag, cell.attrs?.scope ?? null]),
@@ -2511,19 +2511,19 @@ test('the version on screen is compared with the one before it under the same na
   answer = {...COMPARE, base: SIDE(2, 'Final', 1), same_chain: false};
   await page.change(page.compareBase, '2');
   assert.equal(page.sent('compare').at(-1).path, '/api/tasks/T1/coding/freezes/compare?base=2&head=3');
-  assert.equal(page.compareSummary.textContent, '没变 8 格 · 改了 2 格 · 新增 1 格 · 去掉 1 格');
+  assert.equal(page.compareSummary.textContent, '未变更 8 格 · 已修改 2 格 · 新增 1 格 · 已移除 1 格');
   /* The same version on both sides is not compared. */
   await page.change(page.compareBase, '3');
   assert.equal(page.sent('compare').length, 2, 'nothing is asked of two sides that are the same version');
   assert.equal(page.compareSummary.textContent, '');
   assert.equal(differences(page).length, 0, 'nothing is asked of two sides that are the same version');
   assert.equal(page.compareNotice.hidden, false);
-  assert.equal(page.compareNotice.textContent, '两边选的是同一版。');
+  assert.equal(page.compareNotice.textContent, '所选版本相同。');
   /* Two versions that hold the same. */
   answer = {...COMPARE, summary: {unchanged: 12, changed: 0, added: 0, removed: 0}, cells: [], total_changes: 0};
   await page.change(page.compareBase, '1');
-  assert.equal(page.compareSummary.textContent, '没变 12 格 · 改了 0 格 · 新增 0 格 · 去掉 0 格');
-  assert.equal(page.compareNotice.textContent, '两版内容完全一样。');
+  assert.equal(page.compareSummary.textContent, '未变更 12 格 · 已修改 0 格 · 新增 0 格 · 已移除 0 格');
+  assert.equal(page.compareNotice.textContent, '两个版本的内容完全一致。');
   assert.equal(differences(page).length, 0);
   assert.equal(page.comparePager.hidden, true);
   assert.equal(page.compareRange.textContent, '');
@@ -2531,8 +2531,8 @@ test('the version on screen is compared with the one before it under the same na
   const cells = Array.from({length: 2000}, (_, at) => DIFFERENCE('K1', 'f' + at, 'changed', HALF(at, 'One.'), HALF(at + 1, 'Two.')));
   answer = {...COMPARE, summary: {unchanged: 0, changed: 2300, added: 0, removed: 0}, cells, truncated: true, total_changes: 2300};
   await page.change(page.compareBase, '2');
-  assert.equal(page.compareSummary.textContent, '没变 0 格 · 改了 2300 格 · 新增 0 格 · 去掉 0 格');
-  assert.equal(page.compareNotice.textContent, '差异太多，只显示前 2000 条（共 2300 条）。');
+  assert.equal(page.compareSummary.textContent, '未变更 0 格 · 已修改 2300 格 · 新增 0 格 · 已移除 0 格');
+  assert.equal(page.compareNotice.textContent, '差异较多，仅显示前 2000 条（共 2300 条）。');
   assert.equal(differences(page).length, 50);
   assert.equal(page.compareRange.textContent, '第 1–50 条，共 2000 条');
   assert.equal(page.comparePager.hidden, false);
@@ -2540,7 +2540,7 @@ test('the version on screen is compared with the one before it under the same na
   assert.equal(page.compareNext.disabled, false);
   await page.click(page.compareNext);
   assert.equal(page.compareRange.textContent, '第 51–100 条，共 2000 条');
-  assert.deepEqual(texts(differences(page)[0]), ['改了', 'Report K1 · f50', '50', '→', '51', 'Two.']);
+  assert.deepEqual(texts(differences(page)[0]), ['已修改', 'Report K1 · f50', '50', '→', '51', 'Two.']);
   assert.equal(page.sent('compare').length, 4, 'turning a page reads nothing');
 });
 
@@ -2561,7 +2561,7 @@ test('an answer of the comparison that comes back after a newer one was asked fo
   assert.equal(page.recordsStatus.textContent, '');
   release();
   await flush();
-  assert.equal(page.compareSummary.textContent, '没变 8 格 · 改了 2 格 · 新增 1 格 · 去掉 1 格', 'the older answer does not overwrite the newer one');
+  assert.equal(page.compareSummary.textContent, '未变更 8 格 · 已修改 2 格 · 新增 1 格 · 已移除 1 格', 'the older answer does not overwrite the newer one');
   assert.equal(differences(page).length, 4);
   /* From right to left the old value stands on the right: the arrow points from it to the new one. */
   page.document.documentElement = {dir: 'rtl'};
@@ -2581,7 +2581,7 @@ test('the question before every agreed cell is taken is headed by what it asks; 
   const page = await openDesk({cells: waiting({items: [TAKEN], total: 1})});
   await page.click(page.adoptButton);
   assert.equal(page.askDialog.open, true);
-  assert.equal(page.askTitle.textContent, '要把全部一致的格子定为核对结果吗？');
+  assert.equal(page.askTitle.textContent, '是否批量采纳所有编码员一致的编码值？');
   await page.click(page.askNo);
   await pickCell(page, 0);
   await page.type(rationaleBox(page), 'not yet');
@@ -2657,11 +2657,11 @@ test('saving a synthesis offers the frozen versions above the save button: "none
     ['p', 'div.rf-coding-review-cite', 'button.btn b-go'], 'the choice sits between the explanation and the save button');
   assert.equal(panel.save.disabled, false, 'the save button can be used again');
   assert.equal(select.id, 'rf-coding-review-cite');
-  assert.equal(block.children[0].children[0].textContent, '依据的编码冻结');
+  assert.equal(block.children[0].children[0].textContent, '引用的编码冻结版本');
   assert.deepEqual(optionsOf(select), ['=不引用', '22=Pilot · 第 2 版 · 12-13 09:30', '21=Pilot · 第 1 版 · 12-12 09:30',
     '12=Final · 第 2 版 · 12-10 08:00', '11=Final · 第 1 版 · 12-01 08:00']);
   assert.equal(select.value, '22', 'the version frozen last of all is chosen to begin with');
-  assert.equal(block.children[1].textContent, '冻结只作为“当时编码已定稿”的凭证记在这次分析里，不改变计算结果。');
+  assert.equal(block.children[1].textContent, '本次分析仅将冻结版本记录为编码已定稿的凭证，计算结果不受影响。');
   assert.equal(note.attrs.role, 'note');
   assert.equal(note.hidden, true, 'nothing is said about the version chosen to begin with');
   assert.equal(note.textContent, '');
@@ -2697,10 +2697,10 @@ test('a version that is not the newest of its name says which one is newer; the 
   const {select, note} = citeParts(panel.content);
   await choose(select, '21');
   assert.equal(note.hidden, false);
-  assert.equal(note.textContent, '这个名字已经有更新的第 2 版。');
+  assert.equal(note.textContent, '该名称下已有更新版本（第 2 版）。');
   await choose(select, '11');
   assert.equal(note.hidden, false);
-  assert.equal(note.textContent, '这个名字已经有更新的第 2 版。', 'the number is that of the newest version of the chosen one: its own name');
+  assert.equal(note.textContent, '该名称下已有更新版本（第 2 版）。', 'the number is that of the newest version of the chosen one: its own name');
   await choose(select, '12');
   assert.equal(note.hidden, true, 'the newest of its name');
   assert.equal(note.textContent, '');
@@ -2774,7 +2774,7 @@ test('no choice is added, and the save goes on as before, when the server does n
 test('the preview of a saved run ends with the frozen version it cites: taken from the answer the page itself got (read once more only when nothing was kept for the run on screen) — name, number and the moment it was frozen (the digest when the moment cannot be known); nothing without a version, or with the switch off', async () => {
   const cited = {run_id: 'run-9', provenance: {coding_freeze: {id: 12, name: 'Final', version: 2, content_sha256: 'abcdef123456'}}};
   const RUN = [['run', 'run-9'], ['studies', '4']];
-  const ROW = [['dt', '依据的编码冻结', null], ['dd', 'Final · 第 2 版 · 12-10 08:00', 'no']];
+  const ROW = [['dt', '引用的编码冻结版本', null], ['dd', 'Final · 第 2 版 · 12-10 08:00', 'no']];
   const PREVIEW = '/api/tasks/T1/analysis/runs/run-9/reproduction?language=r';
   /* The page read the preview of the run, as it does before it shows the facts, and the choice
      was made before: the row is there at once, and nothing more is asked for it. */
@@ -2818,7 +2818,7 @@ test('the preview of a saved run ends with the frozen version it cites: taken fr
   const refused = await openPage({reproduction: cited, failures: {freezes: Object.assign(new Error('denied'), {status: 403})}});
   const digest = factsPanel(RUN);
   assert.equal(await refused.desk.dressReproduction(digest.dialog), true);
-  assert.deepEqual(lastFact(digest.facts), [['dt', '依据的编码冻结', null], ['dd', 'Final · 第 2 版 · abcdef…', 'no']]);
+  assert.deepEqual(lastFact(digest.facts), [['dt', '引用的编码冻结版本', null], ['dd', 'Final · 第 2 版 · abcdef…', 'no']]);
   assert.deepEqual(refused.toasts, []);
   assert.deepEqual(plain(refused.desk.faults()), ['the versions could not be read for the moment of version 12: denied']);
   /* The panel went on to something else while the versions were on their way: no row is put anywhere. */
@@ -2881,7 +2881,7 @@ test('the panel is made of real elements, whose tag sits in localName and not in
   const asked = page.calls.length;
   assert.equal(await page.desk.dressReproduction(facts.dialog), true, 'the row was added on real elements');
   assert.deepEqual(page.calls.slice(asked), [], 'from the answer the page got; nothing is read again');
-  assert.deepEqual(lastFact(facts.facts), [['dt', '依据的编码冻结', null], ['dd', 'Pilot · 第 2 版 · 12-13 09:30', 'no']]);
+  assert.deepEqual(lastFact(facts.facts), [['dt', '引用的编码冻结版本', null], ['dd', 'Pilot · 第 2 版 · 12-13 09:30', 'no']]);
   assert.equal(await page.desk.dressReproduction(facts.dialog), false, 'a second look adds no second row');
   assert.equal(facts.facts.children.length, 6);
   /* A real panel of the history (a list of runs, no facts and no save button) is left alone. */
@@ -3221,16 +3221,16 @@ test('the panel of one of the two models that take effects with a design gets th
   assert.deepEqual(optionsOf(select), ['=不引用', '22=Pilot · 第 2 版 · 12-13 09:30', '21=Pilot · 第 1 版 · 12-12 09:30',
     '12=Final · 第 2 版 · 12-10 08:00', '11=Final · 第 1 版 · 12-01 08:00']);
   assert.equal(select.value, '22', 'the version frozen last of all is chosen to begin with');
-  assert.equal(block.children[1].textContent, '冻结只作为“当时编码已定稿”的凭证记在这次分析里，不改变计算结果。');
+  assert.equal(block.children[1].textContent, '本次分析仅将冻结版本记录为编码已定稿的凭证，计算结果不受影响。');
   assert.equal(note.hidden, true);
   assert.equal(panel.save.disabled, false, 'the save button can be used again');
   assert.deepEqual(page.calls.map(call => call.split('/').pop()), ['access', 'freezes?offset=0&limit=100'], 'asked for once each');
   assert.equal(await page.desk.dressReproduction(panel.dialog), false, 'dressing again adds nothing');
   assert.equal(shape(panel.form).filter(name => name === 'div.rf-coding-review-cite').length, 1);
   await choose(select, '21');
-  assert.equal(note.textContent, '这个名字已经有更新的第 2 版。', 'a version that is not the newest of its name says so');
+  assert.equal(note.textContent, '该名称下已有更新版本（第 2 版）。', 'a version that is not the newest of its name says so');
   /* The other model; and the words are those of the interface. */
-  for (const [lang, model, title, none] of [[0, 'multilevel-reml', '依据的编码冻结', '=不引用'], [1, 'dependent-gls', 'Coding freeze cited', '=None'],
+  for (const [lang, model, title, none] of [[0, 'multilevel-reml', '引用的编码冻结版本', '=不引用'], [1, 'dependent-gls', 'Coding freeze cited', '=None'],
     [1, 'multilevel-reml', 'Coding freeze cited', '=None']]) {
     const other = await openPage({freezes: LISTED, lang});
     const made = modelPanel(other, {model});
@@ -3379,15 +3379,15 @@ test('the help page gets a card on the desk and the coding freezes before the ex
   const rows = help.split('\n').filter(line => line.trim().startsWith('[')).map(line => vm.runInNewContext(line.trim().replace(/,$/, '')));
   const heading = '编码核对与冻结';
   const sentences = [heading,
-    '团队任务里，编码页右下角有「编码核对台」按钮；个人任务没有。',
-    '编码员照常编码，互相看不到对方填的值。',
-    '裁决员点「取最新编码」，把每位编码员当前保存的值取进核对台。',
-    '逐格核对：选用某位编码员的值或手改，写明理由后保存。',
-    '编码员全都一致的格子，点「把全部一致的格子定为核对结果」可以一次定完。',
-    '核对完点「冻结一版…」并起个名字。冻结后不能修改、不能删除；要改就再冻一版。',
-    '任务负责人不是裁决员时只能查看：能看核对进度、每位编码员的值和冻结记录，不能核对和冻结。',
-    '在分析页保存这次分析时，可以在「依据的编码冻结」里选一版，也可以不选。',
-    '冻结只作为凭证记在这次分析里，不改变计算结果。'];
+    '团队任务的编码页右下角设有「编码核对台」按钮。个人任务不提供此功能。',
+    '编码员独立填写编码值，彼此无法查看对方的编码。',
+    '裁决员点击「获取最新编码」，将各编码员已保存的最新编码值载入核对台。',
+    '逐格核对时，可采纳某位编码员的值或手动修改，填写理由后保存。',
+    '如果所有编码员在某些单元格中填写的值一致，可点击「批量采纳一致的编码值」一次完成这些单元格的核对。',
+    '完成核对后，点击「冻结当前版本…」并输入版本名称。冻结后无法修改或删除该版本。如需修改，请在修改后重新冻结为新版本。',
+    '未担任裁决员的任务负责人只能查看核对进度、各编码员的编码值和冻结记录，无法执行核对或冻结操作。',
+    '在分析页保存分析时，可在「引用的编码冻结版本」中选择一个版本，也可不引用。',
+    '冻结版本仅作为凭证记录在本次分析中，不影响计算结果。'];
   const mine = sentences.map(sentence => rows.find(row => row[0] === sentence));
   assert.deepEqual(mine.map(row => !!row), sentences.map(() => true), 'the heading and every sentence of the card are rows of the help dictionary');
   for (const row of mine) {

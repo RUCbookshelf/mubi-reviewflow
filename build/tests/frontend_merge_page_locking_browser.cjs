@@ -72,16 +72,16 @@ const PAUSED = 'arbitration_screening_not_paused';
 /* What the page says, in the four interfaces the gate looks at. */
 const WORDS = {
   zh: {
-    ready: '现在可以开始裁决。', missing: '现在还不能开始裁决，还差这些：', go: '去暂停筛选',
+    ready: '可以开始裁决。', missing: '暂时无法开始裁决。', go: '前往暂停筛选',
     why: {
-      task_not_registered: '任务还没完成团队设置。',
-      team_arbitration_roster_unavailable: '能筛选的成员不到两位。',
-      [PAUSED]: '筛选还没全部暂停，要先暂停才能裁决。',
-      no_conflicts: '筛选员现在没有意见不一致的文献，不需要裁决。',
-      team_arbitration_state_unavailable: '团队的数据现在读不出来，稍后再看。'
+      task_not_registered: '此任务的团队设置尚未完成。',
+      team_arbitration_roster_unavailable: '需参与筛选的成员不足两人。',
+      [PAUSED]: '请先暂停所有筛选阶段，再开始裁决。',
+      no_conflicts: '当前没有需要裁决的筛选分歧。',
+      team_arbitration_state_unavailable: '暂时无法读取团队数据，请稍后重试。'
     },
-    note: '这篇的裁决已生效，改不了；要改请走「更正已生效裁决」。',
-    nothing: '没有可保存的行：有冲突的文献都已有生效的裁决。',
+    note: '该文献的裁决已生效，无法直接修改。如需调整，请使用「更正已生效裁决」。',
+    nothing: '所有冲突文献的裁决均已生效，没有可保存的记录。',
     saved: '仲裁记录 #', refused: '不能改判', include: '纳入'
   },
   en: {
@@ -451,7 +451,7 @@ const fulfillJson = body => route => route.fulfill({ status: 200, contentType: '
       page = opened[0] = await openAs(browser, owner.token, 'workspace/home', { taskId: owner.taskId });
       await openTeamPanel(page);
       const text = await waitLine(page, lineFor(WORDS.zh, real));
-      assert.equal(text, '现在还不能开始裁决，还差这些： 能筛选的成员不到两位。 筛选员现在没有意见不一致的文献，不需要裁决。');
+      assert.equal(text, '暂时无法开始裁决。 需参与筛选的成员不足两人。 当前没有需要裁决的筛选分歧。');
       assert.equal(await page.locator(LINE + ' button').count(), 0, 'nothing to pause for');
       await shotLine(page, 'team-line-one-screener-zh');
     });
@@ -471,7 +471,7 @@ const fulfillJson = body => route => route.fulfill({ status: 200, contentType: '
       assert.equal(real.conflicts.count, 2);
       assert.equal(real.screening.can_pause, true);
       const text = await refreshLineTo(page, lineFor(WORDS.zh, real));
-      assert.equal(text, '现在还不能开始裁决，还差这些： 筛选还没全部暂停，要先暂停才能裁决。 去暂停筛选');
+      assert.equal(text, '暂时无法开始裁决。 请先暂停所有筛选阶段，再开始裁决。 前往暂停筛选');
       const button = page.locator(LINE + ' button');
       assert.equal(await button.textContent(), WORDS.zh.go);
       await shotLine(page, 'team-line-screening-running-zh');
@@ -593,7 +593,7 @@ const fulfillJson = body => route => route.fulfill({ status: 200, contentType: '
       await pickTaskIn(page, agreeId);
       await openTeamPanel(page);
       const text = await waitLine(page, lineFor(WORDS.zh, real));
-      assert.equal(text, '现在还不能开始裁决，还差这些： 筛选员现在没有意见不一致的文献，不需要裁决。');
+      assert.equal(text, '暂时无法开始裁决。 当前没有需要裁决的筛选分歧。');
       assert.equal(await page.locator(LINE + ' button').count(), 0);
       await shotLine(page, 'team-line-nothing-to-arbitrate-zh');
     });

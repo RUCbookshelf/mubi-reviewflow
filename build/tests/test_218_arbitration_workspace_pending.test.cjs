@@ -38,7 +38,7 @@ const SCREENER_B = '筛选员密名乙';
 const SCREENER_REASON = '只有筛选员看得见的理由';
 const SCREENER_TAG = '只有筛选员甲打过的标签';
 const MY_REASON = '只属于我的理由';
-const PENDING_SENTENCE = count => `有 ${count} 条已归档的仲裁暂未在流程里生效。`;
+const PENDING_SENTENCE = count => `有 ${count} 条已归档的仲裁尚未在团队流程中生效。`;
 
 const item = (key, title, year, extra = {}) => Object.assign({
   zotero_key: key, title, year, journal: 'BMJ', doi: '', abstract: '', authors: 'Ada',
@@ -149,11 +149,11 @@ test('every sentence of the panel is translated in the ten interface languages a
   const asked = sentencesAsked();
   await settle();
   assert.deepEqual(asked, [
-    '筛选意见变了，请重新裁决', '点一篇文献，回到那条重新裁决。', '已裁决·纳入', '重新裁决',
-    '（这篇已不在当前的裁决列表里）',
-    '有筛选员还没投', '等筛选员都投过这篇，重新打开本页时会自动生效。', '已裁决·排除',
-    '流程这边没准备好', '请任务负责人检查团队设置；之后重新打开本页会自动重试。',
-    '这次没签上', '重新打开本页会自动重试；如果一直出现，请任务负责人检查团队设置。'],
+    '筛选意见已变更，请重新裁决', '请选择相应文献，重新裁决。', '已裁决·纳入', '重新裁决',
+    '（该文献已不在当前裁决列表中）',
+    '部分筛选员尚未提交意见', '所有筛选员提交该文献的筛选意见后，重新打开本页，裁决将自动生效。', '已裁决·排除',
+    '工作流程尚未就绪', '请联系任务负责人检查团队设置。重新打开本页后，系统将自动重试。',
+    '本次裁决未能确认生效', '重新打开本页后，系统将自动重试。如问题仍未解决，请联系任务负责人检查团队设置。'],
     'the panel asks the dictionary for its four reasons, what to do about each, its button, the not-listed sentence and the own status words');
   /* The two own status words came with the list of the first slice. */
   const own = source => source.startsWith('已裁决·');
@@ -168,7 +168,7 @@ test('every sentence of the panel is translated in the ten interface languages a
     assert.ok(!/^[\u4e00-\u9fff]+$/.test(arabic[source]), `the Arabic cell is not the Chinese sentence: ${source}`);
   }
   assert.equal(asked.filter(source => !own(source)).length, 10, 'ten new sentences, each checked above');
-  assert.equal(cellsOf('筛选意见变了，请重新裁决')[1], 'The screening votes changed; please adjudicate again');
+  assert.equal(cellsOf('筛选意见已变更，请重新裁决')[1], 'The screening votes changed; please adjudicate again');
   assert.equal(cellsOf('重新裁决')[1], 'Adjudicate again');
 });
 
@@ -395,17 +395,17 @@ test('the count opens into groups by reason: the server gives the codes, the pag
   assert.equal(view.trigger().attrs['aria-controls'], 'rf-arbitration-pending');
   assert.equal(view.panel().attrs['aria-labelledby'], 'rf-arbitration-pending-toggle', 'the panel is named after its control');
   assert.deepEqual(view.groups(), [
-    {reason: 'votes_changed', heading: '筛选意见变了，请重新裁决', count: '1', advice: '点一篇文献，回到那条重新裁决。',
+    {reason: 'votes_changed', heading: '筛选意见已变更，请重新裁决', count: '1', advice: '请选择相应文献，重新裁决。',
       rows: [{title: 'Conflict two', verbatim: true, meta: '2021 · 已裁决·纳入', button: '重新裁决'}]},
-    {reason: 'pending_screening', heading: '有筛选员还没投', count: '2',
-      advice: '等筛选员都投过这篇，重新打开本页时会自动生效。',
+    {reason: 'pending_screening', heading: '部分筛选员尚未提交意见', count: '2',
+      advice: '所有筛选员提交该文献的筛选意见后，重新打开本页，裁决将自动生效。',
       rows: [{title: 'Conflict one', verbatim: true, meta: '2020 · 已裁决·排除', button: null},
         {title: 'Conflict four', verbatim: true, meta: '2019 · 已裁决·纳入', button: null}]},
-    {reason: 'unavailable', heading: '流程这边没准备好', count: '1',
-      advice: '请任务负责人检查团队设置；之后重新打开本页会自动重试。',
+    {reason: 'unavailable', heading: '工作流程尚未就绪', count: '1',
+      advice: '请联系任务负责人检查团队设置。重新打开本页后，系统将自动重试。',
       rows: [{title: 'Conflict three', verbatim: true, meta: '2022 · 已裁决·纳入', button: null}]},
-    {reason: 'not_sealed', heading: '这次没签上', count: '1',
-      advice: '重新打开本页会自动重试；如果一直出现，请任务负责人检查团队设置。',
+    {reason: 'not_sealed', heading: '本次裁决未能确认生效', count: '1',
+      advice: '重新打开本页后，系统将自动重试。如问题仍未解决，请联系任务负责人检查团队设置。',
       rows: [{title: 'Conflict five', verbatim: true, meta: '2023 · 已裁决·纳入', button: null}]},
   ], 'the group the arbitrator acts on comes first; every reference is in one group only, in the order of the list');
   const shown = view.panel().textContent;
@@ -472,8 +472,8 @@ test('each reference carries what to do: the one whose votes changed goes back t
     ['pending_screening', ['Conflict four']], ['unavailable', ['Conflict three']],
     ['not_sealed', ['Conflict five']]], 'the reference that went back to the queue is no longer waiting');
   assert.deepEqual(view.groups().map(group => group.advice), [
-    '等筛选员都投过这篇，重新打开本页时会自动生效。', '请任务负责人检查团队设置；之后重新打开本页会自动重试。',
-    '重新打开本页会自动重试；如果一直出现，请任务负责人检查团队设置。'],
+    '所有筛选员提交该文献的筛选意见后，重新打开本页，裁决将自动生效。', '请联系任务负责人检查团队设置。重新打开本页后，系统将自动重试。',
+    '重新打开本页后，系统将自动重试。如问题仍未解决，请联系任务负责人检查团队设置。'],
     'every other group carries one sentence of who does what');
   assert.equal(view.panel().querySelectorAll('button').length, 0, 'no other row is a button');
 });
@@ -614,15 +614,15 @@ test('the panel shows the arbitrator own data only, and a reference nobody lists
   const changed = other.groups().find(group => group.reason === 'votes_changed');
   assert.deepEqual(changed.rows, [
     {title: 'Conflict two', verbatim: true, meta: '2021 · 已裁决·纳入', button: '重新裁决'},
-    {title: '（这篇已不在当前的裁决列表里）', verbatim: false, meta: '', button: '重新裁决'}],
+    {title: '（该文献已不在当前裁决列表中）', verbatim: false, meta: '', button: '重新裁决'}],
     'the reference nobody lists comes last and says so');
 });
 
 test('the server sentence of the count stays registered under its key', () => {
   const row = vocabulary.split('\n').find(line => line.includes("aliases: ['team.arbitration_seal_pending']"));
   assert.ok(row, 'the footer sentence stays registered under the key the page asks for');
-  assert.ok(row.includes('有 {n} 条已归档的仲裁暂未在流程里生效。'));
-  assert.equal(typeof arabicDictionary()['有 {n} 条已归档的仲裁暂未在流程里生效。重新打开本页会自动重试；如果一直出现，请任务属主检查团队设置。'],
+  assert.ok(row.includes('有 {n} 条已归档的仲裁尚未在团队流程中生效。'));
+  assert.equal(typeof arabicDictionary()['有 {n} 条已归档的仲裁尚未在团队流程中生效。重新打开本页后，系统将自动重试。如问题仍未解决，请联系任务负责人检查团队设置。'],
     'string', 'and it has its Arabic sentence');
 });
 
@@ -666,6 +666,6 @@ test('the count alone is registered under its key in ten languages and in Arabic
     assert.ok(long[index].startsWith(cell) && long[index].length > cell.length,
       `language ${index}: the count alone is the first sentence of the long one, without the advice`);
   });
-  assert.equal(typeof arabicDictionary()['有 {n} 条已归档的仲裁暂未在流程里生效。'], 'string',
+  assert.equal(typeof arabicDictionary()['有 {n} 条已归档的仲裁尚未在团队流程中生效。'], 'string',
     'and it has its Arabic sentence');
 });

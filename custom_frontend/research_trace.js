@@ -74,8 +74,8 @@
  // {tag_id, group_id, group_name, name, active}：照阅读卡的写法念成「组名: 标签名」。
  const isTag=value=>typeof value==='object'&&value!==null&&Object.hasOwn(value,'tag_id')&&Object.hasOwn(value,'name');
  const tagText=value=>[value.group_name?value.group_name+': '+value.name:value.name,value.active===false?T('已停用'):null].filter(Boolean).join(' · ');
- actions.article_tag_added='打上标签';
- actions.article_tag_removed='去掉标签';
+ actions.article_tag_added='已添加标签';
+ actions.article_tag_removed='已移除标签';
  function actionLabel(value){const action=value?.replace(/^imported_/,'');return actions[action]||(action?.startsWith('baseline_')?'起始状态':'其他记录');}
  function node(tag,text,attrs={}){const n=document.createElement(tag);if(text!=null)n.textContent=T(text);for(const [k,v]of Object.entries(attrs)){if(k==='class')n.className=v;else n.setAttribute(k,v);}return n;}
  function dataNode(tag,value,attrs={}){const n=node(tag,null,{translate:'no',...attrs});n.textContent=String(value??'');return n;}

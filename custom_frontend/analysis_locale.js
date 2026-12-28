@@ -541,7 +541,7 @@
     "Domain and overall judgements are entered by the reviewer. This form does not implement the official signalling-question algorithm."
   ],
   [
-    "使用当前分析的比较组、结局、时间点和效应指标，以及当前评价者保存的整体判断。选择要排除的标签；完整与限制样本使用相同模型。每项研究存在多个已保存结果变体时，尚无法明确对应偏倚风险评价，故拒绝分析。",
+    "使用当前分析的比较组、结局、时间点和效应指标，以及当前评价者保存的整体判断。请选择要排除的偏倚风险等级。排除前后使用相同的分析模型。若同一研究保存了多个结果版本，系统无法确定对应的偏倚风险评价，因而无法进行分析。",
     "Uses the current analysis comparison, outcome, time point and measure, plus this reviewer's recorded overall judgments. Choose labels to exclude; the original and restricted analyses use the same model. Results with multiple saved variants per study cannot yet be linked unambiguously to a RoB assessment and are rejected."
   ],
   [
@@ -1532,7 +1532,7 @@
     "SoF 표 내보내기"
   ],
   [
-    "尚无已保存的效应量——先在「效应量录入」保存结果，再回到这里做 GRADE 评估。",
+    "尚无已保存的效应量。请先在「效应量录入」中保存结果，再返回此处进行 GRADE 评估。",
     "No saved effect sizes yet — save results under “Effect entry” first, then come back for the GRADE assessment.",
     "Aucune taille d’effet enregistrée pour l’instant — enregistrez d’abord des résultats dans « Saisie des effets », puis revenez pour l’évaluation GRADE.",
     "Сохранённых величин эффекта пока нет — сначала сохраните результаты в разделе «Ввод эффектов», затем вернитесь для оценки GRADE.",
@@ -3112,7 +3112,7 @@
     "자동 모니터링 설정 실패: "
   ],
   [
-    "正在通过 PubMed 插件拉取增量…",
+    "正在通过 PubMed 插件获取新增记录…",
     "Fetching updates via the PubMed plugin…",
     "Récupération incrémentale via le greffon PubMed…",
     "Получение приращения через плагин PubMed…",

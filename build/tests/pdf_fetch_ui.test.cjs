@@ -394,9 +394,9 @@ test('review67 L-16: a generic 403 explains the operation or settings permission
 
   const [settingsStatus, batchStatus] = card.children.filter(child => child.attrs.role === 'status');
   assert.equal(settingsStatus.textContent, '只有任务负责人可以修改该设置。');
-  assert.equal(batchStatus.textContent, '你没有执行该操作的权限。');
-  assert.equal(row.children.find(child => child.attrs.role === 'status').textContent, '你没有执行该操作的权限。');
-  assert.equal(env.registry.get('rfPdfFetchSuggestions').children[0].textContent, '你没有执行该操作的权限。');
+  assert.equal(batchStatus.textContent, '当前账号无权执行此操作。');
+  assert.equal(row.children.find(child => child.attrs.role === 'status').textContent, '当前账号无权执行此操作。');
+  assert.equal(env.registry.get('rfPdfFetchSuggestions').children[0].textContent, '当前账号无权执行此操作。');
 });
 
 test('review67 L-17: a blocked PDF tab warns after trying a fallback link', async () => {

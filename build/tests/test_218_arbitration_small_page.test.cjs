@@ -43,13 +43,13 @@ const NEW_SENTENCES = [
   '冲突裁决',
   '冲突裁决阅读卡',
   '裁决前不显示两位筛选员的选择和理由。',
-  '还差这些筛选阶段没有暂停：{0}',
+  '以下筛选阶段尚未暂停：{0}',
   '只有任务负责人能暂停筛选阶段。',
-  '你是负责人：去任务流程设置里暂停这些阶段。',
-  '你不是负责人：请负责人暂停后回来。',
+  '您是任务负责人，请在任务流程设置中暂停上述阶段。',
+  '您不是任务负责人。请联系负责人暂停上述阶段，再返回本页。',
   '重新检查',
   '（其中 {0} 条暂未生效）',
-  '这个任务里你不是裁决员。',
+  '您在此任务中没有裁决员权限。',
   '返回'];
 
 function dictionaryRow(source) {
@@ -75,7 +75,7 @@ test('every new sentence is translated in the ten interface languages and in Ara
   }
   const en = vm.runInNewContext(`[${dictionaryRow('冲突裁决').trim().replace(/,$/, '')}]`)[0];
   assert.equal(en[1], 'Conflict adjudication');
-  for (const source of ['还差这些筛选阶段没有暂停：{0}', '（其中 {0} 条暂未生效）']) {
+  for (const source of ['以下筛选阶段尚未暂停：{0}', '（其中 {0} 条暂未生效）']) {
     const cells = vm.runInNewContext(`[${dictionaryRow(source).trim().replace(/,$/, '')}]`)[0];
     assert.ok(cells.every(cell => cell.includes('{0}')), source);
   }
@@ -170,11 +170,11 @@ test('with screening not fully paused the page guides instead of alerting: the m
   const open = await openWithRefusal(refusal());
   askedForSession(open);
   const guide = guideParagraphs(open);
-  assert.ok(guide.children[0].textContent.includes('还差这些筛选阶段没有暂停：'), guide.children[0].textContent);
+  assert.ok(guide.children[0].textContent.includes('以下筛选阶段尚未暂停：'), guide.children[0].textContent);
   assert.ok(guide.children[0].textContent.includes('文献初筛'), 'stage screen is named in words');
   assert.ok(guide.children[0].textContent.includes('文献复筛'), 'stage fulltext is named in words');
   assert.equal(guide.children[1].textContent, '只有任务负责人能暂停筛选阶段。');
-  assert.equal(guide.children[2].textContent, '你是负责人：去任务流程设置里暂停这些阶段。');
+  assert.equal(guide.children[2].textContent, '您是任务负责人，请在任务流程设置中暂停上述阶段。');
   assert.ok(!open.nodes['rf-arbitration-body'].children.some(node => node.attrs.role === 'alert'),
     'the guidance is not an error card');
   assert.equal(guide.children.filter(node => node.tag === 'article').length, 0,
@@ -186,7 +186,7 @@ test('a member who cannot pause the stages themselves is told to ask the owner',
   const guide = guideParagraphs(open);
   assert.ok(guide.children[0].textContent.includes('文献初筛'), 'only the open stage is named');
   assert.ok(!guide.children[0].textContent.includes('文献复筛'), 'the paused stage is not named');
-  assert.equal(guide.children[2].textContent, '你不是负责人：请负责人暂停后回来。');
+  assert.equal(guide.children[2].textContent, '您不是任务负责人。请联系负责人暂停上述阶段，再返回本页。');
 });
 
 test('check again opens the session anew and enters the page once the stages are paused', async () => {
@@ -241,7 +241,7 @@ test('a member who is not an arbitrator reads one sentence and a back button ins
   const body = open.nodes['rf-arbitration-body'];
   const note = body.children.find(node => node.attrs.id === 'rf-arbitration-not-arbiter');
   assert.ok(note, 'the note section is on the page');
-  assert.equal(note.children[0].textContent, '这个任务里你不是裁决员。');
+  assert.equal(note.children[0].textContent, '您在此任务中没有裁决员权限。');
   assert.ok(!body.children.some(node => node.attrs.role === 'alert'), 'not shown as an error');
   const back = note.children[note.children.length - 1];
   assert.equal(back.textContent, '返回');

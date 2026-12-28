@@ -170,7 +170,7 @@ test('an import the server dropped is announced with one sentence, not as a fail
     states: [{ ...RUNNING, status: 'interrupted', reason: 'server_restarted' }],
   });
   await run(world);
-  assert.deepEqual(world.toasts, [{ message: '服务器重启了，这次导入没有完成，请重新导入。', kind: 'warn' }]);
+  assert.deepEqual(world.toasts, [{ message: '服务器重启导致本次导入中断。请重新导入。', kind: 'warn' }]);
 });
 
 /* While the task is being deleted the server answers 409 to everything asked about it;
@@ -185,7 +185,7 @@ test('a deleted task is announced with one sentence, also when the page asked du
   });
   await run(world);
   assert.equal(world.polls.length, 4, 'the two 409s are followed by asking again');
-  assert.deepEqual(world.toasts, [{ message: '任务被删除时这次导入停了，没有导入任何文献。', kind: 'warn' }]);
+  assert.deepEqual(world.toasts, [{ message: '任务已删除，本次导入已中止，未导入任何文献。', kind: 'warn' }]);
   assert.deepEqual(world.calls.render, []);
 });
 
@@ -195,7 +195,7 @@ test('a deleted task is announced the same way when the delete was over before t
     states: [RUNNING, GONE],
   });
   await run(world);
-  assert.deepEqual(world.toasts, [{ message: '任务被删除时这次导入停了，没有导入任何文献。', kind: 'warn' }]);
+  assert.deepEqual(world.toasts, [{ message: '任务已删除，本次导入已中止，未导入任何文献。', kind: 'warn' }]);
 });
 
 /* On refresh, pickTask changes the selection, increments the generation and aborts the poll.
@@ -254,7 +254,7 @@ async function reopenDeletedJob(world) {
   ctx.api = async () => ({ jobs: [state] });
   await ctx.resumeImportJobs();
   await ctx.resumeImportJobs();
-  assert.deepEqual(world.toasts, [{ message: '任务被删除时这次导入停了，没有导入任何文献。', kind: 'warn' }]);
+  assert.deepEqual(world.toasts, [{ message: '任务已删除，本次导入已中止，未导入任何文献。', kind: 'warn' }]);
   ctx.api = async () => ({ jobs: [{ ...DONE, job_id: 'job-2' }] });
   await ctx.resumeImportJobs();
   assert.deepEqual(world.calls.render, [RESULT], 'another import still has its own result');
@@ -342,7 +342,7 @@ test('when the list switches away first, a deleted task is announced exactly onc
   for (const resumed of [false, true]) for (const noOther of [false, true]) {
     const { checks, toasts, beforeSwitch } = await changeDuringImport({ resumed, noOther });
     assert.equal(beforeSwitch, true, 'check before the other task starts loading its history');
-    assert.deepEqual(toasts, [{ message: '任务被删除时这次导入停了，没有导入任何文献。', kind: 'warn' }]);
+    assert.deepEqual(toasts, [{ message: '任务已删除，本次导入已中止，未导入任何文献。', kind: 'warn' }]);
     assert.equal(checks.length, 1);
     assert.match(checks[0], /^\/api\/tasks\/task-1\/import-jobs(?:\?|$)/);
   }
@@ -351,7 +351,7 @@ test('when the list switches away first, a deleted task is announced exactly onc
 test('an import aborted before it saw the list update still checks the missing task', async () => {
   const { checks, toasts } = await changeDuringImport({ refresh: false });
   assert.equal(checks.length, 1);
-  assert.deepEqual(toasts, [{ message: '任务被删除时这次导入停了，没有导入任何文献。', kind: 'warn' }]);
+  assert.deepEqual(toasts, [{ message: '任务已删除，本次导入已中止，未导入任何文献。', kind: 'warn' }]);
 });
 
 test('a normal switch stops watching quietly, without an extra request for the previous task', async () => {
@@ -419,7 +419,7 @@ test('cancelling after the server took the files stops the polling and says wher
   assert.equal(world.polls.length, afterCancel, 'no polling after cancelling');
   assert.deepEqual(world.calls.render, [], 'the result is not drawn by a page that stopped watching');
   assert.equal(world.toasts.length, 1);
-  assert.match(world.toasts[0].message, /^已停止查看进度。导入在服务器上继续进行/);
+  assert.match(world.toasts[0].message, /^已停止查看进度。服务器将继续导入/);
   assert.equal(world.context.importAbort, null);
 });
 
@@ -546,9 +546,9 @@ test('a second click while the first import is still running sends only the newl
 test('the new sentences are registered in ten languages and the page loads the dictionary', () => {
   const rows = fs.readFileSync(path.join(root, 'custom_frontend/import_jobs_locale.js'), 'utf8')
     .split('\n').filter(line => line.trim().startsWith('[')).map(line => JSON.parse(line.trim().replace(/,$/, '')));
-  const sources = ['文件已收到，排队等待处理…', '文献目录在比对期间变了，正在按最新的目录重新比对…',
-    '已停止查看进度。导入在服务器上继续进行；完成后打开这个任务的「导入」页就能看到结果。', '上次导入已完成。',
-    '任务被删除时这次导入停了，没有导入任何文献。', '服务器重启了，这次导入没有完成，请重新导入。'];
+  const sources = ['文件已收到，排队等待处理…', '比对期间文献目录已更新，正在按最新目录重新比对…',
+    '已停止查看进度。服务器将继续导入，完成后可在该任务的「导入」页查看结果。', '上次导入已完成。',
+    '任务已删除，本次导入已中止，未导入任何文献。', '服务器重启导致本次导入中断。请重新导入。'];
   assert.deepEqual(rows.map(row => row[0]), sources);
   for (const row of rows) {
     assert.equal(row.length, 10, row[0]);

@@ -168,7 +168,7 @@
     wizardLink.addEventListener('click',()=>window.RFOpenSoFWizard?.());
     const sofBox = el('div', { class: 'rf-sof', hidden: '' });
     const rowsBox = el('div', { id: 'rfGradeRows' });
-    const emptyLine = el('p', { class: 'hint', text: T('尚无已保存的效应量——先在「效应量录入」保存结果，再回到这里做 GRADE 评估。') });
+    const emptyLine = el('p', { class: 'hint', text: T('尚无已保存的效应量。请先在「效应量录入」中保存结果，再返回此处进行 GRADE 评估。') });
     const panel = el('section', { class: 'card rf-grade', id: 'rfGradePanel', 'aria-label': T('GRADE 评估') },
       heading, hint, sourceHint, el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, sofBtn, wizardLink),
       sofBox, emptyLine, rowsBox);

@@ -46,11 +46,11 @@ const SCREENER_B = '筛选员密名乙';
 const SCREENER_REASON = '只有筛选员看得见的理由';
 const TYPED = '样本太小，而且结局不是事先登记的那一个';
 const FINALIZED_NOTE = '该条目的仲裁已生效，不能改判。';
-const PEER_WORD = '已由他人生效';
+const PEER_WORD = '其他裁决员已确认生效';
 const OWN_WORD = '已生效';
-const KEPT_NOTE = '你正在输入的理由还在这里，可以复制：';
-const TOLD = '他人让 1 条裁决生效了，列表已更新。';
-const PENDING_SENTENCE = count => `有 ${count} 条已归档的仲裁暂未在流程里生效。`;
+const KEPT_NOTE = '已保留正在编辑的理由，可复制以下内容。';
+const TOLD = '其他裁决员已确认 1 条裁决生效，列表已更新。';
+const PENDING_SENTENCE = count => `有 ${count} 条已归档的仲裁尚未在团队流程中生效。`;
 
 const row = (key, title, year, extra = {}) => Object.assign({
   zotero_key: key, title, year, journal: 'BMJ', doi: '', abstract: '', authors: 'Ada',

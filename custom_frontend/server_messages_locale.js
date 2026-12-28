@@ -3,7 +3,7 @@
    页面取词顺序：RFServerMessage(key) || T(message || detail || details)。
    本文件两类行，同一份句子数据两次注册：
    1) 普通行：以服务端 message 原句为源串（中文句按中文、英文句按英文，
-      登记时每个槽位串都成为词典键），**不带别名**——服务 T(payload.message)
+      登记时每个槽位串都成为词典键，另有中文显示值时原句保留为别名），服务 T(payload.message)
       回退路径；这是 (a)/(c)/(d) 类唯一的 truthful 来源。
    2) 按键行（aliasOnly）：只把 message_key 本身注册进词典——服务
       RFServerMessage(key) 路径。仅「服务端对该键恒发同一句」或「服务端
@@ -20,7 +20,8 @@
   'use strict';
   if (!window.RFLang) return;
   /* 每条：keys＝发这句 message 的 message_key（空＝仅按句查）；
-     ev＝服务端原文位置；s＝[zh, en, fr, ru, es, ja, pt, de, sr, ko]。 */
+     ev＝服务端原文位置；s＝[zh, en, fr, ru, es, ja, pt, de, sr, ko]。
+     displayZh 仅用于中文界面，s[0] 保留为服务器原句和阿语查找键。 */
   const rows = [
 
     /* ======== (a) 服务端固定中文句 ======== */
@@ -414,6 +415,7 @@
 
     {keys: ['coding.consensus_inputs_stale'],
      ev: 'custom_backend/coding_consensus_api.py:144、161（message 常量）',
+     displayZh: '编码员已更新编码值。请刷新当前单元格后再保存核对结果。',
      s: ['编码员的值已更新，请刷新这一格后再保存核对结果。',
          'A coder’s value changed. Refresh this cell and save again.',
          'La valeur saisie par un codeur a changé. Actualisez cette cellule puis enregistrez à nouveau.',
@@ -427,6 +429,7 @@
 
     {keys: ['coding.review_team_only'],
      ev: 'custom_backend/coding_consensus_api.py（取数的接口和批量写接口里的两个常量）',
+     displayZh: '编码核对仅适用于团队任务。',
      s: ['编码核对只在团队任务里提供。',
          'Coding review is only available in team tasks.',
          'La revue du codage n’est disponible que dans les tâches d’équipe.',
@@ -440,6 +443,7 @@
 
     {keys: ['coding.review_no_coders'],
      ev: 'custom_backend/coding_consensus_api.py（取数的接口里的常量）',
+     displayZh: '团队尚未设置编码员，暂无可获取的编码。',
      s: ['团队里还没有编码员，没有可以取的编码。',
          'The team has no coders yet, so there are no coding values to fetch.',
          'L’équipe n’a pas encore de codeurs ; il n’y a aucune valeur de codage à récupérer.',
@@ -1091,7 +1095,7 @@
 
     {keys: ['task_package.upload_busy'], aliasOnly: true,
      ev: 'custom_backend/task_package_api.py:236-262（信封仅 error_code/message_key/params={inflight_limit}）',
-     s: ['上传通道忙：已有任务整包在上传，请稍后重试。',
+     s: ['另一个任务包正在上传，请稍后重试。',
          'The upload channel is busy: a task package is already uploading. Try again shortly.',
          'Le canal de téléversement est occupé : un paquet de tâche est déjà en cours. Réessayez dans un instant.',
          'Канал загрузки занят: пакет задачи уже загружается. Повторите попытку позже.',
@@ -1117,7 +1121,7 @@
 
     {keys: ['task_package.screening_library_unreadable'], aliasOnly: true,
      ev: 'custom_backend/task_package_api.py:979 + _error:392（params={libraries}，读不出来的那些库的用户名清单）',
-     s: ['有筛选库文件读不出来，任务包没有导出：{libraries}。请先恢复原来的库文件，再导出。',
+     s: ['任务包未导出。无法读取以下成员的筛选库文件（{libraries}）。请先恢复原库文件，再重新导出。',
          'A screening library file cannot be read, so the task package was not exported: {libraries}. Restore the original library file first, then export again.',
          'Un fichier de bibliothèque de sélection est illisible ; le paquet de tâche n’a pas été exporté : {libraries}. Restaurez d’abord le fichier de bibliothèque d’origine, puis exportez à nouveau.',
          'Файл библиотеки для отбора не читается, пакет задачи не экспортирован: {libraries}. Сначала восстановите исходный файл библиотеки, затем экспортируйте снова.',
@@ -1822,6 +1826,7 @@
        not_found 两处发的话不同，不按键登记，按句命中。 ======== */
     {keys: ['article_tags.disabled'],
      ev: 'custom_backend/article_tags_api.py:219-220',
+     displayZh: '文献标签功能尚未启用。',
      s: ['文献标签这个功能现在没有开启。', 'Article tags are currently turned off.',
          'La fonction d’étiquettes d’articles est actuellement désactivée.', 'Функция тегов записей сейчас выключена.',
          'La función de etiquetas de artículos está desactivada ahora mismo.', '文献タグの機能は現在無効になっています。',
@@ -1838,6 +1843,7 @@
 
     {keys: ['article_tags.conflict'],
      ev: 'custom_backend/article_tags_api.py:241-242',
+     displayZh: '已存在同名标签组或标签，请使用其他名称。',
      s: ['已经有一个同名的标签组或标签，请换一个名字。', 'A tag group or tag with the same name already exists. Choose another name.',
          'Un groupe d’étiquettes ou une étiquette portant ce nom existe déjà. Choisissez un autre nom.', 'Группа тегов или тег с таким названием уже есть. Выберите другое название.',
          'Ya existe un grupo de etiquetas o una etiqueta con ese nombre. Elija otro nombre.', '同じ名前のタググループまたはタグが既にあります。別の名前を付けてください。',
@@ -1846,13 +1852,14 @@
 
     {keys: ['article_tags.body_invalid'], aliasOnly: true,
      ev: 'custom_backend/article_tags_api.py:307、317、323、328、341、414、546、658、714、740（无 message，只回键+params.field；仅 735 另发一句具体原因，按键文案代表）',
-     s: ['文献标签请求的内容不合法，请检查后重试。', 'The article tags request is invalid. Check it and retry.',
+     s: ['文献标签请求无效，请检查后重试。', 'The article tags request is invalid. Check it and retry.',
          'Le contenu de la requête d’étiquettes d’articles est invalide. Vérifiez-le, puis réessayez.', 'Содержимое запроса тегов записей недопустимо. Проверьте его и повторите попытку.',
          'El contenido de la solicitud de etiquetas de artículos no es válido. Revíselo y vuelva a intentarlo.', '文献タグのリクエスト内容が無効です。確認してから再試行してください。',
          'O conteúdo da solicitação de etiquetas de artigos é inválido. Verifique-o e tente novamente.', 'Der Inhalt der Literatur-Tags-Anfrage ist ungültig. Prüfen Sie ihn und versuchen Sie es erneut.',
          'Садржај захтева за тагове записа није важећи. Проверите га и покушајте поново.', '문헌 태그 요청 내용이 올바르지 않습니다. 확인한 후 다시 시도하세요.']},
     {keys: ['article_tags.mark_conflict'],
      ev: 'custom_backend/article_tags_api.py:1123',
+     displayZh: '无法同时添加和移除同一标签。',
      s: ['同一个标签不能既打上又去掉。', 'The same tag cannot be both added and removed.',
          'Une même étiquette ne peut pas être à la fois ajoutée et retirée.', 'Один и тот же тег нельзя одновременно и поставить, и снять.',
          'La misma etiqueta no puede añadirse y quitarse a la vez.', '同じタグを付けるのも外すのも同時にはできません。',
@@ -1869,7 +1876,7 @@
 
     {keys: ['article_tags.group_name_invalid'], aliasOnly: true,
      ev: 'custom_backend/article_tags_api.py:346-348（f-string 渲染，params.max_chars）',
-     s: ['标签组的名字不能为空，也不能超过 {max_chars} 个字符。', 'The tag group name cannot be empty and cannot exceed {max_chars} characters.',
+     s: ['标签组名称不能为空，且不得超过 {max_chars} 个字符。', 'The tag group name cannot be empty and cannot exceed {max_chars} characters.',
          'Le nom du groupe d’étiquettes ne peut pas être vide ni dépasser {max_chars} caractères.', 'Название группы тегов не может быть пустым и не может превышать {max_chars} символов.',
          'El nombre del grupo de etiquetas no puede estar vacío ni superar {max_chars} caracteres.', 'タググループの名前は空にできず、{max_chars} 文字を超えることもできません。',
          'O nome do grupo de etiquetas não pode estar vazio nem exceder {max_chars} caracteres.', 'Der Name der Tag-Gruppe darf nicht leer sein und nicht länger als {max_chars} Zeichen sein.',
@@ -1877,7 +1884,7 @@
 
     {keys: ['article_tags.tag_name_invalid'], aliasOnly: true,
      ev: 'custom_backend/article_tags_api.py:351-353（f-string 渲染，params.max_chars）',
-     s: ['标签的名字不能为空，也不能超过 {max_chars} 个字符。', 'The tag name cannot be empty and cannot exceed {max_chars} characters.',
+     s: ['标签名称不能为空，且不得超过 {max_chars} 个字符。', 'The tag name cannot be empty and cannot exceed {max_chars} characters.',
          'Le nom de l’étiquette ne peut pas être vide ni dépasser {max_chars} caractères.', 'Название тега не может быть пустым и не может превышать {max_chars} символов.',
          'El nombre de la etiqueta no puede estar vacío ni superar {max_chars} caracteres.', 'タグの名前は空にできず、{max_chars} 文字を超えることもできません。',
          'O nome da etiqueta não pode estar vazio nem exceder {max_chars} caracteres.', 'Der Name des Tags darf nicht leer sein und nicht länger als {max_chars} Zeichen sein.',
@@ -1885,7 +1892,7 @@
 
     {keys: ['article_tags.tag_limit'], aliasOnly: true,
      ev: 'custom_backend/article_tags_api.py:356-358（f-string 渲染，params.max_tags）',
-     s: ['一个标签组最多放 {max_tags} 个标签。', 'A tag group can hold at most {max_tags} tags.',
+     s: ['每个标签组最多可包含 {max_tags} 个标签。', 'A tag group can hold at most {max_tags} tags.',
          'Un groupe d’étiquettes peut contenir au plus {max_tags} étiquettes.', 'В одной группе тегов может быть не более {max_tags} тегов.',
          'Un grupo de etiquetas puede contener como máximo {max_tags} etiquetas.', '1 つのタググループに入れられるタグは {max_tags} 個までです。',
          'Um grupo de etiquetas pode conter no máximo {max_tags} etiquetas.', 'Eine Tag-Gruppe kann höchstens {max_tags} Tags enthalten.',
@@ -1893,7 +1900,7 @@
 
     {keys: ['article_tags.export_name_invalid'], aliasOnly: true,
      ev: 'custom_backend/article_tags_api.py:361-363（f-string 两段拼接渲染，params.max_chars）',
-     s: ['导出名不能为空，不能带空白、引号和分隔符，也不能超过 {max_chars} 个字符。', 'The export name cannot be empty, cannot contain spaces, quotes or separators, and cannot exceed {max_chars} characters.',
+     s: ['导出名称不能为空，不得包含空白字符、引号或分隔符，且不得超过 {max_chars} 个字符。', 'The export name cannot be empty, cannot contain spaces, quotes or separators, and cannot exceed {max_chars} characters.',
          'Le nom d’export ne peut pas être vide, contenir des espaces, guillemets ou séparateurs, ni dépasser {max_chars} caractères.', 'Имя экспорта не может быть пустым, содержать пробелы, кавычки и разделители и не может превышать {max_chars} символов.',
          'El nombre de exportación no puede estar vacío, contener espacios, comillas ni separadores, ni superar {max_chars} caracteres.', 'エクスポート名は空にできず、空白・引用符・区切り文字を含められず、{max_chars} 文字を超えることもできません。',
          'O nome de exportação não pode estar vazio, conter espaços, aspas ou separadores, nem exceder {max_chars} caracteres.', 'Der Exportname darf nicht leer sein, keine Leerzeichen, Anführungszeichen oder Trennzeichen enthalten und nicht länger als {max_chars} Zeichen sein.',
@@ -1901,6 +1908,7 @@
 
     {keys: [],
      ev: 'article_tags.not_found：article_tags_api.py:371-372',
+     displayZh: '未找到该标签组。',
      s: ['没有找到这个标签组。', 'This tag group was not found.',
          'Ce groupe d’étiquettes est introuvable.', 'Эта группа тегов не найдена.',
          'No se encontró este grupo de etiquetas.', 'このタググループは見つかりません。',
@@ -1909,6 +1917,7 @@
 
     {keys: [],
      ev: 'article_tags.not_found：article_tags_api.py:382-383',
+     displayZh: '未找到该标签。',
      s: ['没有找到这个标签。', 'This tag was not found.',
          'Cette étiquette est introuvable.', 'Этот тег не найден.',
          'No se encontró esta etiqueta.', 'このタグは見つかりません。',
@@ -1917,6 +1926,7 @@
 
     {keys: ['article_tags.reorder_invalid'],
      ev: 'custom_backend/article_tags_api.py:407-408',
+     displayZh: '排序必须包含所有条目，且每个条目只能出现一次。',
      s: ['排序要包含全部条目，每个正好一次。', 'The new order must include every entry exactly once.',
          'Le nouvel ordre doit inclure chaque entrée exactement une fois.', 'Новый порядок должен включать все записи, каждую ровно один раз.',
          'El nuevo orden debe incluir todas las entradas, cada una exactamente una vez.', '並べ替えにはすべての項目を、各項目ちょうど 1 回ずつ含めてください。',
@@ -1925,6 +1935,7 @@
 
     {keys: ['article_tags.tag_name_taken'],
      ev: 'custom_backend/article_tags_api.py:425-427、638-640、670-671（三处同句）',
+     displayZh: '该组中已存在同名标签。',
      s: ['这个组里已经有一个同名的标签。', 'A tag with the same name already exists in this group.',
          'Une étiquette portant ce nom existe déjà dans ce groupe.', 'В этой группе уже есть тег с таким названием.',
          'Ya existe una etiqueta con ese nombre en este grupo.', 'このグループには同じ名前のタグが既にあります。',
@@ -1933,7 +1944,7 @@
 
     {keys: ['article_tags.group_limit'], aliasOnly: true,
      ev: 'custom_backend/article_tags_api.py:489-491、578-580（两处同句，f-string 渲染，params.max_groups）',
-     s: ['一个任务最多建 {max_groups} 个标签组。', 'A task can have at most {max_groups} tag groups.',
+     s: ['每个任务最多可创建 {max_groups} 个标签组。', 'A task can have at most {max_groups} tag groups.',
          'Une tâche peut comporter au plus {max_groups} groupes d’étiquettes.', 'В одной задаче можно создать не более {max_groups} групп тегов.',
          'Una tarea puede tener como máximo {max_groups} grupos de etiquetas.', '1 つのタスクに作成できるタググループは {max_groups} 個までです。',
          'Uma tarefa pode ter no máximo {max_groups} grupos de etiquetas.', 'Eine Aufgabe kann höchstens {max_groups} Tag-Gruppen haben.',
@@ -1941,6 +1952,7 @@
 
     {keys: ['article_tags.group_name_taken'],
      ev: 'custom_backend/article_tags_api.py:495-497、565-567（两处同句）',
+     displayZh: '已存在同名标签组。',
      s: ['已经有一个同名的标签组。', 'A tag group with the same name already exists.',
          'Un groupe d’étiquettes portant ce nom existe déjà.', 'Группа тегов с таким названием уже есть.',
          'Ya existe un grupo de etiquetas con ese nombre.', '同じ名前のタググループが既にあります。',
@@ -1949,6 +1961,7 @@
 
     {keys: ['article_tags.export_name_taken'],
      ev: 'custom_backend/article_tags_api.py:499-501、569-572（两处同句）',
+     displayZh: '其他标签组已使用该导出名称。',
      s: ['已经有一个标签组用了这个导出名。', 'A tag group already uses this export name.',
          'Un groupe d’étiquettes utilise déjà ce nom d’export.', 'Группа тегов уже использует это имя экспорта.',
          'Ya hay un grupo de etiquetas que usa este nombre de exportación.', 'このエクスポート名は別のタググループが既に使っています。',
@@ -1957,6 +1970,7 @@
 
     {keys: ['article_tags.tag_unavailable'],
      ev: 'custom_backend/article_tags_api.py:754-756',
+     displayZh: '部分标签暂时无法添加，可能已停用或不属于当前任务。',
      s: ['有标签现在不能新打：它可能已经停用，或者不属于这个任务。', 'Some tags cannot be applied right now: they may be deactivated, or they do not belong to this task.',
          'Certaines étiquettes ne peuvent pas être appliquées pour l’instant : elles sont peut-être désactivées ou n’appartiennent pas à cette tâche.', 'Некоторые теги сейчас поставить нельзя: возможно, они отключены или не относятся к этой задаче.',
          'Algunas etiquetas no se pueden aplicar ahora: pueden estar desactivadas o no pertenecer a esta tarea.', '一部のタグは今つけられません。無効になっているか、このタスクに属していない可能性があります。',
@@ -1969,6 +1983,7 @@
        页面永远看不到，不登记（见报告）。 ======== */
     {keys: ['team.arbitration_not_participant'],
      ev: 'custom_backend/arbitration_session_api.py:453-455、2222-2225（两处同句）',
+     displayZh: '您未参与此任务，无法执行团队逐条仲裁。',
      s: ['你不是该任务的参与者，无法执行团队逐条仲裁。', 'You are not a participant in this task and cannot perform team arbitration reference by reference.',
          'Vous ne participez pas à cette tâche et ne pouvez pas effectuer l’arbitrage d’équipe référence par référence.', 'Вы не участвуете в этой задаче и не можете выполнять командный арбитраж по каждой записи.',
          'No participa en esta tarea y no puede realizar el arbitraje de equipo referencia por referencia.', 'あなたはこのタスクの参加者ではないため、チームの文献ごと仲裁を実行できません。',
@@ -1990,6 +2005,7 @@
          'Само активни арбитар (reconciler) овог задатка може изводити тимску арбитражу референцу по референцу.', '이 작업의 유효한 중재자(reconciler)만 팀 문헌별 중재를 수행할 수 있습니다.']},
     {keys: ['team.arbitration_roster_unavailable'],
      ev: 'custom_backend/arbitration_session_api.py:481-484',
+     displayZh: '当前名册中须参与筛选的成员不足两人，无法形成可供仲裁的分歧。',
      s: ['当前名册不足两名已配置必需筛选人，无法产生可仲裁分歧。', 'The roster currently has fewer than two configured required screeners, so no arbitral disagreements can arise.',
          'Le registre compte actuellement moins de deux sélectionneurs requis configurés ; aucun désaccord arbitrable ne peut se produire.', 'В списке сейчас меньше двух настроенных обязательных отборщиков, поэтому арбитражные разногласия возникнуть не могут.',
          'La lista tiene ahora menos de dos selectores requeridos configurados; no pueden surgir desacuerdos arbitrables.', '名簿に現在、設定済みの必須スクリーナーが2人未満のため、仲裁できる不一致は生じません。',
@@ -1997,6 +2013,7 @@
          'На списку тренутно има мање од два подешена обавезна скринера, па не могу настати несугласице за арбитражу.', '명부에 현재 구성된 필수 선별자가 두 명 미만이어서 중재할 수 있는 불일치가 발생하지 않습니다.']},
     {keys: ['team.arbitration_key_not_ready'],
      ev: 'custom_backend/arbitration_session_api.py:1220-1229',
+     displayZh: '部分文献尚不符合仲裁条件。须由所有相关筛选员完成筛选、存在分歧且符合前一阶段的要求。请刷新后重新提交。',
      s: ['部分键当前不在就绪集（全员完成分歧+上游资格）中，请刷新后重发。', 'Some keys are not in the ready set (every disagreement finished + upstream eligibility) right now. Refresh and send again.',
          'Certaines clés ne sont pas pour le moment dans l’ensemble prêt (divergences terminées par tous + éligibilité amont). Actualisez puis renvoyez.', 'Часть ключей сейчас вне готового набора (все разногласия завершены + допуск по верхним этапам). Обновите данные и отправьте снова.',
          'Algunas claves no están ahora en el conjunto listo (desacuerdos completados por todos + elegibilidad aguas arriba). Actualice y envíe de nuevo.', '一部のキーがいま準備済み集合（全員の不一致完了＋上流資格）に入っていません。更新してから再送してください。',
@@ -2004,6 +2021,7 @@
          'Неки кључеви тренутно нису у спремном скупу (завршене све несугласице + услови узводно). Освежите и пошаљите поново.', '일부 키가 현재 준비 집합(전원 불일치 완료 + 상류 자격)에 없습니다. 새로 고친 뒤 다시 보내 주세요.']},
     {keys: ['team.arbitration_finish_empty'],
      ev: 'custom_backend/arbitration_session_api.py:1230-1233',
+     displayZh: '暂无已作出裁决且仍符合提交条件的文献。',
      s: ['没有既已决定又仍就绪的键可提交（空集拒绝）。', 'There are no keys that are both decided and still ready to submit (empty set refused).',
          'Aucune clé n’est à la fois décidée et encore prête à soumettre (ensemble vide refusé).', 'Нет ключей, которые одновременно решены и ещё готовы к отправке (пустой набор отклонён).',
          'No hay claves que estén a la vez decididas y aún listas para enviar (conjunto vacío rechazado).', '決定済みでまだ送信できるキーがありません（空集合は拒否）。',
@@ -2021,6 +2039,7 @@
        按键登记会把写入步的真话盖成清点那句，所以两句都按句登记、键不注册。 */
     {keys: [],
      ev: 'custom_backend/arbitration_correction.py 的清点步（常量 :47-48）；同一个键写入步另发一句，见下一行',
+     displayZh: '暂时无法读取任务的个人库，无法清点。请稍后重试。',
      s: ['任务的个人库暂时读不出来，无法清点，请稍后重试。', 'The task’s personal libraries cannot be read right now, so the inventory cannot be taken. Try again shortly.',
          'Les bibliothèques personnelles de la tâche ne peuvent pas être lues pour le moment ; l’inventaire est impossible. Réessayez dans un instant.', 'Личные библиотеки задачи сейчас не читаются, поэтому провести учёт невозможно. Повторите попытку позже.',
          'Las bibliotecas personales de la tarea no se pueden leer ahora, así que no se puede hacer el recuento. Inténtelo de nuevo en breve.', 'タスクの個人ライブラリを今読み出せず、棚卸しができません。しばらくしてから再試行してください。',
@@ -2029,6 +2048,7 @@
 
     {keys: [],
      ev: 'custom_backend/arbitration_correction.py 的写入步（:652、:704）',
+     displayZh: '暂时无法读取任务的个人库，无法更正。请稍后重试。',
      s: ['任务的个人库暂时读不出来，无法更正，请稍后重试。', 'The task’s personal libraries cannot be read right now, so the correction cannot be made. Try again shortly.',
          'Les bibliothèques personnelles de la tâche ne peuvent pas être lues pour le moment ; la correction est impossible. Réessayez dans un instant.', 'Личные библиотеки задачи сейчас не читаются, поэтому внести исправление невозможно. Повторите попытку позже.',
          'Las bibliotecas personales de la tarea no se pueden leer ahora, así que no se puede hacer la corrección. Inténtelo de nuevo en breve.', 'タスクの個人ライブラリを今読み出せず、訂正できません。しばらくしてから再試行してください。',
@@ -2037,6 +2057,7 @@
 
     {keys: ['team.adjudication_not_in_effect_use_readjudication'],
      ev: 'custom_backend/arbitration_session_api.py:2303-2307（常量 arbitration_correction.py:40-41）',
+     displayZh: '该文献尚无已生效的裁决，请在裁决会话中重新裁决。',
      s: ['这一条还没有生效的裁决，请在裁决会话里重新裁决。', 'This reference has no adjudication in effect yet; adjudicate it again in the adjudication session.',
          'Cette référence n’a pas encore d’arbitrage en vigueur ; arbitrez-la à nouveau dans la session d’arbitrage.', 'У этой записи ещё нет вступившего в силу решения; вынесите его заново в сессии арбитража.',
          'Esta referencia todavía no tiene un arbitraje en vigor; arbítrela de nuevo en la sesión de arbitraje.', 'この文献にはまだ確定した仲裁がありません。仲裁セッションで改めて仲裁してください。',
@@ -2105,6 +2126,7 @@
        句子本身不带名字）。 ======== */
     {keys: ['team.adjudication_correction_sealed_by_reconciler'],
      ev: 'custom_backend/arbitration_correction.py（写入步提交）：permission_refusal 的 _PERMISSION_REFUSAL 表（REASON_SEALED_BY_RECONCILER）、correction_permission :227-228（params.arbitrator）',
+     displayZh: '该裁决由另一位现任仲裁员确认生效，仅该仲裁员可更正。',
      s: ['这条裁决是另一位现任仲裁员生效的，只能由他本人更正。', 'This adjudication was settled by another sitting reconciler; only that person can correct it.',
          'Cet arbitrage a été validé par un autre arbitre en exercice ; lui seul peut le corriger.', 'Это решение вступило в силу от другого действующего арбитра; исправить его может только он сам.',
          'Este arbitraje fue consolidado por otro árbitro en funciones; solo esa persona puede corregirlo.', 'この仲裁は別の現任アービターが確定したもので、本人だけが修正できます。',
@@ -2129,6 +2151,7 @@
 
     {keys: ['team.adjudication_correction_same_decision'],
      ev: 'custom_backend/arbitration_correction.py（写入步提交）：run_adjudication_correction（新结论与生效结论相同）',
+     displayZh: '新结论与当前生效的裁决一致，无需更正。',
      s: ['新结论和现在生效的一样，不用更正。', 'The new decision is the same as the one in effect; there is nothing to correct.',
          'La nouvelle décision est identique à celle en vigueur ; rien à corriger.', 'Новое решение совпадает с действующим; исправлять не нужно.',
          'La nueva decisión es igual a la que está en vigor; no hay nada que corregir.', '新しい判定は現在有効なものと同じため、修正は不要です。',
@@ -2137,6 +2160,7 @@
 
     {keys: ['team.adjudication_correction_version_stale'],
      ev: 'custom_backend/arbitration_correction.py（写入步提交）：run_adjudication_correction（清点版本号与请求不一致）',
+     displayZh: '清点后，该文献的数据或裁决记录已变更。请重新清点后再更正。',
      s: ['清点之后这篇文献的数据或裁决记录变了，请重新清点再更正。', 'The data or adjudication records of this reference changed after the inventory. Take the inventory again, then correct.',
          'Les données ou les enregistrements d’arbitrage de cette référence ont changé après l’inventaire. Refaites l’inventaire, puis corrigez.', 'После инвентаризации данные или записи решений по этой записи изменились. Проведите инвентаризацию заново, затем исправляйте.',
          'Los datos o los registros de arbitraje de esta referencia cambiaron tras el recuento. Vuelva a hacer el recuento y después corrija.', '棚卸しのあとにこの文献のデータまたは仲裁記録が変わりました。棚卸しをやり直してから修正してください。',
@@ -2145,6 +2169,7 @@
 
     {keys: [],
      ev: 'team.adjudication_correction_blocked 的两句话之一：custom_backend/arbitration_correction.py（写入步提交）公共柜/成员库有挡着的记录（params.libraries）',
+     displayZh: '公共柜或成员库中的其他记录与该裁决冲突，本次更正未完成。',
      s: ['公共柜或成员库里有另一份记录挡着这条裁决，这次没有更正。', 'Another record in the shared cabinet or in a member library is blocking this adjudication; nothing was corrected this time.',
          'Un autre enregistrement dans l’armoire commune ou dans une bibliothèque de membre bloque cet arbitrage ; rien n’a été corrigé cette fois.', 'Другая запись в общем хранилище или в личной библиотеке участника блокирует это решение; в этот раз ничего не исправлено.',
          'Otro registro en el armario común o en una biblioteca de miembro bloquea este arbitraje; esta vez no se corrigió nada.', '共用キャビネットまたはメンバーのライブラリにある別の記録がこの仲裁を妨げているため、今回は修正しませんでした。',
@@ -2153,6 +2178,7 @@
 
     {keys: [],
      ev: 'team.adjudication_correction_blocked 的两句话之一：custom_backend/arbitration_correction.py（写入步提交）裁决后名册变化、拼不出新裁决记录（params.libraries 为空）',
+     displayZh: '裁决后成员名单已变更，更正人的应筛身份与裁决时不同。无法生成新的裁决记录，本次更正未完成。',
      s: ['裁决之后名册变了（更正人当时的应筛身份和现在不同），拼不出新的裁决记录，这次没有更正。', 'The roster changed after the adjudication (the corrector’s required screening role then differs from now), so a new adjudication record cannot be assembled; nothing was corrected this time.',
          'La liste des participants a changé après l’arbitrage (le rôle de tri requis du correcteur à l’époque diffère de l’actuel), impossible d’assembler un nouvel enregistrement d’arbitrage ; rien n’a été corrigé cette fois.', 'После решения состав участников изменился (требуемая роль корректировщика при тогдашнем отборе отличается от нынешней), собрать новую запись решения нельзя; в этот раз ничего не исправлено.',
          'La lista de participantes cambió tras el arbitraje (el rol de cribado requerido de quien corrige entonces difiere del actual), no se puede armar un nuevo registro de arbitraje; esta vez no se corrigió nada.', '仲裁の後に名簿が変わり（修正者の当時の必須スクリーニングの役割が現在と違う）、新しい仲裁記録を組み立てられないため、今回は修正しませんでした。',
@@ -2161,7 +2187,7 @@
 
     {keys: ['library_compaction_in_progress'], aliasOnly: true,
      ev: 'custom_backend/library_compaction.py:164、402、752、757（POST 已有作业在排队或在做；导入开始前等不完正在做的作业，同步导入和后台导入同一句）',
-     s: ['任务库正在后台整理，请稍等片刻再试。',
+     s: ['系统正在后台整理任务库，请稍后重试。',
          'The task library is being tidied in the background. Please wait a moment and try again.',
          'La bibliothèque de la tâche est en cours de rangement en arrière-plan. Patientez un instant, puis réessayez.', 'Библиотека задачи приводится в порядок в фоновом режиме. Подождите немного и повторите попытку.',
          'La biblioteca de la tarea se está ordenando en segundo plano. Espere un momento e inténtelo de nuevo.', 'タスクのライブラリをバックグラウンドで整理しています。少し待ってからもう一度お試しください。',
@@ -2170,7 +2196,7 @@
 
     {keys: ['library_compaction_disabled'], aliasOnly: true,
      ev: 'custom_backend/library_compaction.py:732、740、749（COMPACT_LIBRARY_ON_OPEN 关着时两个接口都 409）',
-     s: ['这台服务器上没有开启任务库整理。',
+     s: ['此服务器未启用任务库整理功能。',
          'Task library tidying is not enabled on this server.',
          'Le rangement des bibliothèques de tâches n’est pas activé sur ce serveur.', 'Наведение порядка в библиотеках задач не включено на этом сервере.',
          'La ordenación de bibliotecas de tareas no está habilitada en este servidor.', 'このサーバーではタスクライブラリの整理が有効になっていません。',
@@ -2178,9 +2204,18 @@
          'Уређивање библиотека задатака није укључено на овом серверу.', '이 서버에서는 작업 라이브러리 정리가 활성화되어 있지 않습니다.']},
   ];
 
-  /* 第一类注册：按服务端原句（中文句按中文、英文句按英文槽）查，无别名。
+  /* 中文显示值与服务器原句分开时，旧文本仍指向同一行，切换语言时两者均可查找。 */
+  for (const r of rows) {
+    if (!r.displayZh) continue;
+    const [original, ...translations] = r.s;
+    r.display = Object.assign([r.displayZh, ...translations], {aliases: [original]});
+    const arabic = window.RFArabic?.get(original);
+    if (arabic) window.RFArabic.set(r.displayZh, arabic);
+  }
+
+  /* 第一类注册：按服务端原句（中文句按中文、英文句按英文槽）查。
      (b) 行（aliasOnly）跳过——其文字是按键行的描述，不得进全局键。 */
-  RFLang.register(rows.filter(r => !r.aliasOnly).map(r => r.s));
+  RFLang.register(rows.filter(r => !r.aliasOnly).map(r => r.display || r.s));
 
   /* 第二类注册：按键 aliasOnly 行。仅「服务端恒发同一句」的键（(a)/(d)）
      与「服务端不发文字」的键（(b)）；(c) 逐点变化键不进本表——没有 keys，
@@ -2188,7 +2223,7 @@
   const keyEntries = [];
   for (const r of rows) {
     if (!r.keys.length) continue;
-    keyEntries.push(Object.assign(r.s.slice(), {aliases: r.keys, aliasOnly: true}));
+    keyEntries.push(Object.assign((r.display || r.s).slice(), {aliases: r.keys, aliasOnly: true}));
   }
   RFLang.register(keyEntries);
 })();

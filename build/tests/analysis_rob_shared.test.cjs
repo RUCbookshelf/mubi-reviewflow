@@ -671,7 +671,7 @@ test('a coder sees the banner of a coder and one tab, and nothing is asked until
   await page.show(TOOL);
   assert.deepEqual(page.calls, ['/api/tasks/t1/team-progress', '/api/tasks/t1' + CATALOG, '/api/tasks/t1' + RECORDS],
     'a coder may write assessments, so the list of the coder\'s own is asked for as well');
-  assert.equal(page.banner().textContent, '你是编码者：先独立完成自己的评估。你看不到别人的评估，别人也看不到你的；核对员汇总后才会并排比较。');
+  assert.equal(page.banner().textContent, '您是编码者，请独立完成评估。编码者之间无法互相查看评估，核对员汇总后方可对照。');
   assert.equal(page.banner().hidden, false);
   assert.deepEqual(page.tabKeys(), ['mine']);
   assert.deepEqual(page.tabNames(), ['我的评估']);
@@ -679,7 +679,7 @@ test('a coder sees the banner of a coder and one tab, and nothing is asked until
   assert.equal(page.status(), '');
   assert.equal(page.panel().hidden, false);
   assert.equal(page.host.querySelector('#anTeamRobNothing').textContent,
-    '这个任务里还没有可以评估的结果：团队共评只能关联负责人工作库里已保存的结果。结果保存好以后，这里会列出可以评估的研究。',
+    '当前任务暂无可评估的结果。团队共评仅可关联负责人工作库中已保存的结果。保存结果后，此处将列出可评估的研究。',
     'nothing to assess yet: the catalog has no result');
   assert.equal(page.host.querySelector('#anTeamRobForm').hidden, true, 'no form until one is opened');
 });
@@ -687,7 +687,7 @@ test('a coder sees the banner of a coder and one tab, and nothing is asked until
 test('an adjudicator sees the banner of an adjudicator and the tabs of the whole review', async () => {
   const page = await harness({me: {user_id: 8, username: 'li', is_owner: false, can_submit: false, can_reconcile: true}});
   await page.show(TOOL);
-  assert.equal(page.banner().textContent, '你是核对员：可以看所有人的评估，并排比较后录一份共识。');
+  assert.equal(page.banner().textContent, '您是核对员，可查看所有人的评估，对照后记录共识。');
   assert.deepEqual(page.tabKeys(), VIEW);
   assert.deepEqual(page.tabNames(), ['进展总览', '并排核对', '共识记录', '图表', '敏感性分析', '导出']);
   assert.equal(page.shared.role(), 'reconciler');
@@ -698,7 +698,7 @@ test('the owner sees everything but records no consensus; an owner who is an ass
   const catalog = {user_id: 1, username: 'owner', is_owner: true, can_submit: false, can_reconcile: true};
   const plain1 = await harness({ownerRole: null, me: {...catalog}});
   await plain1.show(TOOL);
-  assert.equal(plain1.banner().textContent, '你是负责人，可以查看全部进展、出图、做敏感性分析和导出。要录共识或写评估，请先在成员管理里给自己选对应角色。');
+  assert.equal(plain1.banner().textContent, '您是任务负责人，可查看全部进展、生成图表、开展敏感性分析和导出结果。如需记录共识或填写评估，请先在成员管理中为自己设置相应角色。');
   assert.deepEqual(plain1.tabKeys(), VIEW, 'no tab of the owner\'s own assessments without the role');
   assert.equal(plain1.host.querySelector('#anTeamRobOwnerHint').hidden, true);
   assert.equal(plain1.shared.role(), 'owner');
@@ -706,13 +706,13 @@ test('the owner sees everything but records no consensus; an owner who is an ass
     'the catalog lets the owner read everything whatever the role, so the owner\'s own role is asked for as well, and the list of the records answers every record');
   const assessor = await harness({ownerRole: 'coder', me: {...catalog, can_submit: true}});
   await assessor.show(TOOL);
-  assert.equal(assessor.banner().textContent, '你是负责人，也是评估者，可以填写自己的评估。要录共识或改共识，请先在成员管理里给自己选「核对员」。');
+  assert.equal(assessor.banner().textContent, '您是任务负责人兼评估者，可填写个人评估。如需记录或修改共识，请先在成员管理中为自己设置「核对员」角色。');
   assert.deepEqual(assessor.tabKeys(), ['mine', ...VIEW]);
   assert.equal(assessor.host.querySelector('#anTeamRobOwnerHint').hidden, false, 'why the others\' assessments stay folded is said');
-  assert.equal(assessor.host.querySelector('#anTeamRobOwnerHint').textContent, '作为负责人，你可以查看所有人的评估。下面默认只显示你自己的评估。');
+  assert.equal(assessor.host.querySelector('#anTeamRobOwnerHint').textContent, '任务负责人可查看所有人的评估。下方默认仅显示本人的评估。');
   const adjudicator = await harness({ownerRole: 'reconciler', me: {...catalog}});
   await adjudicator.show(TOOL);
-  assert.equal(adjudicator.banner().textContent, '你是核对员：可以看所有人的评估，并排比较后录一份共识。');
+  assert.equal(adjudicator.banner().textContent, '您是核对员，可查看所有人的评估，对照后记录共识。');
   assert.deepEqual(adjudicator.tabKeys(), VIEW);
   assert.equal(adjudicator.shared.role(), 'reconciler');
 });
@@ -724,7 +724,7 @@ test('the owner\'s own role cannot be read (the server answers 503): the task is
   assert.equal(page.shared.teamTask(), true, 'still a team task');
   assert.deepEqual(page.calls, ['/api/tasks/t1/team-progress', '/api/tasks/t1/collaboration/business-role', '/api/tasks/t1' + CATALOG, LIST],
     'the catalog and the list were asked for all the same');
-  assert.equal(page.banner().textContent, '你是负责人，可以查看全部进展、出图、做敏感性分析和导出。要录共识或写评估，请先在成员管理里给自己选对应角色。');
+  assert.equal(page.banner().textContent, '您是任务负责人，可查看全部进展、生成图表、开展敏感性分析和导出结果。如需记录共识或填写评估，请先在成员管理中为自己设置相应角色。');
   assert.deepEqual(page.tabKeys(), VIEW, 'the tabs of an owner who is not the adjudicator');
   assert.equal(page.status(), '', 'the card does not say the role could not be read');
   assert.equal(page.notice().hidden, false, 'the way to the review is on the personal tool, as on a team task');
@@ -732,7 +732,7 @@ test('the owner\'s own role cannot be read (the server answers 503): the task is
   page.served.roleFails = false; page.served.ownerRole = 'reconciler';
   page.fire('reviewflow:team-role-changed', {task_id: 't1'});
   await flush();
-  assert.equal(page.banner().textContent, '你是核对员：可以看所有人的评估，并排比较后录一份共识。');
+  assert.equal(page.banner().textContent, '您是核对员，可查看所有人的评估，对照后记录共识。');
   assert.equal(page.shared.role(), 'reconciler');
   /* Asked again and not answered: what the server said of the role for this task stays. */
   page.served.roleFails = true;
@@ -745,7 +745,7 @@ test('the owner\'s own role cannot be read (the server answers 503): the task is
 test('a member with no role is told so and gets no tab', async () => {
   const page = await harness({refused: true});
   await page.show(TOOL);
-  assert.equal(page.banner().textContent, '你在这个团队里还没有角色。请找负责人在成员管理里给你选「编码者」或「核对员」。');
+  assert.equal(page.banner().textContent, '您尚未分配团队角色。请联系任务负责人，在成员管理中为您设置「编码者」或「核对员」角色。');
   assert.equal(page.banner().hidden, false);
   assert.deepEqual(page.tabKeys(), []);
   assert.equal(page.shared.role(), 'none');
@@ -767,7 +767,7 @@ test('the banner waits for the server: nothing is asked while it is unknown whet
   await flush();
   assert.equal(page.shared.teamTask(), true);
   assert.equal(page.effects.refreshOffer, 1, 'the navigation lists the tools again once it is said');
-  assert.equal(page.banner().textContent.startsWith('你是编码者'), true);
+  assert.equal(page.banner().textContent.startsWith('您是编码者'), true);
   assert.equal(page.calls.filter(url => url.endsWith(CATALOG)).length, 1);
 });
 
@@ -829,7 +829,7 @@ test('an older server whose answer has no item for the switch shows the review',
   assert.equal(page.shared.teamEntry(), true);
   assert.equal(page.notice().hidden, false);
   await page.show(TOOL);
-  assert.equal(page.banner().textContent, '你是核对员：可以看所有人的评估，并排比较后录一份共识。');
+  assert.equal(page.banner().textContent, '您是核对员，可查看所有人的评估，对照后记录共识。');
 });
 
 test('turning the switch while another tool is on screen asks nothing of the review', async () => {
@@ -861,16 +861,16 @@ test('in a team task the personal tool says on top that its records are personal
   const page = await harness({team: true});
   const notice = page.notice();
   assert.equal(notice.hidden, false);
-  assert.equal(notice.textContent, '个人记录：只保存在你自己的工作库里，团队其他人看不到，团队的分析也不用它。去团队共评');
+  assert.equal(notice.textContent, '个人记录仅保存在本人的工作库中，其他团队成员不可见，也不用于团队分析。前往团队共评');
   assert.equal(page.personal.children.indexOf(notice), 1, 'right after the heading of the card, above the form');
   const button = notice.querySelector('button');
-  assert.equal(button.textContent, '去团队共评');
+  assert.equal(button.textContent, '前往团队共评');
   await button.dispatchEvent({type: 'click'});
   await flush();
   assert.deepEqual(page.effects.navigate, [{page: 'analysis', group: 'data', tool: TOOL}]);
   const note = page.elements.anRobSensitivityPanel.querySelector('#anRobTeamSensitivityNote');
   assert.equal(note.hidden, false);
-  assert.equal(note.textContent, '这里用的是你个人的旧版判断。要用团队共识做排除，请到「团队共评」的敏感性分析。');
+  assert.equal(note.textContent, '当前使用个人旧版判断。如需依据团队共识排除研究，请使用「团队共评」中的敏感性分析。');
   assert.deepEqual(page.elements.anRobSensitivityPanel.children.map(child => child === note ? 'note' : child.localName || child.tag), ['summary', 'note', 'p']);
 });
 
@@ -880,7 +880,7 @@ test('the same on elements that name their tag in localName only, as a real page
   assert.equal(page.notice().hidden, false);
   assert.equal(page.personal.children.indexOf(page.notice()), 1, 'the notice follows the heading found by its localName');
   await page.show(TOOL);
-  assert.equal(page.banner().textContent, '你是核对员：可以看所有人的评估，并排比较后录一份共识。');
+  assert.equal(page.banner().textContent, '您是核对员，可查看所有人的评估，对照后记录共识。');
   assert.deepEqual(page.tabKeys(), VIEW);
 });
 
@@ -913,7 +913,7 @@ test('the tabs: a click chooses the tab, the arrow keys move, and a tab that is 
   await flush();
   assert.deepEqual(page.tabKeys(), ['mine', ...VIEW]);
   assert.equal(tabs.querySelector('#anTeamRobTab-sensitivity').getAttribute('aria-selected'), 'true', 'the tab on screen stays');
-  assert.equal(page.banner().textContent.startsWith('你是负责人'), true, 'the banner follows the role');
+  assert.equal(page.banner().textContent.startsWith('您是任务负责人'), true, 'the banner follows the role');
   await tabs.querySelector('#anTeamRobTab-mine').dispatchEvent({type: 'click'});
   page.ownerRole(null); page.me.can_submit = false;
   page.fire('reviewflow:team-role-changed', {task_id: 't1'});
@@ -921,7 +921,7 @@ test('the tabs: a click chooses the tab, the arrow keys move, and a tab that is 
   assert.deepEqual(page.tabKeys(), VIEW, 'no role to assess: no tab of the owner\'s own');
   assert.equal(page.host.querySelector('#anTeamRobOwnerHint').hidden, true);
   assert.equal(tabs.querySelector('#anTeamRobTab-overview').getAttribute('aria-selected'), 'true', 'the tab that is no longer there gives way to the first');
-  assert.equal(page.banner().textContent.startsWith('你是负责人'), true);
+  assert.equal(page.banner().textContent.startsWith('您是任务负责人'), true);
 });
 
 /* ---------- the language ---------- */
@@ -946,21 +946,21 @@ test('every sentence of the review is in the dictionary with ten languages, and 
     assert.deepEqual(plain(row.aliases), [key]);
   }
   const pinned = {
-    'robTeam.coder_banner': ['你是编码者：先独立完成自己的评估。你看不到别人的评估，别人也看不到你的；核对员汇总后才会并排比较。',
+    'robTeam.coder_banner': ['您是编码者，请独立完成评估。编码者之间无法互相查看评估，核对员汇总后方可对照。',
       'You are a coder: complete your own assessments first. You cannot see anyone else\'s, and they cannot see yours; the adjudicator compares them afterwards.'],
-    'robTeam.reconciler_banner': ['你是核对员：可以看所有人的评估，并排比较后录一份共识。',
+    'robTeam.reconciler_banner': ['您是核对员，可查看所有人的评估，对照后记录共识。',
       'You are the adjudicator: you can see everyone\'s assessments, compare them side by side and record a consensus.'],
-    'robTeam.owner_banner': ['你是负责人，可以查看全部进展、出图、做敏感性分析和导出。要录共识或写评估，请先在成员管理里给自己选对应角色。',
+    'robTeam.owner_banner': ['您是任务负责人，可查看全部进展、生成图表、开展敏感性分析和导出结果。如需记录共识或填写评估，请先在成员管理中为自己设置相应角色。',
       'You are the task owner: you can view all progress, chart, run sensitivity analyses and export. To record a consensus or write an assessment, give yourself the matching role in member management first.'],
-    'robTeam.no_role': ['你在这个团队里还没有角色。请找负责人在成员管理里给你选「编码者」或「核对员」。',
+    'robTeam.no_role': ['您尚未分配团队角色。请联系任务负责人，在成员管理中为您设置「编码者」或「核对员」角色。',
       'You have no role in this team yet. Ask the task owner to choose Coder or Adjudicator for you in member management.'],
-    'robTeam.personal_notice': ['个人记录：只保存在你自己的工作库里，团队其他人看不到，团队的分析也不用它。',
+    'robTeam.personal_notice': ['个人记录仅保存在本人的工作库中，其他团队成员不可见，也不用于团队分析。',
       'Personal records: they live only in your own workspace, other members cannot see them, and team analyses do not use them.'],
-    'robTeam.go_team': ['去团队共评', 'Open team consensus review'],
+    'robTeam.go_team': ['前往团队共评', 'Open team consensus review'],
     'robTeam.result_current': ['结果 {0}（当前版本：第 {1} 版）', 'Result {0} (current version: revision {1})'],
-    'robTeam.no_results': ['这个任务里还没有可以评估的结果：团队共评只能关联负责人工作库里已保存的结果。结果保存好以后，这里会列出可以评估的研究。',
+    'robTeam.no_results': ['当前任务暂无可评估的结果。团队共评仅可关联负责人工作库中已保存的结果。保存结果后，此处将列出可评估的研究。',
       'No result can be assessed in this task yet: the team review can only link results saved in the task owner\'s workspace. Once results are saved, the studies to assess are listed here.'],
-    'robTeam.discard_draft_ask': ['放弃这份还没保存的内容？已经保存的评估不受影响。', 'Give up what was typed and not saved? Saved assessments are not affected.'],
+    'robTeam.discard_draft_ask': ['是否放弃未保存的内容？已保存的评估不受影响。', 'Give up what was typed and not saved? Saved assessments are not affected.'],
   };
   for (const [key, [zh, en]] of Object.entries(pinned)) assert.deepEqual(plain(rows.get(key).slice(0, 2)), [zh, en], key);
 });
@@ -1171,7 +1171,7 @@ const WORD_FOR_UNIT = {
 test('the label of the unit of a row asks what a row represents in every language', () => {
   const row = dictionary(['analysis_rob_shared_locale.js']).get('robTeam.chart_unit');
   assert.equal(row[LANGUAGES.indexOf('en')], 'What a row represents');
-  assert.equal(row[0], '按什么出图', 'the Chinese is the sentence it always was');
+  assert.equal(row[0], '图表行设置', 'the Chinese is the sentence it always was');
   const arabic = arabicOfReview().lines.get('robTeam.chart_unit');
   const cells = [...OTHER_LANGUAGES.map((language, at) => [language, row[at + 2]]), ['ar', arabic]];
   for (const [language, cell] of cells) {
@@ -1557,7 +1557,7 @@ test('what a form leaves empty, in the order of the form, and what is said about
   assert.equal(f.complaintOf('overall'), '请填写：总体判定');
   assert.equal(f.complaintOf('overall_rationale'), '请填写总体判定的依据。');
   assert.equal(f.complaintOf('tool'), '请填写：评估工具和版本');
-  assert.equal(f.complaintOf('links'), '请填写：关联的结果（这条评估对应哪些结果，默认用当前版本）');
+  assert.equal(f.complaintOf('links'), '请填写：关联结果（默认使用当前版本）');
   assert.equal(f.complaintOf('source'), '请填写：来源报告');
   assert.equal(f.complaintOf('study'), '请填写：研究');
   const full = {...chosen, domains: Object.fromEntries(ROB2_KEYS.map(key => [key, {judgement: 'low', rationale: 'ok'}])), overall: {judgement: 'low', rationale: 'ok'}};
@@ -1637,7 +1637,7 @@ test('the owner who is an assessor as well is shown the owner\'s own assessments
 test('a task without any result to assess says so, and offers neither a list nor a new assessment', async () => {
   const page = await harness({me: CODER});
   await page.show(TOOL);
-  assert.equal(page.byId('anTeamRobNothing').textContent, '这个任务里还没有可以评估的结果：团队共评只能关联负责人工作库里已保存的结果。结果保存好以后，这里会列出可以评估的研究。');
+  assert.equal(page.byId('anTeamRobNothing').textContent, '当前任务暂无可评估的结果。团队共评仅可关联负责人工作库中已保存的结果。保存结果后，此处将列出可评估的研究。');
   for (const id of ['anTeamRobNew', 'anTeamRobScope']) assert.equal(page.byId(id), null, id);
   assert.equal(page.byId('anTeamRobForm').hidden, true);
   assert.deepEqual(page.rows.length, 0);
@@ -1665,7 +1665,7 @@ test('a new assessment: the form opens from the row of its study with the curren
     ['请选择', 'QUADAS-2 · 2011', 'ROBINS-I · 2016', 'RoB 2 · 2019-08-22 · 分配效应', 'RoB 2 · 2019-08-22 · 起始并依从效应']);
   assert.equal(page.control('scope').value, scopeKeyOf(SCOPE));
   assert.deepEqual(form().querySelectorAll('input[type="checkbox"]').map(box => [box.value, box.checked]), [['25', true]], 'every result of the study at its current version, linked');
-  assert.equal(page.control('links').textContent, '关联的结果（这条评估对应哪些结果，默认用当前版本） *结果 25（当前版本：第 2 版） · MD · Wang 2019');
+  assert.equal(page.control('links').textContent, '关联结果（默认使用当前版本） *结果 25（当前版本：第 2 版） · MD · Wang 2019');
   assert.equal(page.control('source').value, 'PMC3', 'the one report of the study is cited');
   assert.deepEqual(page.control('source').querySelectorAll('option').map(option => option.textContent), ['请选择', 'Wang report (PMC3)']);
   assert.equal(page.control('locator').getAttribute('aria-required'), null, 'the locator may stay empty');
@@ -1777,7 +1777,7 @@ test('one assessment per person per result scope and tool: the form says so, sen
   await page.fill('tool', toolKey(MAPPINGS[3]));
   assert.equal(page.byId('anTeamRobAct-0-clash'), null, 'the other variant of RoB 2 is another tool');
   await page.fill('tool', toolKey(MAPPINGS[2]));
-  assert.equal(page.byId('anTeamRobAct-0-clash').parentElement.textContent, '你在这个范围、这个工具下已经有一份评估。要改内容请点「修改」。 载入并编辑');
+  assert.equal(page.byId('anTeamRobAct-0-clash').parentElement.textContent, '您已在此范围内使用该工具完成过一份评估。如需更改，请点击「修改」。 载入并编辑');
   for (const key of ROB2_KEYS) { await page.fill('domain:' + key, 'low'); await page.fill('rationale:' + key, 'again'); }
   await page.fill('overall', 'low');
   await page.fill('overall_rationale', 'again');
@@ -1785,7 +1785,7 @@ test('one assessment per person per result scope and tool: the form says so, sen
   await page.click(page.byId('anTeamRobSave'));
   assert.deepEqual(page.writes, [], 'no second assessment is sent');
   assert.deepEqual(page.invalid(), ['tool']);
-  assert.equal(page.formNote(), '你在这个范围、这个工具下已经有一份评估。要改内容请点「修改」。');
+  assert.equal(page.formNote(), '您已在此范围内使用该工具完成过一份评估。如需更改，请点击「修改」。');
   assert.equal(page.served.records.length, 1);
   await page.click(page.byId('anTeamRobAct-0-clash'));
   assert.equal(page.effects.confirms.length, 1, 'what was typed in the new form is given up only on the owner\'s word');
@@ -1810,7 +1810,7 @@ test('a revision that meets the record changed elsewhere is said, with the way t
     await page.click(page.byId('anTeamRobSave'));
     assert.equal(page.writes.length, 1);
     assert.equal(page.writes[0].url, LIST + '/r1?expected_revision=2', 'the revision that was read');
-    assert.equal(page.formNote(), '这条评估已经在别处改过，请重新载入。重新载入');
+    assert.equal(page.formNote(), '该评估已在其他位置修改，请重新载入。重新载入');
     assert.equal(page.byId('anTeamRobFormStatusReload').textContent, '重新载入');
     assert.equal(page.served.records[0].revision, 3, 'nothing of this window reached the record');
     return page;
@@ -1820,7 +1820,7 @@ test('a revision that meets the record changed elsewhere is said, with the way t
   await page.click(page.byId('anTeamRobFormStatusReload'));
   assert.equal(page.effects.confirms.length, 1, 'typed and not saved: asked');
   assert.equal(page.effects.confirms[0].title, 'robTeam.discard_draft');
-  assert.equal(page.effects.confirms[0].message, '放弃这份还没保存的内容？已经保存的评估不受影响。');
+  assert.equal(page.effects.confirms[0].message, '是否放弃未保存的内容？已保存的评估不受影响。');
   assert.equal(page.calls.filter(url => url === LIST).length, reads + 1, 'the list was read again');
   assert.equal(page.control('rationale:randomization process').value, 'changed in the other window');
   assert.equal(page.control('domain:randomization process').value, 'high');
@@ -1838,7 +1838,7 @@ test('a revision that meets the record changed elsewhere is said, with the way t
   await kept.click(kept.byId('anTeamRobFormStatusReload'));
   assert.equal(kept.effects.confirms.length, 1);
   assert.equal(kept.control('rationale:randomization process').value, 'typed in this window');
-  assert.equal(kept.formNote(), '这条评估已经在别处改过，请重新载入。重新载入');
+  assert.equal(kept.formNote(), '该评估已在其他位置修改，请重新载入。重新载入');
   assert.equal(kept.calls.filter(url => url === LIST).length, 1, 'the list was not read again');
 });
 
@@ -1847,9 +1847,9 @@ test('an assessment linked to an older version of its result says so and is upda
     record({record_id: 'r9', study_id: 'Li 2020', result_links: [{result_id: 77, effect_version_id: '1'}]})]});
   await page.show(TOOL);
   assert.deepEqual(page.rows().map(row => [row.study, row.state, row.buttons]), [
-    ['Chen 2021', '第 2 版 关联的是旧版本（第 1 版，当前第 2 版）', ['载入并编辑', '更新到当前版本']],
+    ['Chen 2021', '第 2 版 已关联旧版本（第 1 版，当前为第 2 版）', ['载入并编辑', '更新到当前版本']],
     ['Wang 2019', '未评', ['开始评估']],
-    ['Li 2020', '第 2 版 结果版本对不上', ['载入并编辑']]]);
+    ['Li 2020', '第 2 版 结果版本不一致', ['载入并编辑']]]);
   await page.click(page.byId('anTeamRobAct-0-relink'));
   assert.equal(page.writes.length, 1);
   assert.equal(page.writes[0].method, 'PATCH');
@@ -1861,7 +1861,7 @@ test('an assessment linked to an older version of its result says so and is upda
   /* The form of a revision keeps the version the record links, and says so when it is an older one. */
   await page.click(page.byId('anTeamRobAct-2-edit'));
   assert.equal(page.control('links').textContent,
-    '关联的结果（这条评估对应哪些结果，默认用当前版本） *结果 31（当前版本：第 1 版） · RR · Li 2020结果 77（第 1 版） · Li 2020');
+    '关联结果（默认使用当前版本） *结果 31（当前版本：第 1 版） · RR · Li 2020结果 77（第 1 版） · Li 2020');
   await page.click(page.byId('anTeamRobCancel'));
   assert.equal(page.byId('anTeamRobForm').hidden, true);
   /* The update meets the record changed elsewhere as well. */
@@ -1870,10 +1870,10 @@ test('an assessment linked to an older version of its result says so and is upda
   stale.served.records[0].revision = 5;
   await stale.click(stale.byId('anTeamRobAct-0-relink'));
   assert.equal(stale.writes[0].url, LIST + '/r1?expected_revision=2');
-  assert.equal(stale.mineNote(), '这条评估已经在别处改过，请重新载入。重新载入');
+  assert.equal(stale.mineNote(), '该评估已在其他位置修改，请重新载入。重新载入');
   await stale.click(stale.byId('anTeamRobMineStatusReload'));
   assert.equal(stale.effects.confirms.length, 0, 'nothing unsaved is on screen: no question');
-  assert.equal(stale.rows()[0].state, '第 5 版 关联的是旧版本（第 1 版，当前第 2 版）');
+  assert.equal(stale.rows()[0].state, '第 5 版 已关联旧版本（第 1 版，当前为第 2 版）');
   await stale.click(stale.byId('anTeamRobAct-0-relink'));
   assert.equal(stale.writes[1].url, LIST + '/r1?expected_revision=5');
   assert.equal(stale.rows()[0].state, '第 6 版');
@@ -2088,7 +2088,7 @@ test('the card asks the catalog and the list of the records and nothing of the r
   await coder.click(coder.byId('anTeamRobAct-0-edit'));
   await coder.fill('rationale:randomization process', 'typed');
   await coder.click(coder.byId('anTeamRobSave'));
-  assert.equal(coder.formNote(), '这条评估已经在别处改过，请重新载入。重新载入');
+  assert.equal(coder.formNote(), '该评估已在其他位置修改，请重新载入。重新载入');
   await coder.click(coder.byId('anTeamRobFormStatusReload'));
   await coder.show('studies');
   await coder.show(TOOL);
@@ -2285,12 +2285,12 @@ test('the adjudicator sees the progress: the summary line, a row per study, a co
   const page = await harness({me: ADJUDICATOR, catalog: PROGRESS_DATA, records: PROGRESS_RECORDS});
   await page.show(TOOL);
   assert.deepEqual(page.tabKeys()[0], 'overview', 'the progress is the first tab of the adjudicator');
-  assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围；已共识 1 个；可以核对 1 个；还没评完 2 个。');
+  assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围，已达成共识 1 个，可核对 1 个，评估未完成 2 个。');
   assert.deepEqual(page.host.querySelector('#anTeamRobOverview').querySelectorAll('th').map(cell => cell.textContent),
     ['研究', '结果范围（比较 × 结局 × 时间点）', '评估工具和版本', 'zhang', 'li', '共识', '状态', '操作']);
   const rows = progressRows(page);
   assert.deepEqual(rows.map(row => row.state), ['ready', 'waiting', 'waiting', 'blocked', 'done', 'stale', 'blocked']);
-  assert.deepEqual(rows.map(row => row.cells[6]), ['可以核对', '等人评（0/2）', '等人评（1/2）', '没法核对（工具或结果版本不同）', '已共识', '评估改过，共识要更新', '没法核对（工具或结果版本不同）'],
+  assert.deepEqual(rows.map(row => row.cells[6]), ['可核对', '待完成评估（0/2）', '待完成评估（1/2）', '无法核对（工具或结果版本不同）', '已达成共识', '评估已变更，需更新共识', '无法核对（工具或结果版本不同）'],
     'the five states of a row, each in its own words');
   assert.deepEqual(rows[0].cells.slice(0, 6), ['Chen 2021', 'A vs B · Death · 12 months', TOOL_NAME, '已评', '已评', '—']);
   assert.deepEqual(rows[0].titles.slice(3, 5), ['第 2 版', '第 2 版'], 'what revision each assessor is at is said on the cell');
@@ -2303,9 +2303,9 @@ test('the adjudicator sees the progress: the summary line, a row per study, a co
   /* The way to a consensus on every row: grey, with the reason said, when it cannot be recorded; for
      a row that has one, the way to revise it. */
   assert.deepEqual(buttons.filter(button => button.id.startsWith('anTeamRobRecord-')).map(button => [button.textContent, button.disabled, button.title]),
-    [['录共识', false, ''], ['录共识', true, '至少要有两位不同人的评估才能录共识，现在有 0 份。'], ['录共识', true, '至少要有两位不同人的评估才能录共识，现在有 1 份。'],
-     ['录共识', true, '这几份评估关联的结果版本不同，不能放在一起录共识。请评估者先把关联更新到同一版本。'], ['修改共识', false, ''], ['修改共识', false, ''],
-     ['录共识', true, '这几份评估用的不是同一种评估工具，不能放在一起录共识。请评估者先商定用哪一种工具。']]);
+    [['记录共识', false, ''], ['记录共识', true, '记录共识至少需要两位不同评估者的评估，当前有 0 份。'], ['记录共识', true, '记录共识至少需要两位不同评估者的评估，当前有 1 份。'],
+     ['记录共识', true, '各份评估关联的结果版本不同，无法记录共识。请各评估者先将关联结果更新至同一版本。'], ['修改共识', false, ''], ['修改共识', false, ''],
+     ['记录共识', true, '各份评估使用的工具不同，无法记录共识。请各评估者先协商确定统一的评估工具。']]);
   /* Nothing of the owner who is an assessor: no way to ask for everyone's assessments. */
   assert.equal(page.byId('anTeamRobShowAll').hidden, true);
   assert.equal(page.byId('anTeamRobOwnerHint').hidden, true);
@@ -2317,7 +2317,7 @@ test('the adjudicator sees the progress: the summary line, a row per study, a co
   /* Back on the progress: nothing new was asked of the review. */
   const asked = page.calls.length;
   await page.click(page.byId('anTeamRobTab-overview'));
-  assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围；已共识 1 个；可以核对 1 个；还没评完 2 个。');
+  assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围，已达成共识 1 个，可核对 1 个，评估未完成 2 个。');
   assert.equal(page.calls.length, asked, 'the progress and the comparison are made of what the card already holds');
   assert.deepEqual(askedOfAdjudicator(page.calls), []);
 });
@@ -2362,18 +2362,18 @@ test('the comparison of one row: every assessor side by side, the judgement in t
   assert.deepEqual(compareHead(page), ['评估域', 'zhang']);
   assert.equal(compareLines(page).length, 6);
   assert.equal(page.byId('anTeamRobCompareStatus').textContent, '');
-  assert.match(page.host.querySelector('#anTeamRobCompare').textContent, /至少要有两位不同人的评估才能录共识，现在有 1 份。/);
+  assert.match(page.host.querySelector('#anTeamRobCompare').textContent, /记录共识至少需要两位不同评估者的评估，当前有 1 份。/);
   /* Assessments that cannot be compared, and a consensus behind its assessments: said under the table. */
   await picked(page, 2);
   assert.deepEqual(compareHead(page), ['评估域', 'li', 'zhang', '是否一致']);
-  assert.match(page.host.querySelector('#anTeamRobCompare').textContent, /这几份评估关联的结果版本不同，不能放在一起录共识。请评估者先把关联更新到同一版本。/);
+  assert.match(page.host.querySelector('#anTeamRobCompare').textContent, /各份评估关联的结果版本不同，无法记录共识。请各评估者先将关联结果更新至同一版本。/);
   await picked(page, 4);
-  assert.match(page.host.querySelector('#anTeamRobCompare').textContent, /这份评估在共识录好之后又改过（现在第 3 版，共识引用的是第 2 版）。请重新核对并修改共识。/);
+  assert.match(page.host.querySelector('#anTeamRobCompare').textContent, /记录共识后，该评估已更新。当前为第 3 版，共识引用的是第 2 版。请重新核对并修改共识。/);
   /* Two tools: every domain either assessment names, the overall judgement last (QUADAS-2 gives none, the other does). */
   await picked(page, 5);
   assert.equal(compareLines(page).length, 5 + 7 + 1);
   assert.deepEqual(compareLines(page).at(-1).cells, [zhOf('robEditor.overall'), '', '低fine', '一致'], 'the one whose tool is QUADAS-2 has no overall judgement; the other has one');
-  assert.match(page.host.querySelector('#anTeamRobCompare').textContent, /这几份评估用的不是同一种评估工具，不能放在一起录共识。/);
+  assert.match(page.host.querySelector('#anTeamRobCompare').textContent, /各份评估使用的工具不同，无法记录共识。/);
 });
 
 test('the owner who is an assessor is shown the owner\'s own assessments in the progress and the comparison until the owner asks for everyone\'s; the card left and come back to folds them again', async () => {
@@ -2388,7 +2388,7 @@ test('the owner who is an assessor is shown the owner\'s own assessments in the 
      nobody of the owner's assessed in is a row all the same; the scope only others assessed in is not). */
   await page.click(page.byId('anTeamRobTab-overview'));
   assert.deepEqual(page.host.querySelector('#anTeamRobOverview').querySelectorAll('th').map(cell => cell.textContent).slice(3, 4), ['owner']);
-  assert.equal(page.byId('anTeamRobSummary').textContent, '共 6 个研究范围；已共识 0 个；可以核对 0 个；还没评完 6 个。', 'no consensus, nothing ready: the others\' assessments are not counted');
+  assert.equal(page.byId('anTeamRobSummary').textContent, '共 6 个研究范围，已达成共识 0 个，可核对 0 个，评估未完成 6 个。', 'no consensus, nothing ready: the others\' assessments are not counted');
   const foldedRows = progressRows(page);
   assert.deepEqual(foldedRows.map(row => [row.cells[0], row.state]), [['Chen 2021', 'waiting'], ['Wang 2019', 'waiting'], ['Li 2020', 'waiting'],
     ['Zhao 2018', 'waiting'], ['Done study', 'waiting'], ['Stale study', 'waiting']]);
@@ -2403,7 +2403,7 @@ test('the owner who is an assessor is shown the owner\'s own assessments in the 
   assert.equal(page.byId('anTeamRobShowAll').hidden, true, 'asked once is enough while the card is on screen');
   assert.equal(page.byId('anTeamRobOwnerHint').hidden, false, 'the reason stays said');
   assert.deepEqual(page.host.querySelector('#anTeamRobOverview').querySelectorAll('th').map(cell => cell.textContent).slice(3, 6), ['zhang', 'li', 'owner']);
-  assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围；已共识 1 个；可以核对 1 个；还没评完 2 个。');
+  assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围，已达成共识 1 个，可核对 1 个，评估未完成 2 个。');
   assert.deepEqual(progressRows(page).map(row => row.state), ['ready', 'waiting', 'waiting', 'blocked', 'done', 'stale', 'blocked']);
   assert.deepEqual(progressRows(page)[0].cells.slice(3, 6), ['已评', '已评', '未评']);
   /* The card left and come back to: folded again. */
@@ -2532,7 +2532,7 @@ test('a consensus may be recorded for a row only by an adjudicator, with enough 
   assert.deepEqual(plain(f.recordableOf(chen, false)), {ok: false, reason: 'owner', sources: [], count: 2}, 'the owner without the role of an adjudicator cannot');
   assert.deepEqual(plain(f.recordableOf(null, true)), {ok: false, reason: 'people', sources: [], count: 0});
   assert.equal(f.recordBlockOf({reason: 'owner'}), zhOf('robTeam.owner_cannot_record'));
-  assert.equal(f.recordBlockOf({reason: 'people', count: 1}), '至少要有两位不同人的评估才能录共识，现在有 1 份。');
+  assert.equal(f.recordBlockOf({reason: 'people', count: 1}), '记录共识至少需要两位不同评估者的评估，当前有 1 份。');
   assert.equal(f.recordBlockOf({reason: 'version'}), zhOf('robTeam.not_comparable'));
   assert.equal(f.recordBlockOf({reason: 'tool'}), zhOf('robTeam.not_comparable_tool'));
   /* The consensus records shown: those of the rows that have one; to the owner whose view is folded,
@@ -2562,7 +2562,7 @@ test('the consensus form: a source as a draft, one source for one domain, what m
   assert.deepEqual(plain(f.consensusMissingOf(form, mapping)),
     [...ROB2_KEYS.flatMap(key => ['cdomain:' + key, 'crationale:' + key]), 'coverall', 'coverall_rationale', 'csource', 'consensus_rationale']);
   assert.deepEqual(plain(f.consensusMissingOf({...form, picked: ['r1']}, mapping)).slice(0, 3), ['csources', 'cdomain:randomization process', 'crationale:randomization process'], 'at least two sources');
-  assert.equal(f.consensusComplaintOf('csources', {picked: ['r1']}), '至少要有两位不同人的评估才能录共识，现在有 1 份。');
+  assert.equal(f.consensusComplaintOf('csources', {picked: ['r1']}), '记录共识至少需要两位不同评估者的评估，当前有 1 份。');
   assert.equal(f.consensusComplaintOf('consensus_rationale', form), zhOf('robTeam.consensus_required'));
   assert.equal(f.consensusComplaintOf('coverall', form), say('robEditor.required', zhOf('robEditor.overall')), 'the rest is as for an assessment');
   /* The body: exactly an assessment and the ids of the sources, with nothing the storage assigns. */
@@ -2607,7 +2607,7 @@ test('the adjudicator records a consensus: the form opens from the way to it, a 
   await page.click(page.byId('anTeamRobRecord-0'));
   assert.deepEqual(selectedTab(page), ['consensus'], 'the form opens in the tab of the consensus records');
   assert.equal(page.byId('anTeamRobTab-consensus').focused, true, 'the focus is on the tab');
-  assert.equal(page.host.querySelector('#anTeamRobConsensus').children[0].textContent, '录共识');
+  assert.equal(page.host.querySelector('#anTeamRobConsensus').children[0].textContent, '记录共识');
   assert.deepEqual(page.host.querySelector('#anTeamRobConsensus').querySelectorAll('p').map(node => node.textContent).slice(0, 3),
     ['研究: Chen 2021', '结果范围（比较 × 结局 × 时间点）: A vs B · Death · 12 months', '评估工具和版本: ' + TOOL_NAME]);
   const group = page.control('csources');
@@ -2623,7 +2623,7 @@ test('the adjudicator records a consensus: the form opens from the way to it, a 
   const lines = formLines(page);
   assert.equal(lines.length, 6, 'five domains and the overall judgement');
   assert.equal(lines[3].label, zhOf('measurement of outcome'));
-  assert.deepEqual(lines[3].sources, ['高the outcome was self-reported用这一份', '低because用这一份'],
+  assert.deepEqual(lines[3].sources, ['高the outcome was self-reported采用此评估', '低because采用此评估'],
     'each source: its judgement in the words of the review, its reason, and the way to take it');
   assert.equal(page.control('cdomain:randomization process').value, '', 'nothing is judged before the adjudicator judges');
   assert.equal(page.control('consensus_rationale').value, '');
@@ -2663,7 +2663,7 @@ test('the adjudicator records a consensus: the form opens from the way to it, a 
   assert.equal(sent.body.assessment.consensus_rationale, 'Agreed on a call.');
   assert.deepEqual(sent.body.source_record_ids, ['li-Chen 2021', 'r1']);
   /* The list of the consensus records shows it, and the progress says the row is settled. */
-  assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '共识已保存，是第 1 版。');
+  assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '共识已保存（第 1 版）。');
   assert.equal(page.byId('anTeamRobConsensus-0-revise').focused, true, 'the focus comes back to the row of the consensus in the list');
   assert.deepEqual(consensusHead(page), ['研究', '结果范围（比较 × 结局 × 时间点）', '评估工具和版本', '来源评估', '共识', '状态', '操作']);
   assert.deepEqual(scrollOf(page.host.querySelector('#anTeamRobConsensus')), ['an-team-rob-scroll rf-table-scroll', '0', '表格可横向滚动', 'an-team-rob-consensus'],
@@ -2671,13 +2671,13 @@ test('the adjudicator records a consensus: the form opens from the way to it, a 
   const listed = consensusRows(page);
   assert.deepEqual(listed.map(row => row.state), ['done', 'done', 'stale']);
   assert.deepEqual([listed[0].cells[0].replace(/li · .*$/, ''), listed[0].cells[3], listed[0].cells[4], listed[0].cells[5]],
-    ['Chen 2021', 'li（第 2 版）、zhang（第 2 版）', '第 1 版Agreed on a call.', '已共识'], 'who assessed, the revision, the note, the state');
+    ['Chen 2021', 'li（第 2 版）、zhang（第 2 版）', '第 1 版Agreed on a call.', '已达成共识'], 'who assessed, the revision, the note, the state');
   const saved = page.served.records.find(row => row.record_kind === 'consensus' && row.study_id === 'Chen 2021');
   assert.ok(listed[0].cells[0].startsWith('Chen 2021li · ' + FULL_WHEN_OF(saved.updated_at)), 'who reconciled and when, in the machine\'s own time zone: ' + listed[0].cells[0]);
-  assert.equal(listed[2].cells[5], '评估改过，共识要更新这份评估在共识录好之后又改过（现在第 3 版，共识引用的是第 2 版）。请重新核对并修改共识。', 'a consensus behind its assessments is said, with the revision');
+  assert.equal(listed[2].cells[5], '评估已变更，需更新共识记录共识后，该评估已更新。当前为第 3 版，共识引用的是第 2 版。请重新核对并修改共识。', 'a consensus behind its assessments is said, with the revision');
   await page.click(page.byId('anTeamRobTab-overview'));
   assert.deepEqual(progressRows(page).map(row => [row.state, row.cells[5], row.cells.at(-1)]).slice(0, 1), [['done', '第 1 版', '并排核对修改共识']]);
-  assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围；已共识 2 个；可以核对 0 个；还没评完 2 个。');
+  assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围，已达成共识 2 个，可核对 0 个，评估未完成 2 个。');
 });
 
 test('the way to a consensus is grey, with the reason said, when there are too few people or the assessments cannot be compared, and for the owner who is not an adjudicator; nothing opens', async () => {
@@ -2692,7 +2692,7 @@ test('the way to a consensus is grey, with the reason said, when there are too f
   assert.deepEqual(selectedTab(page), ['overview'], 'no form opened');
   /* The same from the comparison of the row on screen. */
   await page.click(page.byId('anTeamRobCompare-2'));
-  assert.deepEqual([page.byId('anTeamRobRecord').disabled, page.byId('anTeamRobRecord').title], [true, '至少要有两位不同人的评估才能录共识，现在有 1 份。']);
+  assert.deepEqual([page.byId('anTeamRobRecord').disabled, page.byId('anTeamRobRecord').title], [true, '记录共识至少需要两位不同评估者的评估，当前有 1 份。']);
   await picked(page, 2);
   assert.deepEqual([page.byId('anTeamRobRecord').disabled, page.byId('anTeamRobRecord').title], [true, zhOf('robTeam.not_comparable')]);
   await picked(page, 5);
@@ -2745,7 +2745,7 @@ test('a consensus is revised from the list: the form comes with its judgements, 
   assert.equal(sent.body.assessment.consensus_set_id, 'set-c-done');
   assert.deepEqual(sent.body.source_record_ids, ['z-done', 'li-Done 2019'], 'the sources of the consensus, in their order');
   assert.equal(sent.body.assessment.overall.rationale, 'fine after revision');
-  assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '共识已保存，是第 2 版。');
+  assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '共识已保存（第 2 版）。');
   assert.deepEqual(consensusRows(page).map(row => row.cells[4]), ['第 2 版agreed again', '第 1 版agreed']);
   /* A revision that met a consensus changed elsewhere: said, with the way to read the records again;
      the form then shows the consensus as it is now. */
@@ -2753,7 +2753,7 @@ test('a consensus is revised from the list: the form comes with its judgements, 
   page.served.records.find(row => row.record_id === 'c-done').revision = 5;
   await page.fill('consensus_rationale', 'typed over a revision that moved on');
   await page.click(page.byId('anTeamRobConsensusSave'));
-  assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '这条评估已经在别处改过，请重新载入。重新载入');
+  assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '该评估已在其他位置修改，请重新载入。重新载入');
   await page.click(page.byId('anTeamRobConsensusReload'));
   assert.deepEqual(page.effects.confirms.map(asked => asked.title), ['robTeam.discard_draft'], 'what was typed is given up for the record as it is now only on the owner\'s word');
   assert.equal(page.host.querySelector('#anTeamRobConsensus').children[0].textContent, '修改共识 · 第 5 版');
@@ -2796,11 +2796,11 @@ test('a consensus is revised from the list: the form comes with its judgements, 
   keptBack.served.records.find(row => row.record_id === 'c-done').revision = 5;
   await keptBack.fill('consensus_rationale', 'typed over a revision that moved on');
   await keptBack.click(keptBack.byId('anTeamRobConsensusSave'));
-  assert.equal(keptBack.byId('anTeamRobConsensusStatus').textContent, '这条评估已经在别处改过，请重新载入。重新载入');
+  assert.equal(keptBack.byId('anTeamRobConsensusStatus').textContent, '该评估已在其他位置修改，请重新载入。重新载入');
   await keptBack.click(keptBack.byId('anTeamRobConsensusReload'));
   assert.equal(keptBack.host.querySelector('#anTeamRobConsensus').children[0].textContent, '修改共识 · 第 1 版', 'the form was not replaced');
   assert.equal(keptBack.control('consensus_rationale').value, 'typed over a revision that moved on', 'what was typed stays');
-  assert.equal(keptBack.byId('anTeamRobConsensusStatus').textContent, '这条评估已经在别处改过，请重新载入。重新载入');
+  assert.equal(keptBack.byId('anTeamRobConsensusStatus').textContent, '该评估已在其他位置修改，请重新载入。重新载入');
   assert.equal(keptBack.effects.confirms.length, 1);
 });
 
@@ -2937,8 +2937,8 @@ test('what the chart shows from one answer of the chart route: the rows judged, 
     ['robTeam.robvis_overall', 'robTeam.robvis_no_applicability']);
   /* Why a study is not in the table, in the words of the page. */
   assert.deepEqual(['none', 'version', 'legacy', 'mapping', 'unknown_variant'].map(reason => f.pendingLabel({reason}, 'consensus')),
-    ['还没有共识', '结果版本对不上', '旧版记录没有关联结果', '工具版本不认识', '工具版本不认识']);
-  assert.equal(f.pendingLabel({reason: 'none'}, 'reviewer'), '还没有这位评估者的评估');
+    ['暂无共识', '结果版本不一致', '旧版记录未关联结果', '无法识别工具版本', '无法识别工具版本']);
+  assert.equal(f.pendingLabel({reason: 'none'}, 'reviewer'), '暂无该评估者的评估记录');
 });
 
 /* What the chart tab shows: the table (the header and, per row, the tone class and the word of each
@@ -2969,7 +2969,7 @@ const chartShown = page => {
 };
 const choose = async (page, id, value) => { const pick = page.byId(id); pick.value = value; await pick.dispatchEvent({type: 'change'}); await flush(); };
 const CSV_BUTTON = ['下载 robvis 导入表（CSV）', false], JSON_BUTTON = ['下载图表数据（JSON）', false];
-const HINT = '选好范围、工具和看谁，点「出图」。';
+const HINT = '请选择结果范围、评估工具和评估来源，然后点击「生成图表」。';
 const optionsOf = (page, id) => [...page.byId(id).querySelectorAll('option')].map(option => [option.value, option.textContent]);
 const pickRob2 = async page => { await choose(page, 'anTeamRobChartTool', toolKey(ROB2_TOOL)); await flush(); };
 
@@ -2985,8 +2985,8 @@ test('the adjudicator draws the chart of the consensus and of one assessor: one 
   await pickRob2(page);
   assert.equal(page.byId('anTeamRobChartWhose').value, 'consensus:' + SET, 'another tool: whose judgements are offered follows the tool');
   assert.deepEqual(optionsOf(page, 'anTeamRobChartWhose'), [['consensus:' + SET, '共识'], ['reviewer:li', 'li'], ['reviewer:owner', 'owner'], ['reviewer:zhang', 'zhang']]);
-  assert.deepEqual([...page.byId('anTeamRobChartUnit').querySelectorAll('option')].map(option => option.textContent), ['一项研究一行', '一份评估一行']);
-  assert.equal(page.byId('anTeamRobChartGo').textContent, '出图');
+  assert.deepEqual([...page.byId('anTeamRobChartUnit').querySelectorAll('option')].map(option => option.textContent), ['每项研究一行', '每份评估一行']);
+  assert.equal(page.byId('anTeamRobChartGo').textContent, '生成图表');
   assert.equal(chartShown(page).hint, HINT);
   assert.deepEqual(page.writes, [], 'nothing is asked before the chart is asked for');
   await page.click(page.byId('anTeamRobChartGo'));
@@ -3012,7 +3012,7 @@ test('the adjudicator draws the chart of the consensus and of one assessor: one 
   /* What could not be charted, each with why: the study without a consensus; the study whose only
      consensus is behind its result version, said both ways. */
   assert.deepEqual([shown.left, shown.pendingTitle, shown.pending],
-    ['有 2 项研究还没有共识，先录共识才会进图。', '有 3 条记录没法进图', [['Late study', '还没有共识'], ['Old study', '还没有共识 · 结果版本对不上']]]);
+    ['有 2 项研究尚未达成共识，记录共识后方可纳入图表。', '有 3 条记录无法纳入图表', [['Late study', '暂无共识'], ['Old study', '暂无共识 · 结果版本不一致']]]);
   assert.deepEqual([shown.limit, shown.csv, shown.json], [null, CSV_BUTTON, JSON_BUTTON], 'robvis takes the table as it is; both downloads are offered');
   /* Another view: the chart gives way to the hint until it is asked for again. */
   await choose(page, 'anTeamRobChartWhose', 'reviewer:owner');
@@ -3023,9 +3023,9 @@ test('the adjudicator draws the chart of the consensus and of one assessor: one 
   shown = chartShown(page);
   assert.deepEqual([shown.rows, shown.caption, shown.bars.length], [null, 'A vs B · Pain · 3 months · ' + TOOL_NAME + ' · owner', 6]);
   assert.deepEqual([shown.left, shown.pendingTitle, shown.pending],
-    ['有 4 项研究在这个视角下还没有评估，先把评估补齐。', '有 6 条记录没法进图',
-      [['Done study', '还没有这位评估者的评估 · 旧版记录没有关联结果'], ['Late study', '还没有这位评估者的评估'], ['Old study', '还没有这位评估者的评估 · 结果版本对不上'], ['Stale study', '还没有这位评估者的评估']]]);
-  assert.deepEqual([shown.limit, shown.csv], ['这份数据不能直接导入 robvis：还没有能进图的行', ['下载 robvis 导入表（CSV）', true]], 'nothing to import: said, and the robvis table is not offered');
+    ['按当前选择，尚有 4 项研究未完成评估。请先补全评估。', '有 6 条记录无法纳入图表',
+      [['Done study', '暂无该评估者的评估记录 · 旧版记录未关联结果'], ['Late study', '暂无该评估者的评估记录'], ['Old study', '暂无该评估者的评估记录 · 结果版本不一致'], ['Stale study', '暂无该评估者的评估记录']]]);
+  assert.deepEqual([shown.limit, shown.csv], ['当前数据无法直接导入 robvis（暂无可纳入图表的记录）。', ['下载 robvis 导入表（CSV）', true]], 'nothing to import: said, and the robvis table is not offered');
   assert.equal(shown.bars[0].words, '低 0 · 有一些问题 0 · 高 0 · 未评 4');
   assert.equal(shown.bars[5].words, '低 0 · 有一些问题 0 · 高 0 · 未评 4', 'the overall judgement is counted as the server counted it: every row without one');
   /* An assessor with assessments, one made with a tool the catalog does not know, and a consensus behind its version. */
@@ -3034,8 +3034,8 @@ test('the adjudicator draws the chart of the consensus and of one assessor: one 
   shown = chartShown(page);
   assert.deepEqual([shown.rows.map(row => row[0]), shown.pending, shown.pendingTitle, shown.left],
     [['Done study', 'Stale study'],
-      [['Late study', '还没有这位评估者的评估'], ['Old study', '还没有这位评估者的评估 · 结果版本对不上'], ['Stale study', '工具版本不认识']],
-      '有 4 条记录没法进图', '有 2 项研究在这个视角下还没有评估，先把评估补齐。']);
+      [['Late study', '暂无该评估者的评估记录'], ['Old study', '暂无该评估者的评估记录 · 结果版本不一致'], ['Stale study', '无法识别工具版本']],
+      '有 4 条记录无法纳入图表', '按当前选择，尚有 2 项研究未完成评估。请先补全评估。']);
   assert.deepEqual([shown.bars[0].words, shown.bars[5].words], ['低 2 · 有一些问题 0 · 高 0 · 未评 2', '低 2 · 有一些问题 0 · 高 0 · 未评 2']);
   /* The core data of the analysis page arrive: the chart stays, and the chart itself is not asked again. */
   const asked = page.calls.length;
@@ -3057,7 +3057,7 @@ test('a study with several assessments in the view: one row per study is refused
   assert.equal(page.writes[0].body.statistical_unit, 'study');
   let shown = chartShown(page);
   assert.deepEqual([shown.rows, shown.status, shown.ambiguous, shown.byRecord],
-    [null, '同一项研究在这个视角下有好几份评估，没法一项研究一行地出图。可以改成一份评估一行。', '涉及的研究：Chen 2021', '按记录出图']);
+    [null, '按当前选择，同一项研究有多份评估，无法按「每项研究一行」生成图表。可改选「每份评估一行」。', '涉及的研究：Chen 2021', '按评估记录生成图表']);
   assert.deepEqual([shown.csv, shown.json, shown.limit], [[null, null], [null, null], null], 'nothing is drawn: no downloads, no word of robvis');
   await page.click(page.byId('anTeamRobChartByRecord'));
   assert.equal(page.writes.length, 2);
@@ -3065,13 +3065,13 @@ test('a study with several assessments in the view: one row per study is refused
     'the chart is asked for again with the same references, one row per assessment, and the control says so');
   shown = chartShown(page);
   assert.deepEqual([shown.rows.map(row => row[0]), shown.rows[0][1].slice(0, 5)], [['Chen 2021 · 第 2 版', 'Li 2020 · 第 2 版'], ROB2_KEYS.map(() => ['t-low', '低'])], 'a row per assessment, with its revision');
-  assert.deepEqual([shown.status, shown.ambiguous, shown.left, shown.limit], ['', null, null, '这份数据不能直接导入 robvis：robvis 要一项研究一行，这里同一项研究不止一行']);
+  assert.deepEqual([shown.status, shown.ambiguous, shown.left, shown.limit], ['', null, null, '当前数据无法直接导入 robvis（robvis 要求每项研究仅占一行，当前有研究对应多行）。']);
   /* Other refusals: the page's sentence for references of two result scopes, the server's words for anything else. */
   const mixed = await harness({me: ADJUDICATOR, catalog: CHART_DATA, records: CHART_RECORDS, onWrite: () => refusal(400, 'mixed_result_strata', 'Chart one comparison, outcome, and time point at a time')});
   await mixed.show(TOOL);
   await mixed.click(mixed.byId('anTeamRobTab-chart'));
   await mixed.click(mixed.byId('anTeamRobChartGo'));
-  assert.deepEqual([chartShown(mixed).status, chartShown(mixed).rows, chartShown(mixed).byRecord], ['一次只能给一个结果范围出图（比较、结局、时间点要相同）。', null, null]);
+  assert.deepEqual([chartShown(mixed).status, chartShown(mixed).rows, chartShown(mixed).byRecord], ['每张图表只能包含一个结果范围，即比较、结局和时间点均须相同。', null, null]);
   const broken = await harness({me: ADJUDICATOR, catalog: CHART_DATA, records: CHART_RECORDS, onWrite: () => refusal(503, 'analysis_source_changed', 'The server said this')});
   await broken.show(TOOL);
   await broken.click(broken.byId('anTeamRobTab-chart'));
@@ -3218,8 +3218,8 @@ test('the sensitivity analysis is asked for with an exact body; what cannot run 
     {type: 'measure_conflict', studies: ['Beta 2021']}, {type: 'something', studies: 'not-a-list'}]});
   assert.deepEqual(plain(f.refusalOf(conflicted, say, catalog)), {key: 'analysis.rob.synthesis_failed', text: '合并计算失败。', studies: ['Beta study', 'Alpha 2020']},
     'a failed synthesis: the studies of each of its reasons, each once and by their labels; the reason in the server\'s own sentence, the pooler\'s words left out');
-  assert.equal(f.refusalOf(refusal(409, 'analysis_source_changed', 'stale'), say, catalog).text, '任务的数据在计算时变了，请重新运行。', 'the answer that carries no key: the page\'s own sentence');
-  assert.equal(f.refusalOf(refusal(503, 'analysis_review_state_unavailable', 'unavailable'), say, catalog).text, '暂时读不到任务的状态，请稍后再试。');
+  assert.equal(f.refusalOf(refusal(409, 'analysis_source_changed', 'stale'), say, catalog).text, '计算期间任务数据已变更，请重新运行。', 'the answer that carries no key: the page\'s own sentence');
+  assert.equal(f.refusalOf(refusal(503, 'analysis_review_state_unavailable', 'unavailable'), say, catalog).text, '暂时无法读取任务状态，请稍后重试。');
   assert.equal(f.refusalOf(refusal(400, 'unsupported_measure', 'Stored effect measure is unsupported', {measure: 'X'}), say, catalog).text, 'Stored effect measure is unsupported', 'a key nobody speaks: the server\'s words');
   assert.equal(f.refusalOf(refusal(400, 'unsupported_measure', 'x'), () => '', catalog).text, 'x', 'nothing said: the server\'s words');
   assert.deepEqual([f.exportUrlOf({id: 'a/1'}, 'docx'), f.exportNameOf({id: 'a/1'}, 'pptx'), f.recordsFileNameOf('t1')],
@@ -3253,7 +3253,7 @@ test('the adjudicator runs a sensitivity analysis: the controls, what cannot run
       [['normal', '正态 95%'], ['hksj', '改进的 HKSJ 95%']]], 'the first scope, the tool, the consensus, the overall judgement, a random effects model with a normal interval');
   assert.deepEqual([shown.model.value, shown.interval.value, shown.boxes.map(box => box.slice(0, 2))], ['random', 'normal', [['low', false], ['some concerns', false], ['high', false]]]);
   assert.deepEqual([shown.run, shown.why, shown.whyHidden, shown.noRuns, shown.limit, shown.rows],
-    [['运行', true, '至少勾一个要排除的判定。'], '至少勾一个要排除的判定。', false, '还没有保存过敏感性分析。', '敏感性分析只适用于有效应量的结果；诊断准确性（2×2 表）的团队，这一版只能用评估和图表。', null],
+    [['运行', true, '请至少选择一种需排除的判定类别。'], '请至少选择一种需排除的判定类别。', false, '暂无已保存的敏感性分析。', '敏感性分析仅适用于包含效应量的结果。对于诊断准确性数据（2×2 表），当前版本仅支持团队评估和图表功能。', null],
     'nothing to exclude: the button cannot run and says why');
   assert.deepEqual(page.writes, []);
   /* The pair the server refuses: the fixed effect model with the modified HKSJ interval. */
@@ -3263,7 +3263,7 @@ test('the adjudicator runs a sensitivity analysis: the controls, what cannot run
   await choose(page, 'anTeamRobSenModel', 'fixed');
   await choose(page, 'anTeamRobSenInterval', 'hksj');
   shown = sensitivityShown(page);
-  assert.deepEqual([shown.run, shown.why], [['运行', true, '固定效应模型没有改进的 HKSJ 区间：区间方法选「正态 95%」，或者换成随机效应模型。'], '固定效应模型没有改进的 HKSJ 区间：区间方法选「正态 95%」，或者换成随机效应模型。']);
+  assert.deepEqual([shown.run, shown.why], [['运行', true, '固定效应模型不支持改进的 HKSJ 区间。请选择「正态 95%」或改用随机效应模型。'], '固定效应模型不支持改进的 HKSJ 区间。请选择「正态 95%」或改用随机效应模型。']);
   await choose(page, 'anTeamRobSenModel', 'random');
   await choose(page, 'anTeamRobSenInterval', 'normal');
   shown = sensitivityShown(page);
@@ -3280,7 +3280,7 @@ test('the adjudicator runs a sensitivity analysis: the controls, what cannot run
   assert.ok(page.calls.some(url => url.endsWith('/runs?limit=20')), 'the saved analyses are read again');
   shown = sensitivityShown(page);
   assert.deepEqual([shown.status, shown.caption, shown.viewing, shown.rows, shown.head, shown.scroll],
-    ['分析已保存，是编号 1。', 'A vs B · Pain · 6 months · ' + TOOL_NAME + ' · 共识', '查看：' + RUN_TITLE, RUN_LINES,
+    ['分析已保存（编号 1）。', 'A vs B · Pain · 6 months · ' + TOOL_NAME + ' · 共识', '查看：' + RUN_TITLE, RUN_LINES,
       ['分析', '研究数', '合并值', '95% 区间', '被排除的研究'], ['an-team-rob-scroll rf-table-scroll', '0', '表格可横向滚动']]);
   assert.deepEqual([shown.runs, shown.runButtons, shown.noRuns, shown.studies],
     [[WHEN_OF('2026-12-16T01:01:00+00:00') + ' · ' + RUN_TITLE], [['anTeamRobRun-0-view', '查看'], ['anTeamRobRun-0-docx', 'Word'], ['anTeamRobRun-0-pptx', 'PowerPoint'], ['anTeamRobRun-0-csv', 'CSV'], ['anTeamRobRun-0-tex', 'LaTeX']], null, null],
@@ -3312,7 +3312,7 @@ test('the adjudicator runs a sensitivity analysis: the controls, what cannot run
   await page.click(page.byId('anTeamRobTab-export'));
   let exported = exportShown(page);
   assert.deepEqual([exported.note, exported.run, exported.buttons, exported.noRuns],
-    ['共识不会自动写进 GRADE 评估和 SoF 表的「研究局限性」列；那一列读的是文献评价的记录。', ['1', [WHEN_OF('2026-12-16T01:01:00+00:00') + ' · ' + RUN_TITLE]],
+    ['共识不会自动写入 GRADE 评估和 SoF 表的「研究局限性」列。该列使用文献评价记录。', ['1', [WHEN_OF('2026-12-16T01:01:00+00:00') + ' · ' + RUN_TITLE]],
       [['anTeamRobExport-docx', 'Word'], ['anTeamRobExport-pptx', 'PowerPoint'], ['anTeamRobExport-csv', 'CSV'], ['anTeamRobExport-tex', 'LaTeX'], ['anTeamRobExportRecords', '下载共评记录（JSON）']], null]);
   await page.click(page.byId('anTeamRobExport-tex'));
   assert.deepEqual([names.at(-1), fetched.at(-1)[0].slice(fetched.at(-1)[0].indexOf('/analysis'))], ['reviewflow_run_1.tex', '/analysis/risk-of-bias/v2/shared/runs/1/export?format=tex']);
@@ -3359,10 +3359,10 @@ test('a refusal of the analysis is said with the studies concerned; the owner wh
   assert.equal(sensitivityShown(page).status, '合并计算失败，请检查数据和模型设置。');
   page = await open(SENS_RECORDS, SENS_DATA, {onWrite: () => refusal(409, 'analysis_source_changed', 'stale')});
   await page.click(page.byId('anTeamRobSenRun'));
-  assert.equal(sensitivityShown(page).status, '任务的数据在计算时变了，请重新运行。');
+  assert.equal(sensitivityShown(page).status, '计算期间任务数据已变更，请重新运行。');
   page = await open(SENS_RECORDS, SENS_DATA, {onWrite: () => refusal(503, 'analysis_review_state_unavailable', 'unavailable')});
   await page.click(page.byId('anTeamRobSenRun'));
-  assert.equal(sensitivityShown(page).status, '暂时读不到任务的状态，请稍后再试。');
+  assert.equal(sensitivityShown(page).status, '暂时无法读取任务状态，请稍后重试。');
   /* The owner who is an assessor and not an adjudicator: both tabs, and the analysis runs. */
   const owner = await harness({me: {...OWNER_ASSESSOR, can_reconcile: false}, ownerRole: 'coder', catalog: SENS_DATA, records: SENS_RECORDS});
   await owner.show(TOOL);
@@ -3432,7 +3432,7 @@ test('QUADAS-2 does not fit the template of robvis, and the sentence says all of
   const zh = translateFrom(dictionary(), 'zh'), en = translateFrom(dictionary(), 'en');
   const saidIn = say => say('robTeam.robvis_limit', f.robvisLimitsOf(fixed).map(key => say(key)).join(' / '));
   assert.deepEqual(plain(f.robvisLimitsOf(fixed)), ['robTeam.robvis_no_overall', 'robTeam.robvis_no_applicability', 'robTeam.robvis_wording'], 'the three reasons, in this order');
-  assert.equal(saidIn(zh), '这份数据不能直接导入 robvis：robvis 的模板要一列「总体」，这个工具的评估不记总体判定 / robvis 的模板没有适用性的列，这几列导不进去 / 「不确定」不是 robvis 认的词，导进去会变空');
+  assert.equal(saidIn(zh), '当前数据无法直接导入 robvis（robvis 模板要求包含「总体」列，该评估工具不记录总体判定 / robvis 模板不包含适用性列，无法导入这些列 / robvis 无法识别「不确定」，导入后相应单元格将为空）。');
   assert.equal(saidIn(en), 'This data cannot be imported into robvis directly: The template of robvis wants an Overall column; the assessments of this tool record no overall judgement / The template of robvis has no columns for applicability; these columns cannot be imported / Unclear is not a word robvis takes; imported, it turns blank');
   /* No cell judged Unclear: the wording is not said, the other two stay. */
   const clear = {...fixed, rows: [judged('Q-S1', QUADAS_KEYS.map(() => 'low')), fixed.rows[1]]};
@@ -3499,7 +3499,7 @@ test('Only an owner who can assess can use a legacy row to start a new assessmen
   const page = await harness({me: OWNER_ASSESSOR, ownerRole: 'coder', catalog: DATA, legacy});
   await page.show(TOOL);
   await page.click(page.byId('anTeamRobTab-overview'));
-  assert.equal(page.byId('anTeamRobAct-0-copy')?.textContent, '照着这条新建我的评估');
+  assert.equal(page.byId('anTeamRobAct-0-copy')?.textContent, '基于此记录新建个人评估');
 });
 
 test('A legacy copy keeps the reasons and current results and only an explicit save creates revision one', async () => {
@@ -3601,7 +3601,7 @@ test('the legacy personal records are a folded read-only box under the progress:
   await page.show(TOOL);
   const box = page.byId('anTeamRobLegacy');
   assert.deepEqual([box.tag, box.children[0].tag, box.children[0].textContent], ['details', 'summary', '旧版个人记录（只读，2 条）']);
-  assert.equal(page.byId('anTeamRobLegacyNote').textContent, '这些是以前在「偏倚风险评价」个人工具里记的，只读，不能在共评里修改，也不会自动变成团队评估。要纳入共识，需要评估者在共评里重新评一次。');
+  assert.equal(page.byId('anTeamRobLegacyNote').textContent, '旧版个人记录来自「偏倚风险评价」工具，仅供查看，无法在团队共评中修改，也不会自动转为团队评估。如需纳入共识，请评估者在团队共评中重新评估。');
   assert.equal(heldOn(box).includes('the old reason'), false, 'the reason of the old tool is not shown');
   assert.equal(box.querySelectorAll('button, a, input, select, textarea').length, 0, 'no way to edit, nothing to fill');
   const table = box.querySelector('table');
@@ -3622,9 +3622,9 @@ test('the legacy personal records are a folded read-only box under the progress:
   await choose(chart, 'anTeamRobChartWhose', 'reviewer:owner');
   await chart.click(chart.byId('anTeamRobChartGo'));
   await flush();
-  assert.equal(chart.byId('anTeamRobLegacyView').textContent, '负责人本人在个人工具里记过这个范围，所以「看负责人个人」的图和敏感性分析会受影响；看共识不受影响。');
+  assert.equal(chart.byId('anTeamRobLegacyView').textContent, '任务负责人已在个人工具中评估过这一范围。该记录会影响基于负责人个人评估的图表和敏感性分析，基于共识的结果不受影响。');
   /* One study left out for two reasons is one line that says both. */
-  assert.deepEqual(chartShown(chart).pending.filter(line => line[0] === 'Done study'), [['Done study', '还没有这位评估者的评估 · 旧版记录没有关联结果']]);
+  assert.deepEqual(chartShown(chart).pending.filter(line => line[0] === 'Done study'), [['Done study', '暂无该评估者的评估记录 · 旧版记录未关联结果']]);
   await choose(chart, 'anTeamRobChartWhose', 'reviewer:zhang');
   await chart.click(chart.byId('anTeamRobChartGo'));
   await flush();
@@ -3716,11 +3716,11 @@ test('a list of the records read before a consensus was saved, coming back after
     });
     assert.deepEqual(faults, [], 'no script error on the page: ' + order);
     /* The saved consensus is in the list of the consensus records and in the progress, and the focus is on its row. */
-    assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '共识已保存，是第 1 版。', order);
+    assert.equal(page.byId('anTeamRobConsensusStatus').textContent, '共识已保存（第 1 版）。', order);
     assert.deepEqual(consensusRows(page).map(row => row.state), ['done', 'done', 'stale'], order);
     assert.equal(page.byId('anTeamRobConsensus-0-revise').focused, true, 'the focus comes back to the row of the consensus: ' + order);
     await page.click(page.byId('anTeamRobTab-overview'));
-    assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围；已共识 2 个；可以核对 0 个；还没评完 2 个。', 'the progress counts it: ' + order);
+    assert.equal(page.byId('anTeamRobSummary').textContent, '共 7 个研究范围，已达成共识 2 个，可核对 0 个，评估未完成 2 个。', 'the progress counts it: ' + order);
     /* Asked again once more, after the save: the server's own list holds it now. */
     await page.click(page.byId('anTeamRobTab-consensus'));
     page.fire('reviewflow:analysis-core-loaded', {});
@@ -3929,7 +3929,7 @@ test('a role changed while the card is on screen: the card asks the team and the
   page.fire('reviewflow:team-role-changed', {task_id: 't1'});
   await flush();
   /* While the team is asked again nothing of the card is emptied: the tabs, the banner, the form and what was typed. */
-  const asItWas = () => [page.tabKeys(), page.banner().textContent.startsWith('你是编码者'), !!page.byId('anTeamRobForm'), page.status()];
+  const asItWas = () => [page.tabKeys(), page.banner().textContent.startsWith('您是编码者'), !!page.byId('anTeamRobForm'), page.status()];
   assert.deepEqual(asItWas(), [['mine'], true, true, ''], 'while the team is asked again');
   /* The page draws its workspace again meanwhile: the card is as it was (the team of the task on screen is still known). */
   page.fire('reviewflow:workspace-changed', {});
@@ -3948,13 +3948,13 @@ test('a role changed while the card is on screen: the card asks the team and the
   await flush();
   assert.deepEqual(page.tabKeys(), VIEW, 'the tabs are the adjudicator\'s now');
   assert.equal(page.shared.role(), 'reconciler');
-  assert.equal(page.banner().textContent.startsWith('你是核对员'), true, 'the banner follows the role');
+  assert.equal(page.banner().textContent.startsWith('您是核对员'), true, 'the banner follows the role');
   /* And back: the adjudicator\'s role is taken away; the coder\'s tab is back with the form and what was typed. */
   page.served.me = {...CODER};
   page.fire('reviewflow:team-role-changed', {task_id: 't1'});
   await flush();
   assert.deepEqual([page.tabKeys(), page.shared.role()], [['mine'], 'coder']);
-  assert.equal(page.banner().textContent.startsWith('你是编码者'), true, 'the banner is the coder\'s again');
+  assert.equal(page.banner().textContent.startsWith('您是编码者'), true, 'the banner is the coder\'s again');
   assert.ok(page.byId('anTeamRobForm'), 'the form of the coder\'s own is on screen again');
   assert.equal(page.control('rationale:missing outcome data').value, 'typed while the answer was on its way', 'with what was typed meanwhile');
   assert.equal(page.control('rationale:randomization process').value, 'typed before');
@@ -4057,7 +4057,7 @@ test('the adjudicator does not keep one of three sources: its column goes from t
   await page.click(page.byId('anTeamRobRecord-0'));
   assert.deepEqual(consensusHead(page).slice(0, 5), ['评估域', 'li', 'wang', 'zhang', '共识 *'], 'three sources, three columns');
   assert.deepEqual(formLines(page).map(line => line.sources.length), [3, 3, 3, 3, 3, 3]);
-  assert.ok(formLines(page)[0].sources[1].endsWith('wang was unsure用这一份'), 'the column of the third source says its reason');
+  assert.ok(formLines(page)[0].sources[1].endsWith('wang was unsure采用此评估'), 'the column of the third source says its reason');
   /* A judgement and a reason of the consensus are put first: they must come through the columns being drawn again. */
   const select = page.control('cdomain:randomization process'), reason = page.control('crationale:randomization process');
   await page.fill('cdomain:randomization process', 'low');
@@ -4066,7 +4066,7 @@ test('the adjudicator does not keep one of three sources: its column goes from t
   box.focus(); box.checked = false; await box.dispatchEvent({type: 'change'}); await flush();
   assert.deepEqual(consensusHead(page).slice(0, 4), ['评估域', 'li', 'zhang', '共识 *'], 'the column of the source not kept is gone from the head');
   assert.deepEqual(formLines(page).map(line => line.sources.length), [2, 2, 2, 2, 2, 2], 'and from every line');
-  assert.deepEqual(formLines(page)[0].sources, ['低because用这一份', '低because用这一份'], 'the cells kept are those of the sources kept');
+  assert.deepEqual(formLines(page)[0].sources, ['低because采用此评估', '低because采用此评估'], 'the cells kept are those of the sources kept');
   assert.deepEqual([page.control('cdomain:randomization process'), page.control('crationale:randomization process')], [select, reason], 'the controls of the consensus are the nodes they were');
   assert.deepEqual([select.value, reason.value], ['low', 'agreed on the process'], 'with what was put in them');
   assert.equal(box.focused, true, 'the focus stays on the box');
@@ -4211,7 +4211,7 @@ test('The owner banner follows permission to assess without granting permission 
   page.me.can_submit = true;
   page.fire('reviewflow:team-role-changed', {task_id: 't1'});
   await flush();
-  assert.equal(page.banner().textContent, '你是负责人，也是评估者，可以填写自己的评估。要录共识或改共识，请先在成员管理里给自己选「核对员」。');
+  assert.equal(page.banner().textContent, '您是任务负责人兼评估者，可填写个人评估。如需记录或修改共识，请先在成员管理中为自己设置「核对员」角色。');
   assert.equal(page.byId('anTeamRobOwnerHint').hidden, false);
   assert.ok(page.tabKeys().includes('mine'));
   assert.equal(page.byId('anTeamRobRecord-0').disabled, true);
