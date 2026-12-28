@@ -597,6 +597,8 @@ const justDone = (page, status) => page.evaluate(arg => T('整理完成。已处
       await page.evaluate(() => go('home'));
       await tasksTab(page);
       await blockShown(page);
+      // The panel becomes visible before the first status request has returned.
+      await page.locator(LINES).first().waitFor({ state: 'visible', timeout: 30000 });
       assert.ok((await statusText(page)).includes('已处理'), 'after the reload the block follows the pass again');
       await page.unroute('**/library-compaction');
       await enter(page, small);
