@@ -504,6 +504,28 @@ async function screeningDesk() {
     await nav(page,'fulltext');
     await visible('#ftSkip');
     await visible('#pdfUploadBtn');
+    const finder = at('.ft-decide .rfl-reason-find');
+    const filter = finder.locator('input[type=search]');
+    for (const width of [1175,1542]) {
+      await page.setViewportSize({width,height:989});
+      await finder.locator('summary').click();
+      await filter.waitFor({state:'visible'});
+      const search = await filter.boundingBox();
+      const select = await box('#ftReason');
+      const button = await finder.locator('summary').boundingBox();
+      const rail = await box('.ft-decide');
+      assert.ok(search.y >= Math.max(select.y+select.height,button.y+button.height),
+        'search opens below the reason picker and the disclosure');
+      assert.ok(search.x >= rail.x && search.x+search.width <= rail.x+rail.width);
+      assert.ok(await at('.ft-decide').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
+      assert.ok(Math.abs(select.height-button.height)<1, 'the Chinese summary fits on one line');
+      await filter.fill('样本');
+      await filter.fill('');
+      await filter.press('Escape');
+      await filter.waitFor({state:'hidden'});
+      assert.ok(await finder.locator('summary').evaluate(e=>e===document.activeElement));
+    }
+    await page.setViewportSize({width:1285,height:989});
     await click(full+'.rf-preview-evidence-more > summary');
     await visible(full+'.rf-preview-evidence-menu #ftMatchPdfs');
     await page.keyboard.press('Escape');

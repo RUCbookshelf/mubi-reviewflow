@@ -1,0 +1,79 @@
+/* Ordinary text actions share the reader toolbar's sizing and palette.
+   Layout (including hidden controls and menu items) belongs to each host. */
+:root {
+  --rf-action-height:35px;
+  --rf-action-size:13px;
+  --rf-action-inline:9px;
+  --rf-action-gap:5px;
+}
+:root:not([data-theme=dark]):not([data-rf-theme]) {
+  --rf-action-paper:#fffefa;
+  --rf-action-ink:#143532;
+  --rf-action-line:#bccbc6;
+  --rf-action-hover:#e0eee8;
+  --rf-action-focus:#17594e;
+}
+@media (max-width:1179px) {
+  :root {--rf-action-size:12px;--rf-action-inline:6px;--rf-action-gap:3px}
+}
+@media (max-width:999px), (pointer:coarse) {
+  :root {--rf-action-height:44px;--rf-action-size:14px;--rf-action-inline:10px;--rf-action-gap:5px}
+}
+
+/* Import, export, settings and adjudication also create plain buttons. */
+:root :is(body,#appMain) :is(
+  button.btn, a.btn,
+  .rf-import-page :is(.card-actions,.footer-bar,.empty,.buttons,.whole-toolbar,.todo-body) button,
+  .rf-import-page button:is(.primary,.soft), .rf-export-page button.export-button,
+  button.ah-btn, .rf-update-actions button, button.rft-action
+):not(
+  [hidden], .b-exc, .b-may, .b-go, .danger, .rf-import-withdraw,
+  [role=tab], [role=menuitem], [role=option], [role=radio], .wf-tabs *, .rf-assessment-tabs *,
+  .rf-screening-decisions > [data-sd-key], .rf-arbitration-decisions *, .arb-commit *, .rfl-pilot-answer > .btn,
+  #ftInc, #ftSkip, #btnInc, #btnSkip, #cbPrev, #cbNext, #ftReload, .wf-queue-refresh,
+  #rfSidebarToggle, #rfMobileNavigation, .sd-list-items *, .rf-preview-evidence-menu *, .rft-mode *,
+  .sd-close-list, .rf-reading-toggle, .rf-reading-conditions-toggle, .rf-reading-conditions-close,
+  .rf-reading-conditions-add, .rf-tags-manage-close, .rf-tags-manage, .rf-tags-undo,
+  .rf-coding-review-row, .arb-fold, .arb-back, .arb-quote, .rf-tags-new-group *,
+  .an-export-menu *, .an-inline-export *, .rf-reading-panel-actions *, .wf-custom-reason-row *,
+  .rfma-more-links *, .rf-mobile-link, .icon-button, .rf-import-source-button,
+  .rf-mobile-app-preview #wf-current-task > .btn:first-of-type
+) {
+  box-sizing:border-box;
+  min-height:var(--rf-action-height);
+  padding:5px var(--rf-action-inline);
+  gap:var(--rf-action-gap);
+  font-family:var(--font-body);
+  font-size:var(--rf-action-size);
+  font-weight:550;
+  line-height:1.4;
+  border:1px solid var(--rf-action-line,var(--border));
+  border-radius:7px;
+  color:var(--rf-action-ink,var(--ink));
+  background:var(--rf-action-paper,var(--surface));
+  box-shadow:none;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  text-align:center;
+  align-items:center;
+  justify-content:center;
+
+  &:enabled:hover, &:any-link:hover {
+    background:var(--rf-action-hover,var(--primary-light));
+    filter:brightness(1.08);
+  }
+  &:is(.toggled,.on,[aria-pressed=true],[aria-expanded=true]) {
+    background:var(--rf-action-hover,var(--primary-light));
+    border-color:var(--rf-action-focus,var(--primary));
+  }
+  &:focus-visible {outline:2px solid var(--rf-action-focus,var(--primary));outline-offset:2px}
+  &:disabled {opacity:.45;cursor:not-allowed;filter:none}
+}
+.rf-lr-form > .btn {align-self:end}
+.rfa-comment-dialog :is(.rfa-comment-header,.rfa-comment-footer) > .btn:not([hidden]),
+.rfa-highlight-popup > .btn:not([hidden]) {display:inline-flex}
+.rfa-highlight-popup {padding:5px;gap:5px}
+.rfa-highlight-popup:has(> .btn:only-child) {
+  padding:0;border:0;border-radius:7px;background:none;overflow:visible;
+}
+.rfa-highlight-popup > .btn {flex-shrink:0;min-width:0;max-width:100%}

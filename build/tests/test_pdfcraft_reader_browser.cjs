@@ -544,6 +544,34 @@ async function highlightAndComment(page,task) {
   const item = page.locator('#annList .ann-item').filter({hasText:first});
   await item.locator('.rfa-item-actions button').first().click();
   assert.equal(await page.locator('.rfa-comment-quote').innerText(),first);
+  await page.locator('#rfa-comment-note:enabled').waitFor();
+  const actions = await page.evaluate(async ()=>{
+    const original = [RFThemeSuites.selected,document.documentElement.dataset.theme];
+    const buttons = [document.querySelector('[data-p=fulltext] .sd-next'),
+      ...document.querySelectorAll('.rfa-comment-dialog[open] button:not([hidden])')];
+    const results = [];
+    try {
+      for (const {id} of RFThemeSuites.themes) for (const mode of ['light','dark']) {
+        RFThemeSuites.select(id,false);
+        setTheme(mode);
+        await new Promise(requestAnimationFrame);
+        const styles = buttons.map(button=>{
+          for (const a of button.getAnimations()) if (a instanceof CSSTransition) a.finish();
+          const s = getComputedStyle(button);
+          return [button.offsetHeight,s.fontSize,s.fontWeight,s.padding,s.border,s.borderRadius,s.color,s.backgroundColor];
+        });
+        results.push({id,mode,styles});
+      }
+    } finally {
+      RFThemeSuites.select(original[0],false);
+      setTheme(original[1]);
+    }
+    return results;
+  });
+  for (const {id,mode,styles} of actions) {
+    assert.equal(styles.length,4,'reference, close, keep draft and save');
+    for (const style of styles.slice(1)) assert.deepEqual(style,styles[0],id+' '+mode);
+  }
   await page.locator('#rfa-comment-note').fill(comment);
   await clickAndSave(page,'.rfa-comment-dialog footer .b-inc','PATCH','/highlights/'+row.id);
   await page.locator('#rfa-comment-note:enabled').waitFor();
