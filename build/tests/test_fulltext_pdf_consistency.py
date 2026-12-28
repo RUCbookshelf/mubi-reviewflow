@@ -72,7 +72,7 @@ class _OsReplaceBroken:
 class FulltextPdfConsistencyTests(unittest.TestCase):
     def setUp(self):
         self._fixture = tempfile.TemporaryDirectory(prefix="rf_r7_fulltext_")
-        self.root = Path(self._fixture.name)
+        self.root = Path(self._fixture.name).resolve()
         self.db = self.root / "task" / "user.db"
         self.db.parent.mkdir(parents=True)
         self.pdfs = self.root / "task" / "pdfs"

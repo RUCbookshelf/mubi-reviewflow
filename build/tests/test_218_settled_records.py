@@ -1077,7 +1077,7 @@ class OnePersonRecordReadPlanTests(unittest.TestCase):
         plan = plans[0]
         self.assertEqual(plan.issues, {}, "一个人的一致记录不参与「记录打架」")
         alice = task_dir / "member-2.db"
-        self.assertEqual(plan.witnesses[("stage1", "K0")].source_path, alice)   # 公共柜里那个人的记录不算，alice 的算
+        self.assertEqual(plan.witnesses[("stage1", "K0")].source_path, alice.resolve())   # 公共柜里那个人的记录不算，alice 的算
         self.assertIsNone(plan.witnesses[("stage1", "K1")].source_path)        # alice 的一个人的记录不算，公共柜的算
         for key in ("K2", "K3"):                                              # 只有一个人的记录：当作没有
             self.assertNotIn(("stage1", key), plan.witnesses)

@@ -61,11 +61,11 @@ def normalized(text: str) -> str:
 
 def connect(db: str | Path, *, read_only: bool = False) -> sqlite3.Connection:
     opened_as = "workflow-library-read" if read_only else "workflow-library"
-    # 共用连接的请求里，同一请求先前交还的连接原样再给一次（设置已做完）。
-    again = request_connections.take(opened_as, db)
+    # 使用与 keep 一致的绝对路径，确保 Windows 短路径也能复用同一请求内已交还的连接。
+    path = Path(db).resolve()
+    again = request_connections.take(opened_as, path)
     if again is not None:
         return again
-    path = Path(db).resolve()
     conn = (sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=15, **request_connections.connect_options())
             if read_only else sqlite3.connect(path, timeout=15, **request_connections.connect_options()))
     conn.row_factory = sqlite3.Row

@@ -143,6 +143,18 @@ class SharedConnectionScopeTests(unittest.TestCase):
             self.assertFalse(closed(first))
         self.assertTrue(closed(first))
 
+    def test_workflow_alias_reuses_the_resolved_library(self):
+        # Emulate an 8.3 alias without requiring short names on this volume.
+        alias = self.library.with_name("alias.db")
+        for read_only in (True, False):
+            with self.subTest(read_only=read_only), request_connections.shared_connections():
+                with closing(review_workflow.connect(self.library, read_only=read_only)) as first:
+                    self.assertFalse(closed(first))
+                with mock.patch.object(Path, "resolve", return_value=self.library.resolve()):
+                    with closing(review_workflow.connect(alias, read_only=read_only)) as second:
+                        self.assertIs(second, first)
+            self.assertTrue(closed(first))
+
     def test_opened_differently_or_still_held_means_another_connection(self):
         with request_connections.shared_connections():
             held = db_mod._connect(self.library)

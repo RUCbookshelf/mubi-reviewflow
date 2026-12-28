@@ -1034,7 +1034,7 @@ class ReadPlanTests(SealLibraryCase):
                 self.assertEqual(plan.issues[("stage1", "K0")].reason, "conflicting_seals")
                 self.assertNotIn(("stage1", "K0"), plan.witnesses)
                 self.assertIsNone(plan.witnesses[("stage1", "K1")].source_path)      # collab 见证
-                self.assertEqual(plan.witnesses[("stage1", f"K{count - 1}")].source_path, alice)
+                self.assertEqual(plan.witnesses[("stage1", f"K{count - 1}")].source_path, alice.resolve())
                 for index in excluded:                                   # stage1 判 exclude：stage2 不查
                     self.assertNotIn(("stage2", f"K{index}"), plan.witnesses)
                     self.assertNotIn(("stage2", f"K{index}"), plan.issues)

@@ -309,7 +309,8 @@ const listState = page => page.evaluate(() =>
   document.querySelector('#wf-import-review .load-state')?.getAttribute('data-phase') || null);
 /* The requests by which the records of a batch are read for its review list (they are held back
    or made to fail by the script to stand for a slow list and for a list that cannot be read). */
-const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)/;
+const reviewList = taskId => url => url.pathname.startsWith('/api/tasks/' + encodeURIComponent(taskId) + '/import-batches/')
+  && /\/import-batches\/[^/]+(?:\/|$)/.test(url.pathname);
 
 (async () => {
   const browser = await chromium.launch();
@@ -460,7 +461,11 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)/;
     /* Two small imports started outside the page and finished unseen. Opening their tasks makes
        the page show the result; the requests by which the review list is read are held back by
        this script (a slow list), then made to fail. */
+    // Close the previous 60k-record report before pausing the small tasks'
+    // requests. Its background reads otherwise occupy the browser's connections.
+    await pick(tab, elsewhere, 'screen');
     const quick = await makeTask(user.token, 'import-quick'), noList = await makeTask(user.token, 'import-no-list');
+    const quickList = reviewList(quick), missingList = reviewList(noList);
     const first = await startImport(user.token, quick, 'quick.ris', risOf('quick', TINY));
     const second = await startImport(user.token, noList, 'nolist.ris', risOf('nolist', TINY));
     const importsBegan = Date.now();
@@ -473,7 +478,7 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)/;
     const gate = new Promise(resolve => { release = resolve; });
     const held = [];
     const hold = async route => { held.push(route.request().url()); await gate; await route.continue(); };
-    await tab.route(LIST_REQUESTS, hold);
+    await tab.route(quickList, hold);
     /* What the page's own asking did while the line was waited for. When nothing is running the
        page asks about every thirty seconds, so one answer that fails or comes late used to show
        only as a timeout. Every answer is written down with what it carried; the same question is
@@ -570,19 +575,19 @@ const LIST_REQUESTS = /\/import-batches\/[^/?]+(?:\/|\?|$)/;
     await waitFor(tab, () => document.querySelector('#wf-import-review .load-state')?.getAttribute('data-phase') === 'complete',
       'the review list is drawn once it was read', { timeout: 60000 });
     note('the list after it was read', { drawnAfterMs: Date.now() - started, state: await listState(tab) });
-    await tab.unroute(LIST_REQUESTS, hold);
+    await tab.unroute(quickList, hold);
     await shot(tab, 'import-fixes-2b-list-after-it-was-read');
     /* 读失败：请求直接失败，提示照样出来 */
     const refused = [];
     const refuse = async route => { refused.push(route.request().url()); await route.abort('failed'); };
-    await tab.route(LIST_REQUESTS, refuse);
+    await tab.route(missingList, refuse);
     await waitLine(tab, noList, /导入完成/, 'the line of the second finished small import', 60000);
     await tab.locator(`#importNotices button[data-task="${noList}"]`).click();
     await waitFor(tab, () => window.__toasts.filter(text => text.includes('上次导入已完成')).length >= 2,
       'the notice although the list cannot be read', { timeout: 15000 });
     await waitFor(tab, () => document.querySelector('#wf-import-review .load-state')?.getAttribute('data-phase') === 'failed',
       'the list says that it could not be read', { timeout: 30000 });
-    await tab.unroute(LIST_REQUESTS, refuse);
+    await tab.unroute(missingList, refuse);
     note('when the list cannot be read', { refusedRequests: refused.length, list: await listState(tab),
       toasts: await tab.evaluate(() => window.__toasts.filter(text => text.includes('上次导入已完成'))) });
     await shot(tab, 'import-fixes-2c-list-not-read');

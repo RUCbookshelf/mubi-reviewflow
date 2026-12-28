@@ -357,7 +357,11 @@ def build_app():
             # Index, API, error documents and frames retain the normal policy.
             if response.status_code in (200, 304) and filename:
                 local = Path(path).as_posix()
-                if local == "pdfcraft_worker.js" and filename == local:
+                # Windows registry MIME overrides can make Chromium reject the
+                # PDF.js modules before either the reader or its fallback opens.
+                if local.startswith("pdfjs/") and filename.endswith(".mjs"):
+                    response.headers["Content-Type"] = "text/javascript"
+                elif local == "pdfcraft_worker.js" and filename == local:
                     from coscreen import runtime_switches
                     response.headers["Cache-Control"] = "no-cache"
                     if runtime_switches.PDFCRAFT:

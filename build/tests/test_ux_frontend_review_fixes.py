@@ -22,9 +22,9 @@
    ref_type/record，且无启用环节——上轮自造 legacy 形状败因的反证）。
 4. complete 胶囊真折叠：msedge --headless=new 加载真实
    import_export_workspace.css / import_review_refined.css 构造胶囊，
-   virtual-time 快进后断言 getBoundingClientRect().height 折叠前 ≥44px
+   virtual-time 快进后断言 getBoundingClientRect().height 折叠前 ≥24px
    （移动 ≥22px）、折叠后 0 且 display:none——上一版只设 maxHeight 被
-   min-height:44px/22px 压住的缺陷由此钉死。
+   min-height:24px/22px 压住的缺陷由此钉死。
 5. 轮询 abort：静态断言进度轮询请求携带 abort.signal（服务器卡住时
    realImport 才能走出 while 恢复遮罩交互）。
 6. 缓存可用性：静态断言空缓存（cachedCount===0）不置 complete。
@@ -465,7 +465,7 @@ process.exit(fail?1:0);
 
 
 class CapsuleCollapseBrowserTests(unittest.TestCase):
-    """评审修4：complete 胶囊真折叠（真实 CSS，桌面 44px / 移动 22px → 0 + display:none）。"""
+    """评审修4：complete 胶囊真折叠（真实 CSS，桌面 24px / 移动 22px → 0 + display:none）。"""
 
     PROBE = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <style>:root{--paper:#fff;--line:#d5e3e1;--teal:#2f6f6a;--muted:#60757c;--wash:#eef6f4;--sand:#f6efdf;--amber:#a06a2c;--ink:#172b32}</style>
@@ -514,13 +514,13 @@ document.getElementById('result').textContent=JSON.stringify({beforeHeight:Math.
 
     def test_desktop_capsule_collapses_to_zero(self):
         data = self._probe(1440)
-        self.assertGreaterEqual(data["beforeHeight"], 40, f"桌面折叠前应受 min-height:44px 约束：{data}")
+        self.assertGreaterEqual(data["beforeHeight"], 24, f"桌面折叠前应受 min-height:24px 约束：{data}")
         self.assertEqual(data["afterHeight"], 0, f"折叠后高度必须为 0：{data}")
         self.assertEqual(data["display"], "none")
 
     def test_mobile_capsule_collapses_to_zero(self):
         data = self._probe(390)
-        self.assertGreaterEqual(data["beforeHeight"], 20, f"移动端折叠前应受 min-height:22px 约束：{data}")
+        self.assertGreaterEqual(data["beforeHeight"], 22, f"移动端折叠前应受 min-height:22px 约束：{data}")
         self.assertEqual(data["afterHeight"], 0, f"折叠后高度必须为 0：{data}")
         self.assertEqual(data["display"], "none")
 

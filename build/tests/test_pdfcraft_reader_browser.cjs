@@ -80,7 +80,7 @@ async function run(browser, task, name, action) {
     if (!record) return;
     record.status = response.status();
     const headers = response.headers();
-    if (isModule(record.path)) record.mime = headers['content-type'];
+    if (isModule(record.path) || record.path.endsWith('.mjs')) record.mime = headers['content-type'];
     if (record.path === '/' || record.path === '/pdfcraft_worker.js' || record.path === '/api/runtime') {
       record.csp = headers['content-security-policy'];
       record.frame = headers['x-frame-options'];
@@ -167,6 +167,9 @@ async function run(browser, task, name, action) {
     result.checks++;
     console.log('PASS', name);
   } catch (error) {
+    const assets = log.network.filter(r=>r.path.startsWith('/pdfjs/') ||
+      r.path.startsWith('/vendor/pdfcraft/') || r.path==='/pdfcraft_worker.js');
+    console.error('Reader resources', JSON.stringify({assets:assets.slice(-16),errors:log.errors}));
     await shot(page,name+'-failure').catch(()=>{});
     throw error;
   } finally {

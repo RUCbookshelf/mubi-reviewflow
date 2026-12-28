@@ -22,6 +22,7 @@ def test_reader_explicit_opt_in(flag, master, expected):
 
 
 def test_offline_assets_with_exact_worker_policy(monkeypatch, tmp_path):
+    import mimetypes
     from fastapi.testclient import TestClient
     from build import launcher
     from coscreen import runtime_switches
@@ -40,12 +41,20 @@ def test_offline_assets_with_exact_worker_policy(monkeypatch, tmp_path):
     (frontend / "pdfcraft_worker.js").write_text("void 0", encoding="utf-8")
     (vendor / "pdfcraft_worker.js").write_text("void 0", encoding="utf-8")
     (vendor / "module.wasm").write_bytes(b"\0asm")
+    (frontend / "pdfjs").mkdir()
+    (frontend / "pdfjs" / "pdf.min.mjs").write_text("export {}", encoding="utf-8")
+    mimetypes.guess_type("pdf.min.mjs")  # Initialize the platform map first.
+    monkeypatch.setitem(mimetypes.types_map, ".mjs", "application/octet-stream")
     with TestClient(launcher.build_app()) as client:
         for path in ["/", "/index.html", "/api/health", "/api/unknown",
                      "/vendor/pdfcraft/pdfcraft_worker.js", "/pdfcraft_worker.js.bak"]:
             r = client.get(path)
             assert "wasm-unsafe-eval" not in r.headers["content-security-policy"]
             assert r.headers["x-frame-options"] == "DENY"
+        module = client.get("/pdfjs/pdf.min.mjs")
+        assert module.status_code == 200
+        assert module.headers["content-type"].split(";")[0] == "text/javascript"
+        assert "wasm-unsafe-eval" not in module.headers["content-security-policy"]
         worker = client.get("/pdfcraft_worker.js?v=1")
         assert worker.status_code == 200
         policy = worker.headers["content-security-policy"]

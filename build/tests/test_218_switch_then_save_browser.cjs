@@ -312,8 +312,9 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
     token = prepared.token;
     note('import of the synthetic file (s)', prepared.seconds);
     assert.equal(prepared.articles.length, RECORDS, `the task must hold the ${RECORDS} synthetic references`);
+    const byTitle = new Map(prepared.articles.map(item => [item.title, item]));
     keyOf = Array.from({ length: RECORDS }, (_, index) => {
-      const found = prepared.articles.find(item => item.title === `Study ${index}`);
+      const found = byTitle.get(`Study ${index}`);
       assert.ok(found, `record ${index} is missing`);
       return found.zotero_key;
     });
@@ -462,30 +463,36 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
   const measure = async (target, button = 'btnInc', count = TIMED) => {
     const samples = [];
     for (let index = 0; index < count; index += 1) {
-      const measuring = target.evaluate(async id => {
-        const start = S.articles[S.scrIdx].zotero_key;
-        const clock = { from: 0, to: 0 };
-        await new Promise(resolve => {
-          const onClick = () => {
-            document.getElementById(id).removeEventListener('click', onClick);
-            clock.from = performance.now();
-            const tick = () => {
-              const include = document.getElementById('btnInc');
-              const ready = !!include && !include.disabled && !!S.articles[S.scrIdx]
-                && S.articles[S.scrIdx].zotero_key !== start
-                && document.getElementById('scrBody').getAttribute('aria-busy') !== 'true'
-                && WorkflowControls.activeItem('screen')?.key === S.articles[S.scrIdx].zotero_key;
-              if (ready) { clock.to = performance.now(); resolve(); return; }
-              requestAnimationFrame(tick);
-            };
-            requestAnimationFrame(tick);
+      // Arm before Playwright clicks. The toolbar may be redrawn between
+      // arming and clicking, so observe the event on the document.
+      await target.evaluate(id => {
+        const sample = window.__switchSample = { elapsed: null };
+        sample.onClick = event => {
+          if (!document.getElementById(id)?.contains(event.target)) return;
+          document.removeEventListener('click', sample.onClick, true);
+          const key = S.articles[S.scrIdx].zotero_key, from = performance.now();
+          const tick = () => {
+            if (window.__switchSample !== sample) return;
+            if (S.articles[S.scrIdx] && S.articles[S.scrIdx].zotero_key !== key && window.__cardReady()) {
+              sample.elapsed = performance.now() - from;
+            } else requestAnimationFrame(tick);
           };
-          document.getElementById(id).addEventListener('click', onClick);
-        });
-        return clock.to - clock.from;
+          requestAnimationFrame(tick);
+        };
+        document.addEventListener('click', sample.onClick, true);
       }, button);
-      await target.locator('#' + button).click();
-      samples.push(await measuring);
+      try {
+        await target.locator('#' + button).click();
+        const elapsed = await target.waitForFunction(() => window.__switchSample.elapsed,
+          null, { polling: 'raf', timeout: 20000 });
+        samples.push(await elapsed.jsonValue());
+        await elapsed.dispose();
+      } finally {
+        await target.evaluate(() => {
+          document.removeEventListener('click', window.__switchSample.onClick, true);
+          delete window.__switchSample;
+        });
+      }
     }
     return samples;
   };
