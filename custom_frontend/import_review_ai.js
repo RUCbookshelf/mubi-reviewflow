@@ -579,7 +579,8 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
   }
 
   function scorecard(){
-    const box=n('details',null,{class:'rf-plain-disclosure'}),body=n('div',null,{role:'status'});
+    const box=n('details',null,{class:'rf-plain-disclosure rf-import-ai-scorecard'});
+    const body=n('div',null,{class:'rf-ai-metrics',role:'status'});
     const scope=scopeKey();
     box.append(n('summary','AI-人工一致率'),n('p','统计范围：当前任务的已判定样本。',{class:'hint'}),body);
     box.open=detailState.get('scorecard')===true;
@@ -601,8 +602,16 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
           ['元数据差异',byKind.metadata_diff?.agreement_rate,byKind.metadata_diff?.total_compared],
           ['合并冲突字段',byKind.merge_conflict?.field_agreement_rate,byKind.merge_conflict?.fields_compared]
         ];
-        body.replaceChildren(...rows.map(([title,rate,count])=>l('p',T(title)+' · '+
-          (rate==null?T('暂无已判定样本'):T('{0}% · {1} 个样本',percent.format(rate*100),count)))));
+        if(rows.every(([,rate])=>rate==null)){
+          body.textContent=T('暂无已判定样本');
+          return;
+        }
+        body.replaceChildren(...rows.map(([title,rate,count])=>{
+          const metric=n('div');
+          metric.append(n('span',title),l('strong',rate==null?T('暂无已判定样本'):
+            T('{0}% · {1} 个样本',percent.format(rate*100),count)));
+          return metric;
+        }));
       }catch(error){
         if(scope===scopeKey()&&box.isConnected)body.textContent=message(error);
       }
@@ -1007,9 +1016,25 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
       return;
     }
     const tools=n('div',null,{class:'rf-import-ai-toolbar'});
-    if(settingsError)tools.append(l('p',settingsError,{role:'status'}));
-    if(settings?.can_manage)tools.append(b(ui+'settings',()=>settingsDialog(host,redraw)));
-    if(settings)tools.append(b(ui+'keys',()=>keyDialog(host,redraw)));
+    if(settingsError)host.append(l('p',settingsError,{role:'status',class:'status-message'}));
+    const panel=n('div',null,{id:'rf-import-ai-tools',class:'rf-import-ai-panel',role:'group','aria-label':T('AI 工具')});
+    const toggle=b('AI 工具',()=>setOpen(panel.hidden),'soft rf-ai-tools-toggle');
+    toggle.setAttribute('aria-controls','rf-import-ai-tools');
+    const setOpen=open=>{
+      panel.hidden=!open;
+      toggle.setAttribute('aria-expanded',String(open));
+      detailState.set('tools:'+batchId,open);
+    };
+    setOpen(detailState.get('tools:'+batchId)===true);
+    panel.addEventListener('keydown',event=>{
+      if(event.key==='Escape'){
+        event.stopPropagation();
+        setOpen(false);
+        toggle.focus();
+      }
+    });
+    if(settings?.can_manage)panel.append(b(ui+'settings',()=>settingsDialog(host,redraw)));
+    if(settings)panel.append(b(ui+'keys',()=>keyDialog(host,redraw)));
     const hasPending=visible.some(item=>reference(batchId,item,true));
     if(batchSwitch&&settings?.batch_review&&settings.batch_profile&&settings.key_kind==='llm'&&available()&&batchItems.length){
       const start=b('AI 批量核验',()=>{
@@ -1026,18 +1051,26 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
       const page=b('为本页全部项目生成 AI 建议',()=>selectionDialog(host,batchId,visible,true,redraw,refresh,currentKeeper,settings.batch_review?batchItems:candidates));
       choose.title=page.title=disclosure().join('\n');
       choose.disabled=page.disabled=busy||submitting;
-      tools.append(choose,page);
+      panel.append(choose,page);
     }
     if(settings&&!available()){
       const notice=settings.enabled?'尚未配置可用的 API Key。':'AI 建议未开启。';
       if(batchSwitch&&settings.batch_review&&batchItems.length&&settings.key_kind!=='decision'){
         const next=settings.enabled?ui+'keys':settings.can_manage?ui+'settings':null;
         const title=[T('AI 批量核验'),next&&T(next)].filter(Boolean).join(' · ');
-        tools.append(l('p',title+' — '+T(notice),{class:'hint',role:'status','data-ai-step':'setup'}));
-      }else tools.append(n('p',notice,{class:'hint',role:'status'}));
+        const setup=b('AI 批量核验',()=>{
+          if(settings.enabled)keyDialog(host,redraw);
+          else if(settings.can_manage)settingsDialog(host,redraw);
+          else setOpen(true);
+        });
+        setup.title=title+' — '+T(notice);
+        setup.disabled=busy||submitting;
+        tools.append(setup);
+        panel.append(l('p',setup.title,{class:'hint',role:'status','data-ai-step':'setup'}));
+      }else panel.append(n('p',notice,{class:'hint',role:'status'}));
     }
-    else if(settings&&!hasPending)tools.append(n('p','本页没有可生成 AI 建议的待核验项目。',{class:'hint',role:'status'}));
-    if(settings)tools.append(b('导出 AI 使用报告',()=>reportDialog(host,batchId,batchName)),scorecard());
+    else if(settings&&!hasPending&&!batchItems.length)panel.append(n('p','本页没有可生成 AI 建议的待核验项目。',{class:'hint',role:'status'}));
+    if(settings)panel.append(b('导出 AI 使用报告',()=>reportDialog(host,batchId,batchName)),scorecard());
     if(batchSwitch&&canManage&&settings?.batch_review&&settings.key_kind==='decision'&&available()){
       // Preserve the existing confirmation for previously requested duplicate decisions.
       const count=cachedDecisionRows(batchId,batchItems).length;
@@ -1061,12 +1094,12 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
     }
     const latest=appliedByBatch.get(batchId);
     if(latest&&undoAvailable&&latest.policyVersion===W.version()){
-      const banner=n('div',null,{role:'status'});
+      const banner=n('div',null,{role:'status',class:'status-message'});
       banner.append(l('p',T('已应用 {0} 条。可在上方使用“撤销上一步”。',latest.applied)));
       if(latest.steps>1)banner.append(n('p','每次只能撤销最近一步；更早的步骤无法通过此操作撤销。',{class:'hint'}));
-      tools.append(banner);
+      host.append(banner);
     }
-    if(counts?.batchId===batchId&&counts.values)tools.append(l('p',T(ui+'counts',counts.values),{role:'status'}));
+    if(counts?.batchId===batchId&&counts.values)host.append(l('p',T(ui+'counts',counts.values),{class:'status-message',role:'status'}));
     const recent=[...audits.values()].filter(row=>row.batch_id===batchId).slice(-20).reverse();
     if(recent.length){
       const links=n('div',null,{class:'buttons'});
@@ -1078,9 +1111,15 @@ if (typeof module === 'object' && module.exports) module.exports = RFImportAICon
       const history=el('details',{class:'rf-plain-disclosure rf-import-ai-audit'},n('summary',ui+'audit'),links);
       history.open=detailState.get('audit:'+batchId)===true;
       history.addEventListener('toggle',()=>{if(history.isConnected)detailState.set('audit:'+batchId,history.open);});
-      tools.append(history);
+      panel.append(history);
     }
-    if(tools.childNodes.length)host.append(tools);
+    if(panel.childNodes.length)tools.append(toggle);
+    if(tools.childNodes.length){
+      const undo=host.querySelector?.('.compact-tools .undo');
+      if(undo)undo.before(tools);
+      else host.append(tools);
+    }
+    if(panel.childNodes.length)host.append(panel);
   }
 
   window.ImportReviewAI={

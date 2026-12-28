@@ -1,5 +1,5 @@
-/* Floating checklist uses the existing theme tokens. */
-#rfImportGuide{position:fixed;inset-inline-end:22px;z-index:15;width:310px;max-width:calc(100vw - 28px);background:var(--surface);color:var(--ink);border:1px solid var(--border);border-radius:14px;box-shadow:0 8px 26px rgba(0,0,0,.12);font:13px/1.5 var(--font-body)}
+/* Checklist content and progress. The import header places the disclosure. */
+#rfImportGuide{font:13px/1.5 var(--font-body);color:var(--ink)}
 #rfImportGuide[hidden]{display:none!important}
 #rfImportGuide>summary{display:flex;align-items:center;gap:10px;padding:12px 14px;cursor:pointer;list-style:none}
 #rfImportGuide>summary::-webkit-details-marker{display:none}
@@ -22,7 +22,6 @@
 #rfImportGuide .rf-guide-message{font-size:11px;color:var(--muted);margin:12px 0 0}
 #rfImportGuide .rf-guide-error{cursor:pointer;color:var(--danger)}
 #rfImportGuide :focus-visible{outline:2px solid var(--primary);outline-offset:3px;border-radius:4px}
-@media(max-width:760px){#rfImportGuide{inset-inline-end:14px;width:280px}}
 
 /* Keep the review section distinct from the import metric table. */
 #titleDupWrap{margin-top:24px;padding:20px;border:1px solid var(--border);border-top:4px solid var(--primary);border-radius:12px;background:var(--surface)}
@@ -49,11 +48,4 @@
 @media(prefers-reduced-motion:no-preference){
   #rfImportGuide .rf-guide-meter>span{transition:transform .32s ease-out}
   #rfImportGuide li{transition:background-color .2s ease}
-  #rfImportGuide:not([hidden]){animation:rf-import-guide-in .2s ease-out}
-  @supports selector(details::details-content){
-    #rfImportGuide{interpolate-size:allow-keywords}
-    #rfImportGuide::details-content{block-size:0;opacity:0;overflow:clip;transition:block-size .22s ease,opacity .18s ease,content-visibility .22s allow-discrete}
-    #rfImportGuide[open]::details-content{block-size:auto;opacity:1}
-  }
 }
-@keyframes rf-import-guide-in{from{opacity:0;translate:0 -6px}}

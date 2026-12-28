@@ -10,6 +10,7 @@
   const q = (s, root = home) => root?.querySelector(s);
   const qa = (s, root = home) => [...(root?.querySelectorAll(s) || [])];
   const languages = ['en', 'fr', 'ru', 'es', 'ja', 'pt', 'de', 'sr', 'ko'];
+  const modelSettingsTitle = '外部模型设置';
   const keyStorageNotice = '保存位置：桌面版将 API Key 保存在本机的数据目录；服务器版保存在部署服务器的数据目录。密钥文件目前未加密；应用会尽可能限制文件的访问权限。API Key 不会持久保存到浏览器，也不会写入任务目录或导出包。';
   // Preview-owned labels stay local; the product translation registry is untouched.
   const translations = {
@@ -18,7 +19,7 @@
     '管理任务、成员与各阶段可使用的文献来源。': ['Manage tasks, members and the literature sources available at each stage.', 'Gérez les tâches, les membres et les sources disponibles à chaque étape.', 'Управляйте задачами, участниками и источниками литературы для каждого этапа.', 'Gestione tareas, miembros y fuentes bibliográficas disponibles en cada etapa.', 'タスク、メンバー、各段階で利用できる文献ソースを管理します。', 'Gerencie tarefas, membros e fontes de literatura disponíveis em cada etapa.', 'Verwalten Sie Aufgaben, Mitglieder und die verfügbaren Literaturquellen je Phase.', 'Управљајте задацима, члановима и изворима литературе доступним у свакој фази.', '작업, 구성원 및 단계별 사용 가능한 문헌 출처를 관리하세요.'],
     '分别管理初筛与复筛的常用排除理由。': ['Manage reusable exclusion reasons separately for initial and full-text screening.', 'Gérez séparément les motifs réutilisables d’exclusion pour la sélection initiale et en texte intégral.', 'Управляйте типовыми причинами исключения отдельно для первичного и полнотекстового отбора.', 'Gestione por separado los motivos de exclusión reutilizables para el cribado inicial y de texto completo.', '一次スクリーニングと全文スクリーニングの除外理由を個別に管理します。', 'Gerencie separadamente os motivos de exclusão reutilizáveis para a triagem inicial e de texto completo.', 'Verwalten Sie wiederverwendbare Ausschlussgründe für Erst- und Volltextscreening getrennt.', 'Одвојено управљајте уобичајеним разлозима искључења за почетни и преглед пуног текста.', '초기 선별과 원문 선별에 사용할 제외 사유를 각각 관리하세요.'],
     '设置文献排序策略、更新间隔与阅读偏好。': ['Configure literature ranking, refresh intervals and reading preferences.', 'Configurez le classement, la fréquence de mise à jour et les préférences de lecture.', 'Настройте ранжирование литературы, интервалы обновления и параметры чтения.', 'Configure la clasificación de referencias, los intervalos de actualización y las preferencias de lectura.', '文献の並べ替え、更新間隔、閲覧設定を調整します。', 'Configure a ordenação da literatura, os intervalos de atualização e as preferências de leitura.', 'Konfigurieren Sie Literaturreihenfolge, Aktualisierungsintervalle und Lesepräferenzen.', 'Подесите рангирање литературе, интервале освежавања и поставке читања.', '문헌 정렬, 갱신 간격 및 읽기 환경설정을 조정하세요.'],
-    '模型设置': ['Model settings', 'Paramètres des modèles', 'Настройки моделей', 'Configuración de modelos', 'モデル設定', 'Configurações dos modelos', 'Modelleinstellungen', 'Подешавања модела', '모델 설정'],
+    [modelSettingsTitle]: ['External model settings', 'Paramètres des modèles externes', 'Настройки внешних моделей', 'Configuración de modelos externos', '外部モデル設定', 'Configurações dos modelos externos', 'Einstellungen für externe Modelle', 'Подешавања спољних модела', '외부 모델 설정'],
     '配置通用模型与决策模型的个人 API Key。': ['Configure personal API keys for general and decision models.', 'Configurez les clés API personnelles des modèles généraux et de décision.', 'Настройте личные ключи API для универсальных моделей и моделей принятия решений.', 'Configure las claves API personales para los modelos generales y de decisión.', '汎用モデルと判定モデルの個人 API キーを設定します。', 'Configure as chaves de API pessoais dos modelos gerais e de decisão.', 'Konfigurieren Sie persönliche API-Schlüssel für allgemeine Modelle und Entscheidungsmodelle.', 'Подесите личне API кључеве за опште моделе и моделе за одлучивање.', '범용 모델 및 의사결정 모델의 개인 API 키를 설정하세요.'],
     '明确哪些维度需要证据，并配置编码辅助与综合方法。': ['Specify which dimensions require evidence, and configure coding assistance and synthesis methods.', 'Précisez les dimensions nécessitant des preuves et configurez l’aide au codage et les méthodes de synthèse.', 'Укажите параметры, требующие подтверждения, и настройте помощь при кодировании и методы синтеза.', 'Especifique qué dimensiones requieren evidencia y configure la ayuda de codificación y los métodos de síntesis.', '証拠が必要な次元を指定し、コーディング支援と統合方法を設定します。', 'Especifique quais dimensões exigem evidências e configure a assistência à codificação e os métodos de síntese.', 'Legen Sie fest, welche Dimensionen Belege benötigen, und konfigurieren Sie Kodierhilfen und Synthesemethoden.', 'Одредите које димензије захтевају доказе и подесите помоћ при кодирању и методе синтезе.', '근거가 필요한 차원을 지정하고 코딩 지원 및 종합 방법을 설정하세요.'],
     '调整语言、主题与界面密度，查看当前的数据存放设置。': ['Adjust language, theme and interface density, and review data storage settings.', 'Réglez la langue, le thème et la densité de l’interface, puis consultez le stockage des données.', 'Настройте язык, тему и плотность интерфейса и проверьте параметры хранения данных.', 'Ajuste el idioma, el tema y la densidad de la interfaz y consulte la configuración de almacenamiento.', '言語、テーマ、表示密度を調整し、データの保存設定を確認します。', 'Ajuste o idioma, o tema e a densidade da interface e consulte as configurações de armazenamento.', 'Passen Sie Sprache, Design und Oberflächendichte an und prüfen Sie die Datenspeicherung.', 'Подесите језик, тему и густину интерфејса и прегледајте поставке чувања података.', '언어, 테마, 화면 밀도를 조정하고 데이터 저장 설정을 확인하세요.'],
@@ -37,7 +38,7 @@
     '管理任务、成员与各阶段可使用的文献来源。': 'أدرِ المهام والأعضاء ومصادر المراجع المتاحة في كل مرحلة.',
     '分别管理初筛与复筛的常用排除理由。': 'أدرِ أسباب الاستبعاد القابلة لإعادة الاستخدام لفرز العناوين والملخصات وفرز النص الكامل على حدة.',
     '设置文献排序策略、更新间隔与阅读偏好。': 'اضبط ترتيب المراجع وفواصل التحديث وتفضيلات القراءة.',
-    '模型设置': 'إعدادات النماذج',
+    [modelSettingsTitle]: 'إعدادات النماذج الخارجية',
     '配置通用模型与决策模型的个人 API Key。': 'اضبط مفاتيح API الشخصية للنماذج العامة ونماذج اتخاذ القرار.',
     '明确哪些维度需要证据，并配置编码辅助与综合方法。': 'حدّد الأبعاد التي تتطلب أدلة، واضبط مساعدة الترميز وطرق التجميع.',
     '调整语言、主题与界面密度，查看当前的数据存放设置。': 'اضبط اللغة والمظهر وكثافة الواجهة، وراجع إعدادات تخزين البيانات.',
@@ -114,12 +115,12 @@
     tab.type = 'button'; tab.className = mlTab.className; tab.id = 'wf-tab-models';
     tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', 'wf-panel-models');
     tab.setAttribute('aria-selected', 'false'); tab.tabIndex = -1;
-    tab.dataset.rfhLabel = '模型设置'; tab.textContent = tr('模型设置');
+    tab.dataset.rfhLabel = modelSettingsTitle; tab.textContent = tr(modelSettingsTitle);
     const panel = document.createElement('div');
     panel.id = 'wf-panel-models'; panel.className = 'wf-panel'; panel.hidden = true;
     panel.setAttribute('role', 'tabpanel'); panel.setAttribute('aria-labelledby', tab.id);
     const header = document.createElement('header'); header.className = 'rfh-panel-heading';
-    for (const [tag, text] of [['h2', '模型设置'], ['p', '配置通用模型与决策模型的个人 API Key。']]) {
+    for (const [tag, text] of [['h2', modelSettingsTitle], ['p', '配置通用模型与决策模型的个人 API Key。']]) {
       const label = document.createElement(tag); label.dataset.rfhLabel = text; label.textContent = tr(text);
       if (tag === 'p') label.className = 'hint'; header.append(label);
     }

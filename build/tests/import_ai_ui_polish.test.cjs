@@ -332,7 +332,7 @@ test('a failed request stops the queue and an explicit retry leaves completed ro
   assert.equal(ui.writes.length,0);
 });
 
-test('pending imports explain batch review setup without exposing generation or extra actions',()=>{
+test('pending imports keep a setup shortcut without triggering generation and group secondary tools',()=>{
   const qa=scene(()=>assert.fail('rendering setup must not make a request'));
   const pending=[{review_id:'pending',status:'pending',members:[{}]}];
   for(const [on,capable,enabled,hasKey,owner,hasItems,next] of [
@@ -349,10 +349,24 @@ test('pending imports explain batch review setup without exposing generation or 
     qa.setBatchSwitch(on);
     qa.setSettings({enabled,has_key:hasKey,can_manage:owner,batch_review:capable});
     qa.toolbar({host,batchId:'batch',visible:[],batchItems:hasItems?pending:[],canManage:owner});
-    const tools=host.children[0].children;
+    const quick=host.children[0].children;
+    const toggle=quick.find(n=>n.textContent==='AI 工具');
+    const panel=host.children.find(n=>n.attrs.id===toggle.attrs['aria-controls']);
+    assert.equal(panel.hidden,true);
+    assert.equal(toggle.attrs['aria-expanded'],'false');
+    assert.equal(quick.some(n=>n.attrs['data-ai-step']==='start'),false);
+    assert.equal(quick.some(n=>n.textContent==='AI 批量核验'),next!==null);
+    toggle.click();
+    assert.equal(panel.hidden,false);
+    assert.equal(toggle.attrs['aria-expanded'],'true');
+    const tools=panel.children;
+    assert.equal(tools.some(n=>n.textContent==='导出 AI 使用报告'),true);
+    assert.equal(tools.some(n=>n.tag==='details'&&n.children[0].textContent==='AI-人工一致率'),true);
     const hint=tools.find(n=>n.attrs['data-ai-step']==='setup');
     assert.equal(!!hint,next!==null);
     assert.equal(tools.some(n=>n.attrs['data-ai-step']==='start'),false);
+    panel.dispatchEvent(Object.assign(new Event('keydown'),{key:'Escape'}));
+    assert.equal(panel.hidden,true);
     if(hint){
       assert.equal(hint.tag,'p');
       assert.ok(hint.textContent.includes('AI 批量核验'));

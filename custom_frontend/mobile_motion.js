@@ -14,6 +14,8 @@
   function animate(n,keys,options){if(reduced.matches||!n?.animate)return null;const a=n.animate(keys,options);animations.add(a);a.addEventListener('finish',()=>animations.delete(a),{once:true});a.addEventListener('cancel',()=>animations.delete(a),{once:true});return a;}
   function wrapDetails(){
     for(const d of qa('.page details,.rf-mobile-sheet details',main)){
+      // Import header disclosures float below both summaries and must not animate as inline content.
+      if(d.parentElement?.classList.contains('rf-import-head'))continue;
       if(wrappers.has(d)){const r=wrappers.get(d);if(!r.body.getAnimations().length)r.summary.setAttribute('aria-expanded',String(d.open));continue;}const summary=q(':scope>summary',d);if(!summary)continue;
       const body=element('div','rf-mobile-inline-body');for(const n of [...d.childNodes])if(n!==summary)body.append(n);d.append(body);
       wrappers.set(d,{body,summary,aria:summary.getAttribute('aria-expanded')});summary.setAttribute('aria-expanded',String(d.open));

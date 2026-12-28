@@ -1,17 +1,8 @@
 'use strict';
-/* Import page: the floating import checklist must leave every import tab visible and clickable.
-   Runs against an isolated instance of the real app that the pytest wrapper starts:
-     REVIEWFLOW_IMPORT_GUIDE_URL=http://127.0.0.1:19831 \
-     REVIEWFLOW_PLAYWRIGHT=<path>/node_modules/playwright PLAYWRIGHT_BROWSERS_PATH=<ms-playwright> \
-     node --test --test-reporter=tap build/tests/test_import_page_checklist_layout_browser.cjs
-   Breaking each behaviour turns its test red:
-   - the expanded checklist covers the right end of the tab row -> "expanded" red;
-   - the right-to-left layout is not covered, or the checklist covers the start of the heading or of the
-     context row there -> "right-to-left" red;
-   - narrower desktop windows are not covered -> "narrow desktop" red;
-   - the checklist no longer collapses and expands, by pointer and by keyboard -> "collapse" red;
-   - the keyboard can no longer reach the history tab -> "keyboard" red;
-   - the mobile in-flow checklist regresses -> "mobile" red.
+/* The two import disclosures share a header with the tabs. The Python wrapper starts the app.
+   REVIEWFLOW_IMPORT_GUIDE_URL=http://127.0.0.1:19831 \
+   REVIEWFLOW_PLAYWRIGHT=<path>/node_modules/playwright PLAYWRIGHT_BROWSERS_PATH=<ms-playwright> \
+   node --test --test-reporter=tap build/tests/test_import_page_checklist_layout_browser.cjs
 */
 const assert = require('node:assert/strict');
 const { test, before } = require('node:test');
@@ -145,46 +136,57 @@ async function openImportPage(browser, viewport, lang) {
   return { context, page, dir, navigation };
 }
 
+const TASK = '#rf-import-task-info';
+const GUIDE = '#rfImportGuide';
+
+async function assertDisclosureState(page, active = null) {
+  for (const [id, body] of [[TASK, '.rf-import-info-body'], [GUIDE, '.rf-guide-body']]) {
+    const details = page.locator('section.rf-import-page > .rf-import-head details' + id);
+    await details.locator(body).waitFor({ state: active === id ? 'visible' : 'hidden', timeout: 3000 });
+    assert.equal(await details.evaluate(el => el.open), active === id, id + ' open state');
+  }
+  assert.equal(await page.locator('body.rf-import-guide-open').count(), 0);
+}
+
 const layout = async page => {
-  await page.evaluate(() => document.getElementById('io-import-tabs').scrollIntoView({ block: 'center' }));
-  await page.waitForTimeout(250);
+  await page.locator('#io-import-tabs').scrollIntoViewIfNeeded();
   return page.evaluate(ids => {
-  const owner = el => !el ? 'offscreen' : el.closest('#rfImportGuide') ? 'checklist' : (el.closest('[role="tab"]')?.id || el.tagName.toLowerCase());
-  const rect = el => { const b = el.getBoundingClientRect(); return { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height }; };
-  const guide = document.getElementById('rfImportGuide');
-  return { guide: { open: guide.open, hidden: guide.hidden, position: getComputedStyle(guide).position, ...rect(guide) },
-    row: rect(document.getElementById('io-import-tabs')),
-    tabs: ids.map(id => { const tab = document.getElementById('io-import-tab-' + id); const b = tab.getBoundingClientRect();
-      return { id, ...rect(tab), hits: [0.1, 0.3, 0.5, 0.7, 0.9].map(fx => owner(document.elementFromPoint(b.left + b.width * fx, b.top + b.height / 2))) }; }) };
+    const header = document.querySelector('section.rf-import-page > .rf-import-head');
+    const rect = el => el.getBoundingClientRect().toJSON();
+    const guide = header.querySelector('#rfImportGuide');
+    const summaries = [...header.querySelectorAll('details#rf-import-task-info > summary, details#rfImportGuide > summary')];
+    const body = header.querySelector('details[open] .rf-import-info-body, details[open] .rf-guide-body');
+    const tabs = ids.map(id => {
+      const tab = header.querySelector('#io-import-tab-' + id);
+      const box = rect(tab);
+      const hits = [0.1, 0.3, 0.5, 0.7, 0.9].map(fx =>
+        document.elementFromPoint(box.left + box.width * fx, box.top + box.height / 2)?.closest('[role="tab"]')?.id);
+      return { id, ...box, hits };
+    });
+    return { tabs, summaries: summaries.map(rect), body: body && rect(body), width: innerWidth,
+      rtl: document.documentElement.dir === 'rtl', position: getComputedStyle(guide).position };
   }, TABS);
 };
 
 function assertRowIsClear(info, label) {
-  const g = info.guide;
+  assert.equal(info.position, 'static', label + ': checklist belongs to the header');
+  assert.equal(info.summaries.length, 2);
   for (const tab of info.tabs) {
-    assert.deepEqual([...new Set(tab.hits)], ['io-import-tab-' + tab.id], `${label}: the ${tab.id} tab is covered at ${tab.hits.join(', ')}`);
-    const under = g.left < tab.right && g.right > tab.left && g.top < tab.bottom && g.bottom > tab.top;
-    assert.equal(under, false, `${label}: the checklist rectangle overlaps the ${tab.id} tab`);
+    assert.deepEqual([...new Set(tab.hits)], ['io-import-tab-' + tab.id], label + ': ' + tab.id + ' tab is covered');
   }
-}
-
-/* The checklist floats at the end of the line: the right corner from left to right, the left corner from
-   right to left, where the heading and the context row start. Every text of theirs stays clear of it. */
-async function assertStartOfPageIsClear(page, info, label) {
-  const g = info.guide;
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await page.waitForTimeout(250);
-  const texts = await page.evaluate(() => {
-    const rect = el => { const b = el.getBoundingClientRect(); return { left: b.left, top: b.top, right: b.right, bottom: b.bottom }; };
-    const page = document.querySelector('section.rf-import-page');
-    const leaves = root => [...root.querySelectorAll('*')].filter(el => !el.children.length && el.textContent.trim());
-    return [...page.querySelectorAll('.page-heading h2,.page-heading p'), ...leaves(page.querySelector('.context-bar'))]
-      .map(el => ({ text: el.textContent.trim().slice(0, 40), ...rect(el) }));
-  });
-  assert.ok(texts.length >= 3, `${label}: the heading and the context row were not found (${texts.length} texts)`);
-  for (const text of texts) {
-    const under = g.left < text.right && g.right > text.left && g.top < text.bottom && g.bottom > text.top;
-    assert.equal(under, false, `${label}: the checklist rectangle covers "${text.text}"`);
+  for (const box of info.summaries) {
+    assert.ok(box.width && box.height && box.left >= -1 && box.right <= info.width + 1, label + ': summary fits');
+    if (info.width >= 1280) {
+      for (const tab of info.tabs) {
+        assert.ok(box.top < tab.bottom && box.bottom > tab.top, label + ': summary shares the tab row');
+        assert.ok(info.rtl ? box.right <= tab.left + 1 : box.left >= tab.right - 1, label + ': summary at inline end');
+      }
+    }
+  }
+  if (info.body) {
+    const bottom = Math.max(...[...info.tabs, ...info.summaries].map(box => box.bottom));
+    assert.ok(info.body.top >= bottom - 1, label + ': panel opens below the controls');
+    assert.ok(info.body.left >= -1 && info.body.right <= info.width + 1, label + ': panel fits');
   }
 }
 
@@ -215,87 +217,93 @@ async function tabUntil(page, predicate, limit) {
   return 0;
 }
 
-test('expanded checklist leaves every import tab clickable at 1280x800 in Chinese', async () => {
+test('the compact import header starts closed and every tab dismisses its panel', async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const { context, page } = await openImportPage(browser, { width: 1280, height: 800 }, 'zh-CN');
-    const info = await layout(page);
-    assert.equal(info.guide.open, true, 'the checklist starts expanded');
-    assertRowIsClear(info, '1280x800 zh');
-    assert.ok(info.guide.left >= 640, `the checklist sits at the right edge from left to right (left edge ${info.guide.left})`);
-    await assertStartOfPageIsClear(page, info, '1280x800 zh');
+    await assertDisclosureState(page);
+    assertRowIsClear(await layout(page), '1280x800 zh');
+    assert.equal(await page.locator('section.rf-import-page > .page-heading:visible').count(), 0);
+    assert.equal(await page.locator('.rf-import-head > .rf-import-mode-label').count(), 1);
+    assert.equal(await page.locator('.rf-import-head ~ #io-import-read-only').count(), 1);
+    assert.match(await page.locator(TASK + ' > summary').innerText(), /任务信息/);
+    assert.match(await page.locator(GUIDE + ' > summary').innerText(), /导入待办/);
     for (const id of TABS) {
+      const control = id === 'review' ? TASK : GUIDE;
+      await page.locator(control + ' > summary').click();
+      await assertDisclosureState(page, control);
+      assertRowIsClear(await layout(page), id);
       const state = await pointerClickTab(page, id);
-      assert.deepEqual(state, { selected: 'true', panelHidden: false, page: 'import' }, `click on the ${id} tab`);
+      assert.deepEqual(state, { selected: 'true', panelHidden: false, page: 'import' }, 'click on ' + id);
+      await assertDisclosureState(page);
       await showReportTab(page);
     }
-    assert.equal((await layout(page)).guide.open, true, 'clicking the tabs leaves the checklist expanded');
     await context.close();
   } finally { await browser.close(); }
 });
 
-test('right-to-left layout leaves every import tab clickable and the start of the page visible at 1280x800', async () => {
+test('right-to-left header keeps both disclosures at the inline end', async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const { context, page, dir } = await openImportPage(browser, { width: 1280, height: 800 }, 'ar');
-    assert.equal(dir, 'rtl', 'the Arabic interface is right-to-left');
-    const info = await layout(page);
-    assertRowIsClear(info, '1280x800 ar');
-    assert.ok(info.guide.right <= 640, `the checklist sits at the left edge from right to left (right edge ${info.guide.right})`);
-    await assertStartOfPageIsClear(page, info, '1280x800 ar');
+    assert.equal(dir, 'rtl');
+    await assertDisclosureState(page);
+    for (const control of [GUIDE, TASK]) {
+      await page.locator(control + ' > summary').click();
+      await assertDisclosureState(page, control);
+      assertRowIsClear(await layout(page), '1280x800 ar');
+    }
     const state = await pointerClickTab(page, 'history');
-    assert.deepEqual(state, { selected: 'true', panelHidden: false, page: 'import' }, 'click on the history tab');
-    await showReportTab(page);
-    const first = await pointerClickTab(page, 'report');
-    assert.deepEqual(first, { selected: 'true', panelHidden: false, page: 'import' }, 'click on the report tab');
+    assert.deepEqual(state, { selected: 'true', panelHidden: false, page: 'import' });
+    await assertDisclosureState(page);
     await context.close();
   } finally { await browser.close(); }
 });
 
-test('narrower desktop windows leave every import tab clickable while the checklist is expanded', async () => {
+test('narrow desktop and tablet windows keep all import tabs clickable', async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     for (const viewport of [{ width: 1024, height: 768 }, { width: 800, height: 600 }]) {
       const { context, page } = await openImportPage(browser, viewport, 'en');
-      const info = await layout(page);
-      assertRowIsClear(info, `${viewport.width}x${viewport.height} en`);
+      await assertDisclosureState(page);
+      await page.locator(GUIDE + ' > summary').click();
+      await assertDisclosureState(page, GUIDE);
+      assertRowIsClear(await layout(page), viewport.width + ' en');
       const state = await pointerClickTab(page, 'history');
-      assert.deepEqual(state, { selected: 'true', panelHidden: false, page: 'import' }, `click on the history tab at ${viewport.width}x${viewport.height}`);
+      assert.deepEqual(state, { selected: 'true', panelHidden: false, page: 'import' });
+      await assertDisclosureState(page);
       await context.close();
     }
   } finally { await browser.close(); }
 });
 
-test('the checklist still collapses and expands by pointer and by keyboard, and the collapsed capsule leaves the row clickable', async () => {
+test('task info and checklist are mutually exclusive and dismiss by pointer and keyboard', async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const { context, page } = await openImportPage(browser, { width: 1280, height: 800 }, 'zh-CN');
-    const summary = page.locator('#rfImportGuide > summary');
-    assert.equal(await page.evaluate(() => document.getElementById('rfImportGuide').open), true, 'expanded at first');
-    await summary.click();
-    await page.waitForTimeout(500);
-    assert.equal(await page.evaluate(() => document.getElementById('rfImportGuide').open), false, 'a pointer click collapses the checklist');
-    assertRowIsClear(await layout(page), 'collapsed');
-    let state = await pointerClickTab(page, 'history');
-    assert.deepEqual(state, { selected: 'true', panelHidden: false, page: 'import' }, 'click on the history tab with the capsule');
-    await showReportTab(page);
-    // Keyboard only: Tab from the tab row reaches the summary, Enter expands it again.
-    await page.evaluate(() => document.querySelector('#io-import-tabs [aria-selected="true"]').focus());
-    const presses = await tabUntil(page, () => document.activeElement === document.querySelector('#rfImportGuide > summary'), 80);
-    assert.ok(presses > 0, 'Tab reaches the checklist summary');
-    assert.equal(await page.evaluate(() => document.getElementById('rfImportGuide').open), false, 'still collapsed when the summary gets focus');
-    await page.keyboard.press('Enter');
-    await page.waitForTimeout(500);
-    assert.equal(await page.evaluate(() => document.getElementById('rfImportGuide').open), true, 'Enter on the summary expands the checklist');
-    assert.ok(await focusIs(page, '#rfImportGuide > summary'), 'focus stays on the summary');
-    assertRowIsClear(await layout(page), 'expanded by keyboard');
-    state = await pointerClickTab(page, 'history');
-    assert.deepEqual(state, { selected: 'true', panelHidden: false, page: 'import' }, 'click on the history tab after the keyboard expand');
-    await showReportTab(page);
-    await page.locator('#rfImportGuide > summary').focus();
-    await page.keyboard.press('Space');
-    await page.waitForTimeout(500);
-    assert.equal(await page.evaluate(() => document.getElementById('rfImportGuide').open), false, 'Space on the summary collapses the checklist again');
+    await page.locator(TASK + ' > summary').click();
+    await assertDisclosureState(page, TASK);
+    assert.ok(await page.locator(TASK + ' .rf-import-info-body .context-bar').isVisible());
+    assert.equal(await page.locator(TASK + ' .rf-import-info-body #io-import-mode').count(), 1);
+    assert.ok(await page.locator(TASK + ' .rf-import-info-body > p').isVisible());
+    await page.locator(GUIDE + ' > summary').click();
+    await assertDisclosureState(page, GUIDE);
+    await page.locator('#io-import-report .rf-import-library').click({ position: { x: 6, y: 6 } });
+    await assertDisclosureState(page);
+
+    await page.locator('#io-import-tabs [aria-selected="true"]').focus();
+    for (const control of [TASK, GUIDE]) {
+      const reached = await tabUntil(page, () => document.activeElement?.matches('.rf-import-head details > summary'), 6);
+      assert.ok(reached && await focusIs(page, control + ' > summary'), 'Tab reaches ' + control);
+      await page.keyboard.press('Enter');
+      await assertDisclosureState(page, control);
+      await page.keyboard.press('Space');
+      await assertDisclosureState(page);
+      await page.keyboard.press('Enter');
+      await assertDisclosureState(page, control);
+      await page.keyboard.press('Escape');
+      await assertDisclosureState(page);
+    }
     await context.close();
   } finally { await browser.close(); }
 });
@@ -326,15 +334,19 @@ test('the keyboard reaches the history tab and Enter activates it', async () => 
   } finally { await browser.close(); }
 });
 
-test('mobile width keeps the checklist in flow and the tabs clickable', async () => {
+test('mobile width keeps both disclosures and tabs within the viewport', async () => {
   const browser = await chromium.launch({ headless: true });
   try {
     const { context, page } = await openImportPage(browser, { width: 390, height: 844 }, 'zh-CN');
-    const info = await layout(page);
-    assert.equal(info.guide.position, 'static', 'the checklist is part of the page flow on phones');
-    assertRowIsClear(info, '390x844 zh');
+    await assertDisclosureState(page);
+    for (const control of [TASK, GUIDE]) {
+      await page.locator(control + ' > summary').click();
+      await assertDisclosureState(page, control);
+      assertRowIsClear(await layout(page), '390x844 zh');
+    }
     const state = await pointerClickTab(page, 'history');
-    assert.deepEqual(state, { selected: 'true', panelHidden: false, page: 'import' }, 'click on the history tab on a phone');
+    assert.deepEqual(state, { selected: 'true', panelHidden: false, page: 'import' });
+    await assertDisclosureState(page);
     await context.close();
   } finally { await browser.close(); }
 });

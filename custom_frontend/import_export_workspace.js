@@ -22,12 +22,21 @@
   nav.onkeydown=e=>{const i=entries.findIndex(v=>v[0]===current);let next;if(e.key==='ArrowRight')next=(i+1)%entries.length;if(e.key==='ArrowLeft')next=(i+entries.length-1)%entries.length;if(e.key==='Home')next=0;if(e.key==='End')next=entries.length-1;if(next!=null){e.preventDefault();select(entries[next][0],true);}};
   if(bar)nav.append(bar);host.append(nav);new ResizeObserver(()=>measure(false)).observe(nav);UI.tabRefresh.push(()=>measure(false));return {nav,select,current:()=>current};
  };UI.tabRefresh=[];
- function context(host){const box=n('div',null,{class:host.dataset.p==='import'?'context-bar':'context'});for(const key of ['Current task','Record owner']){const row=n('div',null,{class:'context-row'});row.append(n('span',key),literal('b','—',{'data-io-context':key}));box.append(row);}box.append(n('div','Saved records only',{class:'context-note'}));host.append(box);return box;}
+ function context(host,variant='context'){const box=n('div',null,{class:variant});for(const key of ['Current task','Record owner']){const row=n('div',null,{class:'context-row'});row.append(n('span',key),literal('b','—',{'data-io-context':key}));box.append(row);}box.append(n('div','Saved records only',{class:'context-note'}));host.append(box);return box;}
  function updateContext(){for(const file of document.querySelectorAll('[data-io-filename]'))file.textContent=file.dataset.ioFilename.replace('USER',S.user?.username||'USER');for(const item of document.querySelectorAll('[data-io-context]'))item.textContent=item.dataset.ioContext==='Current task'?(S.task?.name||T('请先选择任务')):(S.screener||S.user?.username||'—');}
  const importPage=q('[data-p="import"]'),exportPage=q('[data-p="export"]');
  // Move originals, never clone a control that has a save/download handler.
  const upload=q('#dropZone').parentElement,report=q('#reportBody').closest('.card'),history=q('.import-history');
- const heading=n('div',null,{class:'page-heading'}),copy=n('div');copy.append(n('h2','导入文献'),n('p','Import files, review uncertain items, then activate ready records.'));heading.append(copy,n('span',null,{class:'mode',id:'io-import-mode',hidden:true}));
+ const header=n('div',null,{class:'rf-import-head'});
+ const taskInfo=n('details',null,{id:'rf-import-task-info',name:'rf-import-panels'});
+ const infoSummary=n('summary');
+ infoSummary.append(UI.icon('info'),n('span','任务信息'));
+ const infoBody=n('div',null,{class:'rf-import-info-body'});
+ context(infoBody,'context-bar');
+ const mode=n('div',null,{class:'mode',id:'io-import-mode',hidden:true});
+ const modeLabel=n('span',null,{class:'rf-import-mode-label',hidden:true});
+ infoBody.append(mode,n('p','Import files, review uncertain items, then activate ready records.'));
+ taskInfo.append(infoSummary,infoBody);
  const input=q('#importFile'),files=q('#fileList'),zone=q('#dropZone');zone.querySelector('.big').replaceChildren(UI.icon('upload'));
  /* r10-U2（批准单 §二 F61）：单文件上限 100MB——与 custom_backend/security.py
     的 MAX_UPLOAD_BYTES 同值。此前只由后端在全量上传完成后 413，用户白等
@@ -62,11 +71,43 @@
  const actions=n('div',null,{class:'report-actions'});const screenLink=q('#goScreenBtn');screenLink.classList.add('screen-link');actions.append(q('#titleDupExport'),UI.button('Export provenance CSV',()=>window.WorkflowImports?.exportCurrent()),screenLink);report.append(actions);
  const reportPanel=n('section',null,{id:'io-import-report',role:'tabpanel'});reportPanel.append(uploadLayout,report);
  const reviewPanel=n('section',null,{id:'io-import-review',role:'tabpanel',hidden:true});const historyPanel=n('section',null,{id:'io-import-history',role:'tabpanel',hidden:true});if(history)historyPanel.append(history);
- const guide=q('#rfImportGuide');importPage.replaceChildren(heading);context(importPage);const readOnly=n('div','The task owner imports, reviews and activates records. Team members can view reports and history.',{class:'read-only',hidden:true,id:'io-import-read-only'});importPage.append(readOnly);UI.importPolicy=result=>{const allowed=result?.can_manage;if(typeof allowed==='boolean'){readOnly.hidden=allowed;start.disabled=!allowed||!queued.length||!!window.RFLibraryCompaction?.importHeld?.();}if(result?.protected!=null){const mode=q('#io-import-mode');mode.hidden=false;mode.dataset.ioText=result.protected?'Additional import · Research records exist':'Initial import · No research records yet';mode.textContent=T(mode.dataset.ioText);}};
- const importTabs=UI.tabs(importPage,[['report','Import and report'],['review','Import review'],['history','导入历史']],key=>{if(key==='review')queueMicrotask(()=>window.WorkflowImports?.listIfEmpty());for(const [name,panel] of [['report',reportPanel],['review',reviewPanel],['history',historyPanel]]){panel.hidden=name!==key;panel.setAttribute('aria-labelledby','io-import-tab-'+name);}},{label:'导入文献'});importTabs.nav.id='io-import-tabs';
+ const guide=q('#rfImportGuide');
+ const readOnly=n('div','The task owner imports, reviews and activates records. Team members can view reports and history.',{class:'read-only',hidden:true,id:'io-import-read-only'});
+ importPage.replaceChildren(header,readOnly);
+ UI.importPolicy=result=>{
+  const allowed=result?.can_manage;
+  if(typeof allowed==='boolean'){
+   readOnly.hidden=allowed;
+   start.disabled=!allowed||!queued.length||!!window.RFLibraryCompaction?.importHeld?.();
+  }
+  if(result?.protected!=null){
+   mode.hidden=modeLabel.hidden=false;
+   mode.dataset.ioText=result.protected?'Additional import · Research records exist':'Initial import · No research records yet';
+   modeLabel.dataset.ioText=result.protected?'追加导入':'初始导入';
+   mode.textContent=T(mode.dataset.ioText);
+   modeLabel.textContent=T(modeLabel.dataset.ioText);
+  }
+ };
+ const importTabs=UI.tabs(header,[['report','Import and report'],['review','Import review'],['history','导入历史']],key=>{if(key==='review')queueMicrotask(()=>window.WorkflowImports?.listIfEmpty());for(const [name,panel] of [['report',reportPanel],['review',reviewPanel],['history',historyPanel]]){panel.hidden=name!==key;panel.setAttribute('aria-labelledby','io-import-tab-'+name);}},{label:'导入文献'});importTabs.nav.id='io-import-tabs';
  // IDs use a stable owner before tab creation; assign associations explicitly.
  importTabs.nav.querySelectorAll('[role=tab]').forEach((b,i)=>{b.id='io-import-tab-'+['report','review','history'][i];b.setAttribute('aria-controls',[reportPanel,reviewPanel,historyPanel][i].id);[reportPanel,reviewPanel,historyPanel][i].setAttribute('aria-labelledby',b.id);});
- importPage.append(reportPanel,reviewPanel,historyPanel);const status=n('div',null,{class:'foot-status'});status.append(n('span','Existing screening and coding are retained; review actions appear in Trace.'),UI.button('View Trace status',()=>go('trace')));importPage.append(status);if(guide)importPage.append(guide);
+ importPage.append(reportPanel,reviewPanel,historyPanel);const status=n('div',null,{class:'foot-status'});status.append(n('span','Existing screening and coding are retained; review actions appear in Trace.'),UI.button('View Trace status',()=>go('trace')));importPage.append(status);
+ header.append(modeLabel,taskInfo);
+ if(guide)header.append(guide);
+ // Use native disclosures so Enter and Space work without changing the tab list's keyboard navigation.
+ document.addEventListener('click',event=>{
+  const open=header.querySelector('details[open]');
+  if(open&&(!open.contains(event.target)||event.target.closest('#rfImportGuide li button')))open.open=false;
+ },true);
+ header.addEventListener('keydown',event=>{
+  const open=header.querySelector('details[open]');
+  if(event.key==='Escape'&&open){
+   event.stopPropagation();
+   open.open=false;
+   open.querySelector('summary').focus();
+  }
+ });
+ document.addEventListener('reviewflow:task-context-changed',()=>{taskInfo.open=false;});
  UI.showImport=key=>importTabs.select(key);UI.reviewHost=reviewPanel;const reviewTab=importTabs.nav.querySelector('[data-io-tab=review]');reviewTab.removeAttribute('data-io-text');reviewTab.replaceChildren(n('span','Import review'));const reviewCount=literal('span','0',{class:'count',hidden:true});reviewTab.append(reviewCount);UI.reviewCount=count=>{reviewCount.textContent=String(count);reviewCount.hidden=!count;};
  let queued=[];UI.queue=incoming=>{const existing=new Set(queued.map(f=>JSON.stringify([f.name,f.size,f.lastModified])));for(const f of incoming){const key=JSON.stringify([f.name,f.size,f.lastModified]);if(!existing.has(key)){queued.push(f);existing.add(key);}}renderQueue();};UI.clearQueue=()=>{queued=[];hold.checked=false;renderQueue();};
  /* 一次导入开始后，这一批文件记成「已经在送」：它还在做的时候，用户又选了别的文件、再点一次导入，
