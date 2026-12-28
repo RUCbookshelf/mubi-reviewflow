@@ -106,8 +106,8 @@
   #appMain .team-identity{font-size:14px;min-width:0;overflow-wrap:anywhere}
   #appMain .team-member{border:0;border-bottom:1px solid var(--border);border-radius:0;padding:10px 0}
   #appMain .team-member{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-  #appMain .team-member>.team-identity{grid-column:1/-1;padding-right:44px}
-  #appMain .team-member>.team-member-actions{position:absolute;top:10px;right:0}
+  #appMain .team-member>.team-identity{grid-column:1/-1;padding-inline-end:44px}
+  #appMain .team-member>.team-member-actions{position:absolute;grid-area:auto;top:10px;inset-inline-end:0}
   #appMain .team-member>span{font-size:12px;padding:0}
   #appMain .team-member>span small{font-size:10px;white-space:normal}
   #appMain .team-member .team-more{width:44px;min-height:44px}

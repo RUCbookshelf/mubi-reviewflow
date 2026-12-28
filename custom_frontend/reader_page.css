@@ -760,6 +760,7 @@ body[data-workspace="arbitration"] > .footer {
 }
 :is(#rf-arbitration-card,.rf-screening-desk) .arb-fold strong {font:600 15px/1.5 var(--font-body);display:inline-flex;align-items:center;gap:7px;color:var(--ink)}
 :is(#rf-arbitration-card,.rf-screening-desk) .arb-fold[aria-expanded=false]::before {transform:rotate(-90deg)}
+[dir=rtl] :is(#rf-arbitration-card,.rf-screening-desk) .arb-fold[aria-expanded=false]::before {transform:rotate(90deg)}
 :is(#rf-arbitration-reader,.rf-screening-desk) .btn:focus-visible {outline:2px solid var(--primary);outline-offset:2px}
 :is(#rf-arbitration-card,.rf-screening-desk) .arb-note .arb-fold strong::before {color:#a8752c}
 :is(#rf-arbitration-card,.rf-screening-desk) .arb-evidence .arb-fold strong::before {color:#487797}

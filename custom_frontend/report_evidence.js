@@ -6,7 +6,7 @@
  const literal=(tag,text,attrs={})=>{const e=n(tag,null,{translate:'no',...attrs});e.textContent=text??'';return e;};
  function noteData(text){return literal('p',text,{class:'mp-note'});}
  function dataButton(text,fn){const b=btn('',fn);b.textContent=text;b.setAttribute('translate','no');return b;}
- const icons={link:'<path d="m10 14 4-4m-6 6-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 0a4 4 0 0 1 6 0l4 4a4 4 0 0 1-6 6l-1-1"/>',close:'<path d="m6 6 12 12M6 18 18 6"/>',chevron:'<path d="m9 5 7 7-7 7"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/>'};
+ const icons={link:'<path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-2 2m3 6a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l2-2"/>',close:'<path d="m6 6 12 12M6 18 18 6"/>',chevron:'<path d="m9 5 7 7-7 7"/>',info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/>'};
  const svg=type=>'<svg viewBox="0 0 24 24" aria-hidden="true">'+icons[type]+'</svg>';
  const labels={study:'同一研究的报告',sample:'相同样本',partial:'样本部分重叠',uncertain:'暂不确定',independent:'不同研究，样本不重叠'};
  let fixtures=[], task='', last=null, active='', model=null, server=null, saving=false, loadTicket=0,catalogueDirty=false;

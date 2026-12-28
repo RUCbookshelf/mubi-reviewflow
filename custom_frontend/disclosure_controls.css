@@ -25,6 +25,9 @@
   transition:transform 180ms ease,color 180ms ease;
   pointer-events:none;
 }
+[dir=rtl] #appMain :is(.page,.rf-mobile-sheet) details:not([open],.rf-plain-disclosure)>summary::after {
+  scale:-1 1;
+}
 #appMain :is(.page,.rf-mobile-sheet) details[open]>summary::after {
   transform:translateY(-50%) rotate(90deg);
   color:var(--primary-dark);
@@ -35,7 +38,8 @@
   border-radius:4px;
 }
 /* These controls already supplied their own affordance before the shared icon. */
-#appMain #rfImportGuide>summary>.rf-guide-chevron {display:none}
+#appMain #rfImportGuide>summary>.rf-guide-chevron,
+#appMain .page details.mp-section>summary>svg:last-child {display:none}
 #appMain #rfImportGuide>summary::after {inset-inline-end:12px}
 #appMain .page details.rf-prisma-extra-exports>summary {padding-inline-end:8px!important}
 #appMain .page details.rf-prisma-extra-exports>summary::after {content:none!important;display:none!important}

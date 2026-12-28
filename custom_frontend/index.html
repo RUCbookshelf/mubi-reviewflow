@@ -265,15 +265,15 @@ html:lang(ko) .page :is(p,.hint,.lbl){word-break:keep-all}
 .team-member-actions{position:relative;justify-self:end}
 .team-more{display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--ink);font-size:22px;letter-spacing:1px;cursor:pointer}
 .team-more:hover,.team-more[aria-expanded=true]{background:var(--primary-light);color:var(--primary-dark)}
-.team-member-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:25;min-width:210px;max-width:calc(100vw - 48px);padding:6px;border:1px solid var(--border);border-radius:10px;background:var(--surface);box-shadow:0 8px 24px rgba(0,0,0,.16)}
+.team-member-menu{position:absolute;inset-inline-end:0;top:calc(100% + 6px);z-index:25;min-width:210px;max-width:calc(100vw - 48px);padding:6px;border:1px solid var(--border);border-radius:10px;background:var(--surface);box-shadow:0 8px 24px rgba(0,0,0,.16)}
 .team-member-menu[hidden],.team-role-options[hidden]{display:none}
-.team-member-menu button{display:block;width:100%;padding:9px 12px;border:0;border-radius:6px;background:transparent;color:var(--ink);text-align:left;font:inherit;font-size:.85rem;cursor:pointer}
+.team-member-menu button{display:block;width:100%;padding:9px 12px;border:0;border-radius:6px;background:transparent;color:var(--ink);text-align:start;font:inherit;font-size:.85rem;cursor:pointer}
 .team-member-menu button:hover,.team-member-menu button:focus-visible{background:var(--primary-light);outline:2px solid var(--primary);outline-offset:-2px}
 .team-member-menu button:disabled{color:var(--muted);cursor:default;background:transparent;outline:none}
 .team-member-menu .team-remove{color:var(--danger);margin-top:4px;border-top:1px solid var(--border)}
 .team-role-options{padding-left:10px;border-left:2px solid var(--border);margin:4px 8px}
 .team-role-options button[aria-checked=true]{color:var(--primary-dark);font-weight:700}
-.team-role-options button[aria-checked=true]::after{content:' ✓';float:right}
+.team-role-options button[aria-checked=true]::after{content:' ✓';float:inline-end}
 @media(max-width:1000px){.team-member,.team-member.can-manage{grid-template-columns:repeat(2,minmax(0,1fr))}.team-member-actions{grid-column:2;grid-row:1}}
 @media(max-width:650px){.team-heading{flex-wrap:wrap}}
 .row{display:flex;gap:10px;align-items:center;margin:10px 0;flex-wrap:wrap}
@@ -650,7 +650,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 #authScreen .control .icon{width:15px;height:15px}
 #rf-language{position:relative;flex-shrink:0}
 #rf-language-button{white-space:nowrap}
-#rf-language-menu{position:absolute;top:calc(100% + 9px);right:0;width:180px;max-height:65vh;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:12px;background:var(--surface);box-shadow:0 8px 30px #0006}
+#rf-language-menu{position:absolute;top:calc(100% + 9px);inset-inline-end:0;width:180px;max-height:65vh;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:12px;background:var(--surface);box-shadow:0 8px 30px #0006}
 #rf-language-menu button{display:block;width:100%;text-align:left;border:0;border-radius:7px;padding:8px 12px;background:transparent;color:var(--muted);font:12px/1.5 var(--font-body)}
 #rf-language-menu button:hover,#rf-language-menu button[aria-pressed="true"]{background:var(--soft);color:var(--primary-dark)}
 #rf-language-menu button:focus-visible{outline-offset:-2px}
@@ -711,6 +711,8 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 @media (max-width:760px){
   #authScreen{padding:78px 16px 20px}
   #authScreen .site-header{top:15px;left:16px;right:16px}
+  #authScreen .controls{position:relative}
+  #authScreen #rf-language{position:static}
   #authScreen .control{min-height:44px;min-width:44px;padding:9px}
   #authScreen .control span{display:none}
   #authScreen .authcard{padding:24px 24px 19px;border-radius:17px}

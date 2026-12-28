@@ -48,7 +48,7 @@
   function decorate(control, kind, label) {
     if (!control) return;
     const text = [...control.childNodes].find(node => node.nodeType === 3 && node.data.trim());
-    if (text) editText(text, label || text.data.replace(/^\s*[✎⇱⇩↻]\s*/, ''));
+    if (text) editText(text, label || text.data.replace(/^\s*[✎⇱⇲⇩↻]\s*/, ''));
     if (control.querySelector(':scope>.rf-preview-evidence-icon')) return;
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('class', 'rf-preview-evidence-icon'); svg.setAttribute('viewBox', '0 0 24 24');

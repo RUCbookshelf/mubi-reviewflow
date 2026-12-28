@@ -78,6 +78,6 @@
 .rf-tags-rename .input{flex:1 1 8em;width:auto;min-width:0;padding:4px 8px;font-size:.84rem}
 .rf-tags-add-tag{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .rf-tags-add-tag .input{flex:1 1 10em;width:auto;min-width:0;padding:4px 8px;font-size:.84rem}
-.rf-tags-dialog .btn.sm{padding:2px 9px}
+.rf-tags-dialog .btn.sm:where(:not(.rf-tags-manage-close)){padding:2px 9px}
 .rf-tags-dialog :is(button,input,select):focus-visible{outline:2px solid var(--primary);outline-offset:1px}
 @media(max-width:480px){.rf-tags-dialog{width:calc(100vw - 16px);max-height:calc(100dvh - 16px);padding:12px}}
