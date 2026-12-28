@@ -333,7 +333,7 @@ async function main() {
       await revoke.click();
       await dialog(page).waitFor({ state: 'visible', timeout: 6000 });
       const asked = await page.locator('#rf-confirm-message').textContent();
-      assert.ok(asked.includes('撤回后'), 'the confirmation says what a revocation does: ' + asked);
+      assert.ok(asked.includes('撤销分配后'), 'the confirmation says what a revocation does: ' + asked);
       await cancelButton(page).click();
       await waitFor(page, () => document.getElementById('rf-confirm-dialog') === null, 'the dialog is closed');
       await page.waitForTimeout(400);

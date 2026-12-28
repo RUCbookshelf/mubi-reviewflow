@@ -11,7 +11,7 @@
 - 错误分流：五类后端错误 code 在英文界面不泄漏中文；超时/不可达/超限/零结果
   各自给已注册的可读文案；
 - 预览/导入摘要与占位填充；
-- index.html 挂载锚点与 ``?v=20261102-r11eric1`` 令牌。
+- index.html 挂载锚点与 ``?v=20261228-reading-zh`` 令牌。
 
 node 脚本以 --e 内嵌（不落临时文件），模块路径经 argv 传入；真实加载与断言
 都在 node 内完成，Python 只负责断言结构化输出。
@@ -228,10 +228,10 @@ class TestSummaries:
 class TestMountAnchor:
     def test_index_loads_module_with_r11eric1_token(self):
         html = INDEX.read_text(encoding="utf-8")
-        assert './eric_search.js?v=20261102-r11eric1' in html, \
-            "index.html 必须挂载 eric_search.js 且带 r11eric1 令牌"
+        assert './eric_search.js?v=20261228-reading-zh' in html, \
+            "index.html 必须挂载 eric_search.js 且带对应的资源版本号"
         # 挂载顺序：Zotero 之后、PDF 获取之前（追加式锚点）
-        eric_at = html.index('./eric_search.js?v=20261102-r11eric1')
+        eric_at = html.index('./eric_search.js?v=20261228-reading-zh')
         zotero_at = html.index('./zotero_import.js?v=')
         pdf_at = html.index('./pdf_fetch.js?v=')
         assert zotero_at < eric_at < pdf_at

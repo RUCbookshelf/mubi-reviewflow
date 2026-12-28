@@ -255,13 +255,15 @@ async function open(browser, token, { language = null } = {}) {
 /* The page is (back) in the app with the task picked. */
 async function pick(page, taskId) {
   await page.waitForFunction(() => typeof S !== 'undefined' && typeof loadTasks === 'function', null, { timeout: 30000 });
-  await waitFor(page, () => !!S.user && Array.isArray(S.tasks), 'the session is loaded');
+  // loadTasks also selects a task. Let the initial load finish before changing it.
+  await waitFor(page, () => !!S.user && !!S.task && !document.getElementById('taskSel').disabled,
+    'the session and initial task are loaded');
   await page.evaluate(async id => {
     for (let attempt = 0; attempt < 3 && !(S.tasks || []).some(item => item.task_id === id); attempt += 1) await loadTasks();
     await pickTask(id, { silent: true });
   }, taskId);
-  await page.waitForFunction(id => typeof S !== 'undefined' && !!S.task && S.task.task_id === id, taskId, { timeout: 30000 });
-  await page.waitForTimeout(700);
+  await page.waitForFunction(id => S.task?.task_id === id &&
+    typeof window.WorkflowControls?.settings()?.can_manage === 'boolean', taskId, { timeout: 30000 });
 }
 const shownPage = page => waitFor(page, () => {
   const node = document.querySelector('#appMain section.page.on');
@@ -269,8 +271,8 @@ const shownPage = page => waitFor(page, () => {
 }, 'a page is on show');
 const tasksTab = async page => {
   await page.locator('#wf-tab-tasks').click();
-  await waitFor(page, () => !document.getElementById('wf-panel-tasks').hidden, 'the tasks tab is on show');
-  await page.waitForTimeout(500);
+  await waitFor(page, () => !document.hidden && S.page === 'home' &&
+    !document.getElementById('wf-panel-tasks').hidden, 'the tasks tab is on show');
 };
 /* The home page, tab "tasks and team", where the block is; the requests noted start afresh.
    The page is loaded anew (the same address with its fragment would not load it again), so the
@@ -279,6 +281,7 @@ async function enter(page, task) {
   page.libcomp.length = 0;
   if (page.url().startsWith(SERVER)) await page.goto('about:blank');
   await page.goto(SERVER + '/#workspace/home');
+  await page.bringToFront();
   await pick(page, task.taskId);
   await page.evaluate(() => go('home'));
   assert.equal(await shownPage(page), 'home');
@@ -499,6 +502,7 @@ const justDone = (page, status) => page.evaluate(arg => T('整理完成。已处
           return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify(DISABLED) });
         });
         await enter(page, small);
+        await waitFor(page, () => !window.RFLibraryCompaction.isOn(), 'the status refusal turns tidying off');
         await page.waitForTimeout(2500);
         const found = await page.evaluate(() => ({ on: window.RFLibraryCompaction.isOn(),
           shown: [...document.querySelectorAll('.rf-libcomp')].some(node => node.getClientRects().length) }));

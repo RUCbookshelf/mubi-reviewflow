@@ -460,7 +460,7 @@ process.stdout.write(JSON.stringify(failures));
                     "单个文件最大 100 MB。", "超过 100 MB 的文件无法上传。"):
             self.assertIn('"' + key + '"', self.export_locale if key.startswith(("正在", "已合并", "单个", "超过")) else self.index,
                           "缺失词条：" + key)
-        self.assertIn("进度暂不可知（已用 {0} 分 {1} 秒）", self.index, "F55：停滞态文案缺失")
+        self.assertIn("暂时无法获取进度（已用 {0} 分 {1} 秒）。导入仍在进行，可继续等待或取消等待。", self.index, "F55：停滞态文案缺失")
 
 
 class ImportBackendCopyTests(unittest.TestCase):

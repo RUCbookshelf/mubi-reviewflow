@@ -277,14 +277,14 @@ async function screeningToggleState(page, username) {
 
 async function clickToggle(page, username) {
   const row = page.locator('#teamList .team-member', { hasText: username });
-  await row.locator('.team-more').click();
-  await waitFor(page, name => {
-    const hit = Array.from(document.querySelectorAll('#teamList .team-member'))
-      .find(node => node.textContent.includes(name));
-    return !!(hit && hit.querySelector('.team-screening-toggle'));
-  }, `成员菜单展开（${username}）`, { timeout: 10000, arg: username });
-  const before = await row.locator('.team-screening-toggle').getAttribute('aria-checked').catch(() => null);
-  await row.locator('.team-screening-toggle').click();
+  // The previous inspection can leave this menu open. A team refresh may also
+  // replace the row. Only open a closed menu and change the permission once.
+  const toggle = row.locator('.team-screening-toggle');
+  if (!await toggle.isVisible()) await row.locator('.team-more').click();
+  await toggle.waitFor({ state: 'visible', timeout: 10000 });
+  const before = await toggle.getAttribute('aria-checked');
+  assert.ok(before === 'true' || before === 'false');
+  await toggle.click();
   /* 状态等待（原固定 1800ms）：保存落库后开关状态翻转，翻转完成才返回。 */
   await waitFor(page, arg => {
     const hit = Array.from(document.querySelectorAll('#teamList .team-member'))

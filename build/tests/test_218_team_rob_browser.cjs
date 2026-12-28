@@ -2018,7 +2018,7 @@ async function main() {
       await progressDrawn(page);
       const banner = (await page.locator(BANNER).textContent()).trim();
       assert.equal(banner, '您是任务负责人兼评估者，可填写个人评估。如需记录或修改共识，请先在成员管理中为自己设置「核对员」角色。');
-      for (const sentence of [banner, why]) assert.ok(sentence.includes('成员管理') && sentence.includes('记录共识'), 'both say where the role is chosen and what it is for: ' + sentence);
+      for (const sentence of [banner, why]) assert.ok(sentence.includes('成员管理') && sentence.includes('记录或修改共识'), 'both say where the role is chosen and what it is for: ' + sentence);
       const ways = await page.locator(OVERVIEW + ' [id^="anTeamRobRecord-"]').evaluateAll(nodes => nodes.map(node => [node.disabled, node.title]));
       note('the ways to a consensus on the progress of the owner who is not an adjudicator', ways);
       assert.deepEqual(ways, [[true, why], [true, why]]);
@@ -2236,7 +2236,7 @@ async function main() {
       const text = id => document.getElementById(id)?.textContent || '';
       const pick = id => { const node = document.getElementById(id); return node ? { value: node.value, options: [...node.querySelectorAll('option')].map(option => [option.value, option.textContent.trim()]) } : null; };
       return { caption: text('anTeamRobChartCaption'), status: text('anTeamRobChartStatus'),
-        hint: [...(box?.querySelectorAll('#anTeamRobChartBody > p') || [])].map(node => node.textContent.trim()).find(value => /^选好范围|^Choose the result scope/.test(value)) || '',
+        hint: [...(box?.querySelectorAll('#anTeamRobChartBody > p') || [])].map(node => node.textContent.trim()).find(value => /^请选择结果范围|^Choose the result scope/.test(value)) || '',
         head: table ? [...table.querySelectorAll('thead th')].map(cell => cell.textContent.trim()) : [],
         rows: table ? [...table.querySelectorAll('tbody tr')].map(row => ({ study: row.querySelector('th').textContent.trim(),
           cells: [...row.querySelectorAll('td')].map(cell => ({ tone: [...cell.classList].find(name => name.startsWith('t-')), word: cell.querySelector('.an-team-rob-word').textContent.trim() })) })) : [],

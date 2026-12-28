@@ -24,15 +24,15 @@ custom_backend/research_trace_api.py:413#跨库 UNION ALL 分支数随 store 数
 #   归属 1426，自 568d6b9 起即为死条目，I+L 包在 stale=0 的硬约束下删除；
 #   1426 的命中本身按同口径于 2026-11-20 重新登记，见下方 SQLGATE 段）；
 #   557→563（M-04 整表重建 DDL 平移）。】
-coscreen/db.py:980#PRAGMA 表名是 SQLite 标识符不能参数绑定；值取自本库 sqlite_master（内部元数据，非外部输入）
+coscreen/db.py:1032#PRAGMA 表名是 SQLite 标识符不能参数绑定；值取自本库 sqlite_master（内部元数据，非外部输入）
 coscreen/review_workflow.py:168#executescript 不支持参数绑定；脚本由模块内固定 _SCHEMA 常量与会话前缀 BEGIN IMMEDIATE 拼接，无外部输入
 # ---- review67（2026-11-12）：两处新命中皆非外部输入 ——
-coscreen/db.py:571#整表重建 DDL 的 measure CHECK 改拼模块级注册表常量 _MEASURE_CHECK_SQL（review67 M-04：消灭硬编码清单；拼入内容为固定代码常量，无任何外部输入）
+coscreen/db.py:623#整表重建 DDL 的 measure CHECK 改拼模块级注册表常量 _MEASURE_CHECK_SQL（review67 M-04：消灭硬编码清单；拼入内容为固定代码常量，无任何外部输入）
 coscreen/analysis_storage.py:584#IN(?) 占位符个数由选中效应 result_id 数量决定，拼入内容仅为 '?'，id 值经参数绑定
 # ---- P21/P23（2026-11-19 夜间波次）新增登记 ——
 # P23：1232→1251→1529 三度 re-key（2.1.6 团队写通道波次插行下移、I+L 包
 #   头部/中部插入 321 行再下移 278 行）；表达式文本逐字未变。
-custom_backend/review_workflow_api.py:2207#P23 keyed read: IN-list placeholders only (one ? per key), values bound as parameters
+custom_backend/review_workflow_api.py:2219#P23 keyed read: IN-list placeholders only (one ? per key), values bound as parameters
 custom_backend/team_completion_clear.py:162#P21 clear: 表/列名为模块内固定常量（data_tables 族内部映射，同 research_trace.py:743；SQLite 标识符不能参数绑定），拼入内容非外部输入，语句本身无数据值参数
 # ============================================================================
 # SQLGATE 对齐包（2026-11-20）：2.1.6 夜间各波新增的 52 处动态拼装点逐条
@@ -47,11 +47,11 @@ custom_backend/team_completion_clear.py:162#P21 clear: 表/列名为模块内固
 # ---- coscreen/coding_consensus.py：固定 schema 常量 ----
 coscreen/coding_consensus.py:176#executescript 不支持参数绑定；脚本为模块级固定 _SCHEMA 字面量常量与会话前缀 BEGIN IMMEDIATE 拼接，无外部输入
 # ---- coscreen/db.py：超长键迁移（表/列来自本库 sqlite_master 内部元数据）----
-coscreen/db.py:1580#迁移 UPDATE 的表/列/追加条件全部来自本库 sqlite_master 发现的实际结构（内部元数据）与固定列名单、字面量条件 ref_type='active'，标识符不能参数绑定；数据值全部 ? 绑定
+coscreen/db.py:1632#迁移 UPDATE 的表/列/追加条件全部来自本库 sqlite_master 发现的实际结构（内部元数据）与固定列名单、字面量条件 ref_type='active'，标识符不能参数绑定；数据值全部 ? 绑定
 # ---- coscreen/research_trace.py：固定必备列映射 ----
 coscreen/research_trace.py:381#PRAGMA 表名取自模块级固定 _PREPARED_REQUIRED_COLUMNS 映射（SQLite 标识符不能绑定），非外部输入
 # ---- coscreen/screening_arbitration.py：固定子句片段 ----
-coscreen/screening_arbitration.py:1201#SELECT 列名全为字面量；WHERE 子句仅由固定字面量片段（stage=?/task_id=?/record_id=?）按过滤器有无拼接，值全部参数绑定
+coscreen/screening_arbitration.py:1177#SELECT 列名全为字面量；WHERE 子句仅由固定字面量片段（stage=?/task_id=?/record_id=?）按过滤器有无拼接，值全部参数绑定
 # ---- coscreen/task_collaboration.py：固定表名/列名 + 借还前缀二选一 + IN 占位符 ----
 coscreen/task_collaboration.py:435#IN(?) 占位符个数由固定 required_tables ∪ expected_trigger_sql 表名数量决定；拼入内容仅为 '?'，表名经参数绑定
 coscreen/task_collaboration.py:450#IN(?) 占位符个数由固定 mutation_tables 数量决定；拼入内容仅为 '?'，表名经参数绑定
@@ -98,7 +98,7 @@ coscreen/team_vote_ledger.py:420#表名取自固定 _STAGE_TABLES 映射的字�
 coscreen/team_vote_ledger.py:505#表名由 _stage_table 在固定 _STAGE_TABLES 映射内解析（未知 stage 直接 ValueError），其余全为字面量，stage 参数绑定
 coscreen/team_vote_ledger.py:727#表名同上取自固定 _STAGE_TABLES 映射；stage/key 参数绑定
 # ---- custom_backend/main.py：IN(?) 分块占位符 ----
-custom_backend/main.py:2775#IN(?) 占位符个数由 user_ids 分块大小决定；拼入内容仅为 '?'，id 值经参数绑定
+custom_backend/main.py:2774#IN(?) 占位符个数由 user_ids 分块大小决定；拼入内容仅为 '?'，id 值经参数绑定
 # ---- custom_backend/team_keyed_domain.py：固定 required_schema 表名 + IN 占位符 + 固定续页分支 ----
 custom_backend/team_keyed_domain.py:60#IN(?) 占位符个数由固定 required_schema 表名数量决定；拼入内容仅为 '?'，表名经参数绑定
 custom_backend/team_keyed_domain.py:77#PRAGMA 表名取自固定 required_schema 的字面量表名，非外部输入
@@ -108,9 +108,14 @@ custom_backend/team_keyed_domain.py:207#PRAGMA 表名取自固定 required_schem
 custom_backend/team_keyed_domain.py:261#间接命中（sql@247）：仅拼接固定字面量分支的续页条件（after/order 两形态），值全部参数绑定
 
 # Reviewed IRL screening and personal catalog additions; identifiers and fragments are internal.
-coscreen/db.py:2184#Criterion table is checked against two fixed internal table names; key is bound.
-coscreen/db.py:2186#Criterion table is checked against two fixed internal table names; key and reference are bound.
-coscreen/workspace_undo.py:95#Criterion table comes from a fixed two-entry mapping; key is bound.
-custom_backend/main.py:6060#Criterion table comes from a fixed two-entry mapping; no user identifier is interpolated.
-custom_backend/main.py:11387#Criterion table comes from a fixed two-entry tuple; no user identifier is interpolated.
+coscreen/db.py:2292#Criterion table is checked against two fixed internal table names; key is bound.
+coscreen/db.py:2294#Criterion table is checked against two fixed internal table names; key and reference are bound.
+coscreen/workspace_undo.py:147#Criterion table comes from a fixed two-entry mapping; key is bound.
+custom_backend/main.py:6059#Criterion table comes from a fixed two-entry mapping; no user identifier is interpolated.
+custom_backend/main.py:11388#Criterion table comes from a fixed two-entry tuple; no user identifier is interpolated.
 custom_backend/workspace_worklist.py:77#SQL fragment is selected from two fixed literal alternatives; all report keys are bound.
+# Legacy tag removal and sealed vote lookup.
+coscreen/legacy_tags.py:42#Table names are the three literal retired personal-catalogue tables, never user input.
+coscreen/legacy_tags.py:62#Origin projection is the fixed origin_json column or NULL for legacy schemas.
+coscreen/legacy_tags.py:81#Column is before_json or after_json from a literal mapping. Payload and sequence are bound.
+coscreen/screening_arbitration.py:185#Stage selects decisions or stage2_decisions from fixed names. Filter values are bound.

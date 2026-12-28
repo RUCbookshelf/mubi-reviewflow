@@ -771,7 +771,10 @@ class UnfinishedImportTests(unittest.TestCase):
         gate = self.running_import(self.task_dir)
         try:
             spelled = str(self.task_dir).upper().replace("\\", "/")
-            self.assertTrue(self.jobs.unfinished_for(spelled))
+            self.assertTrue(self.jobs.unfinished_for(self.task_dir))
+            # POSIX paths that differ in case can name distinct tasks.
+            same_path = os.path.normcase(spelled) == os.path.normcase(str(self.task_dir))
+            self.assertEqual(self.jobs.unfinished_for(spelled), same_path)
         finally:
             gate.set()
         self.assertTrue(self.jobs.wait_until_idle(60))

@@ -4,6 +4,11 @@
 # 保证两处依赖只有一个事实源、不会漂移）。
 -r requirements-app.txt
 
+# Cross-platform tests also exercise the Windows font registry and SVG adapter.
+# Only the Windows application bundles these dependencies.
+reportlab>=4,<5; sys_platform != "win32"
+svglib==1.5.1; sys_platform != "win32"
+
 # TestClient 后端：starlette 1.8.0 起 testclient 首选 httpx2；回退 httpx 会发
 # StarletteDeprecationWarning，官方计划移除回退路径（starlette.dev/testclient）。
 # 2.13.1 = 本仓 venv 实测版本；httpx2 与 httpx 是独立分发、可共存。

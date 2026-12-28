@@ -117,7 +117,7 @@ test('english cells, brand names and the endpoint url stay latin in the serbian 
   assert.deepEqual(serbianOf('结局测量'), ['measurement of outcome', 'measurement of outcome']);
   assert.deepEqual(serbianOf('失效安全数 N={0}。'), ['Fail-safe N={0}.']);
   assert.deepEqual(serbianOf('© 2026 木笔 ReviewFlow'), ['© 2026 Mubi ReviewFlow']);
-  const hints = serbianOf('只用于重复判断与合并字段冲突', true);
+  const hints = serbianOf('仅用于判断重复记录和处理合并时的字段冲突', true);
   assert.equal(hints.length, 1);
   assert.ok(hints[0].includes('https://api.typesafe.ai'), `url transliterated: ${hints[0]}`);
   assert.ok(hints[0].includes('Jev'), `brand transliterated: ${hints[0]}`);

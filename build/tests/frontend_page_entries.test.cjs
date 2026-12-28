@@ -208,7 +208,7 @@ test('revoking asks first, cancel sends nothing, confirming revokes with the rev
   revoke.handlers.click();
   await tick();
   assert.equal(harness.confirms.length, 1);
-  assert.match(harness.confirms[0].message, /撤回后/);
+  assert.match(harness.confirms[0].message, /撤销分配后.*已保存的记录和成员权限均不受影响/);
   assert.equal(harness.calls.filter(call => call.route.includes('/revoke')).length, 0, 'cancel sends nothing');
   harness.confirm = true;
   revoke.handlers.click();

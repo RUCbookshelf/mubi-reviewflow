@@ -195,7 +195,7 @@ const user='u4browser@r10.test',password='R10U4-browser-2026!',taskName='r10-u4-
   await p.waitForFunction(()=>S&&S.user,null,{timeout:30000});
   await p.waitForFunction(()=>window.__rfToasts.length>0,null,{timeout:15000});
   const texts=await p.evaluate(()=>window.__rfToasts.slice());
-  assert.ok(texts.some(text=>text.includes('你已注册为独立用户')),'注册成功缺少角色说明：'+JSON.stringify(texts));
+  assert.ok(texts.some(text=>text.includes('已注册为独立用户。')),'注册成功缺少角色说明：'+JSON.stringify(texts));
   assert.ok(texts.some(text=>text.includes('欢迎，')),'原有欢迎语不得丢失（对照组）');
   await close(p);
   const p2=await page(null);
@@ -206,7 +206,7 @@ const user='u4browser@r10.test',password='R10U4-browser-2026!',taskName='r10-u4-
   await p2.waitForFunction(()=>S&&S.user,null,{timeout:30000});
   await p2.waitForFunction(()=>window.__rfToasts.length>0,null,{timeout:15000});
   const loginTexts=await p2.evaluate(()=>window.__rfToasts.slice());
-  assert.equal(loginTexts.some(text=>text.includes('你已注册为独立用户')),false,'登录不应重复“已注册”提示');
+  assert.equal(loginTexts.some(text=>text.includes('已注册为独立用户。')),false,'登录不应重复“已注册”提示');
   assert.ok(loginTexts.some(text=>text.includes('欢迎，')),'登录的欢迎语不得改变（对照组）');
   await close(p2);
  });

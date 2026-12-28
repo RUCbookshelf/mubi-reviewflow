@@ -149,8 +149,11 @@ class ArticleTagsBrowserTests(unittest.TestCase):
                                     capture_output=True, text=True, encoding="utf-8", errors="replace",
                                     timeout=600)
             output = (result.stdout or "") + (result.stderr or "")
+            # Later geometry reports can otherwise push an early failure out of the CI log.
+            failure = output.find("FAIL ")
+            diagnostic = output[failure:failure + 8000] if failure >= 0 else output[-8000:]
             self.assertEqual(result.returncode, 0,
-                             "article tags browser acceptance failed:\n" + output[-8000:])
+                             "article tags browser acceptance failed:\n" + diagnostic)
             self.assertIn(f'"checks":{expected_checks}', output,
                           f"all {expected_checks} browser checks must run:\n" + output[-4000:])
         finally:

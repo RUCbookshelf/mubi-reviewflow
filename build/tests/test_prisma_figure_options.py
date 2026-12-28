@@ -697,8 +697,12 @@ class FigureRouteTests(SyntheticTask):
                     self.assertNotIn(b"reviewflow-figure", pdf.content)
                     text = pdf_text(pdf.content)
                     self.assertEqual(text, pdf_text(figure_exports._svg_to_pdf(plain)))
-                    title = "PRISMA 2020 study flow" if lang is None else "PRISMA 2020 研究筛选流程图"
-                    self.assertIn(title, text)
+                    if lang is None:
+                        self.assertIn("PRISMA 2020 study flow", text)
+                    else:
+                        # Cairo may encode the gap before the CJK run as positioning
+                        # rather than a literal space in the extracted PDF text.
+                        self.assertRegex(text, r"PRISMA 2020 ?研究筛选流程图")
                     self.assertIn("n = 4" if layout == "extended" else "n = 3", text)
                     self.assertNotIn("review_status", text)
 

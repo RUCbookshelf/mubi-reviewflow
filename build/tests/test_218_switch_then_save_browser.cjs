@@ -425,8 +425,13 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
     const clicking = lastClick - startedAt;
     note(`1. ${RUN} clicks until the next record can be decided each time (ms)`, { wholeRun: clicking, medianPerClick: Math.round(median(perClick)), maxPerClick: Math.max(...perClick) });
     assert.ok(median(perClick) < HOLD * 0.75, `the next record does not wait for the saves: median ${Math.round(median(perClick))} ms against saves of ${HOLD} ms each`);
-    const queueReads = page.requests.filter(item => item.at >= startedAt && item.at <= lastClick && item.path.includes('/work-queue/screen?')).length;
-    note(`1. reads of the whole queue while the ${RUN} decisions were made`, queueReads);
+    // view=counts only refreshes the progress indicator. A pause between clicks can
+    // trigger that refresh independently of a request for the records themselves.
+    const reads = page.requests.filter(item => item.at >= startedAt && item.at <= lastClick && item.path.includes('/work-queue/screen?'));
+    const counts = reads.filter(item => new URL(item.path, SERVER).searchParams.get('view') === 'counts').length;
+    const queueReads = reads.length - counts;
+    note(`1. reads while the ${RUN} decisions were made`, { queueReads, counts });
+    assert.ok(counts < RUN, 'the progress indicator does not request counts after every click');
     assert.ok(queueReads <= 1, `the queue is not read behind every save of the run (the next record would wait behind it): ${queueReads}`);
     const backlog = await page.evaluate(() => RFSaveQueue.pending());
     assert.equal(backlog, true, 'right after the last click some saves are still on their way: the clicks did not wait for them');

@@ -254,7 +254,7 @@ test('manual check-now posts the first PubMed record and its last_run_date', asy
   // 跨 realm 对象不做 deepEqual（原型不同），逐字段断言
   assert.equal(posted[0].opts.body.query_string, 'network meta-analysis[tiab]');
   assert.equal(posted[0].opts.body.since_date, '2020-01-01');
-  assert.match(context.statusLine().textContent, /已拉取 2 条/);
+  assert.match(context.statusLine().textContent, /已获取 2 条记录，等待导入核验。/);
   assert.doesNotMatch(context.statusLine().textContent, /保存的进度保持原值/);
   assert.equal(button.disabled, false, 'button re-enabled after completion');
 });
@@ -269,7 +269,7 @@ test('successful PubMed check discloses a stale saved cursor', async () => {
   await settle();
   context.findButton('立即检查更新（PubMed）').fire('click');
   await settle();
-  assert.match(context.statusLine().textContent, /已拉取 2 条/);
+  assert.match(context.statusLine().textContent, /已获取 2 条记录，等待导入核验。/);
   assert.match(context.statusLine().textContent, /保存的进度保持原值.*起始日期/);
 });
 

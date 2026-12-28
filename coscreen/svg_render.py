@@ -28,6 +28,7 @@ import re
 import struct
 import sys
 from functools import lru_cache
+from threading import Lock
 
 from coscreen.runtime_switches import BUNDLED_FIGURE_FONTS
 
@@ -363,6 +364,7 @@ def _family_draws(family: str, characters: str) -> bool:
     return True
 
 
+@lru_cache(maxsize=1)
 def _load_fontconfig():
     """The fontconfig library of this machine (Linux, macOS), or None."""
     import ctypes
@@ -395,7 +397,27 @@ def _tell_fontconfig(folder: str) -> bool:
         return False
 
 
+def _fontconfig_identity() -> int | None:
+    """Observe the current configuration without retaining a pointer to use later."""
+    import ctypes
+
+    library = _load_fontconfig()
+    if library is None:
+        return None
+    try:
+        # Let fontconfig perform its periodic rescan before we check registration.
+        # A rebuild replaces the current config and drops its application fonts.
+        refresh = getattr(library, "FcInitBringUptoDate", None)
+        if refresh is not None:
+            refresh()
+        library.FcConfigGetCurrent.restype = ctypes.c_void_p
+        return library.FcConfigGetCurrent()
+    except (OSError, AttributeError, ValueError):
+        return None
+
+
 _told = False
+_fontconfig_lock = Lock()
 
 
 def _shipped_families():
@@ -405,9 +427,14 @@ def _shipped_families():
     global _told
     if not BUNDLED_FIGURE_FONTS or not _bundled_faces():
         return None
-    if not _told:
-        _told = True
-        _tell_fontconfig(_font_folder())
+    with _fontconfig_lock:
+        folder = _font_folder()
+        current = (_fontconfig_identity(), folder)
+        if current != _told:
+            if _told:
+                _family_draws.cache_clear()
+            if _tell_fontconfig(folder):
+                _told = current
     return BUNDLED_FONTS[CHINESE][0], BUNDLED_FONTS[KOREAN][0]
 
 

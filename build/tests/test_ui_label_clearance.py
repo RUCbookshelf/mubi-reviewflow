@@ -75,10 +75,10 @@ class TermListTitleTests(unittest.TestCase):
         html = read("index.html")
         for token in ("workspace_shell.css?v=20261206-who-name-wrap",
                       "analysis_workbench.css?v=20261217-chart-scope",
-                      "mobile_concept.css?v=20261206-task-context-tap",
+                      "mobile_concept.css?v=20261229-icon-alignment",
                       "mobile_motion.css?v=20261206-task-context-tap",
-                      "import_export_workspace.js?v=20261220-live-version-2",
-                      "import_export_workspace.css?v=20261228-tags-link",
+                      "import_export_workspace.js?v=20261228-import-header2",
+                      "import_export_workspace.css?v=20261229-icon-alignment",
                       "keyword-layout.js?v=20261228-reading-zh"):
             self.assertIn(token, html, token)
 

@@ -1382,7 +1382,7 @@ class FrontendStaticGuardTests(unittest.TestCase):
         命中同样发 partial_quote，只写『按可核验前缀放行』会与实际不符。"""
         source = (Path(__file__).resolve().parents[2] / "custom_frontend" / "ai_suggest.js").read_text(
             encoding="utf-8")
-        self.assertIn("有建议因引文过短或按可核验前缀放行（部分核验）", source,
+        self.assertIn("部分建议的引文过短或仅核验了引文开头，已按部分核验结果保留相关建议。", source,
                       "警告文案必须同时覆盖短引文与前缀两条 partial 路径")
         self.assertNotIn("有建议按可核验前缀放行（部分核验）", source,
                          "旧文案未覆盖短引文路径，不得残留")

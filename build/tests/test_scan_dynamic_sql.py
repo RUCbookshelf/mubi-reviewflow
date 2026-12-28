@@ -173,11 +173,15 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     # 2026-12 re-key: the catalogue checks in front of the remembered progress
     # moved the statements of coscreen/db.py down (one import line, then twelve
     # lines of the library structure check); only line numbers changed.
-    ("coscreen/db.py", 2184),
-    ("coscreen/db.py", 2186),
-    ("coscreen/workspace_undo.py", 95),
-    ("custom_backend/main.py", 6060),
-    ("custom_backend/main.py", 11387),
+    ("coscreen/db.py", 2292),
+    ("coscreen/db.py", 2294),
+    ("coscreen/workspace_undo.py", 147),
+    ("coscreen/legacy_tags.py", 42),
+    ("coscreen/legacy_tags.py", 62),
+    ("coscreen/legacy_tags.py", 81),
+    ("coscreen/screening_arbitration.py", 185),
+    ("custom_backend/main.py", 6059),
+    ("custom_backend/main.py", 11388),
     ("custom_backend/workspace_worklist.py", 77),
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.
     ("coscreen/included_reports.py", 62),
@@ -190,16 +194,16 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("custom_backend/research_trace_api.py", 389),
     ("custom_backend/research_trace_api.py", 413),
     # ---- coscreen/db.py：连接清理修复使原有两条查询各后移四行；保存提速的目录检查再后移 1 行 / 13 行 ----
-    ("coscreen/db.py", 571),
-    ("coscreen/db.py", 980),
-    ("coscreen/db.py", 1580),
+    ("coscreen/db.py", 623),
+    ("coscreen/db.py", 1032),
+    ("coscreen/db.py", 1632),
     # ---- review67 M-03 独立性守卫 IN 占位符 ----
     ("coscreen/analysis_storage.py", 584),
     # ---- 2.1.5 skip 波次：executescript + 固定 _SCHEMA（158→160）----
     ("coscreen/review_workflow.py", 303),
     ("coscreen/review_workflow.py", 168),
     # ---- P23 keyed read（1232→1251→1529→1871→2008 五度 re-key；T1-F 单人分支插行）----
-    ("custom_backend/review_workflow_api.py", 2207),
+    ("custom_backend/review_workflow_api.py", 2219),
     # ---- P21 clear：固定表/列名映射 ----
     ("custom_backend/team_completion_clear.py", 162),
     # ---- 2026-11-20 SQLGATE：2.1.6 夜间波次 52 处逐条 triage 后登记 ----
@@ -208,7 +212,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     # coscreen/research_trace.py（固定 _PREPARED_REQUIRED_COLUMNS 表名）
     ("coscreen/research_trace.py", 381),
     # coscreen/screening_arbitration.py（固定列名/子句片段，值参数化）
-    ("coscreen/screening_arbitration.py", 1201),
+    ("coscreen/screening_arbitration.py", 1177),
     # coscreen/task_collaboration.py（固定表/列名 + 'main.' 字面量二选一 + IN 占位符）
     ("coscreen/task_collaboration.py", 435),
     ("coscreen/task_collaboration.py", 450),
@@ -255,7 +259,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_vote_ledger.py", 505),
     ("coscreen/team_vote_ledger.py", 727),
     # custom_backend/main.py（IN 分块占位符）
-    ("custom_backend/main.py", 2775),  # 参数绑定的成员查询
+    ("custom_backend/main.py", 2774),  # 参数绑定的成员查询
     # custom_backend/team_keyed_domain.py（固定 required_schema + IN 占位符）
     ("custom_backend/team_keyed_domain.py", 60),
     ("custom_backend/team_keyed_domain.py", 77),

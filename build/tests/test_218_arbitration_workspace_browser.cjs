@@ -979,7 +979,7 @@ if (require.main === module) (async () => {
       assert.equal(await control.getAttribute('aria-expanded'), 'false', 'the panel starts closed');
       assert.equal(await pendingPanel(page).count(), 0, 'nothing of a panel is on the page');
       const label = await control.innerText();
-      assert.ok(label.includes(`有 ${PENDING_COUNT} 条已归档的仲裁暂未在流程里生效`),
+      assert.ok(label.includes(`有 ${PENDING_COUNT} 条已归档的仲裁尚未在团队流程中生效。`),
         'the control keeps the sentence of the count: ' + label);
       await control.click();
       await pendingPanel(page).waitFor({ state: 'visible' });

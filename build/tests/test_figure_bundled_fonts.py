@@ -590,6 +590,21 @@ class FontconfigTests(unittest.TestCase):
         library.FcConfigAppFontAddDir.assert_called_once_with(4321, os.fsencode("C:/fonts with spaces/图"))
         library.FcConfigGetCurrent.assert_called_once_with()
 
+    def test_reloaded_fontconfig_registers_the_shipped_fonts_before_reusing_glyph_checks(self):
+        library = mock.Mock()
+        library.FcConfigGetCurrent.return_value = 4321
+        library.FcConfigAppFontAddDir.return_value = 1
+        with (self.stand_in(library), mock.patch.object(svg_render, "_told", False),
+              mock.patch.object(svg_render, "BUNDLED_FIGURE_FONTS", True),
+              mock.patch.object(svg_render, "_family_draws") as draws):
+            for config in (4321, 4321, 8765, 8765):
+                library.FcConfigGetCurrent.return_value = config
+                self.assertIsNotNone(svg_render._shipped_families())
+            folder = os.fsencode(svg_render._font_folder())
+            self.assertEqual(library.FcConfigAppFontAddDir.call_args_list,
+                             [mock.call(4321, folder), mock.call(8765, folder)])
+            draws.cache_clear.assert_called_once_with()
+
     def test_no_library_no_registration_and_never_an_error(self):
         with self.stand_in(None):
             self.assertFalse(svg_render._tell_fontconfig("fonts"))

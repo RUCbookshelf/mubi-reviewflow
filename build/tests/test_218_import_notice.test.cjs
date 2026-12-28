@@ -415,7 +415,7 @@ test('the new sentences are in the dictionary in ten languages and in the Arabic
   /* 服务器重启的那一句是服务器写的：词典里拿它原样做键。阿拉伯文留给「十种语言的句子」那一批（现在显示英文）。 */
   assert.equal(rows.get(SERVER_NOTE)?.length, 10, 'the sentence of a server restart is in the dictionary');
   assert.ok(rows.get(SERVER_NOTE).every(cell => typeof cell === 'string' && cell.trim()));
-  assert.match(html, /<script src="\.\/import_jobs_locale\.js\?v=20261211-import-jobs"><\/script>\s*<script src="\.\/import_notice_locale\.js\?v=20261212-import-notice-restart"><\/script>/,
+  assert.match(html, /<script src="\.\/import_jobs_locale\.js\?v=20261228-reading-zh"><\/script>\s*<script src="\.\/import_notice_locale\.js\?v=20261228-reading-zh"><\/script>/,
     'the dictionary is loaded right after the one of the background import');
   // Several steps of one version change the Arabic table: the page must fetch it afresh whoever
   // bumped its token last, so only the token from before the import notices is ruled out.
