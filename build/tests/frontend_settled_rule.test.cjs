@@ -16,14 +16,14 @@ const panelScript = html.slice(panelStart,
   html.indexOf('\n/* A task created before team features existed', panelStart));
 const vocabulary = fs.readFileSync(path.join(root, 'custom_frontend/interface_locale.js'), 'utf8');
 
-const CAPTION = '新成员来了，哪些文献算已经定下来';
+const CAPTION = '新成员免筛条件（已裁决文献均免筛）';
 const RULES = [
-  {value: 'any_screener', name: '连一个人筛过的也算', note: '一个人筛过的文献，新成员不用再筛'},
-  {value: 'two_in_agreement', name: '至少两个人意见一致才算（默认）', note: '两个人意见一致就算定下来'},
-  {value: 'adjudicated_only', name: '只认裁决过的',
-    note: '只有裁决过的才算定下来，成员一致过的文献新成员还得再筛'}];
-const STRICTER = '要把「新成员来了，哪些文献算已经定下来」从「{0}」改成「{1}」吗？改完以后，按新规矩不够数的文献会回到还没投过票的人的待筛里；投过的人不用重投。';
-const LOOSER = '要把「新成员来了，哪些文献算已经定下来」从「{0}」改成「{1}」吗？改完马上生效：按新规矩算数的文献（原来不算数的旧记录也算），还没投过票的人就不用再筛了，投过的人不用重投；缺的凭据现在补上。个别文献要是有几份同样算数的记录互相矛盾，会变成既不算完成、也不能操作。';
+  {value: 'any_screener', name: '认可单人筛选结果', note: '仅一人负责筛选时，该成员完成筛选即可。多人负责时，须全员完成且意见一致。'},
+  {value: 'two_in_agreement', name: '至少两名筛选员意见一致（默认）', note: '负责该文献的筛选员须全部完成筛选且意见一致。仅有一名筛选员时，新成员仍需筛选。'},
+  {value: 'adjudicated_only', name: '仅限已裁决的文献',
+    note: '未经裁决的文献，即使原筛选员意见一致，新成员仍需筛选。'}];
+const STRICTER = '是否将新成员免筛条件由「{0}」调整为「{1}」？不再符合条件的文献将重新列入待筛列表，仅限尚未提交筛选结果的成员处理。已提交的结果予以保留，无需重复提交。';
+const LOOSER = '是否将新成员免筛条件由「{0}」调整为「{1}」？新条件立即生效，适用于所有历史记录。符合条件的文献无需重复筛选，已提交的结果予以保留。系统将补录缺失的完成记录。若同一文献存在相互矛盾且效力相同的记录，该文献将暂时无法操作，也不计入完成数。';
 const SENT = {url: '/api/tasks/task-9/collaboration/settled-rule'};
 
 /* Stands in for the page's own element helper: what the attributes say is what
@@ -92,7 +92,7 @@ async function pick(input) {
 }
 
 const PUT = rule => ({url: SENT.url, init: {method: 'PUT', body: {settled_rule: rule}}});
-const WARN = {toast: ['规矩已经改了，但该补的完成记录这一回没写成；下一次名单变化时会再补。', 'warn']};
+const WARN = {toast: ['免筛条件已更新，部分完成记录未能补录。系统将在下次成员名单变更时重试。', 'warn']};
 const DONE = name => ({toast: [`已改为「{0}」|${name}`, 'inc']});
 const RELOADED = [{refreshed: 'tasks'}, {refreshed: 'team'}];
 
@@ -147,7 +147,7 @@ test('confirming sends the chosen rule and the change is reported', async () => 
     {answer: {settled_rule: 'adjudicated_only', catch_up: {committed: true}}});
   await pick(radios(box)[2]);
   assert.equal(confirmations.length, 1);
-  assert.deepEqual(plain(calls), [PUT('adjudicated_only'), ...RELOADED, DONE('只认裁决过的')]);
+  assert.deepEqual(plain(calls), [PUT('adjudicated_only'), ...RELOADED, DONE('仅限已裁决的文献')]);
 });
 
 test('nothing is sent when the owner cancels, and the choice goes back to the current rule', async () => {
@@ -162,14 +162,14 @@ test('nothing is sent when the owner cancels, and the choice goes back to the cu
 test('making the rule stricter and making it looser each get their own account of what happens next', async () => {
   const stricter = await open(ownerView('any_screener'));
   await pick(radios(stricter.box)[2]);
-  assert.deepEqual(stricter.confirmations, [`${STRICTER}|连一个人筛过的也算|只认裁决过的`]);
+  assert.deepEqual(stricter.confirmations, [`${STRICTER}|认可单人筛选结果|仅限已裁决的文献`]);
   const looser = await open(ownerView('adjudicated_only'));
   await pick(radios(looser.box)[0]);
-  assert.deepEqual(looser.confirmations, [`${LOOSER}|只认裁决过的|连一个人筛过的也算`]);
+  assert.deepEqual(looser.confirmations, [`${LOOSER}|仅限已裁决的文献|认可单人筛选结果`]);
   assert.notEqual(STRICTER, LOOSER);
-  assert.ok(stripped(LOOSER).includes('不用再筛'));
-  assert.ok(stripped(STRICTER).includes('不用重投'));
-  assert.ok(stripped(STRICTER).includes('回到还没投过票的人的待筛里'));
+  assert.ok(stripped(LOOSER).includes('无需重复筛选'));
+  assert.ok(stripped(STRICTER).includes('无需重复提交'));
+  assert.ok(stripped(STRICTER).includes('重新列入待筛列表，仅限尚未提交筛选结果的成员处理'));
 });
 
 function stripped(sentence) {
@@ -200,7 +200,7 @@ test('a change that went through although its follow-up records were not written
   const {box, calls} = await open(ownerView('two_in_agreement'),
     {answer: {settled_rule: 'any_screener', catch_up: {committed: false}}});
   await pick(radios(box)[0]);
-  assert.deepEqual(plain(calls.filter(call => call.toast)), [WARN, DONE('连一个人筛过的也算')]);
+  assert.deepEqual(plain(calls.filter(call => call.toast)), [WARN, DONE('认可单人筛选结果')]);
 });
 
 test('without the setting in the team data (a desktop, or the setting switched off) the row stays empty and hidden', async () => {
@@ -263,7 +263,7 @@ test('on a server the panel refresh draws the row, and after a change it is redr
   await pick(inputs[2]);
   assert.deepEqual(plain(calls.filter(call => call.url === SENT.url)), [PUT('adjudicated_only')]);
   assert.deepEqual(chosen(radios(box)), [false, false, true], 'the row shows the rule the server now has');
-  assert.deepEqual(plain(calls.filter(call => call.toast)), [DONE('只认裁决过的')]);
+  assert.deepEqual(plain(calls.filter(call => call.toast)), [DONE('仅限已裁决的文献')]);
 });
 
 test('on a desktop the panel never asks for the team data and the row stays hidden', async () => {
@@ -302,7 +302,7 @@ function arabicDictionary() {
 test('every sentence of the row is translated in the ten interface languages and in Arabic', () => {
   const arabic = arabicDictionary();
   const sentences = [CAPTION, STRICTER, LOOSER, '已改为「{0}」',
-    '规矩已经改了，但该补的完成记录这一回没写成；下一次名单变化时会再补。',
+    '免筛条件已更新，部分完成记录未能补录。系统将在下次成员名单变更时重试。',
     ...RULES.flatMap(rule => [rule.name, rule.note])];
   assert.equal(sentences.length, 11);
   for (const source of sentences) {
@@ -402,7 +402,7 @@ test('a settled rule change reloads the full-text queue too when that is the ope
 
 /* What the person is told: the team changed which references count as already settled, the draft is
    kept, and references that are already settled can no longer be voted on. */
-const RULE_TOAST = '团队改了「哪些文献算已经定下来」的规矩。你的草稿留着；已经定下来的文献不能再投。';
+const RULE_TOAST = '团队已更新新成员免筛条件。您的草稿已保留，筛选结果已确认的文献无法再次提交。';
 
 test('with unsaved work on the page the person is told, in plain words, that the team changed the rule and the draft is kept', async () => {
   const f = openScreeningPage();

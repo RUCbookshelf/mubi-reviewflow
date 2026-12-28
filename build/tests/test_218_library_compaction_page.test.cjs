@@ -348,7 +348,7 @@ test('the owner sees the block in the task settings; the status is read once and
   assert.equal(block.parentElement.lastElementChild, block, 'as its last part');
   assert.equal(block.querySelector('h4').textContent, '任务库整理');
   assert.equal(block.querySelector('.rf-libcomp-about').textContent,
-    '导入文献时会留下原始记录，占空间、也让保存变慢。整理会清掉已经用不上的那部分，动手前先留一份原件；平时打开任务和导入之后会自动整理。');
+    '系统在打开任务时和文献导入完成后自动整理任务库。整理时，系统先备份原始数据，再清理导入记录中的冗余内容，以减少存储占用并提高保存效率。');
   same(view.lines(), ['没有需要整理的记录。']);
   assert.equal(view.button().textContent, '现在整理');
   assert.equal(view.button().disabled, false);
@@ -776,7 +776,7 @@ test('a page that changes its language says everything in the new words', async 
   await view.emit('reviewflow:language-changed');
   assert.equal(view.block().querySelector('h4').textContent, 'EN:任务库整理');
   assert.equal(view.button().textContent, 'EN:现在整理');
-  assert.ok(view.block().querySelector('.rf-libcomp-about').textContent.startsWith('EN:导入文献时会留下原始记录'));
+  assert.ok(view.block().querySelector('.rf-libcomp-about').textContent.startsWith('EN:系统在打开任务时和文献导入完成后自动整理任务库'));
   same(view.lines().map(line => line.slice(0, 3)), ['EN:', 'EN:']);
   assert.equal(view.lines()[0], 'EN:上次整理：' + new Date('2026-12-14T07:30:00.000+00:00').toLocaleString('en', {dateStyle: 'medium', timeStyle: 'short'})
     + '。处理了 12 条，清掉了 24 处内容。', 'the sentence is translated again, with its numbers and the time in the new language');

@@ -19,9 +19,8 @@
   }
 
   document.head.append(el('style', {text: `
-    #rf-task-transfer-exports>.row{margin:0}
     #rf-task-transfer-exports>p:empty{display:none}
-    #rf-task-transfer-exports>p{margin:8px 0 0}
+    #rf-task-transfer-exports>p{grid-column:1/-1;margin:0}
     #rf-task-transfer-dialog[open]{display:flex;flex-direction:column}
     #rf-task-transfer-dialog>.rf-task-content{min-height:0;overflow:auto;
       grid-template-columns:minmax(0,1fr);grid-auto-rows:max-content;overscroll-behavior:contain;
@@ -49,9 +48,10 @@
   const archiveButton = entry('archive.entry', () => openExport(true), 'rf-archive-export');
   const packageButton = entry('package.entry', () => openExport(false), 'rf-package-export');
   const exportNotice = el('p', {...hint, role:'status'});
-  const exportCard = el('div', {class:'card', id:'rf-task-transfer-exports', hidden:''},
-    el('div', {class:'row'}, archiveButton, packageButton), exportNotice);
-  exportPage?.append(exportCard);
+  const exportCard = el('section', {class:'card rf-export-tools', id:'rf-task-transfer-exports', hidden:''},
+    copy('h3', 'exports.title', null, {'data-io-text':prefix + 'exports.title'}),
+    el('div', {class:'rf-export-tool-actions'}, archiveButton, packageButton), exportNotice);
+  (document.getElementById('io-export-panel') || exportPage)?.append(exportCard);
   const importCard = el('div', {class:'row'}, importButton);
   if (taskGrid?.parentElement === taskPanel) taskGrid.before(importCard);
   else taskPanel?.append(importCard);

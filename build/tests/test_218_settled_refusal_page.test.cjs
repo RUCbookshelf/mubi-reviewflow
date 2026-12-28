@@ -122,7 +122,7 @@ const refusal = (messageKey = 'team.reference_settled_read_only') =>
   Object.assign(new Error('team write blocked: stage_completed_read_only'), SETTLED, {messageKey});
 const failure = status => Object.assign(new Error('request failed (' + status + ')'), {status});
 const SENTENCES = {
-  'team.reference_settled_read_only': '这篇文献的判定已经定下来了，不能再修改。',
+  'team.reference_settled_read_only': '该文献的筛选结果已确认，无法修改。',
   'team.stage_completed_read_only': '该阶段已完成并封存，判定为只读，不能再修改。',
 };
 const SETTLED_ROW = {completed: true, writable: false, reason: 'stage_completed_read_only'};
@@ -484,10 +484,10 @@ function reasonOf(queue) {
 
 test('the sentence of a read-only card for a settled report says this report while the reader still has reports to settle', () => {
   const reason = reasonOf({screen: [{zotero_key: 'A', completed: true}, {zotero_key: 'B'}]});
-  assert.equal(reason('stage_completed_read_only', 'screen'), '这篇文献的判定已经定下来了，不能再修改。');
+  assert.equal(reason('stage_completed_read_only', 'screen'), '该文献的筛选结果已确认，无法修改。');
   const both = reasonOf({screen: [{completed: true}], fulltext: [{completed: true}, {}]});
   assert.equal(both('stage_completed_read_only', 'screen'), '该阶段已完成并封存，判定为只读，不能再修改。', 'screen: everything is settled');
-  assert.equal(both('stage_completed_read_only', 'fulltext'), '这篇文献的判定已经定下来了，不能再修改。', 'full text: one report is left');
+  assert.equal(both('stage_completed_read_only', 'fulltext'), '该文献的筛选结果已确认，无法修改。', 'full text: one report is left');
 });
 
 test('the sentence of a read-only card says the stage when everything at this stage is settled; other reasons are unchanged', () => {
@@ -516,7 +516,7 @@ function noticeOf(reason) {
   context.window = context;
   context.tools = () => ({querySelector: selector => selector === '.wf-readonly' ? notice : null});
   context.n = (tag, text) => { asked.push(text); return el(tag, {text}); };
-  context.W = {reason: value => value === 'stage_completed_read_only' ? '这篇文献的判定已经定下来了，不能再修改。' : 'REASON ' + value,
+  context.W = {reason: value => value === 'stage_completed_read_only' ? '该文献的筛选结果已确认，无法修改。' : 'REASON ' + value,
     decorateReasons() {}};
   vm.createContext(context);
   vm.runInContext(between('  W.decorateStage=stage=>{', '  W.canSave=', controlsSource), context);
@@ -526,7 +526,7 @@ function noticeOf(reason) {
 
 test('the words on a read-only card of a settled report are the reason alone: no lead in front of it', () => {
   const {text, asked} = noticeOf('stage_completed_read_only');
-  assert.equal(text, '这篇文献的判定已经定下来了，不能再修改。');
+  assert.equal(text, '该文献的筛选结果已确认，无法修改。');
   assert.ok(!asked.includes('只读：当前策略或来源范围不允许保存。'), 'the lead is not asked: "the policy does not allow saving" is not what happened');
 });
 

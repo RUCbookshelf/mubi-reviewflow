@@ -382,8 +382,9 @@ class StaticGuardTests(unittest.TestCase):
         # The import page says how a tidying pass that blocked the import ended (finished, stopped, stopped halfway)
         # the read-only task sentence of the tags block; re-pinned after the Serbian columns and this sentence met on the line
         # serbian cyrillic repairs of english and brand cells
-        pinned_token = '20261216-srf10'
-        pinned_sha256 = '13258dcaf3ebab741fc500b31e0d97ad09c51a8f367209086fcfcb54283e5af6'
+        # New-member screening exemptions, library compaction and personal tag export copy.
+        pinned_token = '20261228-settings-io'
+        pinned_sha256 = 'cc982fe105d962b54df2867ec06c1fb556f0476993c7b7d1e695bc18b8d328f8'
         html = (ROOT / 'custom_frontend' / 'index.html').read_text(encoding='utf-8')
         match = re.search(r'<script src="\./interface_locale\.js\?v=([^"]+)"></script>', html)
         self.assertIsNotNone(match, 'index.html 必须以带 ?v= 令牌的 <script> 引用 interface_locale.js')

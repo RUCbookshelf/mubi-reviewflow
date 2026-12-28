@@ -1065,7 +1065,7 @@
        这一步的队列里还有没定下来的文献。这一步全部定完了才是上面那一句。哪一句由服务端按这个人的队列选。 */
     {keys: ['team.reference_settled_read_only'], aliasOnly: true,
      ev: 'custom_backend/review_workflow_api.py:2732（_settled_read_only_key：被拒时这个人这一步还有没定下来的文献，把 team.stage_completed_read_only 换成这一句；信封无 message）',
-     s: ['这篇文献的判定已经定下来了，不能再修改。',
+     s: ['该文献的筛选结果已确认，无法修改。',
          'The decision on this reference is settled; it can no longer be changed.',
          'La décision sur cette référence est arrêtée ; elle ne peut plus être modifiée.',
          'Решение по этой записи уже принято окончательно; его больше нельзя изменить.',

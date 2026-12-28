@@ -421,7 +421,7 @@ test('新语料的中文源串都有阿语条目，且阿语无拉丁字母/中�
    十种语言都有；只读卡片上那一句也在界面词典里（按句），阿语两句都有。 */
 const SETTLED_PAIR = [
   ['team.stage_completed_read_only', '该阶段已完成并封存，判定为只读，不能再修改。'],
-  ['team.reference_settled_read_only', '这篇文献的判定已经定下来了，不能再修改。'],
+  ['team.reference_settled_read_only', '该文献的筛选结果已确认，无法修改。'],
 ];
 test('已定下来、只读：两句话各按各的键取词，十种语言齐全，卡片上那一句在界面词典里，阿语两句都有', () => {
   const harness = loadNewCorpus(loadBaseline(makeHarness()));

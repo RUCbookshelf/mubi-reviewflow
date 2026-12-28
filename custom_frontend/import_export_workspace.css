@@ -507,3 +507,25 @@
 @keyframes rf-import-turn{to{transform:rotate(360deg)}}@keyframes rf-import-shimmer{to{transform:translateX(100%)}}
 @media(max-width:760px){.rf-import-page .load-state{min-height:44px;padding:4px 8px;gap:8px;align-items:center}.rf-import-page .load-copy{gap:6px!important}.rf-import-page .load-inline-help{display:none}.rf-import-page .load-state button{min-height:44px;padding:4px 10px}.rf-import-page .load-state:has(button){padding-block:0}.rf-import-page .initial-shell{grid-template-columns:1fr;gap:14px;min-height:810px}.rf-import-page .skeleton-queue{display:flex;overflow:hidden;gap:10px;padding:12px}.rf-import-page .skeleton-row{width:235px;height:90px;flex-shrink:0}.rf-import-page .skeleton-reader{padding:16px}}
 @media(prefers-reduced-motion:reduce){.rf-import-page .load-ring.indeterminate,.rf-import-page .ring-orbit,.rf-import-page .skeleton:after{animation:none}.rf-import-page .ring-value{transition:none}.rf-import-page .skeleton:after{display:none}}
+
+/* Shared actions stay in the results column on all three export tabs. */
+.rf-export-page #io-export-panel{min-width:0}
+.rf-export-page .card.rf-export-tools:not([hidden]){
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,24rem);
+  align-items:center;gap:12px 18px;margin-block-start:14px;padding:16px 20px;
+}
+.rf-export-page .rf-export-tools h3{font-size:16px;font-weight:600;line-height:1.5;margin:0;overflow-wrap:anywhere}
+.rf-export-page .rf-export-tool-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.rf-export-page .rf-export-tool-actions button{min-width:0;white-space:normal;overflow-wrap:anywhere;justify-content:center;text-align:center}
+.rf-export-page .card-actions .feedback:empty{display:none}
+.rf-export-page .card-actions:has(> #rf-tags-export:not([hidden]))>p{margin-inline-end:auto}
+.rf-export-page .card-actions>#rf-tags-export{margin:0}
+@media(min-width:851px){
+  .rf-export-page .card-actions:has(> #rf-tags-export:not([hidden]))>.action-wrap{order:1}
+}
+@media(max-width:1000px){
+  .rf-export-page .card.rf-export-tools:not([hidden]){grid-template-columns:minmax(0,1fr);padding:16px}
+}
+@media(max-width:520px){
+  .rf-export-page .rf-export-tool-actions{grid-template-columns:minmax(0,1fr)}
+}

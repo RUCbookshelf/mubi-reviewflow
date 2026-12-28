@@ -115,7 +115,7 @@
     block.start = el('button', {type: 'button', class: 'btn b-out sm rf-libcomp-start', text: T('现在整理')});
     block.start.addEventListener('click', startNow);
     block.about = el('p', {class: 'hint rf-libcomp-about',
-      text: T('导入文献时会留下原始记录，占空间、也让保存变慢。整理会清掉已经用不上的那部分，动手前先留一份原件；平时打开任务和导入之后会自动整理。')});
+      text: T('系统在打开任务时和文献导入完成后自动整理任务库。整理时，系统先备份原始数据，再清理导入记录中的冗余内容，以减少存储占用并提高保存效率。')});
     block.status = el('p', {class: 'rf-libcomp-status', role: 'status', 'aria-live': 'polite'});
     block.track = trackOf('任务库整理进度');
     block.node = el('section', {class: 'rf-libcomp', id: 'rf-library-compaction', 'aria-labelledby': title.id, hidden: ''},
@@ -229,7 +229,7 @@
   function relabel() {
     if (!block.node) return;
     document.getElementById('rf-libcomp-title').textContent = T('任务库整理');
-    block.about.textContent = T('导入文献时会留下原始记录，占空间、也让保存变慢。整理会清掉已经用不上的那部分，动手前先留一份原件；平时打开任务和导入之后会自动整理。');
+    block.about.textContent = T('系统在打开任务时和文献导入完成后自动整理任务库。整理时，系统先备份原始数据，再清理导入记录中的冗余内容，以减少存储占用并提高保存效率。');
     block.track.setAttribute('aria-label', T('任务库整理进度'));
     renderBlock();
     importRelabel();

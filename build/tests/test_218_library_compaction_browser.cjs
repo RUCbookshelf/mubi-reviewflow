@@ -412,7 +412,7 @@ const justDone = (page, status) => page.evaluate(arg => T('刚刚整理完。处
         assert.equal(found.parent, 'wf-team-management');
         assert.equal(found.last, true, 'the last part of the card');
         assert.equal(found.title, '任务库整理');
-        assert.ok(found.about.startsWith('导入文献时会留下原始记录'));
+        assert.ok(found.about.startsWith('系统在打开任务时和文献导入完成后自动整理任务库'));
         assert.equal(found.statusRole, 'status');
         assert.deepEqual(found.button, { text: '现在整理', disabled: false });
         assert.ok(found.fontOther, 'another heading of the card to compare with');

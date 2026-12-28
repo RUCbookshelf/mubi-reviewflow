@@ -184,7 +184,7 @@ test('the sentence of the updated task is translated in the ten interface langua
  * A change of the rule for which references count as already settled, on a page that holds unsaved work.
  * The toast itself is exercised in frontend_settled_rule.test.cjs; here it is the sentence.
  * ------------------------------------------------------------------ */
-const RULE_TOAST = '团队改了「哪些文献算已经定下来」的规矩。你的草稿留着；已经定下来的文献不能再投。';
+const RULE_TOAST = '团队已更新新成员免筛条件。您的草稿已保留，筛选结果已确认的文献无法再次提交。';
 
 /* One dictionary row that starts with a Chinese sentence, the way the interface dictionaries write them. */
 function dictionaryCells(fileName, sentence) {
@@ -200,7 +200,7 @@ test('the toast for a change of the settled rule is one sentence in the ten inte
   assert.ok(cells.every(cell => typeof cell === 'string' && cell.trim()), 'ten languages, none empty');
   const arabic = translatedEverywhere(RULE_TOAST);
   // The team changed the rule, the draft is kept, and references that are already settled can no longer be voted on.
-  for (const [text, words] of [[cells[0], ['团队改了', '草稿留着', '不能再投']],
+  for (const [text, words] of [[cells[0], ['团队已更新新成员免筛条件', '草稿已保留', '无法再次提交']],
     [cells[1], ['The team changed', 'Your draft is kept', 'no longer be voted on']],
     [arabic[RULE_TOAST], ['الفريق', 'مسودتك', 'التصويت']]]) {
     for (const word of words) assert.ok(text.includes(word), `${word} is missing from: ${text}`);
@@ -362,7 +362,7 @@ test('the page hands that sentence to the line while only the front of the order
 /* ------------------------------------------------------------------ *
  * The confirmation asked before the settled rule is made looser: one Russian word is spelled correctly.
  * ------------------------------------------------------------------ */
-const LOOSER_QUESTION = '要把「新成员来了，哪些文献算已经定下来」从「{0}」改成「{1}」吗？改完马上生效：按新规矩算数的文献（原来不算数的旧记录也算），还没投过票的人就不用再筛了，投过的人不用重投；缺的凭据现在补上。个别文献要是有几份同样算数的记录互相矛盾，会变成既不算完成、也不能操作。';
+const LOOSER_QUESTION = '是否将新成员免筛条件由「{0}」调整为「{1}」？新条件立即生效，适用于所有历史记录。符合条件的文献无需重复筛选，已提交的结果予以保留。系统将补录缺失的完成记录。若同一文献存在相互矛盾且效力相同的记录，该文献将暂时无法操作，也不计入完成数。';
 
 test('the Russian confirmation of a looser settled rule spells the verb correctly', () => {
   const vocabulary = read('interface_locale.js');

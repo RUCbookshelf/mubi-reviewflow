@@ -1227,7 +1227,7 @@ test('the option "export the tags" of the export page: on show only with the swi
     assert.equal(option().hidden, false, 'it sits under the export buttons of the decisions');
     assert.equal(document.getElementById('dlDecisions').parentElement.nextElementSibling, option(), 'right after the row of the buttons');
     assert.equal(option().querySelector('input').checked, false, 'off');
-    assert.equal(option().lastElementChild.textContent, '导出标签（本人打的标签）');
+    assert.equal(option().lastElementChild.textContent, '同时导出本人添加的文献标签');
     assert.equal(tags.exportQuery(), '', 'the decisions export is asked for as before');
     const box = option().querySelector('input');
     box.checked = true;
@@ -1252,7 +1252,7 @@ test('the page opened with the switch on: the option "export the tags" is on sho
     assert.ok(option, 'the option is on the page');
     const box = option.querySelector('input');
     assert.equal(option.hidden, false, 'on show from the start');
-    assert.equal(option.lastElementChild.textContent, '导出标签（本人打的标签）');
+    assert.equal(option.lastElementChild.textContent, '同时导出本人添加的文献标签');
     assert.equal(box.type, 'checkbox');
     assert.equal(box.checked, false, 'not ticked when the page is opened');
     assert.equal(view.page.RFArticleTags.exportQuery(), '', 'and the decisions export asks for nothing more');

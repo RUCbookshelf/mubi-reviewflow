@@ -440,11 +440,9 @@
   const title = tr('h3', 'tables.title');
   const table1 = button('tables.table1.title', () => openWizard(false));
   const sof = button('tables.sof.title', () => openWizard(true));
-  const section = node('section', null, { class: 'card', id: 'rfTablesEntry' }, title,
-    node('div', null, { class: 'rf-tables-cards' },
-      node('article', null, { class: 'card' }, table1),
-      node('article', null, { class: 'card' }, sof)));
-  exportPage.append(section);
+  const section = node('section', null, { class: 'card rf-export-tools', id: 'rfTablesEntry' }, title,
+    node('div', null, { class: 'rf-export-tool-actions' }, table1, sof));
+  (document.getElementById('io-export-panel') || exportPage).append(section);
   document.addEventListener('reviewflow:language-changed', () => {
     title.textContent = T('tables.title');
     table1.textContent = T('tables.table1.title');

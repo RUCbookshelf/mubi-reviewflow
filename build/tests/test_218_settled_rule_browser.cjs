@@ -68,12 +68,12 @@ ER  -
 /* The sentences of the row, read from the shared dictionary (Chinese source,
    English second), so that the test does not carry a second copy of them. */
 const vocabulary = fs.readFileSync(path.join(__dirname, '../../custom_frontend/interface_locale.js'), 'utf8');
-const CAPTION = '新成员来了，哪些文献算已经定下来';
-const RULE_NAMES = ['连一个人筛过的也算', '至少两个人意见一致才算（默认）', '只认裁决过的'];
-const RULE_NOTES = ['一个人筛过的文献，新成员不用再筛', '两个人意见一致就算定下来',
-  '只有裁决过的才算定下来，成员一致过的文献新成员还得再筛'];
-const STRICTER = '要把「新成员来了，哪些文献算已经定下来」从「{0}」改成「{1}」吗？改完以后，按新规矩不够数的文献会回到还没投过票的人的待筛里；投过的人不用重投。';
-const LOOSER = '要把「新成员来了，哪些文献算已经定下来」从「{0}」改成「{1}」吗？改完马上生效：按新规矩算数的文献（原来不算数的旧记录也算），还没投过票的人就不用再筛了，投过的人不用重投；缺的凭据现在补上。个别文献要是有几份同样算数的记录互相矛盾，会变成既不算完成、也不能操作。';
+const CAPTION = '新成员免筛条件（已裁决文献均免筛）';
+const RULE_NAMES = ['认可单人筛选结果', '至少两名筛选员意见一致（默认）', '仅限已裁决的文献'];
+const RULE_NOTES = ['仅一人负责筛选时，该成员完成筛选即可。多人负责时，须全员完成且意见一致。', '负责该文献的筛选员须全部完成筛选且意见一致。仅有一名筛选员时，新成员仍需筛选。',
+  '未经裁决的文献，即使原筛选员意见一致，新成员仍需筛选。'];
+const STRICTER = '是否将新成员免筛条件由「{0}」调整为「{1}」？不再符合条件的文献将重新列入待筛列表，仅限尚未提交筛选结果的成员处理。已提交的结果予以保留，无需重复提交。';
+const LOOSER = '是否将新成员免筛条件由「{0}」调整为「{1}」？新条件立即生效，适用于所有历史记录。符合条件的文献无需重复筛选，已提交的结果予以保留。系统将补录缺失的完成记录。若同一文献存在相互矛盾且效力相同的记录，该文献将暂时无法操作，也不计入完成数。';
 const CHANGED = '已改为「{0}」';
 const VALUES = ['any_screener', 'two_in_agreement', 'adjudicated_only'];
 

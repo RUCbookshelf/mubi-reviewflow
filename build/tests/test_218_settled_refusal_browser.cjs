@@ -63,7 +63,7 @@ const REPORTS = 6;
 const LIST = '#rf-reading-list-screen';
 const FULLTEXT_LIST = '#rf-reading-list-fulltext';
 /* The two sentences of a settled report (the words of the Chinese interface). */
-const REPORT_SAID = '这篇文献的判定已经定下来了，不能再修改。';
+const REPORT_SAID = '该文献的筛选结果已确认，无法修改。';
 const STAGE_SAID = '该阶段已完成并封存，判定为只读，不能再修改。';
 const SETTLED = {completed: true, writable: false, reason: 'stage_completed_read_only'};
 

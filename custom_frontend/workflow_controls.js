@@ -194,7 +194,7 @@
   const settledLeft = stage => ((stage === 'screen' ? S.articles : stage === 'fulltext' ? S.ftQueue : null) || [])
     .some(article => !article.completed);
   function settledWords(stage) {
-    return settledLeft(stage) ? '这篇文献的判定已经定下来了，不能再修改。' : '该阶段已完成并封存，判定为只读，不能再修改。';
+    return settledLeft(stage) ? '该文献的筛选结果已确认，无法修改。' : '该阶段已完成并封存，判定为只读，不能再修改。';
   }
   /* F65（r10-u1，前端半步）：403 文案此前是「已译的中文句 + 空格 + 后端英文原串」，
      中英混排。这里把两段都过 T()（词典按中英双键索引，后端英文原串命中即译全）；
@@ -899,7 +899,7 @@
       // With unsaved work on the page the queue stays as it is (the reload below keeps the draft).
       // The rule for which references count as already settled changed all the same, so the person is told.
       // Only the queue moved, so the sentence says that, not that the workflow settings need a review.
-      if(settledRuleChanged&&(W.anyDirty()||pendingWork()||revision!==editRevision))toast(T('团队改了「哪些文献算已经定下来」的规矩。你的草稿留着；已经定下来的文献不能再投。'),'info');
+      if(settledRuleChanged&&(W.anyDirty()||pendingWork()||revision!==editRevision))toast(T('团队已更新新成员免筛条件。您的草稿已保留，筛选结果已确认的文献无法再次提交。'),'info');
       await automaticReload(currentStage,{scope:current,page,ticket,revision});
     }
     if(reason==='conflict'&&draft&&!settingsDirty)draft.version=result.version;

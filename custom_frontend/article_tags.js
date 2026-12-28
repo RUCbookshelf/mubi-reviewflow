@@ -491,7 +491,7 @@
       anchor.after(label);
     }
     if (label) {
-      label.lastElementChild.textContent = T('导出标签（本人打的标签）');
+      label.lastElementChild.textContent = T('同时导出本人添加的文献标签');
       /* The switch went off in between: the tick is gone, as the option was. */
       label.querySelector('input').checked = exportTags;
       label.hidden = !switchedOn;
