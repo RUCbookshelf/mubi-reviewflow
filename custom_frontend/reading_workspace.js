@@ -312,6 +312,9 @@
     view.empty.hidden = !!rows.length || view.retry.hidden === false;
     view.empty.textContent = T(view.queueFailed ? 'workspace.query_failed' :
       view.ready && (!remote || result) ? '无匹配记录' : '正在载入文献队列…');
+    if (!view.empty.hidden && !view.queueFailed && (!view.ready || (remote && !result))) {
+      globalThis.RFWait?.(view.empty, view.empty.textContent, true);
+    }
     view.pager.hidden = pages <= 1;
     view.pageText.textContent = (view.page + 1) + ' / ' + pages;
     view.prev.disabled = remote ? !result?.previous_cursor : view.page <= 0;

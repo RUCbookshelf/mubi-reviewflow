@@ -438,25 +438,20 @@ body.fp-screen #scrBody .absbox{flex:1;min-height:96px;max-height:none;overflow:
 .pdfempty{padding:16px;overflow:auto;justify-content:safe center;scrollbar-gutter:stable both-edges}
 .pdfempty [role=status]{text-align:center;max-width:54ch;line-height:1.65;font-size:.9375rem;overflow-wrap:anywhere}
 .pdfempty:not(:is([data-state="missing"],[data-state="error"])) > button{display:none}
-.rf-queue-loading{display:grid;align-content:start;padding:clamp(12px,2vw,28px);gap:12px}
-.rf-queue-loading::before,.rf-queue-loading::after,.pdfempty[data-state="loading"]::after{
-  content:"";pointer-events:none;background:var(--border);border-radius:3px;block-size:10px
-}
-.rf-queue-loading::before{inline-size:70%;block-size:1.25rem;box-shadow:0 30px var(--border);margin-bottom:30px}
-.rf-queue-loading::after{inline-size:92%;box-shadow:0 24px var(--border),0 48px var(--border),0 72px var(--border);margin:10px 0 74px}
+.rf-queue-loading{display:grid;place-items:center;align-self:stretch;flex:1;width:100%;text-align:center}
 .pdfempty[data-state="loading"] .rf-file-symbol{display:none}
+.pdfempty[data-state="loading"] [role="status"]{position:relative;width:min(78%,500px)}
 .pdfempty[data-state="loading"]::before{
-  content:"";display:block;box-sizing:border-box;flex:none;width:min(82%,540px);height:clamp(62px,60%,470px);
+  content:"";pointer-events:none;position:absolute;inset:0;margin:auto;box-sizing:border-box;
+  width:min(86%,540px);height:min(84%,720px);
   background:var(--surface);border:1px solid var(--border);border-radius:4px;
 }
-.pdfempty[data-state="loading"]::after{
-  position:absolute;inset-inline-start:18%;top:28%;width:46%;
-  box-shadow:0 26px var(--border),0 60px var(--border),0 82px var(--border),0 104px var(--border);
-}
 :is(.pdfstage,.bench-pdf-stage){container-type:size;container-name:rf-pdf}
-@container rf-pdf (height < 320px) {
-  .pdfempty[data-state="loading"]::after{display:none}
-  .pdfempty[data-state="loading"]::before{height:54px}
+@container rf-pdf (height >= 360px) {
+  .pdfempty[data-state="loading"]::after{
+    content:"";pointer-events:none;position:absolute;top:max(15%,calc(50% - 312px));inset-inline-start:max(15%,calc(50% - 222px));
+    width:min(48%,310px);height:9px;border-radius:2px;background:var(--border);box-shadow:0 20px var(--border);opacity:.65
+  }
 }
 .pdfempty[data-state="error"] .rf-file-symbol,.pdfempty[data-state="denied"] .rf-file-symbol{color:var(--danger)}
 .pdfempty[data-state="missing"] [role=status]{color:var(--ink)}
@@ -857,6 +852,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 <link rel="stylesheet" href="./home-layout.css?v=20261229-task-ui">
 <link rel="stylesheet" href="./annotation-layout.css?v=20261113-ui-approved2">
 <link rel="stylesheet" href="./workspace-presentation.css?v=20261113-ui-approved2">
+<link rel="stylesheet" href="./loading_companion.css?v=20261229-pearl">
 </head>
 <body>
 
@@ -5468,6 +5464,7 @@ function createBackground(canvas) {
 <script src="./workflow-progress-locale.js?v=20261206-progress-templates-v2"></script>
 <script src="./navigation_registry.js?v=20261215-team-rob-tool"></script>
 <script src="./app_module_loader.js?v=20261112-ui-polish"></script>
+<script src="./loading_companion.js?v=20261229-pearl"></script>
 
 <script>
 'use strict';
@@ -6976,6 +6973,7 @@ $('#newTaskBtn').addEventListener('click', async () => {
   if (!name) { toast('任务名不能为空', 'warn'); return; }
   const label = button.textContent;
   button.disabled = true; button.setAttribute('aria-busy','true'); button.textContent = T('正在创建任务…');
+    globalThis.RFWait?.(button, button.textContent, true);
   try {
     const t = await api('/api/tasks', { method: 'POST', body: { name, description: $('#newTaskDesc').value.trim() } });
     $('#newTaskName').value = ''; $('#newTaskDesc').value = '';
@@ -7089,7 +7087,9 @@ function setImportBusy(active, phase = 'parse', percent = 1, stalled = false, fr
     $('#importBusyMessage').textContent = stalled
       ? T('暂时无法获取进度（已用 {0} 分 {1} 秒）。导入仍在进行，可继续等待或取消等待。', Math.floor(elapsed / 60), elapsed % 60)
       : message;
-    $('#importBusyTitle').textContent = T('正在导入文献');
+    const title = $('#importBusyTitle');
+    if (globalThis.RFWait && !stalled) globalThis.RFWait(title, T('正在导入文献'), free);
+    else title.textContent = T('正在导入文献');
     $('#importBusyTrack').setAttribute('aria-label', T('导入与去重进度'));
     const value = Math.max(1, Math.min(99, Number(percent) || 1));
     $('#importBusyFill').style.width = value + '%';
@@ -7098,6 +7098,7 @@ function setImportBusy(active, phase = 'parse', percent = 1, stalled = false, fr
     else $('#importBusyTrack').setAttribute('aria-valuenow', String(value));
   } else if (!overlay.hidden) {
     clearInterval(importBusyTimer); importBusyTimer = null;
+    $('#importBusyTitle').textContent = T('正在导入文献');
     const elapsed = $('#importBusyElapsed');
     if (elapsed) elapsed.textContent = '';
     for (const [node, wasInert] of importBusyPreviousInert) node.inert = wasInert;
@@ -8132,7 +8133,11 @@ async function renderScreen() {
   const itemKey = r.zotero_key, renderTask = S.taskVersion, renderScreener = S.screener;
   body.setAttribute('aria-busy','true');
   body.querySelectorAll('button,input,select').forEach(control=>control.disabled=true);
-  if (!body.children.length) body.append(el('p', {role:'status',text:T('正在载入下一篇…')}));
+  if (!body.children.length) {
+    const waiting = el('p', {role:'status',text:T('正在载入下一篇…')});
+    globalThis.RFWait?.(waiting);
+    body.append(waiting);
+  }
   try {
     const item = await WorkflowControls.item('screen', itemKey);
     if (!item || screenLoadTicket !== screenRenderVersion || renderTask !== S.taskVersion || renderScreener !== S.screener || S.articles[S.scrIdx]?.zotero_key !== itemKey || !WorkflowControls.renderAllowed()) return;
@@ -8217,7 +8222,9 @@ async function loadScreen({startPending = false, keepRank = false} = {}) {
   const body = $('#scrBody');
   body.textContent = '';
   if (!S.task) { body.append(el('div', { class: 'hint', text: T('请先在首页选择或创建任务。') })); return; }
-  body.append(el('div', { class: 'hint rf-queue-loading', role:'status', text: T('正在载入文献队列…') }));
+  const waiting = el('div', { class: 'hint rf-queue-loading', role:'status', text: T('正在载入文献队列…') });
+  globalThis.RFWait?.(waiting);
+  body.append(waiting);
   try {
     await refreshProgress({resetIndicators:false});
     if (ticket !== screenRequestVersion || S.task?.task_id !== taskId || S.screener !== screener || !WorkflowControls.renderAllowed()) return;
@@ -9097,7 +9104,11 @@ async function renderFtDoc() {
   window.RFReadingWorkspace?.sync('fulltext');
   const list = $('#annList');
   list.textContent = '';
-  if (cur) list.append(el('div', { class: 'hint', text: T('正在载入高亮…') }));
+  if (cur) {
+    const waiting = el('div',{class:'hint',text:T('正在载入高亮…')});
+    globalThis.RFWait?.(waiting, waiting.textContent, true);
+    list.append(waiting);
+  }
   WorkflowControls.decorateStage('fulltext');
   reason.disabled = customReason.disabled = $('#ftExc').disabled;
   WorkflowControls.markDecisionClean('fulltext');
@@ -9514,6 +9525,7 @@ function setPdfPane(label,state,message,retry) {
   panel.style.display = state === 'ready' ? 'none' : 'flex';
   label.removeAttribute('data-error');
   label.textContent = message || '';
+  if (state === 'loading') globalThis.RFWait?.(label);
   if (retry) {
     const id = label.id.replace(/EmptyText$/, 'Retry');
     label.append(el('button',{id,type:'button',class:'btn b-out',text:T('重试'),onclick:retry}));
@@ -11869,6 +11881,8 @@ $('#authForm').addEventListener('submit', async e => {
   const err = $('#authErr');
   clearAuthMessage();
   const controls = ['authSubmit', 'authSwitch', 'authForgot'];
+  const submit = $('#submitText');
+  globalThis.RFWait?.(submit, submit.textContent, true);
   controls.forEach(id => { $('#' + id).disabled = true; });
   try {
     const d = await api('/api/auth/' + mode, { method: 'POST', body });
@@ -11893,6 +11907,7 @@ $('#authForm').addEventListener('submit', async e => {
   } catch (ex) {
     err.textContent = ex.message;
   } finally {
+    if (submit.firstElementChild?.localName === 'rf-wait') submit.textContent = submit.textContent;
     controls.forEach(id => { $('#' + id).disabled = false; });
   }
 });
@@ -11991,9 +12006,15 @@ async function loadAnalysis() {
   analysisPage.inert = true; analysisPage.setAttribute('aria-busy','true');
   $('#anStartHint').hidden = true;
   const status = $('#anLoadStatus'), started = performance.now();
+  const refreshingStudies = anStudies.length > 0;
   clearInterval(analysisLoadTimer);
   status.hidden = false;
-  const progress = () => { if (current()) status.textContent = T('正在载入研究与报告…已等待 {0} 秒。', ((performance.now()-started)/1000).toFixed(1)); };
+  const progress = () => {
+    if (!current()) return;
+    const text = T('正在载入研究与报告…已等待 {0} 秒。', ((performance.now()-started)/1000).toFixed(1));
+    if (globalThis.RFWait) globalThis.RFWait(status, text, refreshingStudies);
+    else status.textContent = text;
+  };
   progress(); analysisLoadTimer = setInterval(progress, 500);
   const loadTimer = analysisLoadTimer;
   let failed = false;
@@ -12145,7 +12166,12 @@ async function anButtonWithProgress(button, action, template = '保存中… {0}
   const label = button.textContent, started = performance.now(), taskId = S.task?.task_id, ticket = Symbol();
   button._anWaitTicket = ticket;
   button.disabled = true; button.setAttribute('aria-busy', 'true');
-  const progress = () => { if (button._anWaitTicket === ticket && S.task?.task_id === taskId) button.textContent = T(template, ((performance.now()-started)/1000).toFixed(1)); };
+  const progress = () => {
+    if (button._anWaitTicket !== ticket || S.task?.task_id !== taskId) return;
+    const text = T(template, ((performance.now()-started)/1000).toFixed(1));
+    if (globalThis.RFWait) globalThis.RFWait(button, text, true);
+    else button.textContent = text;
+  };
   progress(); const timer = setInterval(progress, 500);
   const reset = () => {
     if (button._anWaitTicket !== ticket) return;
@@ -12181,7 +12207,12 @@ async function anRunWithProgress(button, output, action, contextIds = [], templa
   buttons.forEach(node => { node.disabled = true; node.setAttribute('aria-busy', 'true'); });
   const started = performance.now();
   let pendingText = '';
-  const progress = () => { if (current()) output.textContent = pendingText = T(template, ((performance.now()-started)/1000).toFixed(1)); };
+  const progress = () => {
+    if (!current()) return;
+    pendingText = T(template, ((performance.now()-started)/1000).toFixed(1));
+    if (globalThis.RFWait) globalThis.RFWait(output, pendingText, true);
+    else output.textContent = pendingText;
+  };
   progress(); const timer = setInterval(progress, 500);
   const reset = () => {
     if (button._anRunTicket !== ticket) return;
@@ -12570,10 +12601,22 @@ $('#anQualSaveSynthesis').addEventListener('click', () => anSaveQualitative('anQ
   const category_ids=anSelectedIds('anQualCategorySelect');
   return {finding:anValue('anQualSynthesis'),category_ids};
 },'Synthesis saved.'));
+function showInitialTaskWait() {
+  const hub = $('#hubGrid');
+  if (hub.childElementCount) return;
+  const wait = el('p', {class:'rf-wait-tasks', role:'status', text:T('正在载入任务…')});
+  globalThis.RFWait(wait);
+  hub.append(wait);
+  return wait;
+}
+function showTaskLoadFailure(error) {
+  $('#hubGrid').replaceChildren(el('p',{role:'status',text:T('载入失败：')+T(error.message)}),el('button',{class:'btn b-out',text:T('重试'),onclick:()=>enterApp().catch(e=>toast(e.message,'warn'))}));
+}
 async function enterApp() {
   const loginToken = AUTH_TOKEN;
   const user = await api('/api/auth/me');
   $('#authErr').textContent = T('正在载入工作区…');
+  globalThis.RFWait?.($('#authErr'), $('#authErr').textContent, true);
   await window.RFAppModules.ready();
   if (AUTH_TOKEN !== loginToken) return;
   S.user = user;
@@ -12614,11 +12657,11 @@ async function enterApp() {
   $('.footer').style.display = '';
   const taskSelector = $('#taskSel');
   taskSelector.replaceChildren(el('option',{text:T('正在载入任务…')})); taskSelector.disabled = true;
+  const taskWait = globalThis.RFWait && showInitialTaskWait();
   try { await loadTasks(); }
-  catch (error) {
-    $('#hubGrid').replaceChildren(el('p',{role:'status',text:T('载入失败：')+T(error.message)}),el('button',{class:'btn b-out',text:T('重试'),onclick:()=>enterApp().catch(e=>toast(e.message,'warn'))}));
-    throw error;
-  } finally { taskSelector.disabled = false; }
+  catch (error) { showTaskLoadFailure(error); throw error; }
+  finally { taskSelector.disabled = false; }
+  if (taskWait?.isConnected && loginToken === AUTH_TOKEN) renderHub();
   connectEvents();
   await refreshProgress();
   await refreshTeam();
@@ -12635,8 +12678,7 @@ async function enterApp() {
     else if (fragment.startsWith('an') && document.getElementById(fragment)?.closest('.page[data-p="analysis"]')) initialPage = 'analysis';
     else if (fragment) unrecognizedLink = true;
   } catch (_) { unrecognizedLink = location.hash.length > 1; /* 解码失败同样是坏链，但仍安全回首页 */ }
-  /* A page reached while the login requests were pending is already open.
-     Asking to leave it again would interrupt typing or a restored draft. */
+  // Do not reopen an active destination and interrupt typing or a restored draft.
   if (S.page !== initialPage || document.body.dataset.workspace !== initialPage) go(initialPage);
   if (unrecognizedLink) toast('未识别的链接，已返回首页。', 'warn', 5000);
   const initialRoute = window.RFNavigation?.parse(location.hash);
@@ -12669,6 +12711,7 @@ restartButton.addEventListener('click', async () => {
   const spinner = el('div', {class:'rf-restart-spinner', 'aria-hidden':'true'});
   const title = el('strong', {text:T('正在等待保存完成…')});
   const detail = el('p', {text:T('请稍候，正在完成当前操作。')});
+  globalThis.RFWait?.(title);
   card.append(spinner,title,detail);overlay.append(card);
   $('#appShell').inert=true;$('#appMain').inert=true;document.body.append(overlay);restartButton.disabled=true;
   const restore=()=>{$('#appShell').inert=false;$('#appMain').inert=false;overlay.remove();restartButton.disabled=false;};
@@ -12684,6 +12727,7 @@ restartButton.addEventListener('click', async () => {
     const previous=(await api('/api/runtime')).instance_id;
     await api('/api/app/'+action,{method:'POST',body:{}});
     title.textContent=T(closing?'正在关闭程序…':'正在重启软件…');
+    globalThis.RFWait?.(title);
     const until=Date.now()+60000;let offline=0;
     while(Date.now()<until){
       await new Promise(resolve=>setTimeout(resolve,900));
@@ -12693,7 +12737,7 @@ restartButton.addEventListener('click', async () => {
         if(response.ok){const runtime=await response.json();offline=0;if(!closing&&runtime.instance_id!==previous){location.reload();return;}}
       }catch(_){offline++;if(closing&&offline>=3){spinner.remove();title.textContent=T('程序已关闭');detail.textContent=T('服务已停止。可关闭此浏览器页面；下次请从应用快捷方式启动。');return;}}
     }
-    spinner.remove();detail.textContent=T(closing?'关闭尚未确认，请稍后检查。':'服务尚未恢复。请稍后手动刷新页面。');
+    spinner.remove();title.textContent=title.textContent;detail.textContent=T(closing?'关闭尚未确认，请稍后检查。':'服务尚未恢复。请稍后手动刷新页面。');
   }catch(error){restore();toast(T('操作失败：')+error.message,'warn');}
 });
 (async function init() {
@@ -12721,6 +12765,8 @@ restartButton.addEventListener('click', async () => {
     const form = $('#authForm'), submit = $('#submitText'), label = submit.textContent;
     form.inert = true; form.setAttribute('aria-busy','true'); submit.textContent = T('正在恢复登录…');
     $('#authErr').textContent = T('正在恢复登录…');
+    globalThis.RFWait?.(submit, submit.textContent, true);
+    globalThis.RFWait?.($('#authErr'), $('#authErr').textContent, true);
     try { await enterApp(); return; } catch (e) { if (e.status !== 401) $('#authErr').textContent = T(e.message); }
     finally { form.inert = false; form.removeAttribute('aria-busy'); submit.textContent = label; if ($('#authErr').textContent === T('正在恢复登录…')) clearAuthMessage(); }
   }
@@ -12879,7 +12925,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script src="./screening_skip_locale.js?v=20261216-srf14"></script>
 <script src="./screening_save_locale.js?v=20261228-reading-zh"></script>
 <script src="./server_messages_locale.js?v=20261228-reading-zh"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./research_trace.js?v=20261229-local-date"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./research_trace.js?v=20261229-pearl"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_model.js?v=20261028-r7-frontsec1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_guide.js?v=20261228-import-header2"></script>
@@ -12889,7 +12935,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./review_corrections.js?v=20261229-local-date"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph_locale.js?v=20261215-srfix5"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph.js?v=20261126-irl-graph-r3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_history.js?v=20261229-local-date"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_history.js?v=20261229-pearl"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./local_storage.js?v=20261205-restart-move"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./connection_repair.js?v=20261003-repair1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./update_check.js?v=20261112-ui-polish"></script>
@@ -12913,8 +12959,8 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_hub_locale.js?v=20261222-adjudication-sr"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_hub.js?v=20261229-actions"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_hub.js?v=20261229-pearl"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261229-pearl"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening_locale.js?v=20261216-srf2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review_locale.js?v=20261216-srf12"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review.js?v=20261121-216"></script>
@@ -12926,7 +12972,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_locale.js?v=20261228-import-header2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_help_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_workspace.js?v=20261229-actions"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_loading.js?v=2.1.4-r4"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_loading.js?v=20261229-pearl"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_refined_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_updates.js?v=20261126-irl-corrections-r2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_quality_locale.js?v=20261228-reading-zh"></script>
@@ -12934,13 +12980,13 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_aiux_locale.js?v=20261228-import-header2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./ai_providers_catalog.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_ai.js?v=20261228-import-header2"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./unified_import_workspace.js?v=20261229-compare"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./unified_import_workspace.js?v=20261229-pearl"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_library_locale.js?v=20261215-srfix10"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_library.js?v=20261229-local-date"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_library.js?v=20261229-pearl"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./team_prisma_locale.js?v=20261207-draft-source"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_task_ui.js?v=20261220-reason-source"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_locale.js?v=20261228-reading-zh"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_ui.js?v=20261229-prisma-preview"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_ui.js?v=20261229-pearl"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_undo.js?v=20261211-switch-then-save"></script>
 <!-- review67 L-38：注册风险偏倚契约错误。 -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_locale.js?v=20261228-reading-zh"></script>
@@ -12995,11 +13041,11 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=20261213-arbws8-design-shared"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261228-reading-zh"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261229-queue-status"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261229-pearl"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags_manage.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./library_compaction.js?v=20261228-reading-zh"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress.js?v=20261212-cursor-refetch"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress.js?v=20261229-pearl"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./study_design_badge.js?v=20261121-dictionary"></script>
 <!-- W5 PWA 离线壳（2.1.4-r8）：离线只读快照提示条模块（自包含 IIFE＋十语言词条，textContent 渲染）＋ Service Worker 注册（相对路径；本组独占文档最末锚点） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./task_dialog.js?v=2.1.5-polish1"></script>

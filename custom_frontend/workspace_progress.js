@@ -78,7 +78,9 @@
     heading.textContent = label('agenda');
     refresh.textContent = label('refresh');
     if (overviewError || !overviewResult) {
-      host.replaceChildren(text('p',overviewError?'overview_failed':'loading',{class:'hint',role:'status'}));
+      const status = text('p',overviewError?'overview_failed':'loading',{class:'hint',role:'status'});
+      if (!overviewError) globalThis.RFWait?.(status, status.textContent, true);
+      host.replaceChildren(status);
       return;
     }
     const items = priority.map(id=>overviewResult.items.find(item=>item.id===id))
@@ -240,6 +242,7 @@
     const body = {source_id:source.value || null,filters:modes[mode.value],query:{text:search.value.trim()},page_size:60};
     if (cursor) body.cursor = cursor;
     workStatus.textContent = label('loading');
+    globalThis.RFWait?.(workStatus, workStatus.textContent, true);
     workResults.setAttribute('aria-busy','true');
     prev.disabled = next.disabled = true;
     try {
@@ -294,6 +297,7 @@
   search.addEventListener('input',()=>{
     invalidateWorklist();
     workStatus.textContent = label('loading');
+    globalThis.RFWait?.(workStatus, workStatus.textContent, true);
     searchTimer = setTimeout(loadWorklist,250);
   });
   document.addEventListener('reviewflow:workspace-changed',()=>{

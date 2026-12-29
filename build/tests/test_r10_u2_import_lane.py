@@ -122,8 +122,13 @@ class ImportReviewBehaviourSourceTests(unittest.TestCase):
         self.assertIn("{class:'count-unit'}", self.src, "F32：计数旁必须渲染单位小字")
         self.assertIn("count>0;button.append(l('span',(unknown?'≥ ':'')+count", self.src,
                       "F32：「≥」只对非零计数显示（空分类不得出现「≥ 0」）")
-        self.assertIn("icon('check'),n('h3',loading?'More records are loading':'No records in this category')", self.src,
-                      "F32：空分类不得再挂第二个转圈图标")
+        empty = self.src.split("function empty()", 1)[1].split("function reader(item)", 1)[0]
+        self.assertNotIn("load-ring", empty, "F32：空分类不得再挂第二个转圈图标")
+        self.assertEqual(empty.count("icon('check')"), 1)
+        self.assertIn("icon('check'),n('h3','No records in this category')", empty)
+        self.assertIn("icon('shield'),n('h3','Loading interrupted')", empty)
+        self.assertIn("n('h3','More records are loading')", empty)
+        self.assertIn("globalThis.RFWait?.(title)", empty)
 
     def test_scope_badges_for_later_tab(self):
         """F30 缓解半步：依赖阻塞/仅本浏览器两个徽标；主动暂缓不标。"""

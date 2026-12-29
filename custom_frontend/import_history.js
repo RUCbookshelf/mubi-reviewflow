@@ -57,6 +57,7 @@
  async function load({keepReport=false}={}){
   const ticket=++version;
   body.textContent=T('正在加载…');
+  globalThis.RFWait?.(body);
   if(!S.task){body.replaceChildren();scopeControls.hidden=true;$('#repHint').textContent=T('请先选择任务');return;}
   const taskId=S.task.task_id,screener=S.screener,userId=S.user?.user_id;
   const current=()=>ticket===version&&S.task?.task_id===taskId&&S.screener===screener&&S.user?.user_id===userId;
@@ -80,6 +81,7 @@
     $('#reportBody').replaceChildren();$('#batchFilesBody').replaceChildren();$('#crossDupBody').replaceChildren();
     $('#batchFilesWrap').style.display='none';$('#crossDupWrap').style.display='none';$('#goScreenBtn').style.display='none';
     $('#repHint').textContent=T('正在加载…');
+    globalThis.RFWait?.($('#repHint'),$('#repHint').textContent,true);
    }
    const pagination='limit=20&offset='+offset;
    if(shared){

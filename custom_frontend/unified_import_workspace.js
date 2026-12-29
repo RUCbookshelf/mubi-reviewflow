@@ -287,9 +287,20 @@
  help.append(n('b','Add reviewed records to the task'),n('p','Adds resolved records or source links. This is not an inclusion decision; unresolved candidates and information differences stay staged.'));const activate=write(ADD_TO_TASK,confirmActivation,!active||!ImportReviewUpdates.canActivate(batch,busy));activate.classList.add('primary');activate.append(l('span',' ('+readyCount()+')'));bar.append(help,activate);host.append(bar);const controls=n('div',null,{class:'report-actions'});controls.append(b('All batches',I.list),b('Export provenance CSV',I.exportCurrent),b('Refresh',()=>I.open(active,true)));host.append(controls);const shown=new Set(visible.slice(page*20,page*20+20).map(id));for(const key of queueCache.keys())if(!shown.has(key))queueCache.delete(key);for(const control of controls.querySelectorAll('button'))control.disabled=busy;if(!batch.can_manage)host.querySelector('.status-message').textContent=T('The task owner reviews metadata and activates records.');
    if(batch.hold_for_replacement)help.replaceChildren(n('p','import_correction.held_for_replacement'));
   }
-  function empty(){/* r10-U2（F32）：空分类改静态文案「该分类暂无记录」，不再挂第二个
-   转圈；加载未完成时如实说明「其余记录仍在后台加载」。 */
-  const card=n('div',null,{class:'card empty'}),loading=loadState&&loadState.phase!=='complete';/* 空分类不再挂第二个转圈（加载指示只在顶部 load-state 一处），图标固定静态。 */card.append(icon('check'),n('h3',loading?'More records are loading':'No records in this category'),n('p',loading?'Review loaded records in another category or wait for more records.':'Choose another category or import batch.'));return card;}
+ function empty() {
+   const card=n('div',null,{class:'card empty'});
+   if(loadState?.phase==='failed'){
+     // The adjacent status preserves the actual error and the retry action.
+     card.append(icon('shield'),n('h3','Loading interrupted'));
+   }else if(loadState && loadState.phase!=='complete'){
+     const title=n('h3','More records are loading');
+     globalThis.RFWait?.(title);
+     card.append(title,n('p','Review loaded records in another category or wait for more records.'));
+   }else{
+     card.append(icon('check'),n('h3','No records in this category'),n('p','Choose another category or import batch.'));
+   }
+   return card;
+ }
  function reader(item){const card=n('article',null,{class:'card','data-review-fingerprint':JSON.stringify(item)}),head=n('header',null,{class:'card-head'}),kicker=n('div',null,{class:'card-kicker'});/* r10-U2（导入12项 #6-A）：任务级 legacy 组已移出批次页签，阅读卡 kicker 如实
    标「任务级重复核验（不属于本批次）」而不再借用当前页签名。 */kicker.append(item.legacy?n('span','Task-level duplicate checks (outside this batch)',{class:'badge'}):n('span',labels[tab],{class:'badge'+(tab==='metadata'?' amber':'')}));
 /* r10-U2（#6-A）：任务级组已不在分类页签里，阅读卡自身必须给出待核验/已核验状态

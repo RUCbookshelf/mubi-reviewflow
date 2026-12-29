@@ -1,0 +1,163 @@
+/* Keep the original caption in the accessibility and localization trees. */
+rf-wait {
+  display: block;
+  position: relative;
+  box-sizing: border-box;
+  padding: 3.8em 1.15em;
+  max-inline-size: 100%;
+  text-align: center;
+  font: 500 1rem/1.55 var(--font-body, sans-serif);
+  color: var(--ink);
+  letter-spacing: normal;
+  white-space: normal;
+}
+rf-wait[compact] {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  white-space: inherit;
+}
+rf-wait .rf-wait-source {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+.rf-wait-track {
+  display: inline-block;
+  max-inline-size: 100%;
+  position: relative;
+  vertical-align: baseline;
+}
+.rf-wait-visual [data-copy]::before { content: attr(data-copy) }
+.rf-wait-word {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+.rf-wait-gap { white-space: pre-wrap }
+.rf-wait-dots {
+  display: inline-block;
+  vertical-align: baseline;
+  animation: rf-wait-type 1.32s steps(1, end) .32s infinite;
+}
+@keyframes rf-wait-type {
+  0% { clip-path: inset(0 65% 0 0) }
+  31% { clip-path: inset(0 32% 0 0) }
+  62%,100% { clip-path: inset(0) }
+}
+.rf-wait-dots:dir(rtl) { transform: scaleX(-1) }
+rf-wait:not([compact]) .rf-wait-tail:not([data-copy=""]) {
+  display: block;
+  margin-top: .45em;
+  color: var(--muted);
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+}
+rf-wait[compact] :is(.rf-wait-track, .rf-wait-word) { display: inline }
+rf-wait .rf-wait-track > svg.rf-wait-actor {
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 2.25em;
+  height: 2.25em;
+  margin: 0;
+  transform: translate(-50%,-100%);
+  transform-origin: 50% 91.67%;
+  opacity: 0;
+  transition: opacity .14s ease-out;
+}
+rf-wait[started] .rf-wait-track > svg.rf-wait-actor { opacity: 1 }
+rf-wait[moving] .rf-wait-track > svg.rf-wait-actor { left: 0 }
+rf-wait .rf-wait-actor :is(.rf-pearl-motion,.rf-pearl-face,.rf-pearl-cheeks) { animation: none }
+rf-wait .rf-wait-actor .rf-pearl-face.calm { opacity: 1 }
+rf-wait .rf-wait-actor .rf-pearl-eyes { animation-play-state: running }
+@media (prefers-reduced-motion: reduce) {
+  rf-wait .rf-wait-dots, rf-wait .rf-wait-actor * { animation: none !important }
+  rf-wait .rf-wait-track > svg.rf-wait-actor { transition: none; left: 50% }
+}
+@media (forced-colors: active) {
+  rf-wait .rf-wait-actor { forced-color-adjust: none }
+}
+@media print {
+  rf-wait .rf-wait-visual { display: none }
+  rf-wait .rf-wait-source { position: static; clip-path: none; white-space: normal }
+}
+
+/* Each region owns its center. No viewport overlay or fake progress. */
+#hubGrid > .rf-wait-tasks { grid-column: 1 / -1 }
+:is(#rf-arbitration-body,#scrBody) > [role="status"]:has(> rf-wait:not([compact])),
+.rf-wait-tasks {
+  display: grid;
+  place-items: center;
+  flex: 1 0 auto;
+  align-self: stretch;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
+  inline-size: 100%;
+}
+#authScreen #authErr:has(rf-wait) { color: var(--muted) }
+#rf-restart-overlay .rf-restart-card strong:has(rf-wait) { display: block }
+#rf-restart-overlay .rf-restart-card:has(rf-wait) .rf-restart-spinner { display: none }
+:is(#importBusyTitle,.rf-restart-card strong) > rf-wait:not([compact]) { padding-bottom: .5em }
+/* The header keeps the count. Do not run a second spinner over the reader. */
+#wf-import-review:has(.skeleton-reader rf-wait, .card.empty rf-wait) .load-ring.indeterminate {
+  display: none;
+}
+#wf-import-review .card.empty h3:has(> rf-wait) { margin: 0; max-inline-size: 100% }
+#wf-import-review .card.empty h3 > rf-wait { padding-block-end: .55em }
+.rf-import-page .initial-shell .skeleton-reader:has(rf-wait) {
+  display: grid;
+  align-content: center;
+  min-width: 0;
+  min-height: min(22rem, 50vh);
+  padding: 12px;
+}
+.rf-prisma-figure-note[aria-busy=true]:has(> rf-wait)::after { display: none }
+.rf-prisma-figure-note[aria-busy=true] > rf-wait {
+  display: grid;
+  align-content: center;
+  min-height: var(--rf-figure-height);
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+#rf-arbitration-reader #rf-arbitration-body:has(> [role="status"] > rf-wait) {
+  display: flex;
+  flex-direction: column;
+}
+#researchTracePage.on[aria-busy="true"]:has(> p > rf-wait) {
+  display: grid;
+  min-height: 100%;
+  grid-template-rows: auto 1fr;
+}
+#researchTracePage.on > p:has(> rf-wait) { display: grid; place-items: center }
+
+/* The mobile reader normally grows with the paper. While that paper is
+   absent, give the queue the remaining space between its tools and the nav. */
+@media (max-width: 760px) {
+  body.rf-mobile-app-preview #appMain > .view:has(.rf-reader-page.on .rf-queue-loading, #researchTracePage.on > p > rf-wait) {
+    padding-bottom: var(--rfma-nav) !important;
+  }
+  #appMain .view .rf-reader-page.on:has(.rf-queue-loading) {
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+  }
+  #appMain .rf-reader-page.on .rf-reading-workspace:has(.rf-queue-loading) { flex: 1 0 auto }
+  body.rf-mobile-app-preview #appMain #scrCard:has(.rf-queue-loading) {
+    flex: 1 0 auto;
+    padding-bottom: 0 !important;
+  }
+  #appMain #scrCard #scrBody:has(> .rf-queue-loading) {
+    display: flex !important;
+    flex-direction: column;
+    flex: 1 0 auto;
+    padding-block: 0;
+  }
+}

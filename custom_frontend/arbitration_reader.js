@@ -1160,7 +1160,11 @@
       for (const option of filters?.querySelectorAll('option') || []) {
         option.textContent = option.textContent.replace(/ · 0$/, '');
       }
-      if (session.busy) body.append(node('p', '正在载入当前保存的工作…', {role:'status'}));
+      if (session.busy) {
+        const waiting = node('p', '正在载入当前保存的工作…', {role:'status'});
+        globalThis.RFWait?.(waiting);
+        body.append(waiting);
+      }
       else if (session.error) {
         const empty = document.getElementById('rf-reading-list-arbitration')?.querySelector('.rf-reading-empty');
         if (empty) empty.textContent = session.error.status === 403 ? T('您在此任务中没有裁决员权限。') : errorText(session.error);
@@ -1266,7 +1270,11 @@
       return;
     }
     if (!available() && !hub?.enabled()) {
-      if (!body.firstChild) body.append(node('p', '正在载入当前保存的工作…', {role:'status'}));
+      if (!body.firstChild) {
+        const waiting = node('p', '正在载入当前保存的工作…', {role:'status'});
+        globalThis.RFWait?.(waiting);
+        body.append(waiting);
+      }
       return;
     }
     const stage = rememberedStage() || mergeStage.value;

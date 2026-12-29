@@ -262,17 +262,19 @@
     figureOpen.hidden = figureOpenHint.hidden = true;
     figureNote.setAttribute('aria-busy','true');
     figureNote.textContent = T('正在载入流程图…');
+    globalThis.RFWait?.(figureNote);
     try {
       const response = await api(taskApi() + '/figures/prisma-flow?' +
         new URLSearchParams({format: 'svg', layout, lang: language, ...params}), {response: true});
       sameVersion(response.headers.get('X-ReviewFlow-Snapshot-Id'), params.snapshot_id);
       const svg = await response.text();
       if (!active()) return;
-      figureNote.textContent = [T('流程图预览'), layoutName(), FIGURE_LANGUAGES[language],
+      const caption = [T('流程图预览'), layoutName(), FIGURE_LANGUAGES[language],
         window.RFPrismaSnapshots.exportContext()].join(' · ');
       figurePreview.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
       if (figurePreview.decode) await figurePreview.decode();
       if (!active()) return;
+      figureNote.textContent = caption;
       figurePreview.alt = figureNote.textContent;
       figureOpen.hidden = figureOpenHint.hidden = false;
     } catch (error) {

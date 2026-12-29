@@ -28,5 +28,9 @@
   },4000);
   return box;
  };
- L.skeleton=function(){const shell=ImportExportWorkspace.node('div',null,{class:'initial-shell','aria-hidden':'true'});shell.innerHTML='<div class="skeleton-queue">'+Array.from({length:4},()=>'<div class="skeleton skeleton-row"></div>').join('')+'</div><div class="skeleton-reader"><div class="skeleton skeleton-title"></div><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line short"></div><div class="compare">'+Array.from({length:2},()=>'<div class="record"><div class="skeleton skeleton-line short"></div><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line short"></div></div>').join('')+'</div></div>';return shell;};
+ L.skeleton=function(){const shell=ImportExportWorkspace.node('div',null,{class:'initial-shell','aria-hidden':'true'});shell.innerHTML='<div class="skeleton-queue">'+Array.from({length:4},()=>'<div class="skeleton skeleton-row"></div>').join('')+'</div><div class="skeleton-reader"><div class="skeleton skeleton-title"></div><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line short"></div><div class="compare">'+Array.from({length:2},()=>'<div class="record"><div class="skeleton skeleton-line short"></div><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line"></div><div class="skeleton skeleton-line short"></div></div>').join('')+'</div></div>';
+   // The queue keeps its layout. Use the original reading area for a single
+   // visual cue, with the adjacent live progress message still announcing counts.
+   if(globalThis.RFWait)globalThis.RFWait(shell.querySelector('.skeleton-reader'),T('Loading the first records'));
+   return shell;};
 })();

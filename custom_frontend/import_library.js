@@ -171,6 +171,7 @@
       return;
     }
     message(recordStatus,T('正在加载…'));
+    globalThis.RFWait?.(recordStatus, recordStatus.textContent, append);
     const params=new URLSearchParams({file_id:entry.file.file_id,limit:'50'});
     if (append && recordCursor) params.set('cursor',recordCursor);
     try {
@@ -207,6 +208,7 @@
     retry.hidden=true;
     moreSources.hidden=true;
     message(status,T('正在加载…'));
+    globalThis.RFWait?.(status, status.textContent, true);
     try {
       const response=await api(base+'/import-batches?limit=15&offset='+offset);
       if (!valid()) return;

@@ -310,7 +310,9 @@
         line(span(tx('screener',who(i))),progress(v,s.n_total,tx('screener',who(i))),raw(v+' / '+s.n_total))));
     }
     async function teamInfo(){
-      const d=modal(tx('teamProgress'),[span(T('正在载入当前保存的工作…'))]);
+      const waiting=span(T('正在载入当前保存的工作…'));
+      globalThis.RFWait?.(waiting);
+      const d=modal(tx('teamProgress'),[waiting]);
       const root=d.querySelector('.ah-contents');
       try{
         const result=counts().participation?counts():await guarded('summary'+currentStage());
@@ -437,7 +439,9 @@
       }
       const details=block('panel ah-records');
       if(fetching||historyError||!archiveData){
-        details.append(block('empty',span(historyError||(fetching?T('正在载入当前保存的工作…'):tx('noRecords'))),
+        const state=span(historyError||(fetching?T('正在载入当前保存的工作…'):tx('noRecords')));
+        if(fetching&&!historyError)globalThis.RFWait?.(state);
+        details.append(block('empty',state,
           historyError?btn(T('重试'),()=>history(),null,'btn'):null));
       }else{
         const currentBatch=archiveData.id==='live';
@@ -468,6 +472,7 @@
       const url=session.taskPath+'/team-arbitration/correction';
       try{
         pane.textContent=T('正在载入当前保存的工作…');
+        globalThis.RFWait?.(pane);
         const inv=await api(url+'-inventory?'+new URLSearchParams({stage:session.stage,zotero_key:r.zotero_key}),
           {signal:session.controller.signal});
         if(dialog!==d||!active())return;
