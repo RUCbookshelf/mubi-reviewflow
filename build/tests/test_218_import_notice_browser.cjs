@@ -322,6 +322,7 @@ const reviewList = taskId => url => url.pathname.startsWith('/api/tasks/' + enco
 
   const tab = await open(browser, user.token);
   const pages = [tab];
+  const holdImport = path.join(DATA, 'HOLD_NOTICE_IMPORT');
   let firstPageToasts = [];
 
   await check('while no import is going on nothing is shown', async () => {
@@ -332,6 +333,7 @@ const reviewList = taskId => url => url.pathname.startsWith('/api/tasks/' + enco
 
   await check('on another task the block says the task is importing, and the percentage moves', async () => {
     await pick(tab, live, 'import');
+    fs.writeFileSync(holdImport, '');
     await chooseFile(tab, 'large.ris', LARGE);
     await waitOverlay(tab, 'the import overlay');
     await serverHasTheJob(live, user.token);
@@ -430,7 +432,11 @@ const reviewList = taskId => url => url.pathname.startsWith('/api/tasks/' + enco
   });
 
   await check('back on the other task the block says the import is complete', async () => {
-    await pick(tab, elsewhere, 'screen');
+    try {
+      await pick(tab, elsewhere, 'screen');
+    } finally {
+      fs.rmSync(holdImport, { force: true });
+    }
     const done = await waitLine(tab, live, /导入完成/, 'the line of the finished import', 240000);
     note('line when finished', done);
     await shot(tab, 'import-notice-2-complete');

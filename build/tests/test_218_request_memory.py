@@ -677,14 +677,19 @@ class RequestMemoryRequestTests(unittest.TestCase):
         user = auth_mod.create_user("remember-owner@example.test", PASSWORD)
         cls.headers = {"Authorization": "Bearer " + auth_mod.create_access_token(user["id"], user["username"])}
         cls.username = user["username"]
-        cls.remembered, cls.plain = cls._new_task("remembered"), cls._new_task("looked up every time")
-        for task_id in (cls.remembered, cls.plain):
+        cls.remembered, cls.plain = cls._seeded_tasks()
+
+    @classmethod
+    def _seeded_tasks(cls, suffix=""):
+        pair = cls._new_task("remembered" + suffix), cls._new_task("looked up every time" + suffix)
+        for task_id in pair:
             info = _task_or_404(task_id)
             db = _screener_db(info, cls.username)
             with closing(db_mod._connect(db)) as conn, conn:
                 for index in range(1, 9):
                     conn.execute("INSERT OR IGNORE INTO articles(zotero_key,title,import_order) VALUES (?,?,?)",
                                  (f"K{index}", f"Record {index}", index))
+        return pair
 
     @classmethod
     def _new_task(cls, name):
@@ -759,10 +764,13 @@ class RequestMemoryRequestTests(unittest.TestCase):
         return counts
 
     def test_a_request_looks_things_up_far_less_often(self):
+        # Keep the K5 write out of the response comparison. A K5 decision
+        # tied with K2 in the same second changes the trailing exclusion count.
+        remembered, plain = self._seeded_tasks(" counts")
         with mock.patch.object(request_memory, "ENABLED", False):
-            every_time = self._counted(self.plain)
+            every_time = self._counted(plain)
         with mock.patch.object(request_memory, "ENABLED", True):
-            once = self._counted(self.remembered)
+            once = self._counted(remembered)
         self.assertGreater(every_time["resolved"], 150)
         self.assertGreater(every_time["task.json read"], 50)
         self.assertGreater(every_time["collaboration store opened"], 50)

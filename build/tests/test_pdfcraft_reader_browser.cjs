@@ -352,8 +352,14 @@ async function verifyNavigation(page, viewer, returnPage) {
   await at(5);
   const horizontal=await rendered(page,viewer,5,
     (await page.locator(viewer+' .page[data-page-number="1"] .textLayer').textContent()).replace('page 1','page 5'),'pdfjs');
-  const fits=()=>horizontal.evaluate(node=>node.clientWidth<=node.closest('.pdf-container').clientWidth+2);
-  assert.ok(await fits(),'fit width follows the rotation of this page');
+  // The rotated page can already be pre-rendered before the viewer's
+  // pagechanging animation frame recalculates its width.
+  await page.waitForFunction(viewer=>{
+    const paper=document.querySelector(viewer+' .page[data-page-number="5"]');
+    return paper && paper.clientWidth>0 && paper.clientWidth<=paper.closest('.pdf-container').clientWidth+2;
+  },viewer);
+  assert.ok(await horizontal.evaluate(node=>node.clientWidth<=node.closest('.pdf-container').clientWidth+2),
+    'fit width follows the rotation of this page');
   await pageLabel.click();
   await jump.fill(String(returnPage));
   await jump.press('Enter');

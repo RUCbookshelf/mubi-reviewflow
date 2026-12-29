@@ -3318,9 +3318,15 @@ async function main() {
       throw new Error('the save button was never reached by the Tab key');
     };
     await check('with the keyboard alone: the review is entered, an assessment is filled and saved, and a consensus is revised; the focus falls on the first field of a form that opens and comes back to the button that opened it', async () => {
-      /* The first coder: from the personal tool the entry of the review is reached by Tab and opened by Enter. */
+      /* Type ahead on native selects: macOS uses ArrowDown to open the
+         picker rather than choosing an option. English gives each target
+         (Forest, QUADAS-2, Low) a distinct printable initial. */
+      const mine = await open(browser, coder.token, { language: 'en' });
+      pages.push(mine);
+      await pickTheTask(mine, team);
+      await learned(mine);
       await go(mine, { page: 'analysis', group: 'data', tool: 'risk-of-bias' });
-      assert.ok(await tabUntil(mine, '团队共评') >= 0, 'the entry of the review is on the way of the Tab key');
+      assert.ok(await tabUntil(mine, SENTENCES.en.name) >= 0, 'the entry of the review is on the way of the Tab key');
       await mine.keyboard.press('Enter');
       await settled(mine, 'coder');
       await waitFor(mine, () => document.querySelectorAll('#anTeamRobMine tbody tr').length >= 2, 'the list of the first coder');
@@ -3330,11 +3336,11 @@ async function main() {
       const first = await mine.evaluate(() => { const node = document.activeElement; return node?.getAttribute('data-an-team-field') || node?.id; });
       assert.equal(first, 'study', 'the focus falls on the first field');
       const before = (await must(team.base + RECORDS, { token: coder.token })).records.map(row => row.record_id);
-      /* The study and the tool are chosen by their first letter, every judgement by the arrow down (the first judgement of the tool), the reasons typed. */
+      /* Choose the study, tool and judgements by their first letters, then type the reasons. */
       const reached = await byKeyboard(mine, 'anTeamRobSave', async name => {
         if (name === 'study') await mine.keyboard.press('F');
         else if (name === 'tool') await mine.keyboard.press('Q');
-        else if (name.startsWith('domain:')) await mine.keyboard.press('ArrowDown');
+        else if (name.startsWith('domain:')) await mine.keyboard.press('L');
         else if (name.startsWith('rationale:') || name === 'locator') await mine.keyboard.type('Judged on the keyboard alone.');
       });
       await mine.keyboard.press('Enter');

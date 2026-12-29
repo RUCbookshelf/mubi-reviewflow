@@ -262,6 +262,7 @@ class DispatchTests(CardCase):
         self.assertTrue(hasattr(runtime_switches, "FUZZY_SCAN_ON_GPU"))
 
     @on
+    @mock.patch.object(sys, "platform", "linux")  # Exercise the CUDA probe even on macOS.
     def test_a_missing_library_is_not_an_error(self):
         titles = self.titles(SMALL + 50)
         real_torch = dedup_gpu._torch
@@ -305,6 +306,7 @@ class DispatchTests(CardCase):
         self.assertTrue(any("stays on the processor in this process" in line for line in logs.output))
 
     @on
+    @mock.patch.object(sys, "platform", "linux")  # Exercise the CUDA probe even on macOS.
     def test_a_driver_raising_at_the_self_check_keeps_the_import_on_the_processor(self):
         """`torch.cuda.is_available()` 自己抛错（驱动初始化出事）也是「这个进程里不用显卡」：
         一次真实的查重照常完成、结果就是处理器那一路，理由记下来了。"""
@@ -422,6 +424,7 @@ class DispatchTests(CardCase):
         self.assertGreater(len(expected[0]), 5)
 
     @on
+    @mock.patch.object(sys, "platform", "linux")  # Exercise the CUDA probe even on macOS.
     def test_status_survives_a_driver_that_raises(self):
         """只读诊断命令：显卡库的调用出任何错都回「不能用、为什么」，不把栈甩出来。"""
         class Driver:
@@ -436,6 +439,7 @@ class DispatchTests(CardCase):
         self.assertIn("RuntimeError", state["reason"])
 
     @on
+    @mock.patch.object(sys, "platform", "linux")  # Exercise the CUDA probe even on macOS.
     def test_status_says_why_without_touching_anything(self):
         with mock.patch.object(dedup_gpu, "MIN_CANDIDATES", 50_000), mock.patch.object(dedup_gpu, "_scan", REAL_SCAN), \
                 mock.patch.dict(sys.modules, {"torch": None}):

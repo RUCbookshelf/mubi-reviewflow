@@ -92,15 +92,38 @@ def _healthy(port: int) -> bool:
         return False
 
 
+def _serve(port: int) -> None:
+    import uvicorn
+    from build.launcher import build_app
+
+    app = build_app()
+    runtime = app.state.review_imports
+    progress = runtime.fuzzy_progress
+    hold = Path(os.environ["COBOOKSHELF_DATA_DIR"]) / "HOLD_NOTICE_IMPORT"
+
+    def report(job_id, task_id, user_id, stage, done, total):
+        progress(job_id, task_id, user_id, stage, done, total)
+        # The worker has released the task directory during comparison.
+        # Let the browser exercise the real running job even on fast hosts.
+        if stage != "exact" and done >= total and hold.is_file():
+            deadline = time.monotonic() + 150
+            while hold.is_file():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Browser did not release the running import")
+                time.sleep(0.1)
+
+    runtime.fuzzy_progress = report
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+
+
 def _spawn(port: int, data_dir: Path) -> subprocess.Popen:
     env = {**os.environ, "COBOOKSHELF_DATA_DIR": str(data_dir),
            "REVIEWFLOW_MODE": "server", "PYTHONDONTWRITEBYTECODE": "1"}
     launch = (
-        "import sys; sys.path.insert(0, %r)\n"
-        "import uvicorn\n"
-        "from build.launcher import build_app\n"
-        "uvicorn.run(build_app(), host='127.0.0.1', port=%d, log_level='warning')\n"
-    ) % (str(REPO), port)
+        "import sys; sys.path[:0] = [%r, %r]\n"
+        "from test_218_import_notice_browser import _serve\n"
+        "_serve(%d)\n"
+    ) % (str(REPO), str(CJS.parent), port)
     return _gate_instance.start_logged(data_dir, [sys.executable, "-c", launch],
                                        cwd=str(REPO), env=env, stdout=subprocess.DEVNULL)
 
