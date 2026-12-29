@@ -30,7 +30,7 @@
   [hidden], .b-exc, .b-may, .b-go, .danger, .rf-import-withdraw,
   [role=tab], [role=menuitem], [role=option], [role=radio], .wf-tabs *, .rf-assessment-tabs *,
   .rf-screening-decisions > [data-sd-key], .rf-arbitration-decisions *, .arb-commit *, .rfl-pilot-answer > .btn,
-  #ftInc, #ftSkip, #btnInc, #btnSkip, #cbPrev, #cbNext, #ftReload, .wf-queue-refresh,
+  #newTaskBtn, #ftInc, #ftSkip, #btnInc, #btnSkip, #cbPrev, #cbNext, #ftReload, .wf-queue-refresh,
   #rfSidebarToggle, #rfMobileNavigation, .sd-list-items *, .rf-preview-evidence-menu *, .rft-mode *,
   .sd-close-list, .rf-reading-toggle, .rf-reading-conditions-toggle, .rf-reading-conditions-close,
   .rf-reading-conditions-add, .rf-tags-manage-close, .rf-tags-manage, .rf-tags-undo,
@@ -60,7 +60,7 @@
 
   &:enabled:hover, &:any-link:hover {
     background:var(--rf-action-hover,var(--primary-light));
-    filter:brightness(1.08);
+    border-color:var(--rf-action-focus,var(--primary));
   }
   &:is(.toggled,.on,[aria-pressed=true],[aria-expanded=true]) {
     background:var(--rf-action-hover,var(--primary-light));
@@ -77,3 +77,46 @@
   padding:0;border:0;border-radius:7px;background:none;overflow:visible;
 }
 .rfa-highlight-popup > .btn {flex-shrink:0;min-width:0;max-width:100%}
+
+/* Use native focus order and reserve space in independently scrolling panes. */
+:where(button,a[href],summary,input,select,textarea,[tabindex]):focus-visible {
+  outline:2px solid var(--primary);outline-offset:2px;
+}
+:where(input[type=checkbox],input[type=radio]) {accent-color:var(--primary)}
+@media (pointer:fine) {
+  :where(.view,.sb,dialog,.rf-reading-list-body,.trace-panel,.an-scroll,.rfma-more-links) {
+    scrollbar-gutter:stable;scrollbar-width:thin;
+  }
+}
+@media (forced-colors:active) {
+  :where(button,a,summary,input,select,textarea,[tabindex]):focus-visible {outline-color:Highlight}
+}
+/* Visible names stay attached to their inputs even when values are present. */
+.rf-field {display:grid;align-content:end;min-width:0;gap:5px;font:500 .875rem/1.45 var(--font-body);color:var(--ink)}
+.rf-field > :is(.input, input, select, textarea) {width:100%;min-width:0;font-weight:400}
+.rf-field > span {overflow-wrap:anywhere}
+.rf-field > small {font-size:.8125rem;font-weight:400;line-height:1.55;color:var(--muted)}
+:root #appMain #newTaskBtn:enabled {color:var(--rft-on-primary,#fff);background:var(--primary);border-color:var(--primary)}
+:root #appMain #newTaskBtn:enabled:hover {filter:brightness(.93)}
+:root[data-theme=dark]:not([data-rf-theme]) #appMain #newTaskBtn:enabled {color:var(--bg)}
+.rf-field > label,.rf-sourcelabel {display:block;color:var(--ink);font-size:.8125rem;font-weight:550;line-height:1.5;overflow-wrap:anywhere}
+.rf-field > .input {max-width:100%;margin:0}
+.rf-field[hidden],.rf-input-error[hidden] {display:none!important}
+.rf-field > .rf-input-error {font-size:.8125rem;line-height:1.5;color:var(--danger);overflow-wrap:anywhere;margin:0}
+.rf-field > .input[aria-invalid=true] {border-color:var(--danger)}
+.rf-dimension-fields {display:grid;grid-template-columns:1fr .75fr 1.65fr max-content;gap:12px;align-items:end}
+.rf-dimension-fields .rf-field > .input,.rf-dimension-fields #addDimBtn {min-height:var(--rf-action-height)}
+#dimOptionHelp {margin:8px 0 14px;line-height:1.6}
+.rf-scheme-table {overflow-x:auto;max-width:100%;margin-block-start:12px}
+.rf-scheme-table :is(th,td) {overflow-wrap:anywhere}
+@media(max-width:960px) {
+  .rf-dimension-fields {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .rf-dimension-fields #addDimBtn {justify-self:start}
+}
+@media(max-width:550px) {
+  .rf-dimension-fields {grid-template-columns:minmax(0,1fr)}
+  .rf-scheme-table table {min-width:440px}
+}
+:is(.row,.rf-dimension-fields):has(> .rf-field > [aria-invalid=true]) {align-items:start}
+:is(.row,.rf-dimension-fields):has(> .rf-field > [aria-invalid=true]) > .btn {margin-block-start:1.5rem}
+.rf-field > .input {scroll-margin-block:84px}

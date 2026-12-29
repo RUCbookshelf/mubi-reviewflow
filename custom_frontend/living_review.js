@@ -45,24 +45,28 @@
       '.rf-lr-disclosure>button[aria-expanded=true]{background:var(--primary-light);color:var(--primary)}',
       '.rf-living h3{margin:0 0 4px;font-size:.95rem}',
       '.rf-living b.sub{display:block;font-size:.85rem;margin:12px 0 4px}',
-      '.rf-lr-record{border:1px solid var(--border);border-radius:10px;padding:8px 10px;margin-top:8px;background:var(--bg)}',
+      '.rf-lr-record{border-top:1px solid var(--border);padding:10px 0;margin-top:8px}',
+      '.rf-lr-form.rf-lr-entry>p:first-child{grid-column:1/-1;max-width:74ch}',
+      '.rf-lr-entry>button{width:fit-content}',
+      '.rf-living .rf-lr-form label,.rf-living .rf-lr-form .input,.rf-lr-record pre,.rf-living .rf-lr-hist button{min-width:0;font-size:.86rem;line-height:1.55}',
+      '.rf-lr-entry>.wide,.rf-living b.sub{padding-top:8px}',
       '.rf-lr-record .head{display:flex;flex-wrap:wrap;gap:6px;align-items:center}',
       '.rf-lr-record pre{margin:6px 0 0;font-size:.76rem;white-space:pre-wrap;word-break:break-word}',
       '.rf-lr-eric-output:not(:empty){margin-top:8px;border-top:1px solid var(--border);padding-top:8px;color:var(--muted);font-size:.82rem;overflow-wrap:anywhere}',
       '.rf-lr-eric-output ul{padding-inline-start:1.3em;margin:6px 0}',
       '.rf-lr-eric-output li{margin:4px 0}',
       '.rf-living .input{font-size:.8rem;padding:4px 8px}',
-      '.rf-lr-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;margin-top:8px}',
+      '.rf-lr-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:8px;margin-top:8px}',
       '.rf-lr-form label{display:flex;flex-direction:column;gap:3px;font-size:.75rem}',
       '.rf-lr-form .wide{grid-column:1/-1}',
-      '.rf-lr-report{border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-top:8px;background:var(--bg)}',
+      '.rf-lr-report{margin-top:8px;overflow-x:auto}',
       '.rf-lr-report table{border-collapse:collapse;font-size:.76rem;margin:8px 0;min-width:340px}',
       '.rf-lr-report th,.rf-lr-report td{border:1px solid var(--border);padding:4px 8px;text-align:left}',
       '.rf-lr-report th{background:var(--bg);font-weight:600}',
       '.rf-lr-report pre{font-size:.76rem;white-space:pre-wrap;margin:8px 0 0}',
-      '.rf-lr-flip{display:inline-block;border-radius:999px;padding:2px 10px;font-size:.72rem;font-weight:700;color:#fff}',
-      '.rf-lr-flip-yes{background:var(--danger)}',
-      '.rf-lr-flip-no{background:#2e7d32}',
+      '.rf-lr-flip{font-size:.86rem;font-weight:600}',
+      '.rf-lr-flip-yes{color:var(--danger)}',
+      '.rf-lr-flip-no{color:var(--muted)}',
       '.rf-lr-hist{margin-top:8px;max-height:220px;overflow:auto}',
       '.rf-lr-hist button{display:block;width:100%;text-align:left;border:1px solid var(--border);border-radius:8px;background:var(--bg);padding:5px 8px;margin-top:4px;font-size:.74rem;cursor:pointer}',
       '.rf-lr-hist button:hover{border-color:var(--primary)}',
@@ -98,6 +102,7 @@
     }
 
     function safe(fn) { return function () { try { fn.apply(this, arguments); } catch (e) { /* 单点故障 */ } }; }
+    const livingDate = value => typeof formatTaskDate==='function' ? formatTaskDate(value,true) : String(value || '');
     function fmtNum(v) {
       if (v === null || v === undefined || v === '') return '—';
       const n = Number(v);
@@ -114,10 +119,11 @@
 
     /* ---- 面板骨架（静态文案节点集中持有，语言切换时重填） ---- */
     const heading = el('h3', { text: T('活体综述') });
-    const hint = el('p', { class: 'hint', style: 'margin:2px 0 8px', text: T('Living Review imports now use protected Import review. Export or select the original source file there, review metadata and candidates, then activate resolved records. Saved history is retained; analysis is run separately.') });
 
     /* 检索式管理 */
-    const recCaption = el('b', { class: 'sub', text: T('检索式管理') });
+    const listStatus = el('p',{class:'hint', role:'status',text:T('加载中…')});
+    const retryList = el('button',{type:'button',class:'btn b-out',text:T('重试'),hidden:true});
+    retryList.addEventListener('click',safe(refreshLists));
     const recEmpty = el('p', { class: 'hint', text: T('尚未保存检索式。') });
     const recBox = el('div', {});
     const strategyBtn = el('button', { type: 'button', class: 'btn b-out sm',
@@ -141,7 +147,7 @@
     const queryInput = el('textarea', { class: 'input', rows: '3', 'aria-label': T('检索式'),
       placeholder: T('粘贴数据库检索式（如 PubMed 检索框中的完整检索式）') });
     const dateInput = el('input', { class: 'input', type: 'date', 'aria-label': T('上次检索日期（可选）') });
-    const hitsInput = el('input', { class: 'input', type: 'number', min: '0', 'aria-label': T('上次命中数（可选）') });
+    const hitsInput = el('input', { class: 'input', type: 'number', min: '0', max:'1000000000', step:'1', 'aria-label': T('上次命中数（可选）') });
     const saveBtn = el('button', { class: 'btn b-inc', type: 'button', text: T('保存检索式') });
     saveDetails.lastElementChild.append(
       el('div', { class: 'rf-lr-form' },
@@ -149,7 +155,7 @@
         el('label', {}, el('span', { text: T('数据库') }), dbSel),
         el('label', {}, el('span', { text: T('上次检索日期') }), dateInput),
         el('label', {}, el('span', { text: T('上次命中数') }), hitsInput),
-        el('label', {}, el('span', { text: ' ' }), saveBtn)));
+        el('div', {style:'align-self:end'}, saveBtn)));
 
     /* 手动导入更新 */
     const importCaption = el('b', { class: 'sub', text: T('手动导入更新（离线）') });
@@ -160,7 +166,7 @@
     const msrInput = el('input', { class: 'input', placeholder: T('指标代码（如 MD、OR）'), 'aria-label': T('指标代码') });
     const importBtn = el('button', { class: 'btn b-inc', type: 'button', text: T('Open import review') });
     const importHint = el('p', { class: 'hint', style: 'margin:4px 0 0', text: T('Living Review imports now use protected Import review. Export or select the original source file there, review metadata and candidates, then activate resolved records. Saved history is retained; analysis is run separately.') });
-    const importForm = el('div', { class: 'rf-lr-form' },
+    const importForm = el('div', { class: 'rf-lr-form rf-lr-entry' },
       el('label', {}, el('span', { text: T('增量文献文件') }), fileInput),
       el('label', {}, el('span', { text: T('比较组') }), cmpInput),
       el('label', {}, el('span', { text: T('结局') }), outInput),
@@ -190,19 +196,16 @@
       style: 'max-width:110px', 'aria-label': T('检查间隔（天）') });
     const checkBtn = el('button', { class: 'btn b-out', type: 'button', text: T('立即检查更新（PubMed）') });
     const autoNote = el('p', { class: 'hint', style: 'margin:4px 0 0', text: T('仅访问 PubMed 官方接口（eutils.ncbi.nlm.nih.gov），且仅在手动检查或会话内自动检查时发起。') });
-    const autoImportNote = el('p', { class: 'hint', style: 'margin:4px 0 0', text: T('Living Review imports now use protected Import review. Export or select the original source file there, review metadata and candidates, then activate resolved records. Saved history is retained; analysis is run separately.') });
     autoDetails.lastElementChild.append(
       autoLabel,
       el('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px' },
         el('label', { style: 'font-size:.78rem' }, el('span', { text: T('检查间隔（天）') }), intervalInput),
         checkBtn),
-      autoNote,
-      autoImportNote);
+      autoNote);
 
     const statusLine = el('p', { class: 'rf-lr-status hint', role: 'status' });
     const panel = el('section', { class: 'card rf-living', id: 'rfLivingReviewPanel', 'aria-label': T('活体综述') },
-      heading, hint,
-      recCaption, strategyBtn, recBox, recEmpty, noEric, readonly, saveDetails,
+      heading, listStatus, retryList, strategyBtn, recBox, recEmpty, noEric, readonly, saveDetails,
       importCaption, importForm,
       reportCaption, reportEmpty, reportBox, histDetails,
       autoDetails, statusLine);
@@ -300,8 +303,8 @@
         const output = el('div', { role: 'status', class: isEric ? 'rf-lr-eric-output' : '' });
         const head = el('div', { class: 'head' },
           el('span', { class: 'chip', text: T(DB_LABELS[db] || db) }),
-          !isEric && rec.last_run_date ? el('span', { class: 'chip', text: T('上次检索：{0}', String(rec.last_run_date)) }) : null,
-          rec.total_hits_last != null ? el('span', { class: 'chip', text: T('命中 {0}', String(rec.total_hits_last)) }) : null);
+          !isEric && rec.last_run_date ? el('span', { class: 'chip', text: T('上次检索：{0}', livingDate(rec.last_run_date)) }) : null,
+          rec.total_hits_last != null ? el('span', { class: 'chip', text: rec.total_hits_last === 0 ? T('上次命中数为 0 或未记录') : T('命中 {0}', String(rec.total_hits_last)) }) : null);
         const url = String(rec.url || '');
         if (db === 'pubmed' && /^https:\/\//.test(url)) {
           head.append(el('a', { class: 'btn b-out', href: url, target: '_blank', rel: 'noopener noreferrer',
@@ -346,12 +349,13 @@
         if (typeof api !== 'function' || typeof taskApi !== 'function') return;
         if (!guardTask() || !canManage) return;
         const query = queryInput.value.trim();
-        if (!query) { statusLine.textContent = T('请先填写检索式。'); return; }
+        if (!query) { statusLine.textContent = T('请先填写检索式。'); queryInput.focus?.(); return; }
+        if (hitsInput.reportValidity?.() === false || (dbSel.value !== 'eric' && dateInput.reportValidity?.() === false)) return;
         const body = {
           database: dbSel.value || 'pubmed',
           query_string: query,
           last_run_date: dbSel.value === 'eric' ? '' : dateInput.value || '',
-          total_hits_last: Number(hitsInput.value) || 0,
+          total_hits_last: Number(hitsInput.value),
         };
         ticket = ++version;
         saveBtn.disabled = true;
@@ -410,16 +414,16 @@
         when: entry.when || '',
         source: entry.source || source || '',
         label: entry.label || label || '',
-        n_new: nNew == null ? 0 : nNew,
+        n_new: nNew,
         n_screen: d.al_prioritized ? d.al_prioritized.length : null,
         fetched: d.fetched != null ? d.fetched : (entry.fetched != null ? entry.fetched : null),
         pending_new: (d.pending_new != null ? d.pending_new : entry.pending_new) || 0,
         already_present: (d.already_present != null ? d.already_present
           : (entry.duplicates_removed || 0)),
-        duplicates_removed: d.duplicates_removed != null ? d.duplicates_removed : (entry.duplicates_removed || 0),
+        duplicates_removed: d.duplicates_removed ?? entry.duplicates_removed,
         al_available: d.al_available != null ? d.al_available : entry.al_available,
         al_note: d.al_note || '',
-        conclusion_changed: !!(d.conclusion_changed != null ? d.conclusion_changed : entry.conclusion_changed),
+        conclusion_changed: d.conclusion_changed ?? entry.conclusion_changed,
         meta_before: d.meta_before || entry.meta_before || null,
         meta_after: d.meta_after || entry.meta_after || null,
         change_report: d.change_report || entry.change_report || '',
@@ -448,14 +452,14 @@
       reportEmpty.hidden = true; reportBox.hidden = false;
 
       const head = el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;align-items:center' },
-        el('b', { style: 'font-size:.85rem', text: e.when ? T('更新时间：{0}', e.when) : T('本次更新') }));
+        el('b', { style: 'font-size:.85rem', text: e.when ? T('更新时间：{0}', livingDate(e.when)) : T('本次更新') }));
       if (e.source) head.append(el('span', { class: 'chip', text: sourceLabel(e.source) }));
       if (e.label) head.append(el('span', { class: 'chip', translate: 'no', text: e.label }));
       reportBox.append(head);
 
       const stats = el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px' },
-        el('span', { class: 'chip', text: T('新增 {0} 篇', String(e.n_new)) }),
-        el('span', { class: 'chip', text: T('去重移除 {0} 篇', String(e.duplicates_removed)) }),
+        el('span', { class: 'chip', text: T('新增 {0} 篇', String(e.n_new ?? '—')) }),
+        el('span', { class: 'chip', text: T('去重移除 {0} 篇', String(e.duplicates_removed ?? '—')) }),
         // PubMed 拉取口径（r8 评审 medium）：拉回条数 / 待审条数 / 库内已存在条数
         // 各自独立显示，不再把「已存在」算成「新增」。
         e.pending_new ? el('span', { class: 'chip', text: T('导入待审 {0} 篇', String(e.pending_new)) }) : null,
@@ -495,7 +499,10 @@
         reportBox.append(el('p', { class: 'hint', style: 'margin:6px 0 0', text: T('本次更新未重算合并结果（未提供完整结局层或研究数不足）。') }));
       }
 
-      reportBox.append(el('p', { style: 'margin:8px 0 0' },
+      if (typeof e.conclusion_changed === 'boolean' && before && after &&
+          Number.isFinite(before.ci_low) && Number.isFinite(before.ci_high) &&
+          Number.isFinite(after.ci_low) && Number.isFinite(after.ci_high))
+        reportBox.append(el('p', { style: 'margin:8px 0 0' },
         el('span', { class: 'rf-lr-flip ' + (e.conclusion_changed ? 'rf-lr-flip-yes' : 'rf-lr-flip-no'),
           text: e.conclusion_changed ? T('⚠ 结论已翻转（CI 跨 null 状态变化）') : T('结论未翻转') })));
       const changeReport = messageText(e.change_report_key, e.change_report_params) || e.change_report;
@@ -515,8 +522,8 @@
         if (!entry || typeof entry !== 'object') continue;
         const row = el('button', { type: 'button' });
         row.append(el('span', { class: 'chip', text: sourceLabel(entry.source) }), el('span', { translate: 'no',
-          text: [entry.when,
-            T('新增 {0}', String(entry.n_new == null ? 0 : entry.n_new)),
+          title:entry.when || '', text: [entry.when && livingDate(entry.when),
+            T('新增 {0}', String(entry.n_new ?? '—')),
             entry.conclusion_changed ? T('结论已翻转') : ''].filter(Boolean).join(' · ') }));
         row.addEventListener('click', safe(() => {
           viewEntry = normalizeEntry(entry, entry.source, entry.label);
@@ -532,12 +539,15 @@
       try {
         if (!S.task || typeof api !== 'function' || typeof taskApi !== 'function') return;
         ticket = ++version;
+        listStatus.hidden=false; listStatus.textContent=T('加载中…'); retryList.hidden=true;
+        recEmpty.hidden = reportEmpty.hidden = noEric.hidden = readonly.hidden = true;
         const [recRes, histRes, strategies] = await Promise.all([
           api(taskApi() + '/living-review/search-records'),
           api(taskApi() + '/living-review/history'),
           api(taskApi() + '/search-strategy/strategies'),
         ]);
         if (ticket !== version) return;
+        listStatus.hidden = true;
         records = (recRes && recRes.search_records) || [];
         canManage = (strategies.can_manage ?? WorkflowControls.settings()?.can_manage) === true;
         saveBtn.disabled = !canManage;
@@ -548,11 +558,14 @@
         history = (histRes && histRes.history) || [];
         renderRecords();
         renderHistory();
-        if (!viewEntry && history.length) {
-          viewEntry = normalizeEntry(history[0], history[0].source, history[0].label);
-          renderEntry();
-        }
-      } catch (e) { if (ticket === version) statusLine.textContent = e.message; }
+        if (!viewEntry && history.length) viewEntry = normalizeEntry(history[0], history[0].source, history[0].label);
+        renderEntry();
+      } catch (e) {
+        if (ticket !== version) return;
+        listStatus.hidden = false;
+        listStatus.textContent = T('载入失败：') + (e.message || '');
+        retryList.hidden = false;
+      }
     }
 
     /* ---- 自动监控（显式开关；后端只写设置；自动检查由本页会话内定时器实现） ---- */
@@ -750,8 +763,7 @@
     function refreshLang() {
       try {
         heading.textContent = T('活体综述');
-        hint.textContent = T('Living Review imports now use protected Import review. Export or select the original source file there, review metadata and candidates, then activate resolved records. Saved history is retained; analysis is run separately.');
-        recCaption.textContent = T('检索式管理');
+        retryList.textContent = T('重试');
         strategyBtn.textContent = T('search_strategy.entry');
         noEric.textContent = T('living_review.eric_source_required');
         readonly.textContent = T('search_strategy.readonly');
@@ -776,7 +788,6 @@
         intervalInput.setAttribute('aria-label', T('检查间隔（天）'));
         checkBtn.textContent = T('立即检查更新（PubMed）');
         autoNote.textContent = T('仅访问 PubMed 官方接口（eutils.ncbi.nlm.nih.gov），且仅在手动检查或会话内自动检查时发起。');
-        autoImportNote.textContent = T('Living Review imports now use protected Import review. Export or select the original source file there, review metadata and candidates, then activate resolved records. Saved history is retained; analysis is run separately.');
         panel.setAttribute('aria-label', T('活体综述'));
         renderRecords();
         renderEntry();
@@ -799,7 +810,8 @@
       ericPreviews.clear();
       ericProgress.clear();
       renderRecords(); renderHistory(); renderEntry();
-      recEmpty.hidden = false;
+      recEmpty.hidden = reportEmpty.hidden = noEric.hidden = readonly.hidden = retryList.hidden = true;
+      listStatus.hidden = false; listStatus.textContent = T('加载中…');
       histDetails.hidden = true;
       autoCheck.checked = false;
       intervalInput.value = '30';
@@ -814,5 +826,6 @@
     renderRecords();
     renderHistory();
     renderEntry();
+    recEmpty.hidden = reportEmpty.hidden = noEric.hidden = readonly.hidden = true;
   } catch (e) { /* 单点故障：模块初始化失败不影响主应用与 /api/health */ }
 })();

@@ -46,7 +46,7 @@
 
   function dateLabel(value) {
     const date = new Date(value || NaN);
-    return Number.isNaN(date.getTime()) ? null : date.toLocaleString(RFLang.get());
+    return Number.isNaN(date.getTime()) ? null : (typeof formatTaskDate==='function'?formatTaskDate(value,true):date.toLocaleString(RFLang.get()));
   }
 
   function modelLabel(analysis) {

@@ -576,3 +576,45 @@
 @media(max-width:520px){
   .rf-export-page .rf-export-tool-actions{grid-template-columns:minmax(0,1fr)}
 }
+
+/* Hash text is a literal identifier, separate from the file and its actions. */
+.rf-import-page .import-history-batch li>span{flex:1 1 16rem;min-width:0;overflow-wrap:anywhere}
+.rf-import-page .import-history-batch .rf-source-hash{flex:1 0 100%;min-width:0;max-width:100%;margin:0;border:0;padding:0}
+.rf-import-page .rf-source-hash summary{min-height:32px;font-size:13px;display:flex;align-items:center;cursor:pointer}
+.rf-import-page .rf-source-hash code{display:block;overflow-wrap:anywhere;white-space:normal;user-select:all;font:13px/1.6 ui-monospace,Consolas,monospace}
+.rf-import-page .rf-source-hash summary::before{content:"";width:7px;height:7px;margin-inline:3px 9px;border-inline-end:1.5px solid;border-block-end:1.5px solid;transform:rotate(-45deg)}
+.rf-import-page .rf-source-hash:not([open]) summary:dir(rtl)::before{transform:rotate(45deg)}
+.rf-import-page .rf-source-hash[open] summary::before{transform:rotate(45deg)}
+#appMain .rf-export-page .heading{margin-block-end:14px}
+#appMain .rf-export-page .heading h2{margin:0;font-size:1.4rem}
+#appMain .rf-export-page .tabs{margin:10px 0 16px}
+#appMain .rf-export-page .tabs button{white-space:normal;line-height:1.45;overflow-wrap:anywhere}
+#appMain .rf-export-page .cards{gap:0;border-block:1px solid var(--border);background:var(--surface)}
+#appMain .rf-export-page .cards>.card:not([hidden]){
+ display:grid;grid-template-columns:minmax(0,1fr) minmax(12rem,37%);gap:6px 16px;
+ border:0;border-radius:0;padding:16px 16px 4px;margin:0;box-shadow:none;background:transparent;overflow:visible;
+}
+#appMain .rf-export-page .cards>.card:not([hidden])~.card:not([hidden]){border-block-start:1px solid var(--border)}
+#appMain .rf-export-page .card-head{padding:0;gap:0;min-width:0}
+#appMain .rf-export-page .card-title{margin:0;font-size:1rem;font-weight:600}
+#appMain .rf-export-page :is(.card-copy p,.panel-heading,.tip p,.detail-body p,.card summary,.rf-tags-export){font-size:13px;line-height:1.55}
+#appMain .rf-export-page .cards .card-actions{display:flex;flex-direction:column-reverse;align-items:flex-end;justify-content:center;gap:6px;padding:0;min-width:0;margin:0}
+#appMain .rf-export-page :is(.action-wrap,.rf-tags-export){max-width:100%;min-width:0;order:0}
+#appMain .rf-export-page .cards details{grid-column:1/-1;border:0;padding:0;margin:0}
+#appMain .rf-export-page .cards summary{min-height:34px;padding:4px 0;justify-content:start;gap:6px;white-space:normal}
+#appMain .rf-export-page .detail-body{padding:0 0 14px}
+#appMain .rf-export-page .export-button{max-width:100%;min-width:0;min-height:38px;white-space:normal;overflow-wrap:anywhere;text-align:center;line-height:1.45}
+#appMain .rf-export-page .aside{background:none;padding:0;border:0;box-shadow:none}
+#appMain .rf-export-page .aside .tip{padding:10px 0}
+#appMain .rf-export-page .rf-export-tools{margin-top:10px;box-shadow:none;padding:12px 16px;border-radius:6px}
+@media (max-width:1020px){
+  #appMain .rf-export-page .layout{grid-template-columns:minmax(0,1fr)}
+  #appMain .rf-export-page .aside{position:static;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:0 20px}
+  #appMain .rf-export-page .aside h2{grid-column:1/-1}
+}
+@media (max-width:650px){
+  #appMain .rf-export-page .cards>.card:not([hidden]){grid-template-columns:minmax(0,1fr);padding:14px 12px 7px}
+  #appMain .rf-export-page .cards .card-actions{align-items:stretch;margin-top:4px}
+  #appMain .rf-export-page .cards .card-actions .action-wrap{align-items:stretch}
+  #appMain .rf-export-page .cards :is(.export-button,summary){min-height:44px}
+}

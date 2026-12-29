@@ -251,3 +251,26 @@ test('GRADE coverage has a registered translation and both counts in all locales
     assert.match(translation, /\{1\}/);
   }
 });
+
+test('GRADE labels distinguish an untouched outcome, an unsaved preview and a saved assessment', async () => {
+  const env = makeEnv();
+  env.emit('analysis-loaded');
+  await settle();
+  const badge = () => env.row().querySelector('.rf-gq').textContent;
+  const label = () => env.row().querySelector('.rf-grade-level').textContent;
+  assert.equal(badge(), '尚未评估');
+  env.click('自动建议');
+  await settle();
+  assert.equal(label(), '预览（未保存）');
+  assert.equal(badge(), '中');
+  env.click('保存评估');
+  await settle();
+  assert.equal(label(), '最终质量');
+  assert.equal(badge(), '中');
+  env.row().querySelector('.rf-grade-note').emit('input');
+  assert.equal(label(), '预览（未保存）');
+  const restored = makeEnv([{...combo, initial_design:'rct', final_quality:'moderate',downgrades:{rob:'serious'}}]);
+  restored.emit('analysis-loaded');
+  await settle();
+  assert.equal(restored.row().querySelector('.rf-gq').textContent, '中');
+});

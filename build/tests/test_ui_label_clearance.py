@@ -74,11 +74,11 @@ class TermListTitleTests(unittest.TestCase):
     def test_cache_tokens_follow_the_touched_files(self) -> None:
         html = read("index.html")
         for token in ("workspace_shell.css?v=20261206-who-name-wrap",
-                      "analysis_workbench.css?v=20261217-chart-scope",
-                      "mobile_concept.css?v=20261229-icon-alignment",
+                      "analysis_workbench.css?v=20261229-compact-nav",
+                      "mobile_concept.css?v=20261229-help-layout",
                       "mobile_motion.css?v=20261206-task-context-tap",
-                      "import_export_workspace.js?v=20261228-import-header2",
-                      "import_export_workspace.css?v=20261229-icon-alignment",
+                      "import_export_workspace.js?v=20261229-actions",
+                      "import_export_workspace.css?v=20261229-actions",
                       "keyword-layout.js?v=20261228-reading-zh"):
             self.assertIn(token, html, token)
 

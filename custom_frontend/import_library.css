@@ -8,7 +8,7 @@
 .rf-import-library-status{margin:10px 13px;overflow-wrap:anywhere}
 .rf-import-library .rf-import-retry,.rf-import-library>button,.rf-import-records>button{margin:8px 12px}
 .rf-import-source-list,.rf-import-record-list{list-style:none;margin:0;padding:0}
-.rf-import-source-list{max-height:42vh;overflow:auto;overscroll-behavior:contain}
+.rf-import-source-list{max-height:42vh;overflow:auto}
 .rf-import-source-list:has(.rf-import-withdraw){--source-action-width:36px}
 .rf-import-source-row{display:grid;grid-template-columns:minmax(0,1fr) var(--source-action-width,auto);align-items:center;min-width:0;padding-inline-end:5px}
 .rf-import-source-row+.rf-import-source-row{border-top:1px solid var(--border)}
@@ -17,7 +17,7 @@
 .rf-import-source-row>.rf-import-source-button{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:center;gap:8px;width:100%;min-width:0;padding-block:10px;padding-inline:13px 8px;border:0;background:transparent;color:var(--ink);font:inherit;text-align:start;cursor:pointer}
 .rf-import-source-row>.rf-import-source-button[aria-pressed=true]{color:var(--primary-dark)}
 .rf-import-source-list .rf-import-source-row>button:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
-.rf-import-source-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.83rem;line-height:1.4;font-weight:600;text-align:start}
+.rf-import-source-name{min-width:0;white-space:normal;overflow-wrap:anywhere;font-size:.83rem;line-height:1.4;font-weight:600;text-align:start}
 .rf-import-source-name small,.rf-import-record-list small{display:block;color:var(--muted);font-size:.7rem;font-weight:400}
 .rf-import-source-name small{margin-top:3px;color:color-mix(in srgb,var(--muted) 78%,var(--ink));font-size:.73rem;white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .rf-import-source-count{text-align:end;font-size:.8rem;font-weight:600;font-variant-numeric:tabular-nums}
@@ -29,8 +29,11 @@
 .rf-import-duplicate-counts{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 8px;margin:0;font-size:.78rem}
 .rf-import-duplicate-counts dd{margin:0;font-variant-numeric:tabular-nums;color:var(--muted)}
 .rf-import-record-heading .hint{margin:1px 0 0}
-.rf-import-record-heading>div{min-width:0}
-.rf-import-record-list{max-height:52vh;overflow:auto;overscroll-behavior:contain}
+.rf-import-record-heading>div{min-width:0;overflow-wrap:anywhere}
+.rf-import-record-heading>button{flex-shrink:0;max-width:46%;white-space:normal;overflow-wrap:anywhere}
+.rf-import-source-list,.rf-import-record-list{scrollbar-gutter:stable;scrollbar-width:thin}
+.rf-import-record-list strong{line-height:1.5}
+.rf-import-record-list{max-height:clamp(15rem,100dvh - 21rem,70dvh);overflow:auto}
 .rf-import-record-list li{display:grid;grid-template-columns:minmax(0,1fr) minmax(76px,auto);gap:0 10px;padding:8px 13px;overflow-wrap:anywhere}
 .rf-import-record-list li+li{border-top:1px solid var(--border)}
 .rf-import-record-list strong{font-size:.83rem}

@@ -52,8 +52,6 @@
         // Labels remain separate so language refresh cannot erase the arrow.
         labels.delete(b);b.textContent='';b.append(node('span','',info.label),arrow);shortcuts.append(b);
       }
-      const metrics=add(node('div','rf-mobile-metrics'),overview,shortcuts);
-      for(const key of ['Active records','Awaiting import review']){const box=node('div');box.append(node('b'),node('span','',key));metrics.append(box);}
       add(button('Review new imports',()=>go('import'),'btn b-out rf-mobile-full'),overview,shortcuts);
       const steps=q('.steps',overview);if(steps){const heading=steps.previousElementSibling,d=disclosure(steps,'Features at a glance');if(heading?.tagName==='H3'){move(heading,d);mobileClass(heading,'rf-mobile-repeated-heading');}overview.append(d);}
     }
@@ -62,11 +60,12 @@
       const progress=add(node('div','rf-mobile-task-progress'),current,q('button',current));const bar=node('div','rf-mobile-progress');bar.append(node('i'));progress.append(bar,node('p','hint'));
     }
     const progress=q('.rf-mobile-task-progress',current);
-    if(progress){const width=q('#barScreen')?.style.width||'0%';if(progress.firstChild.firstChild.style.width!==width)progress.firstChild.firstChild.style.width=width;
-      const text=q('#capScreen')?.textContent||'';if(progress.lastChild.textContent!==text)progress.lastChild.textContent=text;}
-    const metrics=q('.rf-mobile-metrics',overview);
-    if(metrics){const total=q('#capScreen')?.textContent.match(/\d+\s*\/\s*(\d+)/)?.[1]||'—',pending=q('#wf-pending-imports'),count=pending?.hidden?'0':q('p[translate=no]',pending)?.textContent||'—';
-      for(const [n,text] of [[metrics.children[0].firstChild,total],[metrics.children[1].firstChild,count]])if(n.textContent!==text)n.textContent=text;}
+    if(progress){
+      const width=q('#barScreen')?.style.width,text=q('#capScreen')?.textContent||'';
+      progress.firstChild.hidden=!width||!/[0-9]/.test(text);
+      if(width&&progress.firstChild.firstChild.style.width!==width)progress.firstChild.firstChild.style.width=width;
+      if(progress.lastChild.textContent!==text)progress.lastChild.textContent=text;
+    }
     const save=q('.wf-settings-save',host);
     if(save&&!q(':scope>.rf-mobile-settings-footer',host)){const d=add(node('section','rf-mobile-settings-footer'),host);d.append(node('h3','','Save current task workflow settings'));
       const hint=save.previousElementSibling;if(hint?.matches('p.hint'))move(hint,d);move(save,d);}
@@ -267,10 +266,9 @@
   }
   function help(){
     const host=page('help');for(const a of qa('.help-card',host))disclosure(a,()=>a.querySelector('h3')?.textContent||T('帮助'),'rf-mobile-help-topic');
-    disclosure(q('.help-contents',host),'Find a topic');
     let search=q('.rf-mobile-help-search',host);
     if(!search){search=add(node('input','input rf-mobile-help-search'),host,q('.help-layout',host));search.type='search';
-      search.addEventListener('input',()=>{const text=search.value.trim().toLocaleLowerCase();for(const topic of qa('.rf-mobile-help-topic',host))topic.hidden=!topic.textContent.toLocaleLowerCase().includes(text);});}
+      search.addEventListener('input',()=>{if(search.closest('.rf-mobile-search'))return;const text=search.value.trim().toLocaleLowerCase();for(const topic of qa('.rf-mobile-help-topic',host))topic.hidden=!topic.textContent.toLocaleLowerCase().includes(text);});}
     if(!search.closest('.rf-mobile-search')){search.placeholder=tr('Find a topic');search.setAttribute('aria-label',tr('Find a topic'));}
   }
   function compose(){

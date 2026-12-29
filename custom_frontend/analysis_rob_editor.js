@@ -150,6 +150,7 @@
         el('p',{text:T('robEditor.source')}),literal('p',[row.source_key,row.source_locator].filter(Boolean).join(' · ')));area.append(article);}
   }
   function loaded(rows,dta) {
+    const judgement = typeof anRobJudgementLabel==='function' ? anRobJudgementLabel : T;
     bind();items=Array.isArray(rows)?rows:[];
     if(remembered)fill(remembered);else baseline=capture();
     pick.replaceChildren(el('option',{value:'',text:T('robEditor.new')}));records.replaceChildren();
@@ -157,8 +158,8 @@
       const label=[row.study_id,row.comparison,row.outcome,row.timepoint,row.framework,row.reviewer].filter(Boolean).join(' · ');
       if(row.reviewer===S.user?.username)pick.append(el('option',{value:keyOf(row),translate:'no',text:label}));
       const card=el('details',{class:'rf-plain-disclosure'},el('summary',{translate:'no',text:label}));
-      card.append(el('p',{text:T('robEditor.overall')+': '+T(row.overall)}),literal('p',row.overall_rationale));
-      for(const [name,domain] of Object.entries(row.domains||{}))card.append(el('b',{text:T(name)+' · '+T(domain.judgement)}),literal('p',domain.rationale));
+      card.append(el('p',{text:T('robEditor.overall')+': '+judgement(row.overall)}),literal('p',row.overall_rationale));
+      for(const [name,domain] of Object.entries(row.domains||{}))card.append(el('b',{text:T(name)+' · '+judgement(domain.judgement)}),literal('p',domain.rationale));
       card.append(el('p',{text:T('robEditor.source')}),literal('p',[row.source_key,row.source_locator].filter(Boolean).join(' · ')));
       if(row.reviewer===S.user?.username){const edit=el('button',{class:'btn b-out',type:'button',text:T('robEditor.edit')});edit.addEventListener('click',()=>choose(row));card.append(edit);}
       records.append(card);

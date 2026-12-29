@@ -257,12 +257,13 @@
        option for everything of the current scope that is no longer waiting. */
     if ('decided' in counts) counts.decided = counts.all - counts.pending;
     for (const option of view.filter.options) {
-      option.textContent = T(labels[option.value] ?? option.value) + (!remote || result ? ' · ' + counts[option.value] : '');
+      option.textContent = T(labels[option.value] ?? option.value) + (view.ready && (!remote || result) ? ' · ' + counts[option.value] : '');
     }
     const total = result?.total_scope ?? view.rows.length;
     const matched = result?.total_matched ?? matches.length;
     view.conditions.summarize(matched,total,view.ready,view.search,view.filter,labels,view.source.sourceName(),
-      remote && !result ? (view.queryError ? 'workspace.query_failed' : '正在载入文献队列…') : null);
+      view.queueFailed ? 'workspace.query_failed' :
+        remote && !result ? (view.queryError ? 'workspace.query_failed' : '正在载入文献队列…') : null);
     view.retry.hidden = !view.queryError || !remote || !view.open;
     if (view.clearList) view.clearList.hidden = !view.ready ||
       !(view.conditions.active() || term || view.filter.value !== 'all');
@@ -309,7 +310,8 @@
     });
     view.list.replaceChildren(...rows);
     view.empty.hidden = !!rows.length || view.retry.hidden === false;
-    view.empty.textContent = T(view.ready && (!remote || result) ? '无匹配记录' : '正在载入文献队列…');
+    view.empty.textContent = T(view.queueFailed ? 'workspace.query_failed' :
+      view.ready && (!remote || result) ? '无匹配记录' : '正在载入文献队列…');
     view.pager.hidden = pages <= 1;
     view.pageText.textContent = (view.page + 1) + ' / ' + pages;
     view.prev.disabled = remote ? !result?.previous_cursor : view.page <= 0;
@@ -905,7 +907,7 @@
     setOpen(view, wide.matches && stage !== 'arbitration');
   }
 
-  function sync(stage) {
+  function sync(stage, queuePhase) {
     const view = views.get(stage);
     if (!view) return;
     const {source} = view;
@@ -923,6 +925,7 @@
     }
     const wasReady = view.ready;
     view.ready = source.ready();
+    if (view.ready || scopeChanged || queuePhase) view.queueFailed = !view.ready && queuePhase === 'failed';
     view.active = source.current();
     view.rows = source.items().map(({article,state}) => ({article, ...RFReadingFilters.metadata(article), state}));
     /* A page whose lists the server filters gets its facet values from the

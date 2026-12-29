@@ -260,6 +260,7 @@
     const layout = layoutSelect.value, language = figureLanguage();
     const active = () => ticket === figureRequest && current === view;
     figureOpen.hidden = figureOpenHint.hidden = true;
+    figureNote.setAttribute('aria-busy','true');
     figureNote.textContent = T('正在载入流程图…');
     try {
       const response = await api(taskApi() + '/figures/prisma-flow?' +
@@ -270,10 +271,17 @@
       figureNote.textContent = [T('流程图预览'), layoutName(), FIGURE_LANGUAGES[language],
         window.RFPrismaSnapshots.exportContext()].join(' · ');
       figurePreview.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+      if (figurePreview.decode) await figurePreview.decode();
+      if (!active()) return;
       figurePreview.alt = figureNote.textContent;
       figureOpen.hidden = figureOpenHint.hidden = false;
     } catch (error) {
-      if (active()) figureNote.textContent = errorText(error);
+      if (active()) {
+        figureNote.textContent = errorText(error);
+        figureNote.append(' ', button('重试', () => showFigure()));
+      }
+    } finally {
+      if (active()) figureNote.removeAttribute('aria-busy');
     }
   }
   const refreshFigure = () => { syncFigureHints(); if (view) void showFigure(); };

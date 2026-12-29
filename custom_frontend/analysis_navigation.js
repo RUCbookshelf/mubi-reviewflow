@@ -127,7 +127,7 @@
     }
     catalogSections.push(section);catalog.append(section);
   }
-  const catalogEmpty=h('div',{class:'an-catalog-empty',hidden:true},h('h4',{text:T('未找到匹配的方法')}),h('p',{text:T('请选择一种方法继续；已有输入和结果会保留。')}));catalog.append(catalogEmpty);
+  const catalogEmpty=h('div',{class:'an-catalog-empty',hidden:true},h('h4',{text:T('未找到匹配的方法')}));catalog.append(catalogEmpty);
   workspace.prepend(catalog);
 
   /* F17（随版缓解）：fragment/entryMode 类工具的落地卡顶部常驻上下文条——当前
@@ -190,6 +190,10 @@
       input.before(label);label.append(input);
     }
   }
+  // The original inputs (including their listeners) are shared by entry and pooling.
+  const binaryArms=$id('anBinaryArms');
+  const binaryHome=document.createComment('anBinaryArms');
+  binaryArms.before(binaryHome);
   const provenanceUses={
     anSingleGroupPanel:{location:true},anBinaryPoolPanel:{location:true},
     anJumpDose:{location:true},anJumpIpd:{direction:true},anJumpNetwork:{}
@@ -220,9 +224,8 @@
   stale.querySelector('span').textContent=T('设置已更新，以下仍为上次运行结果。');
   const previous=$id('anPreviousSynthesis'); previous.className='an-previous-result';
   const errorHost=h('div',{id:'anRunError',class:'an-error-message',role:'alert',hidden:true});
-  const empty=h('div',{id:'anEmptyResult',class:'an-empty-result'},h('div',{class:'an-empty-rule','aria-hidden':'true'}),
-    h('h4',{text:T('等待运行')}),h('p',{text:T('先确认分析范围和模型，再运行合并分析。')}),
-    h('p',{class:'hint',text:T('结果将显示合并效应、区间和森林图。此处不会生成示例数据。')}));
+  const empty=h('div',{id:'anEmptyResult',class:'an-empty-result'},
+    h('h4',{text:T('等待运行')}),h('p',{text:T('先确认分析范围和模型，再运行合并分析。')}));
   const figureHeader=h('div',{class:'an-figure-header'},h('h4',{text:T('森林图')}));
   const appearanceButton=button('anEditAppearance','显示设置','btn an-quiet-button');figureHeader.append(appearanceButton);
   const figure=h('section',{id:'anResultFigure',class:'an-result-figure',hidden:true},figureHeader,$id('anForest'));
@@ -315,7 +318,19 @@
   sensitivitySection.querySelector('.row').append(audit);
   sensitivitySection.querySelectorAll('.row > .hint').forEach(n=>n.remove());
 
+  const editCumulative=button('anCumulativeModel','编辑模型','btn b-out');
+  const cumulativeSetting=h('div',{class:'row an-cumulative-setting',hidden:true},
+    h('span',{id:'anCumulativeModelValue'}),editCumulative);
+  $id('anAdvancedMethod').closest('.row').before(cumulativeSetting);
+  let backToCumulative=false;
+  editCumulative.addEventListener('click',()=>{
+    navigateRoute(registry.routeFor(registry.tool('pooled-effect')));
+    backToCumulative=true;
+    openEditor('model');
+  });
   function updateConfig() {
+    const selected=$id('anModel');
+    $id('anCumulativeModelValue').textContent=T('合并模型')+' · '+(selected.value?selected.selectedOptions[0]?.textContent:T('选择合并模型'));
     for(const [id,out] of [['anMeasure','anConfigMeasure'],['anModel','anConfigModel'],['anCiMethod','anConfigCi']]) {
       const input=$id(id);$id(out).textContent=input.value?input.selectedOptions[0]?.textContent || input.value:'—';
     }
@@ -350,6 +365,14 @@
   function closeEditor(discard=false,restoreFocus=true) {
     if(discard)state.draft=null;
     state.editing=false;settings.hidden=true;shell.classList.remove('editing');refreshLayout();
+    if(backToCumulative){
+      backToCumulative=false;
+      if(restoreFocus && state.editor==='model' && state.tool?.id==='pooled-effect'){
+        navigateRoute(registry.routeFor(registry.tool('cumulative')),{restoreScroll:true});
+        editCumulative.focus({preventScroll:true});
+        return;
+      }
+    }
     if(restoreFocus)$id(state.editor==='appearance'?'anEditAppearance':'anEditModel').focus({preventScroll:true});
   }
   $id('anEditModel').addEventListener('click',()=>openEditor('model'));
@@ -464,6 +487,7 @@
       finally{switchingAdvanced=false;}
     }
     advancedMethod.hidden=allowed.length===1;
+    cumulativeSetting.hidden=desired!=='cumulative';
     if(lastAdvancedMode!==tool.id){
       $id('anAdvancedResult').textContent=advancedResults.get(tool.id)||'';
       if(lastAdvancedDimension.has(tool.id))$id('anAdvancedDimension').value=lastAdvancedDimension.get(tool.id);
@@ -473,6 +497,107 @@
     const intro=$id('anExploratoryPanel').querySelector(':scope>p.hint');
     if(intro){intro.textContent=T(registry.group(tool.group).description);}
   }
+  // Keep the original result node, including the exact audit string and lifecycle.
+  // Only a complete response with a recognized shape gets a reading view.
+  function bindResultTable(output) {
+    const view=h('div',{class:'an-readable-result','aria-live':'polite'});
+    const details=h('details',{class:'an-support-details an-raw-record',hidden:true},
+      h('summary',{text:T('查看原始计算记录')}));
+    output.before(view,details);
+    const fmt=v=>Number.isFinite(v)?v.toPrecision(4):'—';
+    const interval=(lo,hi)=>fmt(lo)+' — '+fmt(hi);
+    function summarizeAnalysisOutput() {
+      view.replaceChildren();
+      details.hidden=true;
+      details.open=false;
+      if (output.parentNode===details) details.after(output);
+      const raw=output.textContent.trim();
+      const isDose=output.id==='anDoseResult', isSummary=output.id==='anSummaryResult';
+      const start=isDose?raw.indexOf('{'):0;
+      if (start<0 || raw[start]!=='{') return;
+      const end=raw.lastIndexOf('\n}');
+      if(end<0)return;
+      let data;
+      try {data=JSON.parse(raw.slice(start,end+2));} catch {return;}
+      const foot=raw.slice(end+2).trim();
+      let headers, rows, info='', caption;
+      const notes=[];
+      const stats=row=>[row.n_studies,row.measure,fmt(row.pooled),interval(row.ci_low,row.ci_high)];
+      const columns=[T('纳入研究'),T('效应指标'),T('合并效应'),T('95% 置信区间')];
+      if(isSummary) {
+        const dims=data.dimensions;
+        caption=Array.isArray(dims) ? dims.join(' × ') : [data.dimension,data.unit].filter(Boolean).join(' · ');
+        const pct=data.percentages;
+        if(data.kind==='numeric') {
+          headers=['n',T('均值'),T('样本标准差'),T('中位数'),'min','max'];
+          rows=[[data.n,fmt(data.mean),fmt(data.sd_sample),fmt(data.median),data.minimum,data.maximum]];
+        } else if(data.counts && Array.isArray(dims) && dims.length===2) {
+          // Sparse cross-tabs only contain observed combinations.
+          headers=[...dims,'n'];
+          rows=Object.entries(data.counts).flatMap(([a,values])=>
+            Object.entries(values).map(([b,n])=>[a,b,n]));
+        } else if(data.counts) {
+          headers=[data.dimension,'n',...(pct?['%']:[])];
+          rows=Object.entries(data.counts).map(([name,n])=>[name,n,...(pct?[fmt(pct[name])]:[])]);
+        }
+        if(data.n_studies!=null)info=T('{0} 项研究',String(data.n_studies));
+        const flagged=[...new Set([...(data.missing_studies||[]),...(data.conflicting_studies||[])])];
+        if(flagged.length) notes.push([T('缺失或有冲突的研究'),flagged]);
+        if(data.excluded_studies?.length) notes.push([T('未计入的研究'),data.excluded_studies]);
+      } else if(isDose && Array.isArray(data.study_slopes)) {
+        caption=[RFAnalysisLocale.term(data.method),data.dose_unit].filter(Boolean).join(' · ');
+        const scale=RFAnalysisLocale.term(data.effect_scale);
+        headers=[T('研究'),scale,'SE'];
+        rows=data.study_slopes.map(row=>[row.study_id,fmt(row.estimate),fmt(row.se)]);
+        info=T('合并斜率')+' = '+fmt(data.pooled_slope)+' · '+columns[3]+' '+interval(data.ci_low,data.ci_high)+' · τ² = '+fmt(data.tau2);
+        if(data.unreadable_studies?.length)notes.push([T('未计入的研究'),data.unreadable_studies]);
+      } else if(output===looRaw && Array.isArray(data.results) && data.results.every(row=>row?.excluded_study!=null&&'pooled' in row)){
+        headers=[T('剔除的研究'), ...columns];
+        rows=data.results.map(row=>[row.excluded_study,...stats(row)]);
+      }else if(data.subgroups && typeof data.subgroups==='object'){
+        headers=[T('研究特征'), ...columns];
+        rows=Object.entries(data.subgroups).map(([name,row])=>[name,...stats(row)]);
+        info='Q (between) = '+fmt(data.q_between)+' · df = '+(data.df_between??'—')+' · p = '+fmt(data.p_interaction);
+      }else if(Array.isArray(data.steps)&&data.steps.every(r=>r&&'through_year' in r)){
+        headers=[T('截至年份'),columns[0],columns[2],columns[3]];
+        rows=data.steps.map(r=>[r.through_year,r.n_studies,fmt(r.pooled),interval(r.ci_low,r.ci_high)]);
+      }else if(Array.isArray(data.points)&&'egger_intercept' in data){
+        headers=[T('研究'),T('效应量估计值')+' ('+RFAnalysisLocale.term(data.effect_scale)+')','SE'];
+        rows=data.points.map(r=>[r.study_id,fmt(r.effect),fmt(r.se)]);
+        info=T('Egger 截距')+' = '+fmt(data.egger_intercept)+' · p = '+fmt(data.egger_p);
+      }else if('slope' in data && Array.isArray(data.slope_ci)){
+        headers=[columns[0], 'β₀','β₁','SE (β₁)', columns[3]+' (β₁)','p'];
+        rows=[[data.n_studies,fmt(data.intercept),fmt(data.slope),fmt(data.slope_se),interval(...data.slope_ci),fmt(data.p)]];
+        info=RFAnalysisLocale.term(data.effect_scale);
+      }
+      if(!rows?.length)return;
+      if(!caption)caption=output===looRaw?T('留一法分析'):advancedMethod.selectedOptions[0]?.textContent;
+      const table=h('table',{},h('caption',{text:caption}),
+        h('thead',{},h('tr',{},...headers.map(text=>h('th',{scope:'col',text})))),
+        h('tbody',{},...rows.map(row=>h('tr',{},...row.map((value,i)=>h(i?'td':'th',{
+          ...(i?{}:{scope:'row'}),dir:'auto',translate:'no',text:String(value??'—')
+        }))))));
+      if(info)view.append(h('p',{dir:'auto',text:info}));
+      view.append(h('div',{class:'an-result-scroll',role:'region','aria-label':caption,tabindex:'0'},table));
+      for(const [label,items] of notes) {
+        view.append(h('details',{class:'an-support-details'},
+          h('summary',{text:label+' ('+items.length+')'}),
+          h('p',{translate:'no',dir:'auto',text:items.map(item=>typeof item==='string'?item:JSON.stringify(item)).join(', ')})));
+      }
+      const warnings=[data.warning,...(Array.isArray(data.warnings)?data.warnings:[])];
+      for(const warning of new Set(warnings.filter(Boolean))) {
+        view.append(h('p',{class:'an-warning'},RFAnalysisLocale.message(warning)));
+      }
+      if(isDose)for(const source of data.method_sources||[])view.append(h('p',{class:'hint',translate:'no',text:source}));
+      if(foot)view.append(h('p',{class:'hint',text:foot}));
+      details.append(output);details.hidden=false;
+    }
+    new MutationObserver(summarizeAnalysisOutput).observe(output,{childList:true,characterData:true,subtree:true});
+  }
+  bindResultTable($id('anSummaryResult'));
+  bindResultTable($id('anDoseResult'));
+  bindResultTable(looRaw);
+  bindResultTable($id('anAdvancedResult'));
   // Invalidation from actual data/model/input changes must also clear the navigation cache.
   document.addEventListener('reviewflow:analysis-computed-invalidated',()=>{if(!switchingAdvanced)advancedResults.clear();});
   // Shared advanced controls retain distinct result text across navigation. Switching methods
@@ -482,6 +607,7 @@
   }).observe($id('anAdvancedResult'),{childList:true,characterData:true,subtree:true});
   function renderTool(tool,options={}){
     savePosition();resetFragments();
+    if(binaryArms.parentElement!==binaryHome.parentElement)binaryHome.after(binaryArms);
     state.catalog=false;state.catalogGroup=null;state.tool=tool;state.view=tool.view;
     state.lastByGroup[tool.group]=tool.id;catalog.hidden=true;
     for(const card of cards){const selected=card.id===tool.view||(card===effects&&(tool.view==='entry'||tool.view==='synthesis'))||(tool.view==='anIntervalsPanel'&&intervalCards.has(card.id));
@@ -518,6 +644,10 @@
       if(heading)heading.after(entryProvenance);else card.prepend(entryProvenance);
       entryProvenance.classList.remove('an-view-hidden');
       for(const node of entryProvenance.querySelectorAll('.an-view-hidden'))node.classList.remove('an-view-hidden');
+      if(card.id==='anBinaryPoolPanel'){
+        entryProvenance.after(binaryArms);
+        binaryArms.classList.remove('an-view-hidden','an-entry-alt-hidden');
+      }
       if(!provenanceUse.location)hideFragment($id('anSourceLocator').parentElement);
       if(!provenanceUse.direction)hideFragment($id('anEffectDirection').parentElement);
       hideFragment($id('anAppendEffect').closest('label'));
@@ -533,6 +663,12 @@
         const shared=child=>child.matches?.('[data-an-fragment-shared~="'+tool.fragment+'"]')
           || !!child.querySelector?.('[data-an-fragment-shared~="'+tool.fragment+'"]');
         for(const child of card.children)if(child!==heading&&child!==landingContext&&child!==fragment&&!child.contains(fragment)&&!shared(child))hideFragment(child);
+        if(tool.fragment==='anPetersPanel'){
+          const kind=$id('anSingleKind');
+          for(const control of kind.closest('.row').children) {
+            if(control!==kind&&!control.contains(kind))hideFragment(control);
+          }
+        }
         fragment.open=true;fragment.classList.add('an-fragment-primary');fragmentNodes.push(fragment);
       }
     }
@@ -627,14 +763,17 @@
     allButton.setAttribute('aria-label',T('全部方法')+' · '+T('共 {0} 个方法入口',registry.offered(registry.tools).length));
     allButton.setAttribute('aria-pressed',String(state.catalog&&!state.catalogGroup));
     allButton.classList.toggle('is-current',state.catalog&&!state.catalogGroup);
-    noMatch.textContent=T('未找到匹配的方法');noMatch.hidden=found>0;
+    noMatch.textContent=T('未找到匹配的方法');noMatch.hidden=state.catalog||found>0;
+    search.hidden=state.catalog;
+    nav.classList.toggle('an-filtering',!!term&&!state.catalog);
     navTitle.textContent=T('分析目录');search.placeholder=search.ariaLabel=T('查找分析方法');
     if(state.catalog)refreshCatalog();
   }
   function refreshCatalog(){
     const group=registry.group(state.catalogGroup),term=search.value.trim().toLocaleLowerCase();
     catalogTitle.textContent=T(group?.label||'全部分析方法');
-    catalogDescription.textContent=T(group?.description||'只显示方法入口，不展开表单，也不运行分析。');
+    catalogDescription.hidden=!group;
+    catalogDescription.textContent=group?T(group.description):'';
     catalogSearch.value=search.value;catalogSearch.placeholder=catalogSearch.ariaLabel=T('查找分析方法');
     clearSearch.textContent=T('清空搜索');clearSearch.hidden=!term;
     let count=0;
@@ -670,7 +809,7 @@
   search.addEventListener('input',refreshNavigation);
   catalogSearch.addEventListener('input',()=>{search.value=catalogSearch.value;refreshNavigation();});
   clearSearch.addEventListener('click',()=>{search.value=catalogSearch.value='';refreshNavigation();catalogSearch.focus();});
-  directoryToggle.addEventListener('click',()=>{const active=layout.classList.toggle('an-directory-open');directoryToggle.setAttribute('aria-expanded',String(active));if(active)search.focus();});
+  directoryToggle.addEventListener('click',()=>{const active=layout.classList.toggle('an-directory-open');directoryToggle.setAttribute('aria-expanded',String(active));if(active)(state.catalog?allButton:search).focus();});
   entryMode.addEventListener('change',syncEntryMode);
   page.addEventListener('click',event=>{const link=event.target.closest('a[href^="#an"]');if(link&&!nav.contains(link)&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey){event.preventDefault();reveal(link.hash.slice(1));}},true);
   document.addEventListener('reviewflow:analysis-reveal',event=>reveal(event.detail));
@@ -755,7 +894,8 @@
       $id(id).textContent=T(saved?'导出 '+format+' 报告':'重新计算并导出 '+format);
     }
     exportNote.textContent=T(saved?'analysis.reproduction.saved_export':'报告会按已应用的设置重新计算。');
-    empty.hidden=hasCurrent||!!state.snapshot;
+    empty.hidden=state.status!=='empty'||!!state.snapshot;
+    errorHost.hidden=state.status!=='error';
     figure.hidden=!hasCurrent;
     stale.hidden=!state.snapshot||hasCurrent;
     previous.hidden=!state.snapshot||hasCurrent;

@@ -44,7 +44,7 @@
  body.rf-mobile-app-preview #appMain .rf-mobile-document-actions{grid-template-columns:44px minmax(0,1fr) 44px}
  body.rf-mobile-app-preview #ftQueueToggle,body.rf-mobile-app-preview #cbPrev{grid-column:1;grid-row:1}
  body.rf-mobile-app-preview #cbPrev{font-size:22px!important}
- body.rf-mobile-app-preview #appMain .rf-fulltext-reader .rf-mobile-document-actions{grid-template-columns:minmax(100px,auto) minmax(0,1fr)}
+ body.rf-mobile-app-preview #appMain .rf-fulltext-reader .rf-mobile-document-actions{grid-template-columns:repeat(2,minmax(0,1fr))}
  body.rf-mobile-app-preview #appMain .rf-fulltext-reader .rf-mobile-document-status{position:static;margin:0;left:auto;right:auto;min-height:30px;justify-content:flex-start;padding:0 4px}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status{position:absolute;top:0;left:50px;right:125px;min-height:44px;margin:0;justify-content:center;pointer-events:none}
  body.rf-mobile-app-preview #appMain .rf-mobile-document-status .chip{padding:0;font-size:12px;background:transparent;white-space:nowrap}
@@ -128,7 +128,6 @@
  body.rf-mobile-app-preview #appMain #wf-current-task>h3,body.rf-mobile-app-preview #appMain #wf-current-task>.btn:nth-of-type(n+2){display:none!important}
  body.rf-mobile-app-preview #appMain #wf-current-task>p{font-size:19px;line-height:1.45}
  body.rf-mobile-app-preview #appMain #wf-current-task{padding:16px;gap:7px;margin-bottom:12px}
- body.rf-mobile-app-preview #appMain .rf-mobile-metrics{margin:10px 0}
  body.rf-mobile-app-preview #appMain #wf-panel-overview>.rf-mobile-full{display:none}
  body.rf-mobile-app-preview .rf-pilot-dialog{inset:0!important;width:100%!important;height:100dvh!important;max-height:none!important;max-width:none!important;border:0;border-radius:0!important;margin:0!important;padding:16px!important;box-sizing:border-box}
  body.rf-mobile-app-preview .rf-pilot-dialog .rf-pilot-header{position:sticky;top:-16px;background:var(--surface);padding:12px 0;z-index:3}

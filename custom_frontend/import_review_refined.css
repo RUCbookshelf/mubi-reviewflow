@@ -42,10 +42,27 @@
 #wf-import-review .card-actions{display:flex;flex-wrap:wrap;margin-top:auto;padding:12px 18px;min-height:66px;border-top:1px solid var(--border);gap:8px}
 #wf-import-review .card-actions button{font-size:.8rem;min-width:0}
 #wf-import-review .compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-#wf-import-review .record{padding:13px}
+#wf-import-review .record{min-width:0;overflow-wrap:anywhere;padding:0;border:0;background:transparent;border-radius:0}
+#wf-import-review .compare{gap:18px}
+#wf-import-review .compare .record:has(input:checked){background:transparent;border-color:transparent}
+#wf-import-review .compare .record>label{min-height:34px;padding:5px 8px;border-radius:5px;line-height:1.5;background:var(--bg);color:var(--ink)}
+#wf-import-review .compare .record>label:has(input:checked){background:var(--primary-light);color:var(--primary-dark)}
+#wf-import-review .compare .record>label input{flex-shrink:0}
+#wf-import-review .record pre{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+#wf-import-review .history-batch{cursor:pointer;margin:0;border:0;border-radius:0;border-block-end:1px solid var(--border);padding:12px;overflow-wrap:anywhere}
+#wf-import-review .history-batch:hover,#wf-import-review .history-batch:focus-within{background:var(--primary-light)}
+#wf-import-review .history-batch p{font-size:13px;margin:5px 0}
+#wf-import-review .queue-item{border-radius:5px;border:0;border-block-end:1px solid var(--border);text-align:start;overflow-wrap:anywhere}
+#wf-import-review .queue-item.active{background:var(--primary-light);box-shadow:none}
+#wf-import-review :is(.card-body,.queue){scrollbar-gutter:stable;scrollbar-width:thin}
+#wf-import-review :is(.queue-item,.tab):focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+#wf-import-review .card-actions .later{margin-inline-start:auto;margin-inline-end:0}
+#wf-import-review .main-panel>.card{box-shadow:none}
+#wf-import-review .card-body>.hint{line-height:1.55;font-size:13px}
+#wf-import-review .card-head h3{overflow-wrap:anywhere}
 #wf-import-review .record h3{font-size:.85rem;line-height:1.5}
-#wf-import-review .record dl{font-size:.75rem;gap:5px 10px}
-#wf-import-review .result-help{font-size:.75rem;padding:6px 18px}
+#wf-import-review .record dl{grid-template-columns:minmax(4em,26%) minmax(0,1fr);font-size:13px;gap:5px 10px}
+#wf-import-review .result-help{font-size:13px;padding:6px 18px}
 #wf-import-review .result-help[hidden]{display:none}
 #wf-import-review .footer-bar{border:0;padding:10px 0;margin-top:12px;border-top:1px solid var(--border);background:none}
 #wf-import-review .footer-bar button{margin-left:auto;min-height:36px;font-size:.8rem}
@@ -78,7 +95,11 @@
  #wf-import-review .card-actions{position:sticky;bottom:0;z-index:2;background:var(--surface);margin:0;min-height:0;padding:10px;gap:5px}
  #wf-import-review .card-actions button{flex:1;min-width:90px;font-size:.7rem;min-height:36px}
  #wf-import-review .compare{grid-template-columns:1fr;gap:7px}
- #wf-import-review .record{padding:10px}
+ #wf-import-review .compare .record+.record{border-block-start:1px solid var(--border);padding-block-start:12px}
+ #wf-import-review .main-panel>.card .card-actions{bottom:var(--rfma-nav,0px)}
+ #wf-import-review .main-panel>.card .card-actions button{font-size:13px;min-height:44px;white-space:normal;overflow-wrap:anywhere}
+ #wf-import-review .compact-tools :is(button,.rf-import-ai-menu>summary){font-size:13px;line-height:1.4}
+ #wf-import-review .compact-tools button:not(.undo){flex:1 1 auto}
 }
 
 /* Override shared disclosure spacing for this compact source dropdown only. */
@@ -156,8 +177,8 @@
 #wf-import-review .rf-batch-evidence{margin-block-start:8px}
 #wf-import-review .rf-batch-sources{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px;margin-block-start:10px}
 #wf-import-review .rf-batch-sources>div{border-block-start:1px solid var(--border);padding-block-start:8px}
-#wf-import-review .rf-batch-diff,#wf-import-review .rf-batch-caution{padding-inline-start:9px;border-inline-start:3px solid #c18726}
-#wf-import-review .rf-batch-fill{padding-inline-start:9px;border-inline-start:3px solid #168267}
+#wf-import-review .rf-batch-diff,#wf-import-review .rf-batch-caution{font-weight:600;color:var(--ink)}
+#wf-import-review .rf-batch-caution{padding:6px 10px;background:var(--sand,var(--bg));border-radius:5px}
 @media(max-width:600px){
   #wf-import-review dialog[data-ai-batch]{padding:12px;max-block-size:96dvh;width:calc(100vw - 12px)}
   #wf-import-review .rf-batch-card{padding:10px}
@@ -193,3 +214,17 @@
 #wf-import-review .rf-import-ai-outside label{display:flex;align-items:flex-start;gap:8px;padding:6px 0}
 #wf-import-review .rf-import-ai-outside{border-top:1px solid var(--border);margin-top:12px}
 #wf-import-review .rf-import-key-form [role="status"]{min-height:1.5em;overflow-wrap:anywhere}
+
+/* Keep counts and their units together when narrow screens require a second row. */
+#wf-import-review .tabs .tab{white-space:normal;overflow-wrap:anywhere;line-height:1.4;flex-wrap:wrap;align-content:center;min-height:42px}
+#wf-import-review .tabs .count-unit{white-space:nowrap}
+@media (max-width:1040px){
+  #wf-import-review .tabs{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #wf-import-review .tabs .tab{font-size:13px;padding:5px 2px}
+  #wf-import-review .tabs .count{font-size:12px}
+  #wf-import-review .tabs .indicator{display:none}
+  #wf-import-review .tabs .tab[aria-selected=true]{background:var(--primary-light);box-shadow:inset 0 -2px var(--primary)}
+}
+@media (max-width:365px){
+  #wf-import-review .tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

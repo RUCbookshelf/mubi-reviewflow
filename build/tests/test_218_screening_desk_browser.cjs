@@ -534,7 +534,9 @@ async function screeningDesk() {
     await pdf.setContent('<h1>Language learning and recall</h1><p>Synthetic full text for review.</p><p style="break-before:page">Outcomes</p>');
     const data = await pdf.pdf({format:'A4',margin:{left:'30px',top:'30px'}});
     await pdf.close();
-    await checked('/upload',()=>at('#pdfFile').setInputFiles({name:'practice.pdf',mimeType:'application/pdf',buffer:data}));
+    const [picker] = await Promise.all([page.waitForEvent('filechooser'),click('#pdfUploadBtn')]);
+    assert.equal(await picker.element().getAttribute('id'),'pdfFile');
+    await checked('/upload',()=>picker.setFiles({name:'practice.pdf',mimeType:'application/pdf',buffer:data}));
     await visible('#pdfViewerEl .page[data-page-number="1"] canvas');
     const stage = await box('#pdfStage');
     assert.ok(stage.height>350,'the PDF has room to read');

@@ -87,14 +87,18 @@ function readerScene(name) {
   const responses = [];
   const rendered = [];
   const refreshes = [];
-  const stage = { showDocument: async blob => rendered.push(blob) };
+  const stage = { close() {}, showDocument: async blob => rendered.push(blob) };
   const refresh = async () => refreshes.push('highlights');
   const context = {
     S: { taskVersion: 1, task: { task_id: 'A' }, screener: 'alice', cbQueue: [article], cbIdx: 0 },
     AUTH_TOKEN: 'token-A', ftPdfOpenVersion: 0, benchPdfOpenVersion: 0,
     curFt: () => article, taskApi: () => '/api/tasks/A', scrQ: () => '', T: value => value,
     $: id => {
-      if (!elements.has(id)) elements.set(id, { hidden: false, style: {}, textContent: '' });
+      if (!elements.has(id)) elements.set(id, {
+        hidden:false,id:id.slice(1),style:{},textContent:'',dataset:{},append(node){this.action=node;},
+        removeAttribute(name){if(name==='data-error')delete this.dataset.error;},
+        parentElement:{dataset:{},style:{}}
+      });
       return elements.get(id);
     },
     api: () => {
@@ -102,9 +106,10 @@ function readerScene(name) {
       responses.push(response);
       return response.promise;
     },
-    loadPdfLibs: async () => ({}), FtPdf: stage, CbPdf: stage,
+    el: (tag,attrs) => attrs, runtimeMode:'server', loadPdfLibs: async () => ({}), FtPdf: stage, CbPdf: stage,
     loadHighlights: refresh, loadBenchHighlights: refresh,
   };
+  vm.runInNewContext(html.slice(html.indexOf('function setPdfPane('),html.indexOf('async function openFtPdf(')),context);
   const start = html.indexOf(`async function ${name}(`);
   const end = html.indexOf('\n}', start) + 2;
   vm.runInNewContext(`${html.slice(start, end)}\nthis.openReader = ${name};`, context);
@@ -112,6 +117,23 @@ function readerScene(name) {
 }
 
 for (const [reader, status] of [['openFtPdf', '#pdfEmptyText'], ['openBenchPdf', '#cbPdfEmptyText']]) {
+  test(reader + ' distinguishes empty, unavailable, forbidden and retry states', async () => {
+    for (const [statusCode,code,expected] of [[404,'fulltext_not_uploaded','missing'],[404,null,'error'],[403,null,'denied'],[500,null,'error']]) {
+      const scene=readerScene(reader), opened=scene.open(), label=scene.elements.get(status);
+      assert.equal(label.parentElement.dataset.state,'loading');
+      scene.responses[0].reject(Object.assign(Error('Read failed'),{status:statusCode,code}));
+      await opened;
+      assert.equal(label.parentElement.dataset.state,expected);
+      assert.equal(Boolean(label.action),expected!=='denied');
+      if (expected!=='denied') {
+        const retried=label.action.onclick();
+        assert.equal(label.parentElement.dataset.state,'loading');
+        scene.responses[1].resolve('replacement'); await retried;
+        assert.equal(label.parentElement.dataset.state,'ready');
+        assert.deepEqual(scene.rendered,['replacement']);
+      }
+    }
+  });
   test(`${reader} ignores late successes and failures for the current key`, async () => {
     for (const rejects of [false, true]) {
       const scene = readerScene(reader);

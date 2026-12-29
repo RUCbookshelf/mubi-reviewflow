@@ -217,7 +217,15 @@ test('entering a task navigates before its progress request finishes', async () 
   const context = {
     S:{tasks:[task], task:{task_id:'previous'}},
     $: selector => selector === '#hubGrid' ? {append:card => cards.push(card)} : {checked:false},
-    el: (tag, attrs, ...children) => ({tag, attrs, children}),
+    el: (tag, attrs, ...children) => ({
+      tag, attrs, children, dataset:{},
+      addEventListener(name,action) { this[name+'Handler']=action; },
+      querySelector(selector) {
+        assert.equal(selector,'.row > button');
+        return this.children.find(n=>n?.attrs?.class==='row').children[0];
+      }
+    }),
+    window:{getSelection:()=>({isCollapsed:true})},
     T: text => text,
     formatTaskDate: () => '',
     pickTask: async (id, options) => {
@@ -239,6 +247,17 @@ test('entering a task navigates before its progress request finishes', async () 
   vm.runInNewContext(html.slice(start, end), context);
   context.renderHub();
   const enter = cards[0].children.at(-1).children[0];
+  let opens=0;
+  enter.click=()=>{opens++;};
+  const rowClick=insideButton=>cards[0].clickHandler({target:{closest:()=>insideButton}});
+  rowClick(true);
+  assert.equal(opens,0,'secondary controls keep their own actions');
+  context.window.getSelection=()=>({isCollapsed:false});
+  rowClick(false);
+  assert.equal(opens,0,'selecting text leaves the task alone');
+  context.window.getSelection=()=>({isCollapsed:true});
+  rowClick(false);
+  assert.equal(opens,1,'the rest of the card forwards to the real entry button');
   const clicked = enter.attrs.onclick();
   try {
     await settle();

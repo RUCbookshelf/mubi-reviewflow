@@ -919,10 +919,10 @@ class TestVersionTokenBump(unittest.TestCase):
     # 令牌再 bump 到 20261214-library-compaction-import-hold。
     # 2026-12-20：阿语导入说明随界面语言更新，导入脚本版本同步到 20261220-live-version-2。
     ASSETS = {
-        "analysis_grade.js": "20261228-reading-zh",
+        "analysis_grade.js": "20261229-grade-status",
         "protocol_designer.js": "20261228-reading-zh",
-        "evidence_mapper.js": "20261128-merge",
-        "import_export_workspace.js": "20261228-import-header2",
+        "evidence_mapper.js": "20261229-maplegend",
+        "import_export_workspace.js": "20261229-actions",
         "analysis_network_pscores.js": "20261030-r8fl5",
         "analysis_network_ranks.js": "20261030-r8fl5",
         "analysis_subgroup_random.js": "20261030-r8fl5",

@@ -194,7 +194,8 @@
       const csv=btn(tx('import'),importDialog,'upload','btn');
       csv.id='rf-hub-import';csv.disabled=session.busy||pending;
       if(stage)stage.disabled=session.busy||pending;
-      tools.replaceChildren(stage,span('','ah-divider'),sourceButton);
+      tools.replaceChildren(stage);
+      if(role?.online||uploads.has(session.stage))tools.append(span('','ah-divider'),sourceButton);
       if(role?.judge)tools.append(csv);
     }
     function paint(stage){
@@ -260,8 +261,13 @@
       const left=block('stack',stats,role?.judge?conflicts(rs):teamTable(s));
       const note=local()&&data()?.status!=='completed'?block('notice',icon('info'),span(tx('temporary'))):null;
       if(!n&&!role?.online&&!local()){
-        surface.replaceChildren(block('panel ah-empty',head(tx('import')),span(tx('uploadHint')),
-          btn(tx('selectFiles'),importDialog,'upload','primary')));
+        // In an empty offline stage the file picker is the only way to begin.
+        const pick=tools.querySelector('#rf-hub-import');
+        if(pick){
+          pick.className='ah-primary';
+          pick.querySelector('span').textContent=tx('selectFiles');
+        }
+        surface.replaceChildren(block('panel ah-empty',head(tx('import')),span(tx('uploadHint')),pick));
         return;
       }
       surface.replaceChildren(...(session.error?[block('notice',span(report(session.error)))]:[]),...(note?[note]:[]),block('grid',left,block('stack',ratio,metrics)));

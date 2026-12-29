@@ -254,6 +254,14 @@ const user='u4browser@r10.test',password='R10U4-browser-2026!',taskName='r10-u4-
    };
   });
   assert.equal(info.title,'新手路径');
+  const priorViewport=p.viewportSize();
+  for(const width of [1366,660,390]) {
+    await p.setViewportSize({width,height:850});
+    assert.equal(await p.locator('#anCatalogSearch:visible, #anMethodSearch:visible').count(),1,
+      'one available method search at '+width+' px');
+    assert.ok(await path.evaluate(node=>node.scrollWidth<=node.clientWidth+1),'beginner links fit '+width+' px');
+  }
+  if(priorViewport)await p.setViewportSize(priorViewport);
   assert.match(info.intro,/数据/, '说明文字必须讲清三步顺序');
   assert.equal(info.steps.length,3,'新手路径必须恰好三步');
   const targets=info.steps.map(step=>decodeURIComponent(step.hash));

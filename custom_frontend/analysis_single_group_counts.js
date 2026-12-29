@@ -49,6 +49,11 @@ function updateKind() {
   $('#anSingleTotal').style.display = kind === 'proportion' ? '' : 'none';
   $('#anSingleTime').style.display = rate ? '' : 'none';
   $('#anSingleUnit').style.display = rate ? '' : 'none';
+  for (const id of ['anSingleTotal','anSingleTime','anSingleUnit']) {
+    const input = $('#'+id);
+    const field = input.closest?.('.rf-field');
+    if (field) field.hidden = input.style.display === 'none';
+  }
   render();
 }
 $('#anSingleKind').addEventListener('change', updateKind);

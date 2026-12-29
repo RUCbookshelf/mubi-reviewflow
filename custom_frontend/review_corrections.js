@@ -562,7 +562,7 @@
             const date = new Date(entry.created_at);
             const names = (entry.files || []).map(file => file.filename).filter(Boolean).join(', ');
             replacement.append(option(entry.batch_id, [names || entry.batch_id,
-              Number.isNaN(date.getTime()) ? '' : date.toLocaleString(RFLang.get())].filter(Boolean).join(' · ')));
+              Number.isNaN(date.getTime()) ? '' : (typeof formatTaskDate==='function'?formatTaskDate(date,true):date.toLocaleString(RFLang.get()))].filter(Boolean).join(' · ')));
           }
           replacementOffset = result.next_offset;
           loadReplacements.hidden = replacementOffset == null;
@@ -764,7 +764,7 @@
         const date = new Date(receipt.created_at);
         const title = el('h4', {text: label(receipt.kind) + ' · ' + label(receipt.status), tabindex: '-1'});
         detail.replaceChildren(title);
-        if (!Number.isNaN(date.getTime())) detail.append(note(date.toLocaleString(RFLang.get())));
+        if (!Number.isNaN(date.getTime())) detail.append(note((typeof formatTaskDate==='function'?formatTaskDate(date,true):date.toLocaleString(RFLang.get()))));
         if (receipt.operation_id) detail.append(note(receipt.operation_id));
         const counts = Object.entries(receipt.counts || {});
         detail.append(pairs(receipt.kind === 'split_report' ? counts.filter(([, value]) => value) : counts));
@@ -842,7 +842,7 @@
           if (!page.items?.length && !after) list.append(note(t('no_operations')));
           for (const receipt of page.items || []) {
             const date = new Date(receipt.created_at);
-            const when = Number.isNaN(date.getTime()) ? '' : date.toLocaleString(RFLang.get());
+            const when = Number.isNaN(date.getTime()) ? '' : (typeof formatTaskDate==='function'?formatTaskDate(date,true):date.toLocaleString(RFLang.get()));
             list.append(button([label(receipt.kind), label(receipt.status), when].filter(Boolean).join(' · '), () => showReceipt(receipt)));
           }
         } catch (error) {

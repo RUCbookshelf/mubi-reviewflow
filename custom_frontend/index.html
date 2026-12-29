@@ -121,11 +121,9 @@ main{flex:1;display:flex;flex-direction:column;overflow:hidden}
 @media (prefers-reduced-motion:reduce){#rf-app-language-button,#rf-app-language-menu,#rf-app-language-menu button,#rf-language-button,#rf-language-menu,#rf-language-menu button{transition:none!important;animation:none!important}}
 .view{flex:1;overflow-y:auto;padding:26px 34px 64px;font-size:var(--fs-view);transition:font-size .2s ease}
 section.page{display:none}
-section.page.on{display:block;animation:pageIn .28s ease}
-@keyframes pageIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+section.page.on{display:block}
 .hint{font-size:.78rem;color:var(--muted);margin-bottom:14px}
-.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px 20px;margin-bottom:14px;transition:box-shadow .2s ease}
-.card:hover{box-shadow:var(--shadow)}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:18px 20px;margin-bottom:14px}
 .an-layout{display:grid;grid-template-columns:235px minmax(0,1fr);gap:20px;align-items:start}
 .an-jump{position:sticky;top:16px;max-height:calc(100vh - 36px);overflow:auto;padding:16px;background:var(--surface);border:1px solid var(--border);border-radius:14px}
 .an-jump strong{display:block;margin-bottom:12px}
@@ -189,7 +187,11 @@ section.page.on{display:block;animation:pageIn .28s ease}
 #anNntPanel .row>label{flex:1 1 210px;min-width:0}
 #anNntPanel .input{display:block;width:100%;margin-top:4px}
 #anNntPanel p{line-height:1.5;margin:12px 0}
-#anDtaPlot{max-width:620px;margin:16px auto}
+#anDtaPlot{max-width:620px;margin:16px auto;overflow:auto;overscroll-behavior-inline:contain;direction:ltr}
+#anDtaPlot:empty{display:none}
+#anDtaPlot:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+#anDtaPlot>svg{display:block;min-inline-size:37rem;max-inline-size:none}
+@media print {#anDtaPlot>svg{min-inline-size:0}}
 #anDtaHsrocPanel{scroll-margin-top:90px;overflow-wrap:anywhere}
 #anDtaHsrocPanel summary{font-weight:600;cursor:pointer}
 #anDtaHsrocPanel p{line-height:1.5;margin:12px 0}
@@ -240,9 +242,10 @@ section.page.on{display:block;animation:pageIn .28s ease}
 html:lang(ko) .page :is(p,.hint,.lbl){word-break:keep-all}
 .step span{display:block;font-size:.8rem;color:var(--muted);text-wrap:balance;word-break:normal;line-break:strict}
 .step .ic{display:block;margin:0 auto 4px;color:var(--primary);fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
-.hubgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
-.hubcard{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;transition:box-shadow .2s ease,transform .2s ease}
-.hubcard:hover{box-shadow:var(--shadow);transform:translateY(-2px)}
+.hubgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,310px),1fr));gap:14px}
+.hubcard{min-width:0;overflow-wrap:anywhere;padding:16px 0;border-block-start:1px solid var(--border)}
+.hubcard[data-open-task]{cursor:pointer}
+.hubcard[data-open-task]:hover h3{text-decoration:underline;text-underline-offset:3px}
 .hubcard h3{color:var(--primary-dark);font-size:1rem;margin-bottom:4px;word-break:normal;overflow-wrap:anywhere}
 .hubcard .meta{font-size:.75rem;color:var(--muted);margin-bottom:8px}
 .hubcard .archived-mark{color:var(--danger);font-size:.72rem}
@@ -431,7 +434,46 @@ body.fp-screen #scrBody .absbox{flex:1;min-height:96px;max-height:none;overflow:
 .pdfstage{border:1px solid var(--border);border-radius:14px;background:var(--bg);flex:1;min-width:0;min-height:0;position:relative;overflow:hidden}
 #pdfFrame{width:100%;height:100%;border:none;background:#525659}
 .pdfempty{position:absolute;inset:0;display:flex;flex-direction:column;gap:12px;align-items:center;justify-content:center;color:var(--muted);background:var(--bg);z-index:4}
-.pdfempty .big{font-size:2.2rem}
+.pdfempty .rf-file-symbol{width:32px;height:32px;flex:none;color:var(--muted)}
+.pdfempty{padding:16px;overflow:auto;justify-content:safe center;scrollbar-gutter:stable both-edges}
+.pdfempty [role=status]{text-align:center;max-width:54ch;line-height:1.65;font-size:.9375rem;overflow-wrap:anywhere}
+.pdfempty:not(:is([data-state="missing"],[data-state="error"])) > button{display:none}
+.rf-queue-loading{display:grid;align-content:start;padding:clamp(12px,2vw,28px);gap:12px}
+.rf-queue-loading::before,.rf-queue-loading::after,.pdfempty[data-state="loading"]::after{
+  content:"";pointer-events:none;background:var(--border);border-radius:3px;block-size:10px
+}
+.rf-queue-loading::before{inline-size:70%;block-size:1.25rem;box-shadow:0 30px var(--border);margin-bottom:30px}
+.rf-queue-loading::after{inline-size:92%;box-shadow:0 24px var(--border),0 48px var(--border),0 72px var(--border);margin:10px 0 74px}
+.pdfempty[data-state="loading"] .rf-file-symbol{display:none}
+.pdfempty[data-state="loading"]::before{
+  content:"";display:block;box-sizing:border-box;flex:none;width:min(82%,540px);height:clamp(62px,60%,470px);
+  background:var(--surface);border:1px solid var(--border);border-radius:4px;
+}
+.pdfempty[data-state="loading"]::after{
+  position:absolute;inset-inline-start:18%;top:28%;width:46%;
+  box-shadow:0 26px var(--border),0 60px var(--border),0 82px var(--border),0 104px var(--border);
+}
+:is(.pdfstage,.bench-pdf-stage){container-type:size;container-name:rf-pdf}
+@container rf-pdf (height < 320px) {
+  .pdfempty[data-state="loading"]::after{display:none}
+  .pdfempty[data-state="loading"]::before{height:54px}
+}
+.pdfempty[data-state="error"] .rf-file-symbol,.pdfempty[data-state="denied"] .rf-file-symbol{color:var(--danger)}
+.pdfempty[data-state="missing"] [role=status]{color:var(--ink)}
+#ftDocChip:empty{display:none}
+#appMain .rf-screening-desk #ftDocTitle{min-block-size:1.3em}
+@media(min-width:1000px){
+  /* Keep the queue error and retry in the form when the PDF and form are side by side. */
+  #appMain #cbPdfEmpty[data-state="queue-error"] #cbPdfEmptyText{display:none}
+}
+.page[data-p="bench"]:has(#cbPdfEmpty:is([data-state="empty"],[data-state="queue-error"])) #rfExtractPanel{display:none}
+#cbForms:has(>p:first-child + button){padding-block-end:12px}
+#cbForms:has(>p:first-child + button:last-child),#cbForms:has(>p:first-child + button + button:last-child){
+  display:flex;flex-flow:row wrap;align-items:flex-start;align-content:flex-start;gap:10px;
+}
+#cbForms>p:first-child:has(+button){flex-basis:100%;margin:14px 0 0;font-size:.9375rem;line-height:1.6;overflow-wrap:anywhere}
+.pdfempty [role=status] button{margin-block-start:4px}
+.pdfempty [role=status]:has(button){display:grid;justify-items:center;gap:8px}
 .pdfempty [data-error]{display:flex;flex-direction:column;gap:12px;align-items:center;padding-inline:16px;text-align:center;overflow-wrap:anywhere;max-width:100%}
 /* ---------- pdf.js 4.x 原生阅读器（复筛全文） ---------- */
 .pdfwrap[hidden]{display:none}
@@ -542,7 +584,12 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 
 /* ---------- 气泡提示（toast） ---------- */
 #toasts{position:fixed;top:64px;right:16px;z-index:2147483000;display:flex;flex-direction:column;gap:8px;pointer-events:none;max-width:min(380px,80vw)}
-.toast{pointer-events:auto;padding:10px 14px;border-radius:10px;font-size:.85rem;line-height:1.5;box-shadow:0 8px 22px rgba(0,0,0,.22);animation:tin .25s ease;background:var(--surface);border:1px solid var(--border);color:var(--ink)}
+.toast{pointer-events:auto;overflow-wrap:anywhere;padding:10px 14px;border-radius:7px;font-size:.85rem;line-height:1.5;box-shadow:0 3px 10px rgba(0,0,0,.12);animation:tin .25s ease;background:var(--surface);border:1px solid var(--border);color:var(--ink)}
+/* Text notifications must not steal clicks from the reader. Undo prompts are interactive. */
+.toast:not(:has(button,a,input,[role=button])){pointer-events:none}
+@media (max-width:999px){
+  body #toasts{top:auto;right:auto;inset-inline-end:12px;bottom:calc(var(--rfma-nav,0px) + max(var(--rfma-dock,0px),var(--rf-screen-dock-height,0px)) + 14px);max-width:min(26rem,100vw - 24px)}
+}
 .toast.t-inc{background:var(--primary);color:#fff;border-color:transparent}
 .toast.t-may{background:var(--accent);color:#1F2A37;border-color:transparent}
 .toast.t-exc{background:var(--danger);color:#fff;border-color:transparent}
@@ -623,11 +670,11 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   --primary:#9bdec6;--primary-dark:#cbf4e5;--accent:#d3ad77;
   --ink:#eff6f6;--muted:#a6bfc3;--border:#385561;--danger:#ffbfab;
   --page:#08151e;--surface:#19333d;--input:#102630;--soft:#24444d;
-  --ctl:#132a34e8;--panel-top:#1b3742f5;--panel-bottom:#122934f7;
+  --ctl:#132a34;--panel:#172f3b;
   --font-latin:'Rockwell','Rockwell Nova','Georgia',serif;
 }
 [data-theme=dark] #authScreen{
-  --panel-top:#132a35fa;--panel-bottom:#0e212dfa;--surface:#162d37;
+  --panel:#102632;--surface:#162d37;
   --input:#0c202b;--border:#34515e;--ctl:#10232ee8;--soft:#1c3844;
 }
 #authScreen button,#authScreen input{font:inherit}
@@ -639,13 +686,13 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 
 #authScreen .login-bg{
   position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;
-  background:radial-gradient(ellipse at 14% 40%,#153b48,transparent 47%),radial-gradient(ellipse at 84% 60%,#153f38,var(--page) 76%);
+  background:var(--page);
 }
 #authCitationAtlas{display:block;width:100%;height:100%}
 
 #authScreen .site-header{position:absolute;top:24px;left:32px;right:32px;z-index:8;display:flex;align-items:center;justify-content:flex-end;gap:14px}
 #authScreen .controls{display:flex;align-items:center;gap:7px}
-#authScreen .control{display:flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:8px 12px;border:1px solid var(--border);border-radius:11px;background:var(--ctl);color:var(--muted);font-size:12px;transition:background .16s,border-color .16s,color .16s}
+#authScreen .control{display:flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:8px 12px;border:1px solid var(--border);border-radius:7px;background:var(--ctl);color:var(--muted);font-size:12px;transition:background .16s,border-color .16s,color .16s}
 #authScreen .control:hover{color:var(--primary-dark);border-color:var(--primary);background:var(--surface)}
 #authScreen .control .icon{width:15px;height:15px}
 #rf-language{position:relative;flex-shrink:0}
@@ -657,21 +704,18 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 
 #authScreen .authcard{
   position:relative;z-index:5;flex:none;width:min(428px,100%);margin:auto;
-  padding:28px 32px 21px;border:1px solid var(--border);border-radius:19px;
-  background:linear-gradient(155deg,var(--panel-top),var(--panel-bottom));
-  box-shadow:0 24px 64px #020b15a0,inset 0 1px #e3ffff0f;
+  padding:28px 32px 21px;border:1px solid var(--border);border-radius:12px;
+  background:var(--panel);
 }
 #authScreen .auth-brand{display:flex;align-items:center;gap:15px;margin:0 0 22px;padding:0 0 19px;border-bottom:1px solid var(--border);color:var(--ink)}
 #authScreen .brand-mark{
-  display:grid;place-items:center;flex:none;width:57px;height:57px;border-radius:50%;
-  border:1px solid #608b87;background:radial-gradient(circle,#1e4046 56%,transparent 57%);color:var(--primary);
-  box-shadow:0 0 16px #75ddc01a;
+  display:grid;place-items:center;flex:none;width:32px;height:44px;color:var(--primary);
 }
 #authScreen .brand-symbol{width:26px;height:39px}
 #authScreen .brand-copy{min-width:0}
 #authScreen .auth-brand h1{margin:0;color:var(--ink);font:600 24px/1.25 var(--font-heading);display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px}
 #authScreen .brand-latin{font-family:var(--font-latin);font-size:26px;letter-spacing:-.9px;font-weight:700}
-#authScreen .sub{color:var(--muted);font-size:11px;margin:5px 0 0;line-height:1.45}
+#authScreen .sub{color:var(--muted);font-size:12px;margin:5px 0 0;line-height:1.45}
 
 #authScreen .auth-fields{min-width:0;margin:0;padding:0;border:0}
 #authScreen .field+.field{margin-top:14px}
@@ -715,7 +759,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   #authScreen #rf-language{position:static}
   #authScreen .control{min-height:44px;min-width:44px;padding:9px}
   #authScreen .control span{display:none}
-  #authScreen .authcard{padding:24px 24px 19px;border-radius:17px}
+  #authScreen .authcard{padding:24px 24px 19px}
   #authScreen .auth-brand{gap:12px;margin-bottom:18px;padding-bottom:16px}
   #authScreen .brand-mark{width:49px;height:49px}
   #authScreen .brand-symbol{width:23px;height:34px}
@@ -750,7 +794,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 #mergeFilesHint{min-width:0;overflow-wrap:anywhere}.slot>b{display:block;overflow-wrap:anywhere}
 
 /* Local data settings keep long Windows paths readable. */
-.local-storage-restart { margin:12px 0; padding:12px 14px; border-left:3px solid var(--primary); background:var(--primary-light); border-radius:6px; color:var(--ink); line-height:1.7; }
+.local-storage-restart { margin:12px 0; padding:12px 14px; background:var(--primary-light); border-radius:6px; color:var(--ink); line-height:1.7; }
 .local-storage-restart strong { display:block; margin-bottom:4px; }
 .local-storage-facts { margin:12px 0; }
 .local-storage-item { display:grid; grid-template-columns:120px minmax(0,1fr); gap:12px; margin:8px 0; align-items:baseline; }
@@ -791,18 +835,18 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 #importNotices button.done{color:var(--primary)}
 #importNotices button.failed{color:var(--danger)}
 </style>
-<link rel="stylesheet" href="./analysis_workbench.css?v=20261217-chart-scope">
+<link rel="stylesheet" href="./analysis_workbench.css?v=20261229-compact-nav">
 <link rel="stylesheet" href="./workspace_shell.css?v=20261206-who-name-wrap">
 <link rel="stylesheet" href="./reader_page.css?v=20261229-icon-alignment">
 <link rel="stylesheet" href="./pilot_review.css?v=20261121-216">
-<link rel="stylesheet" href="./navigation_hierarchy.css?v=20261127-selection">
+<link rel="stylesheet" href="./navigation_hierarchy.css?v=20261229-reading-ui">
 <link rel="stylesheet" href="./workspace_surfaces.css?v=20260929-ui3">
-<link rel="stylesheet" href="./research_trace.css?v=20261011-trace-topbar2">
+<link rel="stylesheet" href="./research_trace.css?v=20261229-reading-ui">
 <link rel="stylesheet" href="./update_check.css?v=20261005-update1">
 <link rel="stylesheet" href="./import_guide.css?v=20261228-import-header2">
 <link rel="stylesheet" href="./screen_reader.css?v=custom-reason-inline-save">
 <link rel="stylesheet" href="./sidebar_sheet.css?v=20261223-rtl">
-<link rel="stylesheet" href="./workspace_layouts.css?v=20261216-coding-elsewhere-piece">
+<link rel="stylesheet" href="./workspace_layouts.css?v=20261229-prisma">
 <link rel="stylesheet" href="./report_evidence.css?v=20261112-ui-polish">
 <link rel="stylesheet" href="./workflow-layout.css?v=reason-search-padding">
 <link rel="stylesheet" href="./reading_workspace.css?v=20261207-not-retrieved-rows">
@@ -810,7 +854,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 <link rel="stylesheet" href="./library_compaction.css?v=20261214-library-compaction-page">
 <link rel="stylesheet" href="./evidence-layout.css?v=20261127-shared-reason">
 <link rel="stylesheet" href="./keyword-layout.css?v=20261127-selection">
-<link rel="stylesheet" href="./home-layout.css?v=20261113-ui-approved2">
+<link rel="stylesheet" href="./home-layout.css?v=20261229-task-ui">
 <link rel="stylesheet" href="./annotation-layout.css?v=20261113-ui-approved2">
 <link rel="stylesheet" href="./workspace-presentation.css?v=20261113-ui-approved2">
 </head>
@@ -1078,8 +1122,8 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <h3 style="margin:10px 0">任务管理</h3>
   <div class="card">
     <div class="row" style="margin:0">
-      <input class="input" id="newTaskName" placeholder="新任务名称，如：英语写作反馈综述" style="max-width:280px">
-      <input class="input" id="newTaskDesc" placeholder="任务描述（可选）" style="max-width:360px">
+      <label class="rf-field"><span>任务名</span><input class="input" id="newTaskName" placeholder="新任务名称，如：英语写作反馈综述"></label>
+      <label class="rf-field"><span>任务描述（可选）</span><input class="input" id="newTaskDesc"></label>
       <button class="btn b-inc" id="newTaskBtn">＋ 新建任务</button>
       <label class="hint" style="margin:0 0 0 auto;cursor:pointer"><input type="checkbox" id="showArchived" style="vertical-align:-2px"> 显示已归档任务</label>
     </div>
@@ -1271,9 +1315,9 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
         </div>
       </div>
       <iframe id="pdfFrame" title="PDF 原文" hidden></iframe>
-      <div class="pdfempty" id="pdfEmpty">
-        <div class="big">📄</div>
-        <div id="pdfEmptyText" role="status">该文献尚未上传 PDF</div>
+      <div class="pdfempty" data-state="loading" id="pdfEmpty">
+        <svg class="rf-file-symbol" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"><path d="M6 3h8l5 5v13H5V3zM14 3v6h5M9 13h6M9 17h4"/></svg>
+        <div id="pdfEmptyText" role="status">正在载入 PDF…</div>
         <button class="btn b-out" id="pdfUploadBtn">上传 PDF（&lt;100MB）</button>
         <input type="file" id="pdfFile" accept=".pdf" hidden>
       </div>
@@ -1395,9 +1439,9 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   </div>
   <div class="card">
     <div class="row" style="margin:0">
-      <div><label class="lbl">综述类型</label>
+      <div><label class="lbl" for="prMode">综述类型</label>
         <select class="input" id="prMode" style="max-width:170px"><option value="new">新系统综述</option><option value="updated">更新综述</option><option value="dta">诊断试验准确性（DTA）</option></select></div>
-      <div><label class="lbl">来源范围</label>
+      <div><label class="lbl" for="prScope">来源范围</label>
         <select class="input" id="prScope" style="max-width:210px"><option value="db_reg">数据库/注册库</option><option value="db_reg_other">数据库/注册库 + 其他来源</option></select></div>
     </div>
   </div>
@@ -1406,10 +1450,10 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     <div id="prRowsDb"></div>
     <button class="btn b-out sm" id="prAddDb">＋ 添加来源</button>
     <div class="row">
-      <div><label class="lbl">去重去除数</label><input class="input prn" id="prDedup" type="number" min="0" value="0" style="max-width:130px"></div>
-      <div><label class="lbl">自动化工具排除</label><input class="input prn" id="prAutoInelig" type="number" min="0" value="0" style="max-width:130px"></div>
-      <div><label class="lbl">其他原因排除</label><input class="input prn" id="prRemovedOther" type="number" min="0" value="0" style="max-width:130px"></div>
-      <div style="flex:1;min-width:180px"><label class="lbl">其他原因备注</label><input class="input" id="prRemovedNote" maxlength="200"></div>
+      <div><label class="lbl" for="prDedup">去重去除数</label><input class="input prn" id="prDedup" type="number" min="0" value="0" style="max-width:130px"></div>
+      <div><label class="lbl" for="prAutoInelig">自动化工具排除</label><input class="input prn" id="prAutoInelig" type="number" min="0" value="0" style="max-width:130px"></div>
+      <div><label class="lbl" for="prRemovedOther">其他原因排除</label><input class="input prn" id="prRemovedOther" type="number" min="0" value="0" style="max-width:130px"></div>
+      <div style="flex:1;min-width:180px"><label class="lbl" for="prRemovedNote">其他原因备注</label><input class="input" id="prRemovedNote" maxlength="200"></div>
     </div>
     <div id="prRowsOtherWrap" style="display:none">
       <b style="display:block;margin-top:8px">其他来源（网站 / 机构 / 引文检索）</b>
@@ -1420,8 +1464,8 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <div class="card">
     <b>② 初筛（标题/摘要）</b>
     <div class="row">
-      <div><label class="lbl">进入初筛记录数</label><input class="input prn" id="prScreened" type="number" min="0" value="0" style="max-width:150px"></div>
-      <div><label class="lbl">初筛排除总数</label><input class="input prn" id="prExcScreen" type="number" min="0" value="0" style="max-width:150px"></div>
+      <div><label class="lbl" for="prScreened">进入初筛记录数</label><input class="input prn" id="prScreened" type="number" min="0" value="0" style="max-width:150px"></div>
+      <div><label class="lbl" for="prExcScreen">初筛排除总数</label><input class="input prn" id="prExcScreen" type="number" min="0" value="0" style="max-width:150px"></div>
     </div>
     <div id="prReasonsScreen"></div>
     <button class="btn b-out sm" id="prAddReasonScreen">＋ 添加初筛排除理由</button>
@@ -1429,9 +1473,9 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <div class="card">
     <b>③ 全文复筛（报告检索与评估）</b>
     <div class="row">
-      <div><label class="lbl">报告检索数</label><input class="input prn" id="prSought" type="number" min="0" value="0" style="max-width:130px"></div>
-      <div><label class="lbl">未获取报告数</label><input class="input prn" id="prNotRetrieved" type="number" min="0" value="0" style="max-width:130px"></div>
-      <div><label class="lbl">评估报告数</label><input class="input prn" id="prAssessed" type="number" min="0" value="0" style="max-width:130px"></div>
+      <div><label class="lbl" for="prSought">报告检索数</label><input class="input prn" id="prSought" type="number" min="0" value="0" style="max-width:130px"></div>
+      <div><label class="lbl" for="prNotRetrieved">未获取报告数</label><input class="input prn" id="prNotRetrieved" type="number" min="0" value="0" style="max-width:130px"></div>
+      <div><label class="lbl" for="prAssessed">评估报告数</label><input class="input prn" id="prAssessed" type="number" min="0" value="0" style="max-width:130px"></div>
     </div>
     <div id="prReasonsFull"></div>
     <button class="btn b-out sm" id="prAddReasonFull">＋ 添加全文排除理由</button>
@@ -1439,9 +1483,9 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <div class="card">
     <b>④ 纳入</b>
     <div class="row">
-      <div><label class="lbl">纳入研究数</label><input class="input prn" id="prIncluded" type="number" min="0" placeholder="确认的研究数" style="max-width:130px"></div>
-      <div><label class="lbl">纳入报告数</label><input class="input prn" id="prIncludedReports" type="number" min="0" value="0" style="max-width:130px"></div>
-      <div><label class="lbl">纳入 Meta 分析研究数（DTA 选填）</label><input class="input prn" id="prMetaN" type="number" min="0" value="0" style="max-width:130px"></div>
+      <div><label class="lbl" for="prIncluded">纳入研究数</label><input class="input prn" id="prIncluded" type="number" min="0" placeholder="确认的研究数" style="max-width:130px"></div>
+      <div><label class="lbl" for="prIncludedReports">纳入报告数</label><input class="input prn" id="prIncludedReports" type="number" min="0" value="0" style="max-width:130px"></div>
+      <div><label class="lbl" for="prMetaN">纳入 Meta 分析研究数（DTA 选填）</label><input class="input prn" id="prMetaN" type="number" min="0" value="0" style="max-width:130px"></div>
     </div>
   <div class="row">
       <label class="lbl" for="prCitationStyle">来源引文格式</label>
@@ -1470,16 +1514,17 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <h2>编码方案</h2><p class="hint">维度增删（单选/多选/填空）· 方案 JSON 导入导出（跨编码员共享）· 变更即时同步到「文献编码」工作台</p>
   <div class="card">
     <b>维度列表</b>
-    <table><thead><tr><th>维度</th><th>类型</th><th>选项</th><th>操作</th></tr></thead><tbody id="dimBody"></tbody></table>
+    <div class="rf-scheme-table"><table><thead><tr><th>维度</th><th>类型</th><th>选项</th><th>操作</th></tr></thead><tbody id="dimBody"></tbody></table></div>
   </div>
   <div class="card">
     <b>新增维度</b>
-    <div class="row">
-      <input class="input" id="dimName" placeholder="维度名，如：研究设计" style="max-width:220px">
-      <select class="input" id="dimType" style="width:195px;max-width:100%"><option value="choice">单选</option><option value="multi">多选</option><option value="text">填空</option></select>
-      <input class="input" id="dimOpts" placeholder="选项（逗号分隔，填空可留空；至少 2 项）" style="max-width:320px">
+    <div class="row rf-dimension-fields">
+      <div class="rf-field"><label for="dimName">维度</label><input class="input" id="dimName" placeholder="维度名，如：研究设计"></div>
+      <div class="rf-field"><label for="dimType">类型</label><select class="input" id="dimType"><option value="choice">单选</option><option value="multi">多选</option><option value="text">填空</option></select></div>
+      <div class="rf-field"><label for="dimOpts">选项</label><input class="input" id="dimOpts" aria-describedby="dimOptionHelp"></div>
       <button class="btn b-inc" id="addDimBtn">＋ 添加维度</button>
     </div>
+    <p class="hint" id="dimOptionHelp">单选和多选维度至少需要两个选项，用逗号分隔。填空维度无需填写选项。</p>
     <div class="row">
       <button class="btn b-out" id="schemeExport2">⇩ 导出方案 JSON</button>
       <button class="btn b-out" id="schemeImportBtn">⇧ 导入方案 JSON（整体替换）</button>
@@ -1548,9 +1593,9 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     <section id="anSharedStudyGraph" class="study-graph"></section>
     <details id="anPersonalStudyEditor">
     <summary id="anPersonalStudyEditorLabel">个人研究编辑</summary>
-    <div class="row"><input class="input" id="anStudyId" placeholder="研究编号" aria-label="研究编号">
-      <input class="input" id="anStudyLabel" placeholder="研究名称" aria-label="研究名称">
-      <input class="input" id="anReports" placeholder="报告来源键，多个用逗号分隔" aria-label="报告来源键，多个用逗号分隔">
+    <div class="row"><div class="rf-field"><label for="anStudyId">研究编号</label><input class="input" id="anStudyId" aria-label="研究编号"></div>
+      <div class="rf-field"><label for="anStudyLabel">研究名称</label><input class="input" id="anStudyLabel" aria-label="研究名称"></div>
+      <div class="rf-field"><label for="anReports">报告来源键，多个用逗号分隔</label><input class="input" id="anReports" aria-label="报告来源键，多个用逗号分隔"></div>
       <button class="btn b-inc" id="anStudySave">保存研究</button></div>
     <input class="input" id="anReportSearch" placeholder="搜索已导入报告的标题或来源键" aria-label="搜索已导入报告的标题或来源键">
     <div id="anReportMatches" class="row"></div>
@@ -1559,9 +1604,9 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   </div>
   <div class="card" id="anJumpFeatures">
     <b>研究特征</b>
-    <div class="row"><select class="input" id="anDimension" aria-label="编码维度"></select>
-      <select class="input" id="anKind" aria-label="汇总类型"><option value="">选择汇总类型</option><option value="categorical">分类</option><option value="numeric">数值</option><option value="year">研究年份</option><option value="cross-tab">交叉表</option></select>
-      <select class="input" id="anSecondDimension" aria-label="第二编码维度" style="display:none"></select>
+    <div class="row"><div class="rf-field"><label for="anDimension">编码维度</label><select class="input" id="anDimension" aria-label="编码维度"></select></div>
+      <div class="rf-field"><label for="anKind">汇总类型</label><select class="input" id="anKind" aria-label="汇总类型"><option value="">选择汇总类型</option><option value="categorical">分类</option><option value="numeric">数值</option><option value="year">研究年份</option><option value="cross-tab">交叉表</option></select></div>
+      <div class="rf-field" id="anSecondDimensionField" hidden><label for="anSecondDimension">第二编码维度</label><select class="input" id="anSecondDimension" aria-label="第二编码维度" style="display:none"></select></div>
       <button class="btn b-inc" id="anSummaryRun">生成汇总</button></div>
     <pre id="anSummaryResult" class="hint" aria-live="polite"></pre>
   </div>
@@ -1600,8 +1645,8 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
       <input class="input" id="anSdC" type="number" step="any" min="0" placeholder="对照组标准差 SD" aria-label="对照组标准差 SD"></div>
     <button class="btn b-out" id="anCalculate">根据两组数据计算效应量与标准误</button>
     <div class="row"><select class="input" id="anMeasure" aria-label="效应指标" disabled><option value="">正在载入效应指标…</option></select>
-      <input class="input" id="anEstimate" type="number" step="any" placeholder="效应估计值" aria-label="效应估计值">
-      <input class="input" id="anSe" type="number" step="any" min="0" placeholder="分析尺度上的标准误 SE" aria-label="分析尺度上的标准误 SE">
+      <div class="rf-field"><label for="anEstimate">效应估计值</label><input class="input" id="anEstimate" type="number" step="any" aria-label="效应估计值"></div>
+      <div class="rf-field"><label for="anSe">分析尺度上的标准误 SE</label><input class="input" id="anSe" type="number" step="any" min="0" aria-label="分析尺度上的标准误 SE"></div>
       <select class="input" id="anSource" aria-label="来源报告"></select>
       <button class="btn b-inc" id="anEffectSave">保存结果</button></div>
     <div class="row"><label for="anEffectDirection">效应方向与比较组顺序</label>
@@ -1617,7 +1662,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
         <option value="control_arm_sd">Glass Δ · 对照组标准差，不含小样本校正</option></select>
       <span class="hint">手工录入原文效应量时，请核对报告并引用实际方法；由两组数据计算时，系统会记录所用方法。</span></div>
     <p class="hint" id="anSmdCalculatedNote" hidden>由两组数据计算：Hedges g 使用合并组内标准差，并进行小样本校正。</p>
-    <div class="row"><input class="input" id="anSourceLocator" placeholder="原文页码、表或图" aria-label="原文页码、表或图">
+    <div class="row"><label class="rf-sourcelabel" for="anSourceLocator">原文页码、表或图</label><input class="input" id="anSourceLocator" aria-label="原文页码、表或图">
       <label><input id="anAppendEffect" type="checkbox"> 另存为备选结果</label></div>
     <div id="anEffectVariants" aria-live="polite"></div>
     <details id="anFormatPanel">
@@ -1797,8 +1842,8 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
       <div class="row"><label>置信水平（%）<input class="input" id="anSensitivityLevel" type="number" min="1" max="99.9" step="any" placeholder="例如 95"></label>
         <label><input id="anSensitivityBootstrap" type="checkbox"> 加入参数自助法区间</label>
         <select class="input" id="anSensitivityBootType" aria-label="自助法区间类型" disabled><option value="">请选择自助法区间</option><option value="percentile">百分位法</option><option value="basic">基本法（反向百分位）</option></select>
-        <input class="input" id="anSensitivityBootN" type="number" min="1" max="200000" step="1" placeholder="重复次数" aria-label="自助重复次数" disabled>
-        <input class="input" id="anSensitivitySeed" type="number" min="0" step="1" placeholder="随机种子" aria-label="自助法随机种子" disabled>
+        <div class="rf-field"><label for="anSensitivityBootN">自助重复次数</label><input class="input" id="anSensitivityBootN" type="number" min="1" max="200000" step="1" placeholder="重复次数" aria-label="自助重复次数" disabled></div>
+        <div class="rf-field"><label for="anSensitivitySeed">自助法随机种子</label><input class="input" id="anSensitivitySeed" type="number" min="0" step="1" placeholder="随机种子" aria-label="自助法随机种子" disabled></div>
         <button class="btn b-out" id="anSensitivityRun" type="button">比较方法</button>
         <button class="btn b-out" id="anSensitivityExport" type="button" disabled>导出方法比较（JSON）</button><button class="btn b-out" type="button" data-sensitivity-report="docx" disabled>Word 审计报告</button><button class="btn b-out" type="button" data-sensitivity-report="pptx" disabled>PPT 审计报告</button><button class="btn b-out" type="button" data-sensitivity-report="csv" disabled>CSV 审计记录</button><button class="btn b-out" type="button" data-sensitivity-report="tex" disabled>LaTeX 审计报告</button><span class="hint">审计报告会按当前已选数据和设置重新计算。</span></div>
       <div id="anSensitivityResult" aria-live="polite"></div>
@@ -1883,10 +1928,10 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     <p class="hint">This runs both models. The common probability or rate model assumes one value across studies and uses an exact interval. The random-intercept model allows between-study variation on the logit or log scale and uses an approximate Wald interval. Decide which result to report before running.</p>
     <div class="row" data-an-fragment-shared="anPetersPanel">
       <select class="input" id="anSingleKind" aria-label="单组计数类型" style="max-width:190px"><option value="">选择计数类型</option><option value="proportion">比例（事件/人数）</option><option value="rate">发生率（事件/人时）</option></select>
-      <input class="input" id="anSingleEvents" type="number" step="1" min="0" placeholder="事件数" aria-label="One-group events" style="max-width:125px">
-      <input class="input" id="anSingleTotal" type="number" step="1" min="1" placeholder="总人数" aria-label="One-group total" style="max-width:125px">
-      <input class="input" id="anSingleTime" type="number" step="any" min="0" placeholder="总人时" aria-label="Person-time" style="max-width:125px;display:none">
-      <input class="input" id="anSingleUnit" placeholder="人时单位，如 person-years" aria-label="Person-time unit" style="max-width:235px;display:none">
+      <div class="rf-field"><label for="anSingleEvents">One-group events</label><input class="input" id="anSingleEvents" type="number" step="1" min="0" placeholder="事件数" aria-label="One-group events" style="max-width:125px"></div>
+      <div class="rf-field"><label for="anSingleTotal">总人数</label><input class="input" id="anSingleTotal" type="number" step="1" min="1" placeholder="总人数" aria-label="One-group total" style="max-width:125px"></div>
+      <div class="rf-field"><label for="anSingleTime">总人时</label><input class="input" id="anSingleTime" type="number" step="any" min="0" placeholder="总人时" aria-label="Person-time" style="max-width:125px;display:none"></div>
+      <div class="rf-field"><label for="anSingleUnit">人时单位</label><input class="input" id="anSingleUnit" placeholder="人时单位，如 person-years" aria-label="Person-time unit" style="max-width:235px;display:none"></div>
     </div>
     <div class="row"><label><input id="anSingleAppend" type="checkbox"> 保存为备选计数</label>
       <button class="btn b-inc" id="anSingleSave">保存原始计数</button>
@@ -2099,7 +2144,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <div class="card" id="anJumpNetwork">
     <b>网络 Meta 分析</b>
     <p class="hint">固定效应模型仅支持独立双臂研究。比较名称须写为“治疗 vs 对照”；运行前需人工确认传递性与效应修饰因素的可比性。</p>
-    <div class="row"><input class="input" id="anNetworkReference" placeholder="Reference treatment" aria-label="Reference treatment">
+    <div class="row"><div class="rf-field"><label for="anNetworkReference">Reference treatment</label><input class="input" id="anNetworkReference" aria-label="Reference treatment"></div>
       <button class="btn b-out" id="anNetworkRun">运行网络分析</button></div>
     <pre id="anNetworkResult" class="hint" aria-live="polite"></pre>
     <details id="anNetworkGlsPanel"><summary>多臂与相关对比</summary>
@@ -2116,7 +2161,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
         <select class="input" id="anNetworkGlsModel" aria-label="网络模型"><option value="">选择网络模型</option><option value="fixed">固定效应（假设网络效应相同）</option><option value="random_reml_common_tau">随机效应（REML；各对比共用 τ²）</option></select>
         <button class="btn b-out" type="button" id="anNetworkGlsRun">运行协方差校正网络模型</button>
         <select class="input" id="anNetworkInconsistencyModel" aria-label="不一致性模型"><option value="">选择不一致性模型</option><option value="fixed">固定效应（τ² = 0）</option><option value="within_designs_moment">随机效应：设计内矩估计 τ²（默认检查）</option><option value="preset">随机效应：指定 τ²（复现或敏感性分析）</option></select>
-        <input class="input" id="anNetworkInconsistencyTau" type="number" min="0" step="any" placeholder="指定 τ²" aria-label="指定不一致性 τ²" disabled>
+        <div class="rf-field"><label for="anNetworkInconsistencyTau">指定不一致性 τ²</label><input class="input" id="anNetworkInconsistencyTau" type="number" min="0" step="any" placeholder="指定 τ²" aria-label="指定不一致性 τ²" disabled></div>
         <button class="btn b-out" type="button" id="anNetworkInconsistencyRun">评估设计间不一致性</button></div>
       <p class="hint">随机效应不一致性检查默认从设计内 τ² 开始，避免不一致性抬高方差估计。指定 τ² 可用于复现其他分析或做敏感性检查。</p><p class="hint" lang="en">Higgins et al. (2012), DOI 10.1002/jrsm.1044; Jackson et al. (2012), DOI 10.1002/sim.5453.</p><p class="hint">请查阅原文核对模型与假设；发表时引用实际使用的方法和研究报告。</p>
       <div id="anNetworkStudyList" class="hint" aria-live="polite"></div>
@@ -2124,7 +2169,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
       <div id="anNetworkInconsistencyResult" aria-live="polite"></div>
       <details id="anNetworkArmsPanel"><summary>由独立试验组构建对比与协方差</summary>
         <p class="hint">使用上方选中的研究和来源。至少录入 3 个独立平行组；在主效应指标中选择 MD、RR 或 OR。选定的参考组将作为所有对比的共同比较组。保存后，该研究在当前结局、时间点和效应指标下的网络数据会被替换。</p>
-        <div class="row"><input class="input" id="anNetworkArmReference" placeholder="参考组治疗方案" aria-label="转换组别数据时使用的参考治疗方案">
+        <div class="row"><div class="rf-field"><label for="anNetworkArmReference">转换组别数据时使用的参考治疗方案</label><input class="input" id="anNetworkArmReference" placeholder="参考组治疗方案" aria-label="转换组别数据时使用的参考治疗方案"></div>
           <button class="btn b-out" id="anNetworkArmAdd" type="button">添加组别</button>
           <button class="btn b-inc" id="anNetworkArmSave" type="button">计算协方差并保存</button></div>
         <div id="anNetworkArmRows"></div>
@@ -2134,8 +2179,8 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
         <p class="hint">请查阅原文，并在发表时引用实际使用的方法和数据来源。</p>
       </details>
       <p class="hint">随机效应节点分裂会分别估计直接与间接证据的 REML τ²。netmeta::netsplit 使用全网估计的共同 τ²；请按分析方案选择口径。</p>
-      <div class="row"><input class="input" id="anNetworkSplitTreatment" placeholder="待比较的治疗方案" aria-label="节点分裂中的治疗方案">
-        <input class="input" id="anNetworkSplitComparator" placeholder="比较方案" aria-label="节点分裂中的比较方案">
+      <div class="row"><div class="rf-field"><label for="anNetworkSplitTreatment">节点分裂中的治疗方案</label><input class="input" id="anNetworkSplitTreatment" placeholder="待比较的治疗方案" aria-label="节点分裂中的治疗方案"></div>
+        <div class="rf-field"><label for="anNetworkSplitComparator">节点分裂中的比较方案</label><input class="input" id="anNetworkSplitComparator" placeholder="比较方案" aria-label="节点分裂中的比较方案"></div>
         <select class="input" id="anNetworkSplitModel" aria-label="节点分裂模型"><option value="">选择节点分裂模型</option><option value="fixed">固定效应</option><option value="random">随机效应（REML）</option></select>
         <button class="btn b-out" id="anNetworkSplitRun" type="button">比较直接与间接证据</button></div>
       <div id="anNetworkSplitResult" aria-live="polite"></div>
@@ -2168,8 +2213,8 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <div class="card" id="anJumpDose">
     <b>剂量反应分析</b>
     <p class="hint">每项研究至少两个非参照剂量；协方差矩阵需按剂量列表顺序给出，RR/OR 使用对数效应协方差。</p>
-    <div class="row"><input class="input" id="anDoseReference" type="number" step="any" placeholder="参照剂量" aria-label="参照剂量">
-      <input class="input" id="anDoseUnit" placeholder="剂量单位" aria-label="剂量单位"></div>
+    <div class="row"><div class="rf-field"><label for="anDoseReference">参照剂量</label><input class="input" id="anDoseReference" type="number" step="any" aria-label="参照剂量"></div>
+      <div class="rf-field"><label for="anDoseUnit">剂量单位</label><input class="input" id="anDoseUnit" aria-label="剂量单位"></div></div>
     <details id="anDoseArmsPanel"><summary>由独立组别摘要构建剂量对比</summary>
       <p class="hint">使用上方选中的研究、结局、时间点、来源报告和定位信息，以及此处的参照剂量和剂量单位。至少录入 3 个组别（包含参照组）。剂量按研究报告录入；二分类数据中事件为零或全部发生的组不接受，也不自动校正。</p>
       <div class="row"><label>组别数据类型<select class="input" id="anDoseArmsMeasure"><option value="">选择组别数据类型</option><option value="RR">风险比：事件数和总人数</option><option value="OR">优势比：事件数和总人数</option><option value="RATE_RATIO">发生率比：事件数和人时</option><option value="MD">均数差：均值、标准差和样本量</option></select></label>
@@ -2180,9 +2225,9 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
       <div id="anDoseArmsResult" aria-live="polite"></div>
       <p class="hint" lang="en">Greenland &amp; Longnecker (1992); Orsini et al. (2012), corrected variance formulas; Crippa &amp; Orsini (2016), Eqs. 1–3 for MD.</p><p class="hint">请查阅原文，核对剂量分配和协方差公式；发表时引用实际使用的方法及研究报告。</p>
     </details>
-    <textarea class="input" id="anDoseContrasts" rows="3" aria-label="剂量对比 JSON" placeholder='[{"dose":1,"estimate":0.2},{"dose":2,"estimate":0.4}]'></textarea>
-    <textarea class="input" id="anDoseCovariance" rows="2" aria-label="剂量协方差 JSON" placeholder="[[0.01,0.004],[0.004,0.01]]"></textarea>
-    <div class="row"><select class="input" id="anDoseModel" aria-label="剂量反应合并模型"><option value="">选择剂量反应模型</option><option value="fixed">固定效应</option><option value="random">随机效应（DL）</option><option value="random_pm">随机效应（Paule-Mandel）</option></select>
+    <div class="rf-field rf-json"><label for="anDoseContrasts">剂量对比 JSON</label><textarea class="input" id="anDoseContrasts" rows="3" aria-label="剂量对比 JSON" dir="ltr" spellcheck="false"></textarea><details class="rf-example"><summary>查看 JSON 格式示例</summary><pre translate="no" dir="ltr">[{"dose":1,"estimate":0.2},{"dose":2,"estimate":0.4}]</pre></details></div>
+    <div class="rf-field rf-json"><label for="anDoseCovariance">剂量协方差 JSON</label><textarea class="input" id="anDoseCovariance" rows="2" aria-label="剂量协方差 JSON" dir="ltr" spellcheck="false"></textarea><details class="rf-example"><summary>查看 JSON 格式示例</summary><pre translate="no" dir="ltr">[[0.01,0.004],[0.004,0.01]]</pre></details></div>
+    <div class="row"><div class="rf-field"><label for="anDoseModel">剂量反应合并模型</label><select class="input" id="anDoseModel" aria-label="剂量反应合并模型"><option value="">选择剂量反应模型</option><option value="fixed">固定效应</option><option value="random">随机效应（DL）</option><option value="random_pm">随机效应（Paule-Mandel）</option></select></div>
       <button class="btn b-inc" id="anDoseSave">保存研究剂量数据</button>
       <button class="btn b-out" id="anDoseRun">合并剂量斜率</button></div>
     <pre id="anDoseResult" class="hint" aria-live="polite"></pre>
@@ -2192,10 +2237,10 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
       <p class="hint">所有研究使用相同的三个预先确定的结点；每项研究须提供足够的剂量对比与正确的研究内协方差。</p>
       <p class="hint">上方模型选择器仅用于线性斜率。非线性曲线使用两阶段样条 GLS 和非结构随机效应 REML；95% 区间是均值曲线的点态正态区间，不是新研究的预测区间。三个结点需预先指定，程序不会自动选择结点。</p>
       <p class="hint" lang="en">Crippa &amp; Orsini (2016), DOI 10.1186/s12874-016-0189-0; Orsini et al. (2012), DOI 10.1093/aje/kwr265; Greenland &amp; Longnecker (1992), DOI 10.1093/oxfordjournals.aje.a116237.</p><p class="hint">请查阅原文及本地方法说明；发表时引用实际使用的方法和研究报告。</p>
-      <div class="row"><input class="input" id="anDoseKnot1" type="number" step="any" placeholder="结点 1" aria-label="结点 1">
-        <input class="input" id="anDoseKnot2" type="number" step="any" placeholder="结点 2" aria-label="结点 2">
-        <input class="input" id="anDoseKnot3" type="number" step="any" placeholder="结点 3" aria-label="结点 3">
-        <input class="input" id="anDosePlotReference" type="number" step="any" placeholder="共同参考剂量（可选）" aria-label="共同参考剂量（可选）"></div>
+      <div class="row"><div class="rf-field"><label for="anDoseKnot1">结点 1</label><input class="input" id="anDoseKnot1" type="number" step="any" aria-label="结点 1"></div>
+        <div class="rf-field"><label for="anDoseKnot2">结点 2</label><input class="input" id="anDoseKnot2" type="number" step="any" aria-label="结点 2"></div>
+        <div class="rf-field"><label for="anDoseKnot3">结点 3</label><input class="input" id="anDoseKnot3" type="number" step="any" aria-label="结点 3"></div>
+        <div class="rf-field"><label for="anDosePlotReference">共同参考剂量（可选）</label><input class="input" id="anDosePlotReference" type="number" step="any" aria-label="共同参考剂量（可选）"></div></div>
       <button class="btn b-out" id="anDoseNonlinearRun" type="button">运行非线性合并</button>
       <button class="btn b-out" id="anDoseNonlinearExport" type="button" disabled>导出曲线 SVG</button>
       <div id="anDoseNonlinearResult" aria-live="polite"></div>
@@ -2208,19 +2253,19 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <div class="card" id="anJumpIpd">
     <b>个体参与者数据（IPD）</b>
     <p class="hint">按研究分别录入参与者数据。该入口计算 treatment 与 control 两组的结局差异，只保存组别摘要和研究效应量，不保存原始记录。</p>
-    <textarea class="input" id="anIpdRows" rows="4" aria-label="IPD 参与者数据 JSON" placeholder='[{"arm":"treatment","value":1},{"arm":"treatment","value":2},{"arm":"control","value":0},{"arm":"control","value":1}]'></textarea>
+    <div class="rf-field rf-json"><label for="anIpdRows">IPD 参与者数据 JSON</label><textarea class="input" id="anIpdRows" rows="4" aria-label="IPD 参与者数据 JSON" dir="ltr" spellcheck="false"></textarea><details class="rf-example"><summary>查看 JSON 格式示例</summary><pre translate="no" dir="ltr">[{"arm":"treatment","value":1},{"arm":"treatment","value":2},{"arm":"control","value":0},{"arm":"control","value":1}]</pre></details></div>
     <button class="btn b-inc" id="anIpdImport">导入并计算研究效应</button>
     <pre id="anIpdResult" class="hint" aria-live="polite" lang="en"></pre>
     <details id="anIpdSurvivalPanel"><summary>按研究分层的生存分析（Cox）</summary>
       <p class="hint">请先登记研究及其来源报告。每行填写 study_id、duration、event（0/1）和 treatment（0/1），并提供研究与报告来源的对应关系。参与者记录只用于本次请求，不会保存。</p>
-      <textarea class="input" id="anIpdSurvivalRows" rows="4" aria-label="生存分析参与者数据 JSON" placeholder='[{"study_id":"s1","duration":5,"event":1,"treatment":1}]'></textarea>
-      <textarea class="input" id="anIpdSurvivalSources" rows="2" aria-label="研究与报告来源对应 JSON" placeholder='{"s1":"source-report-key"}'></textarea>
-      <div class="row"><select class="input" id="anIpdSurvivalMode" aria-label="Cox 协变量模型"><option value="">选择 Cox 模型</option><option value="unadjusted">仅含治疗变量</option><option value="adjusted">调整一个基线数值协变量</option><option value="multi">调整多个数值协变量</option><option value="two_stage">两阶段未调整随机治疗效应</option></select>
-        <select class="input" id="anIpdSurvivalTies" aria-label="Cox 并列事件处理方法"><option value="">选择并列事件处理方法</option><option value="efron">Efron 法</option><option value="breslow">Breslow 法</option></select>
+      <div class="rf-field rf-json"><label for="anIpdSurvivalRows">生存分析参与者数据 JSON</label><textarea class="input" id="anIpdSurvivalRows" rows="4" aria-label="生存分析参与者数据 JSON" dir="ltr" spellcheck="false"></textarea><details class="rf-example"><summary>查看 JSON 格式示例</summary><pre translate="no" dir="ltr">[{"study_id":"s1","duration":5,"event":1,"treatment":1}]</pre></details></div>
+      <div class="rf-field rf-json"><label for="anIpdSurvivalSources">研究与报告来源对应 JSON</label><textarea class="input" id="anIpdSurvivalSources" rows="2" aria-label="研究与报告来源对应 JSON" dir="ltr" spellcheck="false"></textarea><details class="rf-example"><summary>查看 JSON 格式示例</summary><pre translate="no" dir="ltr">{"s1":"source-report-key"}</pre></details></div>
+      <div class="row"><div class="rf-field"><label for="anIpdSurvivalMode">Cox 协变量模型</label><select class="input" id="anIpdSurvivalMode" aria-label="Cox 协变量模型"><option value="">选择 Cox 模型</option><option value="unadjusted">仅含治疗变量</option><option value="adjusted">调整一个基线数值协变量</option><option value="multi">调整多个数值协变量</option><option value="two_stage">两阶段未调整随机治疗效应</option></select></div>
+        <div class="rf-field"><label for="anIpdSurvivalTies">Cox 并列事件处理方法</label><select class="input" id="anIpdSurvivalTies" aria-label="Cox 并列事件处理方法"><option value="">选择并列事件处理方法</option><option value="efron">Efron 法</option><option value="breslow">Breslow 法</option></select></div>
         <button class="btn b-out" id="anIpdSurvivalRun" type="button">拟合分层 Cox 模型</button></div>
-      <div class="row" id="anIpdSurvivalCovariateFields" hidden><input class="input" id="anIpdSurvivalCenter" type="number" step="any" placeholder="协变量中心值" aria-label="协变量中心值">
-        <input class="input" id="anIpdSurvivalScale" type="number" min="0" step="any" placeholder="协变量尺度（大于 0）" aria-label="协变量尺度"></div>
-      <div id="anIpdSurvivalMultiFields" hidden><p class="hint">每行参与者数据都须含相应数值协变量。请为每个协变量指定中心值和正尺度；系数按指定尺度单位解释。</p><textarea class="input" id="anIpdSurvivalCenters" aria-label="协变量中心值 JSON" placeholder='{"age":50,"score":0}'></textarea><textarea class="input" id="anIpdSurvivalScales" aria-label="协变量尺度 JSON" placeholder='{"age":10,"score":1}'></textarea></div>
+      <div class="row" id="anIpdSurvivalCovariateFields" hidden><div class="rf-field"><label for="anIpdSurvivalCenter">协变量中心值</label><input class="input" id="anIpdSurvivalCenter" type="number" step="any" aria-label="协变量中心值"></div>
+        <div class="rf-field"><label for="anIpdSurvivalScale">协变量尺度</label><input class="input" id="anIpdSurvivalScale" type="number" min="0" step="any" placeholder="协变量尺度（大于 0）" aria-label="协变量尺度"></div></div>
+      <div id="anIpdSurvivalMultiFields" hidden><p class="hint">每行参与者数据都须含相应数值协变量。请为每个协变量指定中心值和正尺度；系数按指定尺度单位解释。</p><div class="rf-field rf-json"><label for="anIpdSurvivalCenters">协变量中心值 JSON</label><textarea class="input" id="anIpdSurvivalCenters" aria-label="协变量中心值 JSON" dir="ltr" spellcheck="false"></textarea><details class="rf-example"><summary>查看 JSON 格式示例</summary><pre translate="no" dir="ltr">{"age":50,"score":0}</pre></details></div><div class="rf-field rf-json"><label for="anIpdSurvivalScales">协变量尺度 JSON</label><textarea class="input" id="anIpdSurvivalScales" aria-label="协变量尺度 JSON" dir="ltr" spellcheck="false"></textarea><details class="rf-example"><summary>查看 JSON 格式示例</summary><pre translate="no" dir="ltr">{"age":10,"score":1}</pre></details></div></div>
       <div id="anIpdSurvivalTwoStageFields" hidden><label>研究间方差估计方法<select class="input" id="anIpdSurvivalTau"><option value="">选择方差估计方法</option><option value="DL">DL</option><option value="REML">REML</option></select></label><p class="hint">先分别估计各研究内未调整的 Cox 效应，再合并这些效应。参与者行只含 study_id、duration、event、treatment。此模型与调整协变量的共同效应模型不同。</p></div>
       <button class="btn b-out" id="anIpdSurvivalExport" type="button" disabled>导出 Cox 汇总（JSON，不含参与者记录）</button><button class="btn b-out" type="button" data-cox-report="docx" disabled>Word 审计报告</button><button class="btn b-out" type="button" data-cox-report="pptx" disabled>PPT 审计报告</button><button class="btn b-out" type="button" data-cox-report="csv" disabled>CSV 审计记录</button><button class="btn b-out" type="button" data-cox-report="tex" disabled>LaTeX 审计报告</button><p class="hint">多协变量和两阶段报告会根据当前输入重新计算；导出内容仅含汇总结果与方法设置。</p>
       <p class="hint" lang="en">Borenstein et al. (2021), Introduction to Meta-Analysis, 2nd ed., Chapter 39, pp. 351–355 provides conceptual IPD guidance. Check the original text; cite the calculation methods and study reports used.</p>
@@ -2230,9 +2275,9 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     </details>
     <details id="anIpdInteractionPanel"><summary>参与者层面的治疗交互（二分类结局）</summary>
       <p class="hint">请先登记研究及来源报告。每行填写 study_id、treatment（0/1）、outcome（0/1）和数值协变量。模型会区分同一研究内的参与者差异与研究均值差异；参与者记录不会保存。</p>
-      <textarea class="input" id="anIpdInteractionRows" rows="4" aria-label="交互分析参与者数据 JSON" placeholder='[{"study_id":"s1","treatment":1,"outcome":1,"covariate":2.4}]'></textarea>
-      <textarea class="input" id="anIpdInteractionSources" rows="2" aria-label="交互分析研究来源对应 JSON" placeholder='{"s1":"source-report-key"}'></textarea>
-      <div class="row"><input class="input" id="anIpdInteractionCenter" type="number" step="any" placeholder="协变量参照值" aria-label="协变量参照值">
+      <div class="rf-field rf-json"><label for="anIpdInteractionRows">交互分析参与者数据 JSON</label><textarea class="input" id="anIpdInteractionRows" rows="4" aria-label="交互分析参与者数据 JSON" dir="ltr" spellcheck="false"></textarea><details class="rf-example"><summary>查看 JSON 格式示例</summary><pre translate="no" dir="ltr">[{"study_id":"s1","treatment":1,"outcome":1,"covariate":2.4}]</pre></details></div>
+      <div class="rf-field rf-json"><label for="anIpdInteractionSources">交互分析研究来源对应 JSON</label><textarea class="input" id="anIpdInteractionSources" rows="2" aria-label="交互分析研究来源对应 JSON" dir="ltr" spellcheck="false"></textarea><details class="rf-example"><summary>查看 JSON 格式示例</summary><pre translate="no" dir="ltr">{"s1":"source-report-key"}</pre></details></div>
+      <div class="row"><div class="rf-field"><label for="anIpdInteractionCenter">协变量参照值</label><input class="input" id="anIpdInteractionCenter" type="number" step="any" aria-label="协变量参照值"></div>
         <button class="btn b-out" id="anIpdInteractionRun" type="button">拟合研究内交互模型</button></div>
       <div id="anIpdInteractionResult" aria-live="polite"></div>
       <p class="hint">研究均值对应的系数是生态层面关联；任何一个交互系数都不能单独证明因果效应修饰。请核对并引用实际采用的方法及研究报告。</p>
@@ -2242,16 +2287,16 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <div class="card" id="anJumpRob">
     <b>偏倚风险</b>
     <div class="row"><select class="input" id="anRobStudy" aria-label="Study"></select>
-      <input class="input" id="anRobComparison" placeholder="Comparison" aria-label="Comparison for risk of bias">
-      <input class="input" id="anRobOutcome" placeholder="Outcome" aria-label="Outcome">
-      <input class="input" id="anRobTimepoint" placeholder="Time point" aria-label="Time point">
+      <div class="rf-field"><label for="anRobComparison">Comparison for risk of bias</label><input class="input" id="anRobComparison" placeholder="Comparison" aria-label="Comparison for risk of bias"></div>
+      <div class="rf-field"><label for="anRobOutcome">Outcome</label><input class="input" id="anRobOutcome" aria-label="Outcome"></div>
+      <div class="rf-field"><label for="anRobTimepoint">Time point</label><input class="input" id="anRobTimepoint" aria-label="Time point"></div>
       <select class="input" id="anRobFramework" aria-label="Framework"><option value="">Choose framework</option><option>RoB 2</option><option>ROBINS-I</option><option>QUADAS-2</option></select>
       <select class="input" id="anRobSource" aria-label="Source report"></select></div>
-    <div class="row"><input class="input" id="anRobSourceLocator" maxlength="500" placeholder="Page, table or appendix supporting this judgement" aria-label="Risk-of-bias source page, table or appendix"></div>
+    <div class="row"><div class="rf-field"><label for="anRobSourceLocator">Risk-of-bias source page, table or appendix</label><input class="input" id="anRobSourceLocator" maxlength="500" placeholder="Page, table or appendix supporting this judgement" aria-label="Risk-of-bias source page, table or appendix"></div></div>
     <p class="hint">Domain and overall judgements are entered by the reviewer. This form does not implement the official signalling-question algorithm.</p>
     <div id="anRobDomains"></div>
     <div class="row"><select class="input" id="anRobOverall" aria-label="Overall judgement"></select>
-      <input class="input" id="anRobOverallWhy" placeholder="Overall rationale" aria-label="Overall rationale">
+      <div class="rf-field"><label for="anRobOverallWhy">Overall rationale</label><input class="input" id="anRobOverallWhy" aria-label="Overall rationale"></div>
       <button class="btn b-inc" id="anRobSave">Save assessment</button></div>
     <pre id="anRobList" class="hint" aria-live="polite"></pre>
     <details id="anRobSensitivityPanel"><summary>按偏倚风险排除的敏感性分析</summary>
@@ -2261,7 +2306,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
         <select class="input" id="anRobSensitivityModel" aria-label="Risk-of-bias sensitivity synthesis model"><option value="">Choose synthesis model</option><option value="fixed">Fixed effect</option><option value="random">Random effects (DL)</option><option value="random_pm">Random effects (PM)</option><option value="random_reml">Random effects (REML)</option></select>
         <select class="input" id="anRobSensitivityCi" aria-label="Risk-of-bias sensitivity interval method"><option value="">Choose interval method</option><option value="normal">Normal interval</option><option value="hksj">Modified HKSJ</option></select></div>
       <div id="anRobSensitivityLabels"></div>
-      <button class="btn b-out" id="anRobSensitivityRun" type="button">Compare all vs excluded judgments</button>
+      <button class="btn b-out" id="anRobSensitivityRun" type="button">比较排除前后的合并结果</button>
       <div id="anRobSensitivityResult" aria-live="polite"></div>
       <p class="hint">Risk-of-bias judgments are not numeric quality weights. See Cochrane Handbook ch. 8 and ch. 10 for risk-of-bias assessment and sensitivity analysis; verify the original guidance and cite the assessment framework, synthesis method and study reports. Exclusion changes the analysis set and cannot establish that bias caused a result.</p>
     </details>
@@ -2269,23 +2314,23 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <div class="card" id="anJumpTeamRob"><b>团队共评</b></div>
   <div class="card" id="anJumpDta">
     <b>诊断准确性</b>
-    <div class="row"><select class="input" id="anDtaStudy" aria-label="Diagnostic study"></select>
-      <input class="input" id="anDtaTest" placeholder="Index test" aria-label="Index test">
-      <input class="input" id="anDtaCondition" placeholder="Target condition" aria-label="Target condition">
-      <input class="input" id="anDtaThreshold" placeholder="Threshold and unit" aria-label="Threshold and unit">
-      <input class="input" id="anDtaReference" placeholder="Reference standard" aria-label="Reference standard">
-      <select class="input" id="anDtaSource" aria-label="Source report"></select></div>
-    <div class="row"><input class="input" id="anDtaSourceLocator" maxlength="500" placeholder="Source page, table or figure" aria-label="Diagnostic source page, table or figure"></div>
-    <div class="row"><input class="input" id="anTp" type="number" min="0" placeholder="TP" aria-label="True positives">
-      <input class="input" id="anFp" type="number" min="0" placeholder="FP" aria-label="False positives">
-      <input class="input" id="anFn" type="number" min="0" placeholder="FN" aria-label="False negatives">
-      <input class="input" id="anTn" type="number" min="0" placeholder="TN" aria-label="True negatives"></div>
+    <div class="row"><div class="rf-field"><label for="anDtaStudy">Diagnostic study</label><select class="input" id="anDtaStudy" aria-label="Diagnostic study"></select></div>
+      <div class="rf-field"><label for="anDtaTest">Index test</label><input class="input" id="anDtaTest" aria-label="Index test"></div>
+      <div class="rf-field"><label for="anDtaCondition">Target condition</label><input class="input" id="anDtaCondition" aria-label="Target condition"></div>
+      <div class="rf-field"><label for="anDtaThreshold">Threshold and unit</label><input class="input" id="anDtaThreshold" aria-label="Threshold and unit"></div>
+      <div class="rf-field"><label for="anDtaReference">Reference standard</label><input class="input" id="anDtaReference" aria-label="Reference standard"></div>
+      <div class="rf-field"><label for="anDtaSource">Source report</label><select class="input" id="anDtaSource" aria-label="Source report"></select></div></div>
+    <div class="row"><div class="rf-field"><label for="anDtaSourceLocator">Diagnostic source page, table or figure</label><input class="input" id="anDtaSourceLocator" maxlength="500" placeholder="Source page, table or figure" aria-label="Diagnostic source page, table or figure"></div></div>
+    <div class="row"><div class="rf-field"><label for="anTp"><span>True positives</span> <span translate="no" dir="ltr">(TP)</span></label><input class="input" id="anTp" type="number" min="0" placeholder="TP" aria-label="True positives"></div>
+      <div class="rf-field"><label for="anFp"><span>False positives</span> <span translate="no" dir="ltr">(FP)</span></label><input class="input" id="anFp" type="number" min="0" placeholder="FP" aria-label="False positives"></div>
+      <div class="rf-field"><label for="anFn"><span>False negatives</span> <span translate="no" dir="ltr">(FN)</span></label><input class="input" id="anFn" type="number" min="0" placeholder="FN" aria-label="False negatives"></div>
+      <div class="rf-field"><label for="anTn"><span>True negatives</span> <span translate="no" dir="ltr">(TN)</span></label><input class="input" id="anTn" type="number" min="0" placeholder="TN" aria-label="True negatives"></div></div>
     <div class="row"><button class="btn b-inc" id="anDtaSave">Save 2×2 table</button>
       <button class="btn b-out" id="anDtaSynthesize">Bivariate synthesis</button></div>
     <p class="hint">合并时须使用同一阈值和参考标准。留空仅在匹配记录只有一种取值时自动采用；出现多种取值须明确选择。至少纳入 5 项独立研究，并核对临床可比性。发表前请核对 Cochrane DTA Handbook 原文，引用所用模型、方法和研究报告。</p>
     <div id="anDtaSummary" aria-live="polite"></div>
     <details><summary>完整双变量结果与来源记录</summary><pre id="anDtaResult" class="hint" aria-live="polite"></pre></details>
-    <div id="anDtaPlot" role="img" aria-label="Sensitivity versus false-positive rate"></div>
+    <div id="anDtaPlot" role="region" tabindex="0" aria-label="Sensitivity versus false-positive rate"></div>
     <button class="btn b-out" id="anDtaPlotExport" type="button" disabled>Export diagnostic plot SVG</button>
     <details id="anDtaLrPanel"><summary>双变量汇总点的似然比</summary>
       <p class="hint">LR+ and LR− are derived from the same fitted sensitivity and specificity. The approximate 95% intervals use the covariance of the fitted mean parameters, including their correlation. Between-study heterogeneity is not substituted for estimation covariance.</p>
@@ -2353,7 +2398,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
     <button class="btn b-out toggled" id="cbPdfToggle" title="显示 / 隐藏 PDF 阅读面板">⇱ 隐藏 PDF</button>
     <span class="chip" id="cbSaveProg">编码进度 —</span>
     <button class="btn b-out" id="cbExport">⇩ 导出编码矩阵 CSV</button>
-    <button class="btn b-inc" id="cbSave" style="flex-shrink:0">💾 保存本篇</button>
+    <button class="btn b-inc" id="cbSave" style="flex-shrink:0">保存本篇</button>
     <button class="btn b-out" id="cbNext" style="margin-left:0">›</button>
   </div>
   <div class="bench-layout" id="benchLayout">
@@ -2381,9 +2426,11 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
           </div>
         </div>
         <iframe id="cbPdfFrame" title="编码原文 PDF" hidden></iframe>
-        <div class="pdfempty" id="cbPdfEmpty">
-          <div class="big">📄</div>
+        <div class="pdfempty" data-state="loading" id="cbPdfEmpty">
+          <svg class="rf-file-symbol" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"><path d="M6 3h8l5 5v13H5V3zM14 3v6h5M9 13h6M9 17h4"/></svg>
           <div id="cbPdfEmptyText" role="status">正在载入 PDF…</div>
+          <button class="btn b-out" id="cbPdfUploadBtn" type="button">上传 PDF（&lt;100MB）</button>
+          <input type="file" id="cbPdfFile" accept=".pdf,application/pdf" hidden>
         </div>
       </div>
     </div>
@@ -2422,15 +2469,6 @@ function createBackground(canvas) {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 4294967296;
     };
-  }
-
-  function bloom(layer, x, y, radius, rgb, intensity) {
-    const wash = layer.createRadialGradient(x, y, 0, x, y, radius);
-    wash.addColorStop(0, 'rgba(' + rgb + ',' + intensity + ')');
-    wash.addColorStop(0.38, 'rgba(' + rgb + ',' + intensity * 0.48 + ')');
-    wash.addColorStop(1, 'rgba(' + rgb + ',0)');
-    layer.fillStyle = wash;
-    layer.fillRect(x - radius, y - radius, radius * 2, radius * 2);
   }
 
   function prepare(width, height, dpr) {
@@ -2505,13 +2543,8 @@ function createBackground(canvas) {
     backdrop.width = canvas.width;
     backdrop.height = canvas.height;
     backdropCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    backdropCtx.fillStyle = '#08151e';
+    backdropCtx.fillStyle = getComputedStyle(canvas).getPropertyValue('--page').trim() || '#08151e';
     backdropCtx.fillRect(0, 0, width, height);
-    bloom(backdropCtx, width * .06, height * .3, width * .72, '31,85,105', .38);
-    bloom(backdropCtx, width * .94, height * .79, width * .60, '25,94,81', .30);
-    for (const group of groups) {
-      bloom(backdropCtx, group.cx, group.cy, Math.max(group.radiusX, group.radiusY) * 1.27, group.rgb, .105);
-    }
 
     const spacing = compact ? 22 : 34;
     backdropCtx.strokeStyle = 'rgba(159,211,205,.06)';
@@ -2554,7 +2587,6 @@ function createBackground(canvas) {
     const rest = 1 - position;
     const x = rest ** 3 * a.x + 3 * rest ** 2 * position * c.x + 3 * rest * position ** 2 * d.x + position ** 3 * b.x;
     const y = rest ** 3 * a.y + 3 * rest ** 2 * position * c.y + 3 * rest * position ** 2 * d.y + position ** 3 * b.y;
-    bloom(ctx, x, y, 13, rgb, .39);
     ctx.fillStyle = 'rgba(' + rgb + ',.96)';
     ctx.beginPath();
     ctx.arc(x, y, 1.65, 0, tau);
@@ -2591,7 +2623,6 @@ function createBackground(canvas) {
       const { x, y, size, phase, shape, tint } = node;
       const shine = .56 + .24 * Math.sin(time * .82 + phase);
       if (shape === 'hub') {
-        bloom(ctx, x, y, 36, tint, .26 + p * .11);
         ctx.strokeStyle = 'rgba(' + tint + ',.46)';
         ctx.lineWidth = .8;
         ctx.beginPath();
@@ -5420,8 +5451,8 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=20261228-import-header2"></script>
-<script src="./analysis_locale.js?v=20261228-reading-zh"></script>
+<script src="./arabic_locale.js?v=20261229-resultsummary"></script>
+<script src="./analysis_locale.js?v=20261229-resultsummary"></script>
 <script src="./interface_locale.js?v=20261228-reading-zh"></script>
 <script src="./research_trace_locale.js?v=20261215-srfix18"></script>
 <script src="./import_history_locale.js?v=20261121-dictionary"></script>
@@ -5680,6 +5711,8 @@ async function apiRequest(path, opts = {}) {
       }
     }
     const error = new ApiError(r.status, detail);
+    // The attachment endpoint distinguishes no upload from a missing file, both with HTTP 404.
+    if (r.status === 404 && payload === '该文献尚未上传 PDF。') error.code = 'fulltext_not_uploaded';
     if (translatedHit) error.rfLocalized = true;
     /* review67 F1：保留校验错误的字段位置和类型，供旧接口兼容识别。 */
     if (r.status === 422 && Array.isArray(payload)) {
@@ -6865,9 +6898,15 @@ $('#showArchived').addEventListener('change', renderHub);
 $('#logoutBtn').addEventListener('click', () => logout('已退出登录'));
 
 /* ---------- 首页：任务管理 ---------- */
-function formatTaskDate(value) {
-  const date=new Date(value); if(!value || Number.isNaN(date.valueOf())) return '—';
-  return new Intl.DateTimeFormat(document.documentElement.lang || 'zh-CN',{dateStyle:'medium',timeStyle:'short'}).format(date);
+function formatTaskDate(value, precise=false) {
+  if(value==null || value==='')return '—';
+  const dateOnly=typeof value==='string' && /^\d{4}-\d\d-\d\d$/.test(value);
+  const date=new Date(value);
+  if(Number.isNaN(date.valueOf()))return '—';
+  // A calendar date has no local time. Keep it on the reported day in every time zone.
+  const options=dateOnly?{dateStyle:'medium',timeZone:'UTC'}:
+    {dateStyle:'medium',timeStyle:precise?'medium':'short'};
+  return new Intl.DateTimeFormat(document.documentElement.lang || 'zh-CN',options).format(date);
 }
 function renderHub() {
   const grid = $('#hubGrid');
@@ -6913,6 +6952,16 @@ function renderHub() {
         } })
       )
     );
+    // Only entry is a safe row action. Restore and any secondary action are explicit.
+    if (!t.archived) {
+      card.dataset.openTask = '';
+      const enter = card.querySelector('.row > button');
+      card.addEventListener('click', event => {
+        if (event.target.closest('button, a, input, select, textarea, summary, [role=button]') ||
+            event.defaultPrevented || window.getSelection?.()?.isCollapsed === false) return;
+        enter.click();
+      });
+    }
     grid.append(card);
   }
 }
@@ -8164,11 +8213,11 @@ async function loadScreen({startPending = false, keepRank = false} = {}) {
     window.RFReadingWorkspace?.lastPosition('screen');
   S.screenEditingKey = null;
   S.screenLoadedTask = null;
-  window.RFReadingWorkspace?.sync('screen');
+  window.RFReadingWorkspace?.sync('screen','loading');
   const body = $('#scrBody');
   body.textContent = '';
   if (!S.task) { body.append(el('div', { class: 'hint', text: T('请先在首页选择或创建任务。') })); return; }
-  body.append(el('div', { class: 'hint', text: T('正在载入文献队列…') }));
+  body.append(el('div', { class: 'hint rf-queue-loading', role:'status', text: T('正在载入文献队列…') }));
   try {
     await refreshProgress({resetIndicators:false});
     if (ticket !== screenRequestVersion || S.task?.task_id !== taskId || S.screener !== screener || !WorkflowControls.renderAllowed()) return;
@@ -8205,6 +8254,7 @@ async function loadScreen({startPending = false, keepRank = false} = {}) {
   } catch (e) {
     if (ticket !== screenRequestVersion || S.task?.task_id !== taskId || S.screener !== screener || !WorkflowControls.renderAllowed()) return;
     S.screenLoadedTask = null;
+    window.RFReadingWorkspace?.sync('screen','failed');
     body.textContent = '';
     body.append(el('div', { class: 'hint', role:'status', text: T('载入失败：') + T(e.message) }), el('button',{class:'btn b-out',text:T('重试'),onclick:loadScreen}));
   }
@@ -8900,10 +8950,11 @@ async function loadFulltext({startPending = false} = {}) {
   const reopenKey = startPending ? null : (S.fulltextPositionScope === positionScope && S.fulltextLoadedTask === S.task?.task_id ? S.ftQueue[S.ftIdx]?.zotero_key : null) || workspacePositions.get(positionScope)?.key ||
     window.RFReadingWorkspace?.lastPosition('fulltext');
   S.fulltextLoadedTask = null;
-  window.RFReadingWorkspace?.sync('fulltext');
+  window.RFReadingWorkspace?.sync('fulltext','loading');
   S.ftUndoSaved = null;
   const empty = $('#pdfEmptyText');
-  if (!S.task) { empty.textContent = T('请先在首页选择任务'); return; }
+  if (!S.task) { setPdfPane(empty,'empty',T('请先在首页选择任务')); return; }
+  if (!S.ftPdfOwner && empty.parentElement) setPdfPane(empty,'loading',T('正在载入文献队列…'));
   try {
     await refreshProgress({resetIndicators:false});
     if (version !== S.taskVersion || screener !== S.screener || ticket !== fulltextLoadVersion || !WorkflowControls.renderAllowed()) return;
@@ -8948,7 +8999,11 @@ async function loadFulltext({startPending = false} = {}) {
     if (emptyQueue && current()) {
       $('#annList').replaceChildren(el('button',{class:'btn b-out',text:T('文献初筛'),onclick:()=>go('screen')}),el('button',{class:'btn b-out',text:T('导入文献'),onclick:()=>go('import')}));
     }
-  } catch (e) { if (version === S.taskVersion && screener === S.screener && ticket === fulltextLoadVersion) toast(T('载入复筛队列失败：') + e.message, 'warn'); }
+  } catch (e) {
+    if (version !== S.taskVersion || screener !== S.screener || ticket !== fulltextLoadVersion) return;
+    window.RFReadingWorkspace?.sync('fulltext','failed');
+    setPdfPane(empty,'queue-error',T('载入复筛队列失败：') + e.message,() => loadFulltext({startPending}));
+  }
 }
 /* 「全部决定」没变就不重取（页面这一半）：整份取回后，把回答里的版本号、文献目录的修订号
    和这份表本身一起记下来（整份重取会换成新对象，就地保存不会换）。手上还拿着同一张表、
@@ -9037,7 +9092,7 @@ async function renderFtDoc() {
   window.RFRetraction?.mountBadge($('#ftDocTitle'), cur?.zotero_key);
   const chip = $('#ftDocChip');
   const st = cur ? S.ftDec[cur.zotero_key] : null;
-  chip.textContent = st ? T(DEC_LABEL[st]) : T('未决');
+  chip.textContent = !cur ? '' : st ? T(DEC_LABEL[st]) : T('未决');
   chip.className = 'chip' + (st ? ' c-' + DEC_KEY[st] : '');
   window.RFReadingWorkspace?.sync('fulltext');
   const list = $('#annList');
@@ -9451,15 +9506,28 @@ function clearPreviousFulltext(cur) {
   $('#annList').textContent = '';
   $('#ftDocTitle').textContent = '';
   $('#ftDocChip').textContent = '';
-  $('#pdfEmpty').style.display = 'flex';
-  $('#pdfEmptyText').textContent = T('正在载入 PDF…');
+  setPdfPane($('#pdfEmptyText'),'loading',T('正在载入 PDF…'));
+}
+function setPdfPane(label,state,message,retry) {
+  const panel = label.parentElement;
+  panel.dataset.state = state;
+  panel.style.display = state === 'ready' ? 'none' : 'flex';
+  label.removeAttribute('data-error');
+  label.textContent = message || '';
+  if (retry) {
+    const id = label.id.replace(/EmptyText$/, 'Retry');
+    label.append(el('button',{id,type:'button',class:'btn b-out',text:T('重试'),onclick:retry}));
+  }
 }
 function showPdfFailure(error,stage,wrap,frame,emptyBox,emptyText,retry) {
   stage.close();
   wrap.hidden = frame.hidden = true;
   emptyBox.style.display = 'flex';
   let reason = 'unavailable', message;
-  if (error.status === 404) {
+  if (error.status === 404 && error.code === 'fulltext_not_uploaded') {
+    setPdfPane(emptyText,'missing',T('该文献尚未上传 PDF'),retry);
+    return;
+  } else if (error.status === 404) {
     reason = 'missing';
     message = T('taskPackage.fulltext.recovery');
   } else if (error.status === 401 || error.status === 403) {
@@ -9479,12 +9547,9 @@ function showPdfFailure(error,stage,wrap,frame,emptyBox,emptyText,retry) {
   } else {
     message = T('desk.pdfUnavailable');
   }
+  const denied = reason === 'denied';
+  setPdfPane(emptyText,denied ? 'denied' : 'error',message,denied ? null : retry);
   emptyText.dataset.error = reason;
-  emptyText.textContent = message;
-  if (reason !== 'denied') {
-    const id = emptyText.id.replace(/EmptyText$/, 'Retry');
-    emptyText.append(el('button',{id,type:'button',class:'btn b-out',text:T('重试'),onclick:retry}));
-  }
 }
 async function openFtPdf() {
   const cur = curFt();
@@ -9500,9 +9565,22 @@ async function openFtPdf() {
   const current = () => ticket === ftPdfOpenVersion && version === S.taskVersion &&
     token === AUTH_TOKEN && screener === S.screener && curFt()?.zotero_key === cur?.zotero_key;
   const wrap = $('#pdfWrap'), frame = $('#pdfFrame'), emptyBox = $('#pdfEmpty'), emptyText = $('#pdfEmptyText');
-  if (!cur) { wrap.hidden = true; frame.hidden = true; emptyBox.style.display = 'flex'; emptyText.textContent = S.ftNotRetrieved?.length ? fulltextEmptyTitle() : T('队列为空'); return; }
-  wrap.hidden = true; frame.hidden = true; emptyBox.style.display = 'flex';
-  emptyText.textContent = T('正在载入 PDF…');
+  if (!cur) {
+    wrap.hidden = true; frame.hidden = true;
+    // The title already explains the scope, including reports not retrieved.
+    setPdfPane(emptyText,'empty','');
+    const missing = S.ftNotRetrieved?.length;
+    emptyText.append(el('button',{type:'button',class:'btn b-out',
+      text:T(missing?'reading.list':'文献初筛'),
+      onclick:()=>{
+        if (!missing) return go('screen');
+        const toggle=$('#ftQueueToggle');
+        if (toggle.getAttribute('aria-expanded')!=='true') toggle.click();
+        $('#rf-reading-list-fulltext input[type=search]')?.focus();
+      }}));
+    return;
+  }
+  wrap.hidden = true; frame.hidden = true; setPdfPane(emptyText,'loading',T('正在载入 PDF…'));
   try {
     const response = await api(taskApi() + '/fulltext/' + encodeURIComponent(cur.zotero_key) + scrQ(),
       { blob: true, response: true });
@@ -9513,16 +9591,15 @@ async function openFtPdf() {
     const libs = await loadPdfLibs();
     if (!current()) return;
     if (!libs && globalThis.RFPdfSelection?.enabled()) throw new Error();
-    if (!libs) { FtPdf.openFallback(blob); emptyBox.style.display = 'none'; return; }
+    if (!libs) { FtPdf.openFallback(blob); setPdfPane(emptyText,'ready'); return; }
     emptyText.textContent = T('正在渲染 PDF…');
     wrap.hidden = false;   /* 先让容器有尺寸，pdf.js 依可视区域渲染 */
     await FtPdf.showDocument(blob,source);
     if (!current()) return;
-    emptyBox.style.display = 'none';
+    setPdfPane(emptyText,'ready');
   } catch (e) {
     if (!current()) return;
-    if (globalThis.RFPdfSelection?.enabled()) return showPdfFailure(e,FtPdf,wrap,frame,emptyBox,emptyText,openFtPdf);
-    emptyText.textContent = e.status === 404 ? T('taskPackage.fulltext.recovery') : (T('载入失败：') + e.message);
+    showPdfFailure(e,FtPdf,wrap,frame,emptyBox,emptyText,openFtPdf);
   } finally {
     if (current()) await loadHighlights();
   }
@@ -9624,7 +9701,6 @@ $('#ftMatchFiles').addEventListener('change', async event => {
     trigger.disabled = false;
   }
 });
-$('#pdfUploadBtn').addEventListener('click', () => $('#pdfFile').click());
 async function uploadFulltextFile(key, file) {
   const taskId = S.task.task_id;
   const form = new FormData();
@@ -9637,17 +9713,36 @@ async function uploadFulltextFile(key, file) {
   }
   return meta;
 }
-$('#pdfFile').addEventListener('change', async e => {
-  const f = e.target.files[0];
-  e.target.value = '';
-  const cur = curFt();
-  if (!f || !cur) return;
-  const scope = workspacePositionKey('fulltext');
-  try {
-    await uploadFulltextFile(cur.zotero_key,f);
-    if (scope === workspacePositionKey('fulltext') && curFt()?.zotero_key === cur.zotero_key) await openFtPdf();
-  } catch (err) { toast(T('上传失败：') + err.message, 'warn'); }
-});
+// A file chooser can outlive navigation. Bind both the upload and the reload to
+// the exact article, task and reader that opened it. Server permissions still apply.
+function bindPdfUpload(page, button, input, selected, reload) {
+  let target;
+  function sameRecord(item) {
+    return S.page === page && item.version === S.taskVersion &&
+      item.scope === workspacePositionKey(page) && selected()?.zotero_key === item.key;
+  }
+  button.addEventListener('click', () => {
+    const key = selected()?.zotero_key;
+    if (!key || !S.task || S.page !== page) return;
+    target = {key,scope:workspacePositionKey(page),version:S.taskVersion};
+    input.click();
+  });
+  input.addEventListener('change', async () => {
+    const file = input.files[0], item = target;
+    input.value = '';
+    target = null;
+    if (!file || !item || !sameRecord(item)) return;
+    button.disabled = true;
+    try {
+      await uploadFulltextFile(item.key,file);
+      if (sameRecord(item)) await reload();
+    } catch (err) {
+      if (sameRecord(item)) toast(T('上传失败：')+err.message,'warn');
+    } finally { button.disabled = false; }
+  });
+}
+bindPdfUpload('fulltext',$('#pdfUploadBtn'),$('#pdfFile'),curFt,openFtPdf);
+bindPdfUpload('bench',$('#cbPdfUploadBtn'),$('#cbPdfFile'),()=>S.cbQueue[S.cbIdx],openBenchPdf);
 let ftHighlightLoadVersion = 0;
 async function loadHighlights() {
   const ticket = ++ftHighlightLoadVersion, pdfVersion = ftPdfOpenVersion;
@@ -10285,18 +10380,23 @@ function prIdentifiedRow(kind, vocab) {
   const sel = el('select', { class: 'input', style: 'max-width:150px' },
     vocab.map(v => el('option', { value: v, text: { database: '数据库', register: '注册库', website: '网站', organisation: '机构', citation_searching: '引文检索', other: '其他' }[v] || v })));
   const name = el('input', { class: 'input', style: 'max-width:220px', placeholder: '来源名称，如 WOS' });
-  const n = el('input', { class: 'input prn', type: 'number', min: '0', value: '0', style: 'max-width:110px' });
-  const row = el('div', { class: 'row', style: 'margin:4px 0' }, sel, name, n,
-    el('button', { class: 'btn b-out sm', text: '✕', onclick: () => { row.remove(); prAutoCalc(); } }));
+  const n = el('input', { class: 'input prn', type: 'number', min: '0', style: 'max-width:110px' });
+  const row = el('div', { class: 'row pr-entry-row' },
+    el('label', {class:'rf-field'}, el('span', {text:T('来源类型')}), sel),
+    el('label', {class:'rf-field'}, el('span', {text:T('来源名称，如 WOS')}), name),
+    el('label', {class:'rf-field'}, el('span', {text:T('记录条数')}), n),
+    el('button', { class: 'btn b-out sm', type:'button', text: '×', 'aria-label':T('移除'), title:T('移除'), onclick: () => { row.remove(); prClearMissing(); prAutoCalc(); } }));
   row.dataset.seq = String(prDbSeq);
   row._collect = () => ({ source_type: sel.value, name: name.value.trim(), n: Math.max(0, parseInt(n.value, 10) || 0) });
   return row;
 }
 function prReasonRow(importedReason) {
   const name = el('input', { class: 'input', style: 'max-width:240px', placeholder: '排除理由' });
-  const n = el('input', { class: 'input prn', type: 'number', min: '0', value: '0', style: 'max-width:110px' });
-  const row = el('div', { class: 'row', style: 'margin:4px 0' }, name, n,
-    el('button', { class: 'btn b-out sm', text: '✕', onclick: () => { row.remove(); prAutoCalc(); } }));
+  const n = el('input', { class: 'input prn', type: 'number', min: '0', style: 'max-width:110px' });
+  const row = el('div', { class: 'row pr-entry-row' },
+    el('label', {class:'rf-field'}, el('span', {text:T('排除理由')}), name),
+    el('label', {class:'rf-field'}, el('span', {text:T('记录条数')}), n),
+    el('button', { class: 'btn b-out sm', type:'button', text: '×', 'aria-label':T('移除'), title:T('移除'), onclick: () => { row.remove(); prClearMissing(); prAutoCalc(); } }));
   // Only an untouched task metric may stand for a preset. Editing a count is harmless.
   if (typeof importedReason === 'string') name.dataset.metricReason = importedReason;
   name.addEventListener('input', () => { delete name.dataset.metricReason; });
@@ -10372,7 +10472,7 @@ function prInitChain() {
     box.classList.add('pr-field');
     f._input = input;
     f._tag = el('span', { class: 'pr-tag', text: '自动' });
-    f._restore = el('a', { class: 'pr-restore', text: T('恢复自动'), tabindex: '0', onclick: () => {
+    f._restore = el('button', { class: 'pr-restore', type:'button', text: T('恢复自动'), onclick: () => {
       PR_AUTO.manual.delete(f.id);
       prAutoCalc();
       toast(T('「{0}」已恢复自动推算', T(f.label)), 'inc');
@@ -10436,6 +10536,21 @@ function prMissingItems() {
     const otherRows = Array.from($('#prRowsOther').children).map(row => row._collect && row._collect()).filter(Boolean);
     if (!otherRows.some(row => row.name)) items.push({ id: 'prRowsOther', label: T('其他方法的识别来源（至少一行）'), empty: true, invalid: false });
   }
+  // A deliberately entered zero is valid. A named row without a count is incomplete.
+  const groups=['prRowsDb','prReasonsScreen','prReasonsFull'];
+  if ($('#prScope').value==='db_reg_other') groups.push('prRowsOther','prOtherReasons');
+  for (const id of groups) {
+    for (const row of Array.from($('#'+id)?.children || [])) {
+      const count=row.querySelector?.('input.prn'),name=row.querySelector?.('input:not(.prn)');
+      if (!count || !name) continue;
+      const caption=name.value.trim();
+      if (!caption && count.value && !items.some(i=>i.id===id)) {
+        items.push({id,target:name,label:name.parentElement.textContent,empty:true});
+      } else if (caption && (!count.value || !count.checkValidity())) {
+        items.push({id,target:count,label:caption+' · '+T('记录条数'),empty:!count.value,invalid:!count.validity.valid});
+      }
+    }
+  }
   /* 用户 2026-11-23 报告：已填字段仍被列为缺项，生成按钮据此在请求前 return，
      表现为「校验并生成流程图」永远提示「纳入研究数 · 未填写」。上方逐项收集是
      「候选清单」，调用方只应看到真正缺失（empty）或格式非法（invalid）的项。 */
@@ -10455,10 +10570,21 @@ function prShowMissing(items) {
   const list = el('ul');
   for (const item of items) {
     const li = el('li', { translate: 'no' });
-    li.textContent = item.label + ' · ' + T(item.invalid ? '格式不正确' : '未填写');
+    const target = item.target || (item.id==='prRowsDb' || item.id==='prRowsOther'
+      ? $('#'+item.id).querySelector('input:not(.prn)') || $(item.id==='prRowsDb'?'#prAddDb':'#prAddOther')
+      : $('#'+item.id));
+    li.append(el('button', {type:'button', class:'pr-missing-link',
+      text:item.label + ' · ' + T(item.invalid ? '格式不正确' : '未填写'),
+      onclick:()=>{
+        for(let p=target.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'center',inline:'nearest'});
+      }}));
     list.append(li);
   }
   host.append(list, el('p', { text: T('填写后再点「校验并生成流程图」。') }));
+  const section=host.closest('details');
+  if(section)section.open=true;
   host.hidden = false;
   host.focus();
 }
@@ -11449,9 +11575,8 @@ async function openBenchPdf() {
   const wrap = $('#cbPdfWrap'), frame = $('#cbPdfFrame'), emptyBox = $('#cbPdfEmpty'), emptyText = $('#cbPdfEmptyText');
   frame.hidden = true;
   S.cbHl = [];
-  if (!cur) { wrap.hidden = true; emptyBox.style.display = 'flex'; emptyText.textContent = T('编码队列为空'); return; }
-  wrap.hidden = true; emptyBox.style.display = 'flex';
-  emptyText.textContent = T('正在载入 PDF…');
+  if (!cur) { wrap.hidden = true; setPdfPane(emptyText,'empty',T('编码队列为空')); return; }
+  wrap.hidden = true; setPdfPane(emptyText,'loading',T('正在载入 PDF…'));
   try {
     const response = await api(taskApi() + '/fulltext/' + encodeURIComponent(cur.zotero_key) + scrQ(),
       { blob: true, response: true });
@@ -11462,19 +11587,16 @@ async function openBenchPdf() {
     const libs = await loadPdfLibs();
     if (!current()) return;
     if (!libs && globalThis.RFPdfSelection?.enabled()) throw new Error();
-    if (!libs) { CbPdf.openFallback(blob); emptyBox.style.display = 'none'; return; }
+    if (!libs) { CbPdf.openFallback(blob); setPdfPane(emptyText,'ready'); return; }
     emptyText.textContent = T('正在渲染 PDF…');
     wrap.hidden = false;   /* 先让容器有尺寸，pdf.js 依可视区域渲染 */
     await CbPdf.showDocument(blob,source);
     if (!current()) return;
-    emptyBox.style.display = 'none';
+    setPdfPane(emptyText,'ready');
     await loadBenchHighlights();
   } catch (e) {
     if (!current()) return;
-    if (globalThis.RFPdfSelection?.enabled()) return showPdfFailure(e,CbPdf,wrap,frame,emptyBox,emptyText,openBenchPdf);
-    emptyText.textContent = e.status === 404
-      ? T('taskPackage.fulltext.recovery')
-      : (T('PDF 载入失败：') + e.message);
+    showPdfFailure(e,CbPdf,wrap,frame,emptyBox,emptyText,openBenchPdf);
   }
 }
 // 保存成功后同样回到 /progress 取数：保存回执的 progress 是写窗内的按键队列计数，
@@ -11488,7 +11610,13 @@ async function loadBench() {
   const reopenKey = (S.codingPositionScope === positionScope ? S.cbQueue[S.cbIdx]?.zotero_key : null) || workspacePositions.get(positionScope)?.key;
   S.codingFormReady = false;
   benchRenderVersion++;
-  if (!S.task) { $('#cbForms').textContent = ''; $('#cbForms').append(el('div', { class: 'card hint', text: T('请先选择任务。') })); return; }
+  const pdfStatus = $('#cbPdfEmptyText');
+  if (!S.task) {
+    $('#cbForms').replaceChildren(el('div', { class:'hint', text:T('请先选择任务。') }));
+    setPdfPane(pdfStatus,'empty',T('请先选择任务。'));
+    return;
+  }
+  if (pdfStatus?.parentElement && !S.cbQueue.length) setPdfPane(pdfStatus,'loading',T('正在载入文献队列…'));
   try {
     const d = await WorkflowEvidence.queue();
     if (version !== S.taskVersion || screener !== S.screener || ticket !== benchLoadVersion || !WorkflowControls.renderAllowed()) return;
@@ -11505,7 +11633,9 @@ async function loadBench() {
   } catch (e) {
     if (version !== S.taskVersion || screener !== S.screener || ticket !== benchLoadVersion || !WorkflowControls.renderAllowed()) return;
     $('#cbForms').textContent = '';
-    $('#cbForms').append(el('div', { class: 'card hint', text: T('载入失败：') + e.message }));
+    setPdfPane(pdfStatus,'queue-error',T('载入失败：')+e.message,loadBench);
+    $('#cbForms').append(el('div', { class:'hint', text:T('载入失败：')+e.message }),
+      el('button',{type:'button',class:'btn b-out',text:T('重试'),onclick:loadBench}));
   }
 }
 let benchRenderVersion = 0;
@@ -11832,16 +11962,23 @@ const ROB_JUDGEMENTS = {
   'ROBINS-I': ['low', 'moderate', 'serious', 'critical', 'no information'],
   'QUADAS-2': ['low', 'high', 'unclear']
 };
+function anRobJudgementLabel(value) {
+  if (!value) return '';
+  const key='robTeam.judgement_'+String(value).replace(/ /g,'_');
+  return window.RFLang?.has?.(key) ? T(key) : T(value);
+}
 function renderRobDomains() {
   const framework = anValue('anRobFramework');
-  anOptions('anRobOverall', [['', 'Choose overall judgment'], ...(ROB_JUDGEMENTS[framework] || []).map(v => [v, v])]);
+  anOptions('anRobOverall', [['', 'Choose overall judgment'], ...(ROB_JUDGEMENTS[framework] || []).map(v => [v, anRobJudgementLabel(v)])]);
   const holder = $('#anRobDomains'); holder.replaceChildren();
   (ROB_DOMAINS[framework] || []).forEach(name => {
     const score = el('select', { class:'input', 'aria-label':T('{0} judgement',T(name)) });
     score.append(el('option', { value:'', text:'Choose judgment' }));
-    ROB_JUDGEMENTS[framework].forEach(v => score.append(el('option', { value:v, text:v })));
+    ROB_JUDGEMENTS[framework].forEach(v => score.append(el('option', { value:v, text:anRobJudgementLabel(v) })));
     const why = el('input', { class:'input', placeholder:T('Rationale / evidence'), 'aria-label':T('{0} rationale',T(name)) });
-    holder.append(el('div', { class:'row', 'data-domain':name }, el('label', { text:name }), score, why));
+    holder.append(el('div', { class:'row', 'data-domain':name },
+      el('label', { class:'rf-field' },el('span',{text:T(name)}),score),
+      el('label', { class:'rf-field' },el('span',{text:T('Rationale / evidence')}),why)));
   });
 }
 let analysisLoadGeneration = 0, analysisLoadTimer = null;
@@ -12057,7 +12194,12 @@ async function anRunWithProgress(button, output, action, contextIds = [], templa
   if (computedOutput) document.addEventListener('reviewflow:analysis-computed-invalidated', reset, { once:true });
   try { const result = await action(); if (current()) output.textContent = result;
     else if (onStaleSuccess) onStaleSuccess(taskName, S.task?.task_id === taskId); }
-  catch (e) { if (current()) { output.textContent = e.message; toast(e.message, 'warn'); } }
+  catch (e) { if (current()) {
+    const error = output.id==='anAdvancedResult' && e.message==='study year must be four digits'
+      ? T('请选择以四位数记录年份的研究特征。') : e.message;
+    output.textContent = error;
+    toast(error, 'warn');
+  } }
   finally {
     document.removeEventListener('reviewflow:analysis-task-changed', reset);
     if (computedOutput) document.removeEventListener('reviewflow:analysis-computed-invalidated', reset);
@@ -12085,7 +12227,9 @@ $('#anSummaryRun').addEventListener('click', () => anRunWithProgress($('#anSumma
     return JSON.stringify(await api(taskApi() + '/analysis/' + (cross ? 'cross-tab' : 'summary') + '?' + q), null, 2);
 }, ['anKind','anDimension','anSecondDimension']));
 $('#anKind').addEventListener('change', () => {
-  $('#anSecondDimension').style.display = anValue('anKind') === 'cross-tab' ? '' : 'none';
+  const cross = anValue('anKind') === 'cross-tab';
+  $('#anSecondDimensionField').hidden = !cross;
+  $('#anSecondDimension').style.display = cross ? '' : 'none';
 });
 $('#anEffectSave').addEventListener('click', () => anButtonWithProgress($('#anEffectSave'), async () => {
     const taskId = S.task?.task_id;
@@ -12268,7 +12412,8 @@ const anAdvancedMethodNotes = {
 $('#anAdvancedMethod').addEventListener('change', () => {
   const method = anValue('anAdvancedMethod');
   $('#anAdvancedDimension').style.display = method === 'small-study-effects' ? 'none' : '';
-  $('#anAdvancedMethodNote').textContent = method ? T(anAdvancedMethodNotes[method] || '') : '';
+  const note = method ? T(anAdvancedMethodNotes[method] || '') : '';
+  $('#anAdvancedMethodNote').textContent = method === 'cumulative' ? T('请选择以四位数记录年份的研究特征。')+' '+note : note;
 });
 document.addEventListener('reviewflow:analysis-task-changed', () => { $('#anAdvancedMethodNote').textContent = ''; });
 $('#anAdvancedRun').addEventListener('click', () => anRunWithProgress($('#anAdvancedRun'), $('#anAdvancedResult'), async () => {
@@ -12589,10 +12734,85 @@ restartButton.addEventListener('click', async () => {
 /* 登录页的主题与背景动效控件 */
 $('#auTheme').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
 $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused());
+
+// Check the visible form next to its controls, before the existing action. The
+// server still validates the study, numeric constraints, permissions and model.
+(function bindFieldFeedback() {
+  const fields = new Map();
+  const required = value => !value && T('必填');
+  const count = (value,node) => !value || !node.validity.valid ? T('{0} 必须是非负整数。',node.id.slice(2).toUpperCase()) : '';
+  function json(value) {
+    if (!value) return T('必填');
+    try { JSON.parse(value); }
+    catch { return T('JSON 格式不正确，请检查引号、逗号和括号。'); }
+  }
+  function register(buttonId,checks) {
+    const controls = Object.entries(checks).map(([id,check]) => {
+      const input = document.getElementById(id);
+      const error = el('small',{id:id+'Feedback',class:'rf-input-error',role:'alert'});
+      error.hidden=true;
+      input.after(error);
+      const descriptions = (input.getAttribute('aria-describedby')||'').split(/\s+/).filter(Boolean);
+      input.setAttribute('aria-describedby',[...descriptions,error.id].join(' '));
+      const clear = () => {
+        if (error.hidden) return;
+        input.removeAttribute('aria-invalid');
+        error.textContent='';
+        error.hidden=true;
+      };
+      const validate = () => {
+        clear();
+        if (input.disabled || !input.getClientRects().length) return true;
+        const message = check(input.value.trim(),input);
+        if (!message) return true;
+        input.setAttribute('aria-invalid','true');
+        error.hidden=false;
+        error.textContent=message;
+        return false;
+      };
+      input.addEventListener('input',clear);
+      input.addEventListener('change',clear);
+      fields.set(id,{clear,validate,error});
+      return {input,validate};
+    });
+    document.getElementById(buttonId).addEventListener('click',event => {
+      if (!S.task) return;
+      const invalid = controls.filter(control => !control.validate());
+      if (!invalid.length) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      invalid[0].input.focus();
+    },true);
+  }
+  register('addDimBtn',{
+    dimName: value => !value && T('维度名不能为空'),
+    dimOpts: value => $('#dimType').value!=='text' && value.split(/[,，]/).filter(x=>x.trim()).length<2 &&
+      T('选项（逗号分隔，填空可留空；至少 2 项）')
+  });
+  $('#dimType').addEventListener('change',fields.get('dimOpts').clear);
+  register('anSummaryRun',{anDimension:required,anKind:required,anSecondDimension:required});
+  register('anDtaSave',{anTp:count,anFp:count,anFn:count,anTn:count});
+  register('anDoseSave',{anDoseReference:required,anDoseContrasts:json,anDoseCovariance:json});
+  register('anIpdImport',{anIpdRows:json});
+  register('anIpdInteractionRun',{anIpdInteractionRows:json,anIpdInteractionSources:json});
+  register('anIpdSurvivalRun',{anIpdSurvivalRows:json,anIpdSurvivalSources:json,anIpdSurvivalCenters:json,anIpdSurvivalScales:json});
+  $('#anKind').addEventListener('change',fields.get('anSecondDimension').clear);
+  $('#anDoseArmsSave').addEventListener('click',() => {
+    for (const id of ['anDoseReference','anDoseContrasts','anDoseCovariance']) fields.get(id).clear();
+  });
+  document.addEventListener('reviewflow:analysis-task-changed',() => {
+    for (const field of fields.values()) field.clear();
+    $('#anSecondDimensionField').hidden=true;
+    $('#anSecondDimension').style.display='none';
+  });
+  document.addEventListener('reviewflow:language-changed',() => {
+    for (const field of fields.values()) if (!field.error.hidden) field.validate();
+  });
+})();
 </script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_guide_locale.js?v=20261121-dictionary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./title_duplicate_review.js?v=20261028-r7-frontsec1"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./coding_scheme_workspace.js?v=20261215-coding-fields-verbatim"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./coding_scheme_workspace.js?v=20261229-visible-labels"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_runner.js?v=20261121-product-audit"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_forest.js?v=20261030-r8fl4-2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dose_nonlinear.js?v=20261125-216"></script><script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_ipd_survival.js?v=20260929-ui3"></script>
@@ -12618,25 +12838,25 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_bayesian_robust.js?v=20261220-live-priors"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_tau_profile.js?v=2.1.4-r4"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_audit_download.js?v=20261030-r8fl4"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_network_gls.js?v=20260929-ui3"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_network_gls.js?v=20261229-visible-labels"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_network_inconsistency.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_network_pscores.js?v=20261030-r8fl5"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_network_ranks.js?v=20261030-r8fl5"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_network_node_split.js?v=20260929-ui3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_network_arms.js?v=20260929-ui3"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_network_arms.js?v=20261229-visible-labels"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_input_review_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_result_variants.js?v=20261126-irl"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_single_group_counts.js?v=20260929-ui3"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_single_group_counts.js?v=20261229-shared-arm-fields"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_peters.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_intervals.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_paired_interval.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_nnt.js?v=20260929-ui3"></script>
 <link rel="stylesheet" href="./analysis_reproduction.css?v=20261126-irl-r6">
 <link rel="stylesheet" href="./review_corrections.css?v=20261126-irl-status-r2">
-<link rel="stylesheet" href="./import_library.css?v=20261228-settings-io">
+<link rel="stylesheet" href="./import_library.css?v=20261229-compare">
 <link rel="stylesheet" href="./analysis_study_graph.css?v=20261126-irl-graph">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction_locale.js?v=20261228-reading-zh"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction.js?v=20261220-live-limits"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_reproduction.js?v=20261229-local-date"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_complex_runs_locale.js?v=20261215-srfix2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_complex_runs.js?v=20261126-irl-r3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_report_export.js?v=20261126-irl-r2"></script>
@@ -12647,29 +12867,29 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dependent_synthesis.js?v=20261031-r81fl4-polish1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_multilevel.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dta_threshold.js?v=20260929-ui3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dta_synthesis.js?v=20261030-r8fl4"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dta_synthesis.js?v=20261229-dta"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dta_likelihood_ratios.js?v=20260929-ui3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_dta_exploratory_lr.js?v=20261030-r8fl4"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_sensitivity.js?v=20260929-ui3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_navigation.js?v=20261215-team-rob-offer"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_sensitivity.js?v=20261229-method-results"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_navigation.js?v=20261229-resultsummary"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_shell.js?v=20261222-hub-nav"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./sidebar_sheet.js?v=20261112-ui-polish"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./sidebar_sheet.js?v=20261229-local-date"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_interface.js?v=20260929-ui3"></script>
 <script src="./workflow_locale.js?v=20261228-reading-zh"></script>
 <script src="./screening_skip_locale.js?v=20261216-srf14"></script>
 <script src="./screening_save_locale.js?v=20261228-reading-zh"></script>
 <script src="./server_messages_locale.js?v=20261228-reading-zh"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./research_trace.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./research_trace.js?v=20261229-local-date"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_model.js?v=20261028-r7-frontsec1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_guide.js?v=20261228-import-header2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./review_corrections_locale.js?v=20261216-srf11"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_split_locale.js?v=20261215-srfix17"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_split.js?v=20261205-source-captions"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./review_corrections.js?v=20261205-source-captions"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./review_corrections.js?v=20261229-local-date"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph_locale.js?v=20261215-srfix5"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_study_graph.js?v=20261126-irl-graph-r3"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_history.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_history.js?v=20261229-local-date"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./local_storage.js?v=20261205-restart-move"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./connection_repair.js?v=20261003-repair1"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./update_check.js?v=20261112-ui-polish"></script>
@@ -12681,19 +12901,19 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <!-- 衍生产品前端三件套（规格书 2026-09-30 §1.5/§2.5/§3.5；追加式接入，各自独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./screening_tools_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./criteria_panel.js?v=20261129-criteria2"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./daily_nudge.js?v=20261110-215-polish1"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./daily_nudge.js?v=20261229-local-date"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./keyword_highlight.js?v=20261221-arb-desk"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./abstract_annotations.js?v=20261223-compact-annotations"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./protocol_designer.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./extraction_workbench.js?v=20261217-design-list-order"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_layouts.js?v=20261223-touch"></script>
 <link rel="stylesheet" href="./workflow_controls.css?v=20261127-queue-progress">
-<link rel="stylesheet" href="./prisma_snapshot_ui.css?v=20261215-prisma-figure-hidden">
+<link rel="stylesheet" href="./prisma_snapshot_ui.css?v=20261229-prisma-preview">
 <link rel="stylesheet" href="./report_split.css?v=20261126">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_hub_locale.js?v=20261222-adjudication-sr"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_hub.js?v=20261222-hub-view"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_hub.js?v=20261229-actions"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening_locale.js?v=20261216-srf2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review_locale.js?v=20261216-srf12"></script>
@@ -12705,7 +12925,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./import_review.css?v=20261127-selection">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_locale.js?v=20261228-import-header2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_help_locale.js?v=20261228-reading-zh"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_workspace.js?v=20261228-import-header2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_export_workspace.js?v=20261229-actions"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_loading.js?v=2.1.4-r4"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_refined_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_updates.js?v=20261126-irl-corrections-r2"></script>
@@ -12714,30 +12934,30 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_aiux_locale.js?v=20261228-import-header2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./ai_providers_catalog.js?v=20261112-ui-polish"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_review_ai.js?v=20261228-import-header2"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./unified_import_workspace.js?v=20261228-import-header2"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./unified_import_workspace.js?v=20261229-compare"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./import_library_locale.js?v=20261215-srfix10"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./import_library.js?v=20261127-import-dock"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./import_library.js?v=20261229-local-date"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./team_prisma_locale.js?v=20261207-draft-source"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_task_ui.js?v=20261220-reason-source"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_locale.js?v=20261228-reading-zh"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_ui.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_ui.js?v=20261229-prisma-preview"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_undo.js?v=20261211-switch-then-save"></script>
 <!-- review67 L-38：注册风险偏倚契约错误。 -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor_locale.js?v=20261228-reading-zh"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor.js?v=20261217-sync-study-defaults"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor.js?v=20261229-method-results"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_shared_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_shared.js?v=20261219-assessor-permission"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./assessment_tables_locale.js?v=20261228-settings-io"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_grade.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_grade.js?v=20261229-grade-status"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./appraisal_workspace.js?v=20261217-appraisal-focus"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./coding_worklist.js?v=20261216-worklist-elsewhere-group"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./coding_review_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./coding_review.js?v=20261216-freeze-confirm-by-name"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./table_wizards_polish_locale.js?v=20261220-note-phrases"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./table_wizards.js?v=20261228-settings-io"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./table_wizards.js?v=20261229-local-date"></script>
 <!-- 衍生产品前端三件套（规格书 2026-09-30 §4.4/§5.5/§6.4；追加式接入，各自独立容错） -->
-<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_manuscript.js?v=20261207-figure-options"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_manuscript.js?v=20261229-assessment"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./search_strategy_locale.js?v=20261220-live-strategy"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./search_quality_locale.js?v=20261216-srf7"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./search_quality_lint.js?v=20261126-2"></script>
@@ -12750,17 +12970,17 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./search_quality_m4_locale.js?v=20261216-srf6"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./search_quality_press.js?v=20261126-3"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./search_strategy.js?v=20261220-live-search"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./living_review.js?v=20261228-reading-zh"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./evidence_mapper.js?v=20261128-merge"></script>
-<link rel="stylesheet" href="./mobile_concept.css?v=20261229-icon-alignment">
+<script type="application/x-reviewflow-workspace" data-rf-app src="./living_review.js?v=20261229-dta"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./evidence_mapper.js?v=20261229-maplegend"></script>
+<link rel="stylesheet" href="./mobile_concept.css?v=20261229-help-layout">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_concept_locale.js?v=20261206-mobile-labels-full-rows"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress_locale.js?v=20261206-workspace-arabic"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_concept.js?v=custom-reason-inline-save"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_concept.js?v=20261229-help-layout"></script>
 <link rel="stylesheet" href="./mobile_motion.css?v=20261206-task-context-tap">
 <link rel="stylesheet" href="./disclosure_controls.css?v=20261229-icon-alignment">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile_motion.js?v=20261228-import-header2"></script>
-<link rel="stylesheet" href="import_export_workspace.css?v=20261229-icon-alignment">
-<link rel="stylesheet" href="import_review_refined.css?v=20261228-import-header2">
+<link rel="stylesheet" href="import_export_workspace.css?v=20261229-actions">
+<link rel="stylesheet" href="import_review_refined.css?v=20261229-compare">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence_locale.js?v=20261215-srfix31"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./report_evidence.js?v=20261229-icon-alignment"></script>
 <!-- AI 抽取建议（BYOK）：建议卡+逐条确认流+设置页（任务 B7；追加式接入，自带十语言词条，独立容错） -->
@@ -12775,7 +12995,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=20261213-arbws8-design-shared"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261228-reading-zh"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261228-tags-link"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261229-queue-status"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags_manage.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./library_compaction.js?v=20261228-reading-zh"></script>
@@ -12793,15 +13013,15 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261223-edition"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile-app-layout.js?v=20261223-touch"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace-presentation.js?v=arabic-controls"></script>
-<link rel="stylesheet" href="./theme-suites.css?v=20261127-selection">
-<link rel="stylesheet" href="./mobile-app-layout.css?v=20261229-icon-alignment">
+<link rel="stylesheet" href="./theme-suites.css?v=20261229-local-date">
+<link rel="stylesheet" href="./mobile-app-layout.css?v=20261229-queue">
 <link rel="stylesheet" href="./rtl_layout.css?v=20261222-tag-groups">
 <link rel="stylesheet" href="./typography-settings.css?v=20261121-216">
-<link rel="stylesheet" href="./screening_desk.css?v=20261228-reason-layout">
-<link rel="stylesheet" href="./arbitration_hub.css?v=20261222-hub-style">
-<link rel="stylesheet" href="./action_buttons.css?v=20261228-workspace-actions">
+<link rel="stylesheet" href="./screening_desk.css?v=20261229-queue">
+<link rel="stylesheet" href="./arbitration_hub.css?v=20261229-actions">
+<link rel="stylesheet" href="./action_buttons.css?v=20261229-visible-labels">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./screening_personal.js?v=20261222-screening-notes"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./screening_desk.js?v=20261222-screening-progress"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./screening_desk.js?v=20261229-queue-status"></script>
 <script src="./theme-suites.js?v=20261113-ui-approved2"></script>
 <script src="./typography-settings.js?v=20261228-reading-zh"></script>
 <script src="./pending_screening_store.js?v=20261129-idb-outbox"></script>

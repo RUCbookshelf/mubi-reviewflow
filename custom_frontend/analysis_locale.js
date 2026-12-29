@@ -2,6 +2,22 @@
 (function () {
   'use strict';
   const pairs = [
+    ["合并斜率","Pooled slope","Pente combinée","Сводный наклон","Pendiente combinada","統合傾き","Inclinação combinada","Gepoolte Steigung","Обједињени нагиб","통합 기울기"],
+    ["缺失或有冲突的研究","Studies with missing or conflicting data","Études avec données manquantes ou contradictoires","Исследования с пропусками или расхождениями","Estudios con datos faltantes o contradictorios","データ欠損または不一致のある研究","Estudos com dados ausentes ou conflitantes","Studien mit fehlenden oder widersprüchlichen Daten","Студије са недостајућим или опречним подацима","자료가 누락되거나 일치하지 않는 연구"],
+    ["未计入的研究","Studies omitted","Études non prises en compte","Неучтённые исследования","Estudios omitidos","集計対象外の研究","Estudos omitidos","Nicht berücksichtigte Studien","Неукључене студије","포함되지 않은 연구"],
+    ["中位数","Median","Médiane","Медиана","Mediana","中央値","Mediana","Median","Медијана","중앙값"],
+    ["均值","Mean","Moyenne","Среднее","Media","平均値","Média","Mittelwert","Средња вредност","평균"],
+    ["上次命中数为 0 或未记录","Previous hits: 0 or not recorded","Résultats précédents : 0 ou non renseignés","Предыдущий поиск: 0 или нет данных","Resultados anteriores: 0 o sin registrar","前回のヒット数は 0 件または未記録","Resultados anteriores: 0 ou não registrados","Letzte Trefferzahl: 0 oder nicht erfasst","Претходни број резултата је 0 или није забележен","이전 검색 결과 0건 또는 미기록"],
+    ["尚未评估","Not assessed","Non évalué","Нет оценки","Sin evaluar","未評価","Não avaliado","Nicht bewertet","Није оцењено","미평가"],
+    ["预览（未保存）","Preview (unsaved)","Aperçu (non enregistré)","Предпросмотр (не сохранено)","Vista previa (sin guardar)","プレビュー（未保存）","Prévia (não salva)","Vorschau (nicht gespeichert)","Преглед (није сачувано)","미리 보기(저장 안 됨)"],
+    ["剔除的研究","Omitted study","Étude omise","Исключённое исследование","Estudio omitido","除外した研究","Estudo omitido","Ausgelassene Studie","Изостављена студија","제외한 연구"],
+    ["截至年份","Through year","Jusqu’en","По год включительно","Hasta el año","集計最終年","Até o ano","Bis einschließlich","До године","해당 연도까지"],
+    ["效应量估计值","Effect estimate","Estimation de l’effet","Оценка эффекта","Estimación del efecto","効果推定値","Estimativa do efeito","Effektschätzer","Процена ефекта","효과 추정치"],
+    ["Egger 截距","Egger intercept","Ordonnée à l’origine d’Egger","Свободный член регрессии Эггера","Intercepto de Egger","Egger 検定の切片","Intercepto de Egger","Egger-Achsenabschnitt","Одсечак Егерове регресије","Egger 절편"],
+    ["请选择以四位数记录年份的研究特征。","Select a study characteristic with four-digit years.","Choisissez une caractéristique indiquant l’année sur quatre chiffres.","Выберите характеристику с четырёхзначным годом.","Seleccione una característica con años de cuatro cifras.","年を4桁で記録した研究特性を選択してください。","Selecione uma característica com anos de quatro dígitos.","Wählen Sie ein Merkmal mit vierstelligen Jahreszahlen.","Изаберите карактеристику са четвороцифреном годином.","연도가 네 자리로 기록된 연구 특성을 선택하세요."],
+    ["查看 JSON 格式示例","View JSON format example","Voir un exemple JSON","Пример формата JSON","Ver ejemplo del formato JSON","JSON 形式の例を表示","Ver exemplo do formato JSON","JSON-Formatbeispiel anzeigen","Прикажи пример формата JSON","JSON 형식 예시 보기"],
+    ["单选和多选维度至少需要两个选项，用逗号分隔。填空维度无需填写选项。","Enter at least two comma-separated options for single or multiple choice. Text fields need no options.","Indiquez au moins deux options séparées par des virgules pour les choix simples ou multiples. Un champ libre ne requiert aucune option.","Для одиночного или множественного выбора укажите не менее двух вариантов через запятую. Для текстового поля варианты не нужны.","Para la selección única o múltiple, introduzca al menos dos opciones separadas por comas. Los campos de texto no requieren opciones.","単一選択と複数選択では、2 つ以上の選択肢をコンマで区切って入力します。自由記述では不要です。","Para escolha única ou múltipla, insira pelo menos duas opções separadas por vírgulas. Campos de texto dispensam opções.","Bei Einfach- oder Mehrfachauswahl mindestens zwei Optionen durch Kommas trennen. Textfelder benötigen keine Optionen.","За један или више одговора унесите најмање две опције раздвојене зарезом. Текстуална поља не захтевају опције.","단일·복수 선택 항목은 두 가지 이상을 쉼표로 구분해 입력합니다. 주관식에는 선택지가 필요하지 않습니다."],
+    ["比较排除前后的合并结果","Compare pooled results before and after exclusion","Comparer les résultats combinés avant et après exclusion","Сравнить объединённые результаты до и после исключения","Comparar los resultados combinados antes y después de la exclusión","除外前後の統合結果を比較","Comparar os resultados combinados antes e após a exclusão","Gepoolte Ergebnisse vor und nach Ausschluss vergleichen","Упореди обједињене резултате пре и после искључења","제외 전후의 통합 결과 비교"],
     ["Per arm: n, median and minimum/maximum or Q1/Q3; explicit method; source table/page and units","Per arm: n, median and minimum/maximum or Q1/Q3; explicit method; source table/page and units","Pour chaque bras, indiquer n, la médiane et les valeurs minimales et maximales ou Q1/Q3. Préciser la méthode, le tableau ou la page source et les unités.","Для каждой группы укажите n, медиану и минимум/максимум или Q1/Q3. Явно выберите метод, укажите таблицу или страницу источника и единицы измерения.","Por brazo, n, mediana y mínimo/máximo o Q1/Q3. Especifique el método, la tabla o página de origen y las unidades.","各群の n、中央値、最小値と最大値または Q1/Q3。推定方法を明示し、出典の表番号・ページと単位を記録","Por braço, n, mediana e mínimo/máximo ou Q1/Q3. Especifique o método, a tabela ou página de origem e as unidades.","Je Studienarm n, Median und Minimum/Maximum oder Q1/Q3 angeben. Methode, Tabelle oder Seite der Quelle und Einheiten ausdrücklich nennen.","За сваку групу наведите n, медијану и минимум/максимум или Q1/Q3. Изричито изаберите метод и наведите табелу или страницу извора и јединице мере.","각 군의 n, 중앙값, 최솟값과 최댓값 또는 Q1/Q3. 추정 방법을 명시하고 출처의 표 번호와 페이지, 단위를 기록"],
     ["MD / SMD (estimated summaries)","MD / SMD (estimated summaries)","MD / SMD (statistiques résumées estimées)","MD / SMD (расчётные сводные показатели)","MD / SMD (estadísticos de resumen estimados)","MD / SMD（推定した要約統計量）","MD / SMD (estatísticas de resumo estimadas)","MD / SMD (geschätzte zusammenfassende Statistiken)","MD / SMD (процењени збирни показатељи)","MD / SMD(추정한 요약 통계량)"],
     ["零格需显式选择连续性校正或改走 zero_cell_binary 路径","For zero cells, explicitly choose a continuity correction or use zero_cell_binary.","En présence de cellules nulles, choisir explicitement une correction de continuité ou utiliser la procédure zero_cell_binary.","Если есть нулевые ячейки, явно выберите поправку на непрерывность или используйте способ ввода zero_cell_binary.","Si hay celdas con cero, seleccione explícitamente una corrección de continuidad o use la vía zero_cell_binary.","度数が 0 のセルがある場合は、連続性補正を明示的に選択するか、zero_cell_binary を使用してください。","Se houver células com zero, selecione explicitamente uma correção de continuidade ou use a via zero_cell_binary.","Bei Nullzellen ausdrücklich eine Kontinuitätskorrektur auswählen oder das Verfahren zero_cell_binary verwenden.","Ако има ћелија са нулом, изричито изаберите корекцију за континуитет или користите начин уноса zero_cell_binary.","빈도가 0인 셀이 있으면 연속성 보정을 명시적으로 선택하거나 zero_cell_binary를 사용하세요."],
@@ -2150,7 +2166,7 @@
     "Пиши рукопис",
     "원고 작성"
   ],
-  ["根据本任务中的方案、效应量、偏倚评估、GRADE 与筛选计数，按 PRISMA 2020 结构生成综述稿件框架（规则生成，非 AI 撰写）。Discussion、Limitations 和 Conclusions 三节需由作者撰写。", "Generate a PRISMA 2020-structured review manuscript outline from this task’s protocol, effect sizes, risk-of-bias assessments, GRADE ratings and screening counts. It is rule-generated, not AI-written. Authors must write the Discussion, Limitations and Conclusions sections.", "Générez un plan de manuscrit de revue suivant la structure PRISMA 2020 à partir du protocole de cette tâche, des tailles d’effet, des évaluations du risque de biais, des évaluations GRADE et des décomptes de sélection. Ce plan est généré par des règles et non rédigé par une IA. Les auteurs doivent rédiger les sections « Discussion », « Limites » et « Conclusions ».", "Сформируйте план рукописи обзора по структуре PRISMA 2020 на основе протокола, размеров эффекта, оценок риска систематической ошибки, оценок GRADE и подсчётов отбора из этой задачи. Текст создаётся по правилам, а не ИИ. Разделы Discussion, Limitations и Conclusions должны написать авторы.", "Genere un esquema de manuscrito de revisión conforme a la estructura PRISMA 2020 a partir del protocolo de esta tarea, los tamaños del efecto, las evaluaciones del riesgo de sesgo, las valoraciones GRADE y los recuentos del cribado. Se genera mediante reglas; no está redactado por IA. Los autores deben redactar las secciones «Discusión», «Limitaciones» y «Conclusiones».", "このタスクのプロトコル、効果量、バイアスリスク評価、GRADE 評価、選別件数から、PRISMA 2020 構造のレビュー原稿案を生成します（ルール生成であり、AI による執筆ではありません）。Discussion、Limitations、Conclusions の各節は著者が執筆してください。", "Gere um esboço de manuscrito de revisão de acordo com a estrutura PRISMA 2020, com base no protocolo desta tarefa, nos tamanhos de efeito, nas avaliações do risco de viés, nas avaliações GRADE e nas contagens da triagem. A geração segue regras, sem redação por IA. Os autores devem redigir as seções “Discussão”, “Limitações” e “Conclusões”.", "Erzeugen Sie anhand von Protokoll, Effektgrößen, Biasrisikobewertungen, GRADE-Einstufungen und Screening-Zahlen dieser Aufgabe einen nach PRISMA 2020 strukturierten Entwurf für ein Review-Manuskript. Der Text wird regelbasiert und nicht durch KI erstellt. Die Abschnitte Discussion, Limitations und Conclusions müssen die Autoren selbst verfassen.", "Направите нацрт рукописа прегледа у структури PRISMA 2020 на основу протокола, величина ефекта, процена ризика пристрасности, GRADE оцена и бројања селекције у овом задатку. Текст се генерише по правилима, а не помоћу вештачке интелигенције. Одељке Discussion, Limitations и Conclusions треба да напишу аутори.", "이 작업의 프로토콜, 효과 크기, 비뚤림 위험 평가, GRADE 평가 및 선별 건수를 바탕으로 PRISMA 2020 구조의 리뷰 원고 개요를 생성합니다. 규칙에 따라 생성되며 AI가 작성하지 않습니다. Discussion, Limitations, Conclusions는 저자가 작성해야 합니다."],
+  ["根据本任务中的方案、效应量、偏倚评估、GRADE 与筛选计数，按 PRISMA 2020 结构生成综述稿件框架（规则生成，非 AI 撰写）。讨论、局限性和结论三节需由作者撰写。", "Generate a PRISMA 2020-structured review manuscript outline from this task’s protocol, effect sizes, risk-of-bias assessments, GRADE ratings and screening counts. It is rule-generated, not AI-written. Authors must write the Discussion, Limitations and Conclusions sections.", "Générez un plan de manuscrit de revue suivant la structure PRISMA 2020 à partir du protocole de cette tâche, des tailles d’effet, des évaluations du risque de biais, des évaluations GRADE et des décomptes de sélection. Ce plan est généré par des règles et non rédigé par une IA. Les auteurs doivent rédiger les sections « Discussion », « Limites » et « Conclusions ».", "Сформируйте план рукописи обзора по структуре PRISMA 2020 на основе протокола, размеров эффекта, оценок риска систематической ошибки, оценок GRADE и подсчётов отбора из этой задачи. Текст создаётся по правилам, а не ИИ. Разделы «Обсуждение», «Ограничения» и «Выводы» должны написать авторы.", "Genere un esquema de manuscrito de revisión conforme a la estructura PRISMA 2020 a partir del protocolo de esta tarea, los tamaños del efecto, las evaluaciones del riesgo de sesgo, las valoraciones GRADE y los recuentos del cribado. Se genera mediante reglas; no está redactado por IA. Los autores deben redactar las secciones «Discusión», «Limitaciones» y «Conclusiones».", "このタスクのプロトコル、効果量、バイアスリスク評価、GRADE 評価、選別件数から、PRISMA 2020 構造のレビュー原稿案を生成します（ルール生成であり、AI による執筆ではありません）。考察・限界・結論の各節は著者が執筆してください。", "Gere um esboço de manuscrito de revisão de acordo com a estrutura PRISMA 2020, com base no protocolo desta tarefa, nos tamanhos de efeito, nas avaliações do risco de viés, nas avaliações GRADE e nas contagens da triagem. A geração segue regras, sem redação por IA. Os autores devem redigir as seções “Discussão”, “Limitações” e “Conclusões”.", "Erzeugen Sie anhand von Protokoll, Effektgrößen, Biasrisikobewertungen, GRADE-Einstufungen und Screening-Zahlen dieser Aufgabe einen nach PRISMA 2020 strukturierten Entwurf für ein Review-Manuskript. Der Text wird regelbasiert und nicht durch KI erstellt. Die Abschnitte Diskussion, Limitationen und Schlussfolgerungen müssen die Autoren selbst verfassen.", "Направите нацрт рукописа прегледа у структури PRISMA 2020 на основу протокола, величина ефекта, процена ризика пристрасности, GRADE оцена и бројања селекције у овом задатку. Текст се генерише по правилима, а не помоћу вештачке интелигенције. Одељке Дискусија, Ограничења и Закључци треба да напишу аутори.", "이 작업의 프로토콜, 효과 크기, 비뚤림 위험 평가, GRADE 평가 및 선별 건수를 바탕으로 PRISMA 2020 구조의 리뷰 원고 개요를 생성합니다. 규칙에 따라 생성되며 AI가 작성하지 않습니다. 논의, 한계 및 결론은 저자가 작성해야 합니다."],
   [
     "稿件章节",
     "Manuscript sections",
@@ -3790,8 +3806,52 @@
 ];
   RFLang.register(pairs);
   const bySource = new Map(pairs.flatMap(([zh,en]) => [[zh,zh],[en,zh]]));
+  // Localize known messages for display. Preserve numeric strings and the source/audit response.
+  const zhDisplay = new Map([
+    ["Random-effects uncertainty may be understated with few studies; check a Hartung-Knapp sensitivity analysis.","研究较少时，随机效应模型可能低估不确定性。请用 Hartung–Knapp 法进行敏感性分析。"],
+    ["Exploratory study-level comparison; prespecify groups and avoid causal interpretation.","此处为研究层面的探索性比较。请预先指定分组，避免作因果解释。"],
+    ["Asymmetry is a small-study effect, not proof of publication bias; effect-SE correlation may distort binary-effect tests.","漏斗图不对称提示小样本研究效应，单凭不对称无法确认发表偏倚。效应量与标准误的相关性可能影响二分类结局的检验。"],
+    ["Check threshold units and clinical comparability before interpreting the summary.","解释合并结果前，请核对阈值单位和临床可比性。"],
+    ["Between-study covariance is near a boundary; correlation and uncertainty may be unstable.","研究间协方差接近参数边界，相关性和不确定性估计可能不稳定。"],
+    ["Pooled confidence intervals are unavailable for a boundary fit.","拟合结果位于参数边界，无法提供合并估计的置信区间。"],
+    ["Prediction region unavailable for a boundary fit.","拟合结果位于参数边界，无法提供预测区域。"],
+    ["HSROC presentation unavailable: HSROC transformation unavailable for a near-boundary correlation","相关系数接近边界，无法进行 HSROC 变换或绘制相应曲线。"],
+    ["Results are conditional on the supplied fitted parameters; the transformation neither refits the model nor propagates estimation uncertainty.","结果以给定的拟合参数为条件。此变换不重新拟合模型，也不传播参数估计的不确定性。"],
+    ["The returned parameters are a reparameterization of the same fit, not a confidence or prediction region; no confidence interval is produced for them.","这些参数来自同一拟合结果的重新参数化，不表示置信区域或预测区域。此处未计算其置信区间。"],
+    ["Assumes a linear response and correctly specified within-study covariance; inspect dose shape before interpretation.","该方法假定剂量与反应呈线性关系，且研究内协方差设定正确。解释结果前请检查剂量反应曲线的形态。"],
+    ["two-stage linear dose-response GLS with supplied within-study covariance","两阶段线性剂量反应分析（GLS，采用提供的研究内协方差）"],
+    ["difference per dose unit","每单位剂量的差值"],
+    ["Blue region shows conditional between-study variation in latent sensitivity and specificity under the fitted bivariate model. It excludes sampling and fitted-parameter uncertainty; it is not a confidence region for the pooled mean. Verify Cochrane DTA Handbook ch. 10 and Reitsma et al. (2005), then cite the original methods.","蓝色区域表示在拟合的双变量模型下，潜在敏感度和特异度在研究间的条件变异。它不包括抽样和参数估计的不确定性，不能用作合并均值的置信区域。请核对 Cochrane DTA Handbook 第 10 章和 Reitsma 等（2005），并引用原始方法文献。"],
+    ["Prediction region unavailable for this fit.","此拟合结果无法提供预测区域。"],
+    ["HSROC presentation unavailable for this response.","此结果不支持 HSROC 展示。"],
+    ["Diagnostic accuracy: sensitivity against false-positive rate","诊断准确性 · 敏感度与假阳性率"],
+    ["Study points, pooled point, optional descriptive SROC, and conditional between-study prediction region. The region is not a confidence region for the pooled mean. Full parameters, study tables and method sources are in SVG metadata.","研究点、合并估计点，以及可用时显示的描述性 SROC 曲线和研究间条件预测区域。预测区域不代表合并均值的置信区域。完整参数、研究数据表及方法来源见 SVG 元数据。"],
+    ["False-positive rate (1 − specificity)","假阳性率（1 − 特异度）"],
+    ["Sensitivity","敏感度"],
+    ["Grey: studies · Green: pooled · Brown: SROC (no CI band)","灰色为研究，绿色为合并估计，棕色为 SROC（无置信带）"],
+    ["Grey: studies · Green: pooled","灰色为研究，绿色为合并估计"],
+    ["Blue: conditional 95% between-study prediction region, not pooled-mean CI.","蓝色为研究间 95% 条件预测区域，不代表合并均值的置信区间。"],
+    ["Prediction region unavailable; see model result for reason.","预测区域不可用，原因见模型结果。"],
+    ["Method sources:","方法来源"],
+    ["Check and cite the original methods. Inputs and reports are saved in this SVG.","请核对并引用原始方法文献。输入数据和报告已保存在此 SVG 中。"],
+    ["Estimate","估计值"],
+    ["Λ · accuracy","Λ · 准确性"],
+    ["Θ · threshold","Θ · 阈值"],
+    ["β · shape","β · 形状"],
+    ["σα² · accuracy variance","σα² · 准确性方差"],
+    ["σθ² · threshold variance","σθ² · 阈值方差"],
+    ["Verify the original text and cite these methods when publishing.","发表前请核对原文并引用相关方法文献。"]
+  ]);
   const term = value => {
     const raw = value == null ? '—' : String(value);
+    if (raw === 'natural') return RFLang.t('自然尺度');
+    if (/^zh/i.test(RFLang.get())) {
+      if (zhDisplay.has(raw)) return zhDisplay.get(raw);
+      const shape = raw.match(/^HSROC shape parameter beta is ([-+0-9.eE]+), not 0: accuracy varies with threshold, so the SROC curve is asymmetric [(]beta = 0, equivalently scale factor exp[(]beta[)] = 1, gives the symmetric curve[)][.] No significance test on beta is performed[.]$/);
+      if (shape) return 'HSROC 形状参数 β 为 '+shape[1]+'。β 非零时，准确性随阈值变化，SROC 曲线不对称。β = 0（即 exp(β) = 1）对应对称曲线。未对 β 进行显著性检验。';
+      const direction = raw.match(/^Effect direction is unconfirmed for: (.+)[.] Check each source against the stated reference dose before interpreting this pool[.]$/);
+      if (direction) return '下列研究尚未确认效应方向。解释合并结果前，请按指定的参照剂量逐一核对原始来源。'+direction[1];
+    }
     return RFLang.t(bySource.get(raw) || raw);
   };
   function message(value, options) {
@@ -3809,9 +3869,18 @@
     if (RFLang.get() === 'en' || translated !== raw || /[\u3400-\u9fff]/.test(raw) || !/[A-Za-z]{3}.*\s+[A-Za-z]{3}/.test(raw)) {
       host.textContent = translated; return host;
     }
+    if (/^[^\n]{1,90}\((?:19|20)\d{2}[a-z]?\)[,.]/.test(raw)) {
+      host.textContent = raw;
+      host.lang = 'en';
+      host.setAttribute('translate','no');
+      host.className = 'an-citation';
+      return host;
+    }
     host.className = 'an-technical-message';
     const summary = document.createElement('span');
-    summary.textContent = RFLang.t('此信息暂未提供当前语言译文；展开可查看原文。');
+    const prefix = raw.split(';', 1)[0].trim();
+    const hint = term(prefix);
+    summary.textContent = hint !== prefix ? hint : RFLang.t('此信息暂未提供当前语言译文；展开可查看原文。');
     const details = document.createElement('details');
     const label = document.createElement('summary'); label.textContent = RFLang.t('查看原始信息');
     const content = document.createElement('div'); content.textContent = raw; content.lang = 'en'; content.setAttribute('translate','no');

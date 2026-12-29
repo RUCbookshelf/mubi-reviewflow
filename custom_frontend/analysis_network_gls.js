@@ -53,11 +53,11 @@ function renderMatrix(values = []) {
 function addContrast(values = {}, matrix = draftMatrix()) {
   const row = el('div', { class:'row' }); row.dataset.networkContrast = '';
   for (const [field, label] of [['treatment','治疗方案'], ['comparator','比较方案'], ['estimate','估计值']]) {
-    const input = el('input', { class:'input', 'aria-label':label, placeholder:label,
+    const input = el('input', { class:'input', 'aria-label':T(label),
       type:field === 'estimate' ? 'number' : 'text' });
     if (field === 'estimate') input.step = 'any';
     input.dataset.field = field; input.value = values[field] ?? '';
-    row.append(input);
+    row.append(el('label',{class:'rf-field'},el('span',{text:T(label)}),input));
   }
   row.append(el('button', { class:'btn b-out', type:'button', text:T('移除'), onclick:() => {
     const index = currentRows().indexOf(row), retained = draftMatrix();

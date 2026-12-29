@@ -43,6 +43,7 @@
   }
   function paint(value){
     time=Math.max(0,Math.min(total,value));animations.forEach(animation=>{animation.currentTime=time;});
+    sheet.toggleAttribute('data-revealing',time>0);
     if(!sheet.animate){
       const open=time>0;sheet.style.width=(open?dimensions.width:44)+'px';sheet.style.height=(open?dimensions.height:44)+'px';sheet.style.borderRadius=open?'14px':'22px';sheet.style.background=open?'var(--surface)':'var(--primary)';sheet.style.borderColor=open?'var(--border)':'transparent';toggle.style.color=open?'var(--ink)':'var(--surface)';reveals.forEach(node=>{node.style.opacity=open?'1':'0';});
     }

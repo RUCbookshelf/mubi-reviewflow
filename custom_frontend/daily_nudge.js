@@ -238,7 +238,7 @@
         if (!data.tokens.length) list.append(el('li', {text: msg('ics.empty')}));
         for (const item of data.tokens) {
           const row = el('li', {}, el('code', {text: item.token_id, translate: 'no'}), ' ',
-            el('time', {text: new Date(item.created_at).toLocaleString(document.documentElement.lang), translate: 'no'}), ' ',
+            el('time', {text: (typeof formatTaskDate==='function'?formatTaskDate(item.created_at):new Date(item.created_at).toLocaleString(document.documentElement.lang)), translate: 'no'}), ' ',
             el('span', {text: msg(item.revoked_at ? 'ics.revoked_label' : 'ics.valid_label')}));
           if (!item.revoked_at) {
             const btn = button(msg('ics.revoke'), async () => {

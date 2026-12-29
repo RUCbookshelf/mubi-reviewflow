@@ -100,23 +100,24 @@
    fills. Bridge only those chrome roles, retaining warning and decision hues. */
 :root[data-rf-theme] :is(.rf-import-page,.rf-export-page) {--wash:var(--primary-light);--paper:var(--surface);--line:var(--border);--teal:var(--primary)}
 :root[data-rf-theme] :is(.rf-import-page button.primary,.rf-export-page .primary,.rf-export-page .export-button) {background:var(--primary);border-color:var(--primary);color:var(--rft-on-primary)}
-:root[data-rf-theme] .rf-import-page .queue-item.active {box-shadow:0 4px 12px color-mix(in srgb,var(--primary) 4%,transparent)}
+
 :root[data-rf-theme] :is(select,input[type="checkbox"],input[type="radio"],input[type="range"]) {accent-color:var(--primary)}
 :root[data-rf-theme] select option {background:var(--surface);color:var(--ink)}
 :root[data-rf-theme] body.rf-layout-preview-compact section.page[data-p="home"] {--rfh-radius:var(--rft-card-radius)}
-:root[data-rf-theme] :is(.card,.rfh-card,.mp-section,.modal,.rf-modal-dialog,.rfl-group-body,.rfk-library) {border-radius:var(--rft-card-radius);box-shadow:var(--shadow)}
-:root[data-rf-theme] body.rf-layout-preview-compact section.page[data-p="home"] :is(.card,.rfh-card,.mp-section) {box-shadow:var(--shadow)}
+:root[data-rf-theme] :is(.card,.rfh-card,.mp-section) {border-radius:var(--rft-card-radius)}
+:root[data-rf-theme] :is(.modal,.rf-modal-dialog,.rfl-group-body,.rfk-library) {border-radius:var(--rft-card-radius);box-shadow:var(--shadow)}
+
 :root[data-rf-theme] :is(.btn,.input,.ta,.nav button,.top button,.rfl-group>summary,.rfl-trigger) {border-radius:var(--rft-control-radius)}
 :root[data-rf-theme] :is(.b-inc,.top button.on,.al-mode button.on,.al-tag,.toast.t-inc) {color:var(--rft-on-primary)}
 :root[data-rf-theme] :is(.b-exc,.vdot,.toast.t-exc) {color:var(--rft-on-danger)}
 :root[data-rf-theme] .b-may {color:#1f2a37}
 :root[data-rf-theme] :is(.b-inc,.b-exc,.b-may):hover {filter:brightness(.98)}
 :root[data-rf-theme] #appMain #wf-current-task>.btn:first-of-type.b-inc {color:var(--rft-on-primary)}
-:root[data-rf-theme="blue-topaz"] .sb {background:linear-gradient(180deg,var(--bg),var(--canvas))}
+
 :root[data-rf-theme="minimal"] .nav button.on {background:color-mix(in srgb,var(--ink) 7%,var(--bg));color:var(--ink)}
 :root[data-rf-theme="obsidianite"] :is(.rfh-panel-heading h2,.card>h3,.rfh-card-title) {color:var(--primary-dark)}
 :root[data-rf-theme="anuppuccin"] .wf-tabs [aria-selected="true"] {background:var(--primary-light);border-radius:var(--rft-control-radius)}
-:root[data-rf-theme="things"] .nav button.on {box-shadow:0 2px 5px color-mix(in srgb,var(--primary) 8%,transparent)}
+
 :root[data-rf-theme="things"] :is(.rfh-panel-heading h2,.card>h3,.rfh-card-title) {color:var(--primary-dark)}
 :root[data-rf-theme="atom"] :is(.rfh-panel-heading h2,.card>h3,.rfh-card-title) {letter-spacing:-.025em}
 :root[data-rf-theme="atom"] .nav button.on {background:var(--primary);color:var(--rft-on-primary)}
@@ -128,11 +129,11 @@
    changes do not rebuild that timeline. Override only its paint properties;
    the original size, position, icon, focus behavior and open/close animation
    stay owned by the native navigation component. */
-#rfNavigationSheet:has(#rfSidebarToggle[aria-expanded="false"]) {background-color:var(--primary)!important}
+#rfNavigationSheet:not([data-revealing]):has(#rfSidebarToggle[aria-expanded="false"]) {background-color:var(--primary)!important}
 #rfNavigationSheet:has(#rfSidebarToggle[aria-expanded="true"]) {background-color:var(--surface)!important;border-color:var(--border)!important}
 #rfNavigationSheet #rfSidebarToggle {--rft-toggle-foreground:var(--rft-on-primary,#ffffff);filter:none}
 :root[data-theme="dark"] #rfNavigationSheet #rfSidebarToggle {--rft-toggle-foreground:var(--rft-on-primary,#0d2222)}
-#rfNavigationSheet #rfSidebarToggle[aria-expanded="false"] {color:var(--rft-toggle-foreground)!important;background-color:transparent}
+#rfNavigationSheet:not([data-revealing]) #rfSidebarToggle[aria-expanded="false"] {color:var(--rft-toggle-foreground)!important;background-color:transparent}
 #rfNavigationSheet #rfSidebarToggle[aria-expanded="false"]:hover {background-color:var(--primary-dark)}
 #rfNavigationSheet #rfSidebarToggle[aria-expanded="false"]:focus-visible {outline:2px solid var(--rft-toggle-foreground);outline-offset:-5px}
 #rfNavigationSheet #rfSidebarToggle[aria-expanded="true"] {color:var(--ink)!important;background-color:transparent}
@@ -251,3 +252,9 @@
   #rfThemeSuites .rft-card-description {min-height:0}
 }
 @media(prefers-reduced-motion:reduce) {#rfThemeSuites :is(.rft-card,.rft-preview-pair) {transition:none}}
+#rfNavigationSheet[data-revealing]:has(#rfSidebarToggle[aria-expanded="false"]) {
+  background-color:var(--surface)!important;border-color:var(--border)!important;
+}
+#rfNavigationSheet[data-revealing] #rfSidebarToggle[aria-expanded="false"] {
+  color:var(--ink)!important;background-color:transparent;
+}

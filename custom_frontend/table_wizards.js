@@ -181,7 +181,7 @@
       tr('span', judgment.source === 'adopted' ? 'tables.sof.judged_by_adopted' : 'tables.sof.judged_by_manual', { class: 'chip' }),
       suggestionsBlock(judgment.components, judgment.overall, false));
     if (judgment.note) area.append(raw('p', judgment.note));
-    if (judgment.decided_at) area.append(raw('time', new Date(judgment.decided_at).toLocaleString()));
+    if (judgment.decided_at) area.append(raw('time', (typeof formatTaskDate==='function'?formatTaskDate(judgment.decided_at,true):new Date(judgment.decided_at).toLocaleString())));
     const snapshot = judgment.adopted_snapshot;
     if (snapshot) {
       const evidence = privileged && snapshot.evidence_redacted !== true;

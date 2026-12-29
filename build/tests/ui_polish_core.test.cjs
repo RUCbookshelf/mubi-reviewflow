@@ -271,6 +271,9 @@ test('fulltext and coding loaders use the target source memory, then prefer live
       workspacePositionKey:()=> 'target-source',workspacePositions:new Map([['target-source',{key:'target-source-memory'}]]),$ :()=>({style:{},append(){},replaceChildren(){}}),
       api:async()=>({decisions:[]}),taskApi:()=>'/api/tasks/task',scrQ:()=>'',refreshProgress:async()=>{},renderFtDoc:async()=>{},openFtPdf:async()=>{},loadDims:async()=>{},renderBench:async()=>{},applyCodingProgress(){},toast(){},T:value=>value};
     vm.createContext(context);
+    context.curFt=()=>S.ftQueue[S.ftIdx];
+    context.ftRenderVersion=0;
+    context.setPdfPane=(_node,state,message)=>{if(state==='queue-error')assert.fail(message);};
     const source=kind==='fulltext'?between('async function loadFulltext(', '\nS.ftDec = {};'):between('async function loadBench()', 'let benchRenderVersion =');
     vm.runInContext(source,context);
     const load=kind==='fulltext'?context.loadFulltext:context.loadBench;

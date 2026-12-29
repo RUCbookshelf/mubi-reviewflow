@@ -40,9 +40,9 @@
       '.rf-ms-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-top:10px}',
       '.rf-ms-controls label{display:flex;flex-direction:column;gap:3px;font-size:.75rem}',
       '.rf-ms-controls .input{font-size:.8rem;padding:4px 8px;min-width:150px}',
-      '.rf-ms-sections{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:4px 12px;margin-top:8px;border:1px solid var(--border);border-radius:10px;padding:8px 10px;background:var(--bg)}',
-      '.rf-ms-sections label{display:flex;gap:6px;align-items:baseline;font-size:.78rem;margin:0}',
-      '.rf-ms-manual{color:var(--danger);font-size:.7rem;white-space:nowrap}',
+      '.rf-ms-sections{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,245px),1fr));gap:6px 14px;margin-top:8px;border-block:1px solid var(--border);padding:12px 0}',
+      '.rf-ms-sections label{display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:2px 8px;font-size:.875rem;line-height:1.5;margin:0;cursor:pointer}',
+      '.rf-ms-manual{grid-column:2;color:var(--muted);font-size:.8125rem}',
       '.rf-ms-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;align-items:center}',
       '.rf-ms-status{font-size:.78rem;margin:6px 0 0;white-space:pre-wrap}',
       '.rf-ms-preview{margin-top:10px;border:1px solid var(--border);border-radius:12px;padding:12px 14px;max-height:520px;overflow:auto;background:var(--bg)}',
@@ -82,6 +82,38 @@
       ['conclusions', 'Conclusions', true],
       ['references', 'References', false],
     ];
+    // Scope the interface labels to the writer. Never translate a manuscript
+    // heading, change an API section ID or register a generic word as a global key.
+    const sectionNames = {
+      title: ['题名','Titre','Название','Título','タイトル','Título','Titel','Наслов','제목','العنوان'],
+      abstract: ['摘要','Résumé','Аннотация','Resumen','抄録','Resumo','Zusammenfassung','Сажетак','초록','الملخص'],
+      introduction: ['引言','Introduction','Введение','Introducción','序論','Introdução','Einleitung','Увод','서론','المقدمة'],
+      methods_search: ['方法 · 检索策略','Méthodes · Stratégie de recherche','Методы · Стратегия поиска','Métodos · Estrategia de búsqueda','方法 · 検索戦略','Métodos · Estratégia de busca','Methoden · Suchstrategie','Методе · Стратегија претраге','방법 · 검색 전략','المنهجية · استراتيجية البحث'],
+      methods_screening: ['方法 · 研究筛选','Méthodes · Sélection des études','Методы · Отбор исследований','Métodos · Selección de estudios','方法 · 研究の選択','Métodos · Seleção dos estudos','Methoden · Studienauswahl','Методе · Избор студија','방법 · 연구 선정','المنهجية · اختيار الدراسات'],
+      methods_data: ['方法 · 数据提取','Méthodes · Extraction des données','Методы · Извлечение данных','Métodos · Extracción de datos','方法 · データ抽出','Métodos · Extração de dados','Methoden · Datenextraktion','Методе · Издвајање података','방법 · 자료 추출','المنهجية · استخراج البيانات'],
+      methods_risk: ['方法 · 偏倚风险','Méthodes · Risque de biais','Методы · Риск систематической ошибки','Métodos · Riesgo de sesgo','方法 · バイアスリスク','Métodos · Risco de viés','Methoden · Verzerrungsrisiko','Методе · Ризик од пристрасности','방법 · 비뚤림 위험','المنهجية · خطر التحيز'],
+      methods_synthesis: ['方法 · 证据综合','Méthodes · Synthèse','Методы · Синтез','Métodos · Síntesis','方法 · 統合','Métodos · Síntese','Methoden · Synthese','Методе · Синтеза','방법 · 근거 합성','المنهجية · توليف الأدلة'],
+      results_flow: ['结果 · 研究筛选流程','Résultats · Flux des études','Результаты · Ход отбора исследований','Resultados · Flujo de estudios','結果 · 研究選択の流れ','Resultados · Fluxo dos estudos','Ergebnisse · Studienfluss','Резултати · Ток избора студија','결과 · 연구 선정 과정','النتائج · مسار اختيار الدراسات'],
+      results_characteristics: ['结果 · 研究特征','Résultats · Caractéristiques des études','Результаты · Характеристики исследований','Resultados · Características de los estudios','結果 · 研究の特性','Resultados · Características dos estudos','Ergebnisse · Studienmerkmale','Резултати · Карактеристике студија','결과 · 연구 특성','النتائج · خصائص الدراسات'],
+      results_rob: ['结果 · 偏倚风险','Résultats · Risque de biais','Результаты · Риск систематической ошибки','Resultados · Riesgo de sesgo','結果 · バイアスリスク','Resultados · Risco de viés','Ergebnisse · Verzerrungsrisiko','Резултати · Ризик од пристрасности','결과 · 비뚤림 위험','النتائج · خطر التحيز'],
+      results_synthesis: ['结果 · 证据综合','Résultats · Synthèse','Результаты · Синтез','Resultados · Síntesis','結果 · 統合','Resultados · Síntese','Ergebnisse · Synthese','Резултати · Синтеза','결과 · 근거 합성','النتائج · توليف الأدلة'],
+      results_grade: ['结果 · GRADE','Résultats · GRADE','Результаты · GRADE','Resultados · GRADE','結果 · GRADE','Resultados · GRADE','Ergebnisse · GRADE','Резултати · GRADE','결과 · GRADE','النتائج · GRADE'],
+      results_heterogeneity: ['结果 · 异质性','Résultats · Hétérogénéité','Результаты · Неоднородность','Resultados · Heterogeneidad','結果 · 異質性','Resultados · Heterogeneidade','Ergebnisse · Heterogenität','Резултати · Хетерогеност','결과 · 이질성','النتائج · عدم التجانس'],
+      results_publication_bias: ['结果 · 发表偏倚','Résultats · Biais de publication','Результаты · Публикационная систематическая ошибка','Resultados · Sesgo de publicación','結果 · 出版バイアス','Resultados · Viés de publicação','Ergebnisse · Publikationsbias','Резултати · Пристрасност објављивања','결과 · 출판 비뚤림','النتائج · تحيز النشر'],
+      discussion: ['讨论','Discussion','Обсуждение','Discusión','考察','Discussão','Diskussion','Дискусија','논의','المناقشة'],
+      limitations: ['局限性','Limites','Ограничения','Limitaciones','限界','Limitações','Limitationen','Ограничења','한계','القيود'],
+      conclusions: ['结论','Conclusions','Выводы','Conclusiones','結論','Conclusões','Schlussfolgerungen','Закључци','결론','الاستنتاجات'],
+      references: ['参考文献','Références','Литература','Referencias','参考文献','Referências','Literatur','Литература','참고문헌','المراجع'],
+    };
+    window.RFLang?.register?.(SECTIONS.map(([key,title]) => {
+      const [zh,...other] = sectionNames[key];
+      return Object.assign([zh,title,...other],{aliasOnly:true,aliases:['manuscript.section.'+key]});
+    }));
+    const sectionLabel = (key,title) => {
+      const token = 'manuscript.section.'+key;
+      const label = T(token);
+      return label === token ? title : label;
+    };
     const FORMATS = [
       ['docx', 'Word（.docx）'], ['latex', 'LaTeX（.tex）'], ['markdown', 'Markdown（.md）'],
     ];
@@ -107,7 +139,7 @@
 
     /* ---- 面板骨架 ---- */
     const heading = el('h3', { text: T('撰写稿件') });
-    const hint = el('p', { class: 'hint', style: 'margin:2px 0 8px', text: T('根据本任务中的方案、效应量、偏倚评估、GRADE 与筛选计数，按 PRISMA 2020 结构生成综述稿件框架（规则生成，非 AI 撰写）。Discussion、Limitations 和 Conclusions 三节需由作者撰写。') });
+    const hint = el('p', { class: 'hint', style: 'margin:2px 0 8px', text: T('根据本任务中的方案、效应量、偏倚评估、GRADE 与筛选计数，按 PRISMA 2020 结构生成综述稿件框架（规则生成，非 AI 撰写）。讨论、局限性和结论三节需由作者撰写。') });
 
     const sectionsBox = el('div', { class: 'rf-ms-sections', role: 'group', 'aria-label': T('稿件章节') });
     const sectionChecks = [];
@@ -117,7 +149,7 @@
       sectionChecks.push(check);
       sectionsBox.append(el('label', {},
         check,
-        el('span', { translate: 'no', text: title }),
+        el('span', { translate:'no', text:sectionLabel(key,title) }),
         manual ? el('span', { class: 'rf-ms-manual', text: T('需手动撰写') }) : null));
     }
     const allBtn = el('button', { class: 'btn b-out', type: 'button', style: 'padding:3px 10px;font-size:.75rem', text: T('全不选') });
@@ -309,14 +341,18 @@
       const markdown = (d && typeof d.markdown === 'string') ? d.markdown : '';
       for (const node of markdownNodes(markdown)) previewBox.append(node);
       const meta = (d && d.meta) || {};
-      const manual = ((d && d.sections) || []).filter(s => s && s.placeholder).map(s => s.title);
+      const manual = ((d && d.sections) || []).filter(s => s && s.placeholder).map(s => {
+        const section = SECTIONS.find(([key,title]) => key === s.key || title === s.title);
+        return section ? sectionLabel(section[0],s.title) : s.title;
+      });
       const capParts = [T('预览为全部章节的 Markdown；下载文件按上方勾选与格式生成。')];
       const source = window.RFPrismaSnapshots?.describe(d.snapshot_id, d.review_status);
       if (source) capParts.unshift(source);
       const software = meta.software ? meta.software + (meta.version ? ' ' + meta.version : '') : '';
       if (software) capParts.push(T('生成器：{0}', String(software)));
-      if (meta.generated_at) capParts.push(T('生成时间：{0}', String(meta.generated_at)));
+      if (meta.generated_at) capParts.push(T('生成时间：{0}', typeof formatTaskDate === 'function' ? formatTaskDate(meta.generated_at) : String(meta.generated_at)));
       if (manual.length) capParts.push(T('需手动撰写：{0}', manual.join(' / ')));
+      previewCap.title = String(meta.generated_at || '');
       previewCap.textContent = capParts.join('　');
       previewBox.hidden = false;
     }
@@ -383,7 +419,17 @@
       const src = attrs.src || '';
       if (!src.startsWith('data:image/')) return null;   // 只认 data-URI 图像，不加载外部资源
       const img = el('img', { alt: attrs.alt || '', src });
-      if (attrs.width && /^\d+$/.test(attrs.width)) img.setAttribute('width', attrs.width);
+      for (const key of ['width','height']) {
+        if (/^[1-9]\d*$/.test(attrs[key] || '')) img.setAttribute(key,attrs[key]);
+      }
+      // For inline SVGs with only a print width, reserve the actual viewBox ratio.
+      if (!attrs.height && /^data:image\/svg\+xml(;charset=[^;,]+)?;base64,/i.test(src)) {
+        try {
+          const header = atob(src.slice(src.indexOf(',')+1).slice(0,4096));
+          const view = header.match(/<svg\b[^>]*\bviewBox=["']([^"']+)["']/i)?.[1].trim().split(/[,\s]+/).map(Number);
+          if (view?.length === 4 && view.every(Number.isFinite) && view[2] > 0 && view[3] > 0) img.style.aspectRatio = 'auto '+view[2]+' / '+view[3];
+        } catch { /* A malformed image will retain the supplied alternative text. */ }
+      }
       return img;
     }
 
@@ -413,7 +459,7 @@
     function refreshLang() {
       try {
         heading.textContent = T('撰写稿件');
-        hint.textContent = T('根据本任务中的方案、效应量、偏倚评估、GRADE 与筛选计数，按 PRISMA 2020 结构生成综述稿件框架（规则生成，非 AI 撰写）。Discussion、Limitations 和 Conclusions 三节需由作者撰写。');
+        hint.textContent = T('根据本任务中的方案、效应量、偏倚评估、GRADE 与筛选计数，按 PRISMA 2020 结构生成综述稿件框架（规则生成，非 AI 撰写）。讨论、局限性和结论三节需由作者撰写。');
         allBtn.textContent = T(sectionChecks.every(c => c.checked) ? '全不选' : '全选');
         /* 先记当前值再重建选项（replaceChildren 会清掉选中态） */
         const keep = { format: formatSel.value, ref: refSel.value, scope: articleScopeSel.value,
@@ -436,6 +482,9 @@
         genBtn.textContent = T('生成并下载');
         previewBtn.textContent = T('Markdown 预览');
         sectionsBox.setAttribute('aria-label', T('稿件章节'));
+        SECTIONS.forEach(([key,title],i) => {
+          sectionChecks[i].nextElementSibling.textContent = sectionLabel(key,title);
+        });
         panel.setAttribute('aria-label', T('撰写稿件'));
         showScope();
         for (const node of sectionsBox.querySelectorAll('.rf-ms-manual')) node.textContent = T('需手动撰写');

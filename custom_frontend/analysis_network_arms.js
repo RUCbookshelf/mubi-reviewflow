@@ -16,12 +16,12 @@
     const fields = measure === 'MD' ? [['n','样本量'], ['mean','均值'], ['sd','样本标准差']] :
       [['events','事件数'], ['total','总人数']];
     const row = el('div', { class:'row' }); row.dataset.arm = '';
-    const treatment = el('input', { class:'input', placeholder:T('治疗方案'), 'aria-label':T('组别治疗方案') });
-    treatment.dataset.armField = 'treatment'; row.append(treatment);
+    const treatment = el('input', { class:'input', 'aria-label':T('组别治疗方案') });
+    treatment.dataset.armField = 'treatment'; row.append(el('label',{class:'rf-field'},el('span',{text:T('治疗方案')}),treatment));
     for (const [key, label] of fields) {
       const input = el('input', { class:'input', type:'number', step:key === 'mean' || key === 'sd' ? 'any' : '1',
-        placeholder:label, 'aria-label':label });
-      input.dataset.armField = key; row.append(input);
+        'aria-label':T(label) });
+      input.dataset.armField = key; row.append(el('label',{class:'rf-field'},el('span',{text:T(label)}),input));
     }
     row.append(el('button', { class:'btn b-out', type:'button', text:T('移除'), onclick:() => {
       row.remove(); updateRemovals(); host.replaceChildren();

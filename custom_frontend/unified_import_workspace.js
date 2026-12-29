@@ -105,7 +105,7 @@
    同源文件批次文本完全相同）。记录数取批次摘要 raw_source_records，
    退回 input_rows（逐行成员数），都缺失才退回文件数。 */
   const list=item.files||item.source_files||[],files=list.map(f=>f.filename||f.name).filter(Boolean),fileCount=list.length,records=Number(item.raw_source_records??item.input_rows),date=new Date(item.created_at);
-  return [files.join(' · ')||T('Imported records'),Number.isFinite(records)&&records>0?T('{0} records',records):T('{0} files',fileCount),Number.isNaN(date.getTime())?'':date.toLocaleString(RFLang.get(),{dateStyle:'short',timeStyle:'short'})].filter(Boolean).join(' · ');}
+  return [files.join(' · ')||T('Imported records'),Number.isFinite(records)&&records>0?T('{0} records',records):T('{0} files',fileCount),Number.isNaN(date.getTime())?'':(typeof formatTaskDate==='function'?formatTaskDate(item.created_at,true):date.toLocaleString(RFLang.get(),{dateStyle:'short',timeStyle:'short'}))].filter(Boolean).join(' · ');}
  /* r10-U2（F05 后半）：核验落库回调后批次下拉里的摘要数字必须同步——
    否则同一批次的选项仍显示保存前的计数，与页签/按钮不一致。
    以服务端确认的 batch 覆盖列表中的同键条目（不认识键时补入）。 */
@@ -146,7 +146,7 @@
    （重置计时器，不堆叠抖动）。顶部状态行文案保持原样（既有测试钉 'Saved'）。 */
  let flashTimer=0,lastFlashText='';
  function flashSaved(text){const anchor=host.querySelector('.main-panel>.card .card-actions')||host.querySelector('.compact-tools');if(!anchor)return;let chip=anchor.querySelector('.save-flash');if(!chip){chip=n('span',null,{class:'save-flash',role:'status','aria-live':'polite',style:'font-size:.72rem;color:var(--primary);margin-left:8px'});anchor.append(chip);}chip.textContent=text;chip.dataset.state='on';clearTimeout(flashTimer);flashTimer=setTimeout(()=>{chip.dataset.state='off';chip.textContent='';},1500);}
- function batchLabel(item){const files=(item.files||item.source_files||[]).map(f=>f.filename||f.name).filter(Boolean),date=new Date(item.created_at);return [files.join(' · ')||T('Imported records'),Number.isNaN(date.getTime())?'':date.toLocaleString(RFLang.get(),{dateStyle:'medium',timeStyle:'short'})].filter(Boolean).join(' — ');}
+ function batchLabel(item){const files=(item.files||item.source_files||[]).map(f=>f.filename||f.name).filter(Boolean),date=new Date(item.created_at);return [files.join(' · ')||T('Imported records'),Number.isNaN(date.getTime())?'':(typeof formatTaskDate==='function'?formatTaskDate(date,true):date.toLocaleString(RFLang.get(),{dateStyle:'medium',timeStyle:'short'}))].filter(Boolean).join(' — ');}
  function view(){return {tab,selected,page,vx:host.closest('.view')?.scrollLeft||0,vy:host.closest('.view')?.scrollTop||0,x:window.scrollX,y:window.scrollY,body:host.querySelector('.card-body')?.scrollTop||0,qx:host.querySelector('.queue')?.scrollLeft||0,qy:host.querySelector('.queue')?.scrollTop||0};}
  function position(v,body=false){if(!v)return;const expected=ticket;requestAnimationFrame(()=>{if(expected!==ticket||!host.isConnected)return;window.scrollTo(v.x,v.y);const outer=host.closest('.view');if(outer){outer.scrollLeft=v.vx;outer.scrollTop=v.vy;}const q=host.querySelector('.queue');if(q){q.scrollLeft=v.qx;q.scrollTop=v.qy;}if(body&&host.querySelector('.card-body'))host.querySelector('.card-body').scrollTop=v.body;});}
  /* review67 M-13：批量核验只在本批次的候选组中读取服务端资格字段。 */
@@ -192,7 +192,12 @@
  function renderList(){host.replaceChildren(n('h3','Your imports'),n('p','Open a batch to review incoming records. Existing saved work stays available.'));for(const item of listBatches){const card=n('article',null,{class:'history-batch'}),counts=n('p');/* r10-U2（导入12项 #7-A）：批次卡片五个数字单位不同（前四项是记录，末项是候选【组】）——每项都带单位，用户不再把组数与记录数相加。r13（批次统计显示回归）：数字必须以**原始值**进 T()——index.html 的 RFLang.t 对每个 {n} 参数做 String()，此前传 U.literal 的 <span> 元素，五个数全显示成 "[object HTMLSpanElement]"（十语言同坏；2.1.3 传纯数字），单位仍随数字显示，故参数为「数字+已译单位」字符串。 */counts.textContent=T('Source records: {0} · Activated: {1} · Staged: {2} · Metadata proposals: {3} · Pending candidates: {4}',String(item.raw_source_records||0)+' '+T('records'),String(item.active_records||0)+' '+T('records'),String(item.pending_records||0)+' '+T('records'),String(item.metadata_review_count||0)+' '+T('records'),String(item.pending_candidate_groups||0)+' '+T('groups'));card.append(l('h3',batchLabel(item)),counts);
    const identities=pendingIdentityCount(item);
    if(identities)card.append(l('p',T('import.identity.count',identities),{class:'hint'}));
-   card.append(b('Review / resume',()=>I.open(item.batch_id||item.id,false,identities?'identity':'duplicate')));
+   const resume=b('Review / resume',()=>I.open(item.batch_id||item.id,false,identities?'identity':'duplicate'));
+   card.append(resume);
+   card.addEventListener('click',event=>{
+     if(event.target.closest('button,input,select,textarea,a,summary')||window.getSelection()?.toString())return;
+     resume.click();
+   });
    host.append(card);}if(!listBatches.length)host.append(n('p','Import a RIS file to begin.'),b('Duplicate checks',()=>I.open(null)));if(listTotal>20){const prev=b('Previous page',()=>{listPage=Math.max(0,listPage-1);I.list();}),next=b('Next page',()=>{listPage++;I.list();});prev.disabled=!listPage;next.disabled=!listHasNext;host.append(prev,next);}}
  I.list=async(show=true)=>{if(show)U.showImport('review');if(!S.task){host.replaceChildren(n('p','请先选择任务'));return;}active=null;listView=true;const t=++ticket,scope=W.scope();host.setAttribute('aria-busy','true');try{const result=await api(taskApi()+'/import-batches?limit=20&offset='+listPage*20);if(t!==ticket||scope!==W.scope())return;batchOptions=result.batches||[];U.importPolicy(result);listBatches=batchOptions;listTotal=Number(result.total||0);listHasNext=result.next_offset!=null;renderList();}catch(error){/* review67 L-35：只有当前请求可更新列表失败状态。 */
     if(t===ticket&&scope===W.scope()){
@@ -508,8 +513,7 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
        !keeper||activeMembers.length>1||(identity&&members.length<2));
      const different=write(identity?'import.identity.separate':'Not duplicates — keep all',
        ()=>mutate(item,identity?{status:'not_duplicate',basis:basis()}:{status:'not_duplicate'}));
-     if(!identity&&(!suggestion||(!suggestion.degraded&&suggestion.verdict==='same')))confirm.classList.add('primary');
-     if(suggestion&&!suggestion.degraded&&suggestion.verdict==='different')different.classList.add('primary');
+     // Recommendations belong in the explanation, never in a preferred decision style.
      const later=write('Review later',()=>mutate(item,{status:'undecided'}));
      later.classList.add('later');
      actions.append(confirm,different,later);
@@ -583,7 +587,7 @@ head.append(kicker,item.members?n('h3',heading):l('h3',title(item)));kicker.quer
        write('Accept incoming metadata',()=>mutate(item,{action:'accept_incoming'}),!!metadata.stale),
        write('import.review.field_picks.apply',()=>mutate(item,{action:'field_picks',picks:{...picks}}),!!metadata.stale),
        write('Review later',()=>{const old=view();defer(id(item),true);selected=null;render();position(old);}));
-     actions.firstElementChild.classList.add('primary');actions.lastElementChild.classList.add('later');
+     actions.lastElementChild.classList.add('later');
      const acceptButton=actions.children[1];if(acceptButton)acceptButton.title=T('Accepts immediately: the library record is updated now, before adding to the task. You can undo before adding to the task.');
      help.textContent=T(metadata.stale?'Existing information changed since this proposal. Keep the current information; accepting this older proposal is unavailable.':'Accepting incoming information updates the library record immediately, before adding to the task; it replaces the fields shown above. Undo is available until records are added to the task.');
    }else if(tab==='later'){

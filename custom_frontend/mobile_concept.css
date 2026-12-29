@@ -76,7 +76,7 @@
   /* Home: current review, shortcuts and card-based settings. */
   .page[data-p=home]>.rf-page-title{display:none}
   .page[data-p=home]:has(#wf-tab-overview[aria-selected=true])>.rf-mobile-settings-footer{display:none}
-  .wf-tabs,.trace-tabs{display:flex;flex-wrap:nowrap;overflow:auto;margin:0 -16px 16px;padding:0 16px 9px;gap:6px;border-bottom:1px solid var(--border);scrollbar-width:thin}
+  .wf-tabs,.trace-tabs{display:flex;flex-wrap:nowrap;overflow:auto;margin:0 0 12px;padding:3px 2px 7px;max-width:100%;gap:6px;border-bottom:1px solid var(--border);scrollbar-width:thin}
   #appMain .wf-tabs [role=tab],#appMain .trace-tabs [role=tab]{flex:none;min-height:48px;padding:8px 12px;border:0;border-radius:0;background:transparent;font-size:13px;white-space:nowrap}
   #appMain .wf-tabs [aria-selected=true],.trace-tabs [aria-selected=true]{color:var(--primary-dark)}
   #wf-current-task{display:grid;gap:8px}
@@ -86,10 +86,6 @@
   #wf-current-task>.btn:nth-of-type(2){display:none}
   [data-theme=dark] #wf-current-task>.btn:first-of-type{color:#102621}
   #appMain .rf-mobile-shortcuts{margin-top:12px}
-  .rf-mobile-metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
-  .rf-mobile-metrics>div{padding:13px;border-radius:12px;background:var(--soft)}
-  .rf-mobile-metrics b{display:block;font-size:23px}
-  .rf-mobile-metrics span{font-size:12px;color:var(--muted)}
   #appMain .rf-mobile-disclosure .steps{display:block;background:transparent;border:0;padding:0}
   #appMain .rf-mobile-disclosure .step{display:grid;grid-template-columns:24px 1fr;gap:6px 10px;padding:12px 0;border:0;border-bottom:1px solid var(--border);background:none;text-align:left}
   #appMain .rf-mobile-disclosure .step span{grid-column:2;font-size:13px;color:var(--muted)}
@@ -286,7 +282,7 @@
   #appMain .an-page-header{display:none}
   .an-intro-note{font-size:13px}
   #appMain .an-jump{display:block!important;position:static;inset:auto;width:100%;max-height:none;max-width:none;padding:0;border:0;background:none;margin-bottom:16px;transform:none;box-shadow:none;overflow:visible}
-  #appMain .an-jump-categories{display:flex;flex-wrap:nowrap;overflow:auto;gap:6px;margin:0 -16px 16px;padding:0 16px 9px;border-bottom:1px solid var(--border);scrollbar-width:thin}
+  #appMain .an-jump-categories{display:flex;flex-wrap:nowrap;overflow:auto;gap:6px;margin:0 0 12px;padding:3px 2px 7px;max-width:100%;border-bottom:1px solid var(--border);scrollbar-width:thin}
   #appMain .an-category-node{flex:none;min-width:0;max-width:100%}
   #appMain .an-jump-categories button{font-size:13px;min-height:48px;white-space:nowrap;border:0;border-radius:0;background:none;padding:8px 12px}
   /* Keep each method group under its category for the original navigation service.
@@ -294,9 +290,24 @@
   #appMain .an-jump-group{display:none}
   #appMain .an-grid,#appMain .an-results-grid,#appMain .an-catalog-methods{grid-template-columns:minmax(0,1fr)}
   .an-panel,.an-card{min-width:0;overflow-x:auto}
-  .an-catalog-search{display:none}
-  .an-catalog-search input{width:100%;min-height:48px}
-  .an-catalog-group{padding:16px;margin:12px 0;border:1px solid var(--border);border-radius:17px;background:var(--surface)}
+  .an-catalog-search{display:flex;padding-block-end:12px}
+  .an-catalog-search input{width:100%;min-height:44px}
+  #appMain .an-catalog-group{padding:16px 0;margin:0;border:0;border-bottom:1px solid var(--border);border-radius:0;background:none}
+  #appMain .an-catalog-group:last-of-type{border-bottom:0}
+  /* On method pages the directory remains one tap away. Keep the four scope fields in view. */
+  #appMain .an-jump:has(>#anMethodSearch:not([hidden])){display:grid!important;grid-template-columns:minmax(0,1fr) minmax(5rem,37%);align-items:center;gap:6px;margin-bottom:10px}
+  #appMain .an-jump:has(>#anMethodSearch:not([hidden]))>strong{display:none}
+  #appMain .an-jump:has(>#anMethodSearch:not([hidden]))>:is(#anMethodSearch,.an-all-methods){margin:0;min-width:0;height:auto;min-height:44px}
+  #appMain .an-jump:has(>#anMethodSearch:not([hidden]))>.an-all-methods{justify-content:center;white-space:normal;overflow-wrap:anywhere;line-height:1.4;font-size:13px}
+  #appMain .an-jump:has(>#anMethodSearch:not([hidden])) :is(.an-all-count,.an-jump-categories){display:none}
+  #appMain .an-jump.an-filtering>:is(.an-jump-categories,p){grid-column:1/-1}
+  #appMain .page[data-p=analysis] #anScope{padding:0 0 10px;margin-bottom:8px}
+  #appMain #anScope .row{gap:8px}
+  #appMain .an-study-entry{padding:6px 0;margin-bottom:10px}
+  #appMain .an-jump.an-filtering .an-jump-categories{display:block!important;max-height:45vh;overflow:auto}
+  #appMain .an-jump.an-filtering .an-jump-group:not([hidden]){display:grid;gap:2px}
+  #appMain .an-jump.an-filtering .an-jump-group a{white-space:normal;overflow-wrap:anywhere}
+  #appMain .an-jump.an-filtering .an-jump-group [hidden]{display:none}
   /* Trace timeline retains filters, safe Undo, overview and exports. */
   .trace-heading{display:flex;flex-direction:column;gap:12px}
   .trace-heading h1{display:none}
@@ -309,8 +320,11 @@
      里近半内容在屏外，而滚动条被显式隐藏、没有任何「右侧还有内容」的线索。
      缓解半步＝恢复细滚动条可见（渐隐遮罩组件属移动端结构包）。 */
   .trace-timeline{grid-template-columns:90px repeat(28,minmax(24px,1fr));scrollbar-width:thin}
-  .trace-metrics>div{padding:0 8px;border:0}
-  .trace-metrics{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px}
+  #appMain .trace-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:12px 0;margin:0 0 10px;border:none;border-block:1px solid var(--border);background:none}
+  #appMain .trace-metrics>div{padding:0;border:0;font-size:13px;overflow-wrap:anywhere}
+  #appMain .trace-metrics strong{font-size:1.15rem;font-weight:600;margin-block-start:4px}
+  #appMain .trace-panel h2{font-size:1.05rem}
+  #appMain .trace-panel{margin-block-start:10px}
   .trace-filters{display:grid;grid-template-columns:1fr}
   .trace-table,.trace-table tbody{display:block;width:100%;min-width:0}
   .trace-table tbody tr{position:relative;display:block;padding:0 0 22px 24px;margin-left:6px;border-left:2px solid var(--border)}
@@ -326,8 +340,19 @@
   #appMain .rf-mobile-help-topic{border-bottom:1px solid var(--border);margin:0;padding:5px 0}
   #appMain .rf-mobile-help-topic .help-card{border:0;background:none;padding:0;margin:0;font-size:14px;line-height:1.65}
   .rf-mobile-help-topic .help-card>h3{display:none}
-  .help-contents{position:static;border:0;padding:0}
-  .rf-mobile-help-search{margin-bottom:16px}
+  /* The summaries are the mobile table of contents. Search the same topics in place. */
+  #appMain .help-page :is(.help-contents,.help-heading,.help-group-title){display:none}
+  #appMain .help-page .rf-mobile-search-line{margin:4px 0 10px}
+  #appMain .help-page .rf-mobile-search{width:100%;border-radius:8px}
+  #appMain .help-page .rf-mobile-search>button{display:none}
+  #appMain .help-page .rf-mobile-search input.rf-mobile-help-search{display:block;opacity:1;width:100%;padding-inline:12px;margin:0;transition:none}
+  #appMain .help-page .rf-mobile-search input::-webkit-search-cancel-button{appearance:auto}
+  #appMain .help-page .rf-mobile-search-empty{font-size:14px;margin:12px 0}
+  #appMain .help-page .rf-mobile-help-topic>summary{font-size:15px;line-height:1.45;min-height:44px}
+  #appMain .help-page .rf-mobile-help-topic .help-card{overflow-wrap:anywhere}
+  #appMain .help-page :is(pre,code){white-space:pre-wrap;overflow-wrap:anywhere}
+  #appMain #scrBody:has(> h3:first-child){padding-block:clamp(20px,8dvh,60px);text-align:center}
+  #appMain #scrBody>h3:first-child{font-size:1rem;line-height:1.55;margin-bottom:14px}
   .wf-dirty-dialog,.wf-source-dialog{width:calc(100% - 24px);max-width:none;max-height:85dvh;border-radius:24px;padding:20px}
   #alStopPanel,.rf-screen-help{left:12px!important;right:12px;top:auto!important;bottom:12px;width:auto!important;max-width:none;max-height:75dvh;border-radius:24px}
   @keyframes rf-mobile-sheet-in{from{transform:translateY(100%);opacity:.5}to{transform:translateY(0);opacity:1}}

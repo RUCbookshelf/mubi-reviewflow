@@ -143,7 +143,9 @@ html.rf-has-hub :is([data-nav="merge"]:not([data-hub-link]),[data-rfma-route="me
 .ah-notice {margin-block-end:12px}
 .ah-team .ah-line {display:grid;grid-template-columns:minmax(0,1fr) 40% auto}
 .ah-team h3 {margin-block-end:12px}
-.ah-empty {display:grid;gap:16px;justify-items:center;padding:48px 22px;color:var(--dim)}
+.ah-empty {display:grid;gap:14px;justify-items:center;text-align:center;padding:clamp(24px,5vh,48px) 18px;color:var(--dim)}
+.ah-empty>span{max-inline-size:45ch;text-wrap:pretty;overflow-wrap:anywhere}
+.ah-dialog .ah-contents>:is(input,select){min-width:0;max-width:100%}
 .ah-history {grid-template-columns:clamp(220px,22vw,325px) minmax(0,1fr)}
 .ah-batches h3 {padding:16px 20px}
 .ah-records .ah-entry {grid-template-columns:36px minmax(0,1fr) 92px 139px 102px}

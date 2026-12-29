@@ -43,14 +43,21 @@
       '.rf-em-controls label{display:flex;flex-direction:column;gap:3px;font-size:.75rem}',
       '.rf-em-controls .input{font-size:.8rem;padding:4px 8px;min-width:140px}',
       '.rf-em-status{font-size:.78rem;margin:6px 0 0;white-space:pre-wrap}',
-      '.rf-em-heat{margin-top:10px;overflow:auto;border:1px solid var(--border);border-radius:12px;background:var(--bg);max-height:560px}',
-      '.rf-em-heat svg{display:block}',
-      '.rf-em-heat svg text{font-size:11px;fill:var(--ink)}',
-      '.rf-em-heat svg .gapcell{fill:none;stroke:var(--danger);stroke-dasharray:3 2}',
+      '.rf-em-heat{margin-top:10px;overflow:auto;scrollbar-gutter:stable;max-height:min(66vh,620px);padding:2px 0 6px}',
+      '.rf-em-heat svg text{pointer-events:none}',
+      '.rf-em-heat svg [role=button]{cursor:pointer;pointer-events:all}',
+      '.rf-em-heat svg [role=button]:focus-visible{outline:none;stroke:var(--ink);stroke-dasharray:none;stroke-width:3}',
+      '.rf-em-legend{position:sticky;inset-inline-start:0;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;font-size:.8125rem;margin-block:10px}',
+      '.rf-em-legend span{display:inline-flex;align-items:center;gap:6px}',
+      '.rf-em-legend i{display:inline-block;width:16px;height:12px;background:var(--primary);border-radius:2px}',
+      '.rf-em-legend .less{opacity:.22}.rf-em-legend .more{opacity:.85}.rf-em-legend .gap{background:none;border:1px dashed var(--muted)}',
+      '.rf-em-heat svg{display:block;max-width:none;direction:ltr}',
+      '.rf-em-heat svg text{font-size:13px;fill:var(--ink)}',
+      '.rf-em-heat svg .gapcell{fill:transparent;stroke:var(--muted);stroke-dasharray:3 2}',
       '.rf-em-heat svg .countcell{cursor:pointer}',
       '.rf-em-heat svg .countcell:hover{stroke:var(--primary-dark);stroke-width:2}',
-      '.rf-em-clusters{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}',
-      '.rf-em-cluster{border:1px solid var(--border);border-radius:10px;padding:6px 10px;background:var(--bg);font-size:.75rem;max-width:100%}',
+      '.rf-em-clusters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr));gap:0 18px;margin-top:8px}',
+      '.rf-em-cluster{border-block-start:1px solid var(--border);padding-block:9px;font-size:.875rem;min-width:0}.rf-em-cluster>div:first-child{display:flex;align-items:center;justify-content:space-between;gap:8px}',
       '.rf-em-cluster .terms{color:var(--muted);margin-top:2px;word-break:break-word}',
       '.rf-em-gaps{margin-top:8px;font-size:.78rem}',
       '.rf-em-gaps .chip{font-size:.7rem}',
@@ -208,6 +215,7 @@
         if (x === y) { statusLine.textContent = T('X 轴与 Y 轴维度不能相同。'); return; }
         const clusters = Math.max(1, Math.min(64, Math.round(Number(clusterInput.value) || 8)));
         clusterInput.value = String(clusters);
+        resetOutput();
         ticket = ++version;
         runBtn.disabled = true;
         runBtn.dataset.requestTicket = String(ticket);
@@ -219,7 +227,11 @@
           window.RFPrismaSnapshots?.sameVersion(d.snapshot_id, selection?.snapshot_id);
           mapData = d; mapDims = { x, y };
           render();
-          const total = ((d && d.clusters) || []).reduce((sum, c) => sum + (c.count || 0), 0);
+          if(!d?.matrix?.length || !Array.isArray(d.clusters) || d.clusters.some(item=>!Number.isFinite(item?.count))) {
+            statusLine.textContent = '';
+            return;
+          }
+          const total = d.clusters.reduce((sum, c) => sum + c.count, 0);
           statusLine.textContent = T('✓ 已生成：{0} 篇文献 · {1} × {2}。点击单元格查看该组合下的文献。',
             String(total), dimLabel(x), dimLabel(y));
           const source = window.RFPrismaSnapshots?.describe(d.snapshot_id, d.review_status);
@@ -250,11 +262,14 @@
         return;
       }
       const xLabels = d.x_labels || [], yLabels = d.y_labels || [];
-      const rows = xLabels.length, cols = yLabels.length;
-      const cellW = cols > 14 ? 26 : 36, cellH = rows > 14 ? 24 : 32;
-      const leftW = 150, topH = 92, pad = 10;
-      const svgW = leftW + cols * cellW + pad;
-      const svgH = topH + rows * cellH + pad + 26;
+      // Display X across the page. Matrix keys and member lookups always stay [X][Y].
+      const rows = yLabels.length, cols = xLabels.length;
+      const years = xLabels.every(value=>/^\d{4}$/.test(String(value)));
+      const max = d.matrix.reduce((m,row)=>row.reduce((a,n)=>Number.isFinite(n)?Math.max(a,n):a,m),1);
+      const cellW = Math.max(years ? 46 : 38, 16 + 8 * String(max).length);
+      const cellH = 34, leftW = 160, topH = years ? 36 : 130, pad = 8;
+      const svgW = leftW + cols * cellW + (years ? pad : 96);
+      const svgH = topH + rows * cellH + pad;
       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
       svg.setAttribute('viewBox', '0 0 ' + svgW + ' ' + svgH);
       svg.setAttribute('width', String(svgW));
@@ -266,7 +281,6 @@
       svg.setAttribute('role', 'group');
       svg.setAttribute('aria-label', T('证据地图热力图：{0} × {1}', dimLabel(mapDims.x), dimLabel(mapDims.y)));
 
-      const max = Math.max(1, ...d.matrix.flat().filter(v => Number.isFinite(v)));
       const mk = (tag, attrs, text) => {
         const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
         for (const [k, v] of Object.entries(attrs || {})) node.setAttribute(k, String(v));
@@ -275,29 +289,29 @@
         return node;
       };
 
-      /* 列标签（Y 轴，顶部斜排） */
-      yLabels.forEach((label, j) => {
-        const t = mk('text', {
-          x: leftW + j * cellW + cellW / 2, y: topH - 6,
-          transform: 'rotate(-40 ' + (leftW + j * cellW + cellW / 2) + ' ' + (topH - 6) + ')',
-          'text-anchor': 'end', style: 'font-size:10px',
-        }, shorten(valueLabel(mapDims.y, label)));
-        const full = valueLabel(mapDims.y, label);
-        if (full.length > shorten(full).length) { const tt = mk('title', {}, ''); tt.textContent = full; t.appendChild(tt); }
-      });
-      /* 行标签（X 轴，左侧） */
       xLabels.forEach((label, i) => {
+        const x = leftW + i * cellW + (cellW-2)/2, y = topH - 10;
         const full = valueLabel(mapDims.x, label);
-        const t = mk('text', { x: leftW - 6, y: topH + i * cellH + cellH / 2 + 4, 'text-anchor': 'end' }, shorten(full, 20));
-        t.setAttribute('style', 'font-size:10px');
-        if (full.length > shorten(full, 20).length) { const tt = mk('title', {}, ''); tt.textContent = full; t.appendChild(tt); }
+        const title = shorten(full, 10);
+        const text = mk('text', {x,y,transform: years?'':'rotate(-51 '+x+' '+y+')',
+          'text-anchor':years?'middle':'start'},title);
+        if (title !== full) text.appendChild(mk('title', {}, full));
+      });
+      yLabels.forEach((label, j) => {
+        const full = valueLabel(mapDims.y, label);
+        const title = shorten(full, 11);
+        const text = mk('text', {x:leftW-10,y:topH+j*cellH+cellH/2+4,'text-anchor':'end'},title);
+        if (title !== full) text.appendChild(mk('title', {}, full));
       });
 
-      /* 单元格 */
-      for (let i = 0; i < rows; i++) {
-        for (let j = 0; j < cols; j++) {
-          const count = Number(d.matrix[i][j]) || 0;
-          const x = leftW + j * cellW, y = topH + i * cellH;
+      for (let j = 0; j < rows; j++) {
+        for (let i = 0; i < cols; i++) {
+          const count = d.matrix[i]?.[j];
+          const x = leftW + i * cellW, y = topH + j * cellH;
+          if(!Number.isFinite(count)) {
+            mk('text',{x:x+cellW/2,y:y+cellH/2+4,'text-anchor':'middle'},'—');
+            continue;
+          }
           const rect = mk('rect', {
             x, y, width: cellW - 2, height: cellH - 2, rx: 3,
             class: count > 0 ? 'countcell' : 'gapcell',
@@ -308,7 +322,7 @@
           rect.setAttribute('role', 'button');
           if (count > 0) {
             rect.setAttribute('fill', 'var(--primary)');
-            rect.setAttribute('fill-opacity', String(0.18 + 0.82 * (count / max)));
+            rect.setAttribute('fill-opacity', String(0.14 + 0.71 * (count / max)));
             rect.setAttribute('stroke', 'var(--border)');
           }
           const tip = mk('title', {}, '');
@@ -319,7 +333,7 @@
             const label = mk('text', {
               x: x + (cellW - 2) / 2, y: y + (cellH - 2) / 2 + 4, 'text-anchor': 'middle',
             }, String(count));
-            label.setAttribute('style', 'font-size:11px;fill:' + (count / max > 0.45 ? '#fff' : 'var(--ink)'));
+            label.setAttribute('style', 'font-size:13px;fill:' + (count / max > 0.62 ? 'var(--rft-on-primary,var(--surface))' : 'var(--ink)'));
           }
           rect.addEventListener('click', safe(() => openCell(i, j)));
           rect.addEventListener('keydown', safe(ev => {
@@ -328,16 +342,11 @@
         }
       }
 
-      /* 图例 */
-      const legendY = topH + rows * cellH + 14;
-      mk('rect', { x: leftW, y: legendY, width: 14, height: 10, rx: 2, fill: 'var(--primary)', 'fill-opacity': '0.18', stroke: 'var(--border)' });
-      mk('text', { x: leftW + 20, y: legendY + 9 }, T('少'));
-      mk('rect', { x: leftW + 38, y: legendY, width: 14, height: 10, rx: 2, fill: 'var(--primary)', 'fill-opacity': '1', stroke: 'var(--border)' });
-      mk('text', { x: leftW + 58, y: legendY + 9 }, T('多'));
-      mk('rect', { x: leftW + 84, y: legendY, width: 14, height: 10, rx: 2, class: 'gapcell' });
-      mk('text', { x: leftW + 104, y: legendY + 9 }, T('研究缺口'));
-
-      heatBox.append(svg);
+      const legend=el('div',{class:'rf-em-legend'});
+      for (const [tone,label] of [['less','少'],['more','多'],['gap','研究缺口']]) {
+        legend.append(el('span',{},el('i',{class:tone,'aria-hidden':'true'}),el('span',{text:T(label)})));
+      }
+      heatBox.append(svg,legend);
       heatBox.hidden = false;
     }
 
@@ -358,7 +367,7 @@
         clustersBox.append(el('div', { class: 'rf-em-cluster' },
           el('div', {},
             el('b', { text: T('主题簇 {0}', String(cluster.id == null ? '—' : cluster.id)) }),
-            el('span', { class: 'chip', text: T('{0} 篇', String(cluster.count == null ? 0 : cluster.count)) })),
+            el('span', { class: 'hint', text: cluster.count == null ? '—' : T('{0} 篇', String(cluster.count)) })),
           terms.length ? el('div', { class: 'terms', translate: 'no', text: terms.join(' · ') })
             : el('div', { class: 'terms', text: T('（文本为空，无代表词）') })));
       }
@@ -438,7 +447,7 @@
         el('header', {},
           el('b', { text: valueLabel(mapDims.x, xLabel) + ' × ' + valueLabel(mapDims.y, yLabel) }),
           el('span', { class: 'chip', text: count > 0 ? T('{0} 篇', String(count)) : T('研究缺口') }),
-          el('button', { class: 'btn b-out', type: 'button', style: 'margin-left:auto;padding:2px 10px', text: T('关闭') })),
+          el('button', { class: 'btn b-out', type: 'button', style: 'margin-inline-start:auto', text: T('关闭') })),
         notes.length ? el('div', { class: 'hint', style: 'margin-bottom:6px' }, notes.map(n => el('p', { style: 'margin:2px 0', text: n }))) : null,
         list);
       const closeBtn = box.querySelector('button');
@@ -488,6 +497,11 @@
       closePopover();
       showScope();
     });
+    for(const control of [xSel,ySel,clusterInput])control.addEventListener('change',resetOutput);
+    document.addEventListener('reviewflow:analysis-view-changed', safe(() => {
+      if(popover && !panel.getClientRects().length)closePopover();
+    }));
+    document.addEventListener('reviewflow:workspace-changed',safe(()=>{if(popover&&S.page!=='analysis')closePopover();}));
     document.addEventListener('reviewflow:analysis-task-changed', resetOutput);
     document.addEventListener('reviewflow:prisma-export-selection-changed', resetOutput);
     document.addEventListener('reviewflow:language-changed', safe(refreshLang));

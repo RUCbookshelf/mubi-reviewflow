@@ -322,3 +322,18 @@ body.rf-screen-focus.fp-screen #appMain .rf-screening-desk .sd-command {display:
   #appMain .rf-screening-desk .sd-command {margin-bottom:7px}
   #appMain .rf-screening-desk .sd-track {margin:6px 0 8px}
 }
+
+/* Preserve the same decision weight when the reading desk collapses. */
+@media (max-width:999px){
+  #appMain :is(#btnInc,#ftInc,#btnSkip,#ftSkip,#btnExc,#ftExc) {
+    --decision:var(--ink);
+    color:var(--decision);background:var(--surface);
+    background:color-mix(in srgb,var(--decision) 7%,var(--surface));
+    border:1px solid var(--border);
+    border-color:color-mix(in srgb,var(--decision) 15%,var(--border));
+    font-weight:600;line-height:1.35;min-inline-size:0
+  }
+  #appMain :is(#btnInc,#ftInc) {--decision:var(--primary-dark)}
+  #appMain :is(#btnExc,#ftExc) {--decision:color-mix(in srgb,var(--danger) 78%,var(--ink))}
+  #appMain :is(#btnInc,#ftInc,#btnSkip,#ftSkip,#btnExc,#ftExc):enabled:hover{border-color:currentColor}
+}

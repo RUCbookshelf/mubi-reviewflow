@@ -24,13 +24,17 @@
     body.replaceChildren();
     if (!scope) { body.append(el('tr', {}, el('td', {colspan:'4', class:'hint', text:T('请先选择任务。')}))); return; }
     const current = () => scope.current() && ticket === loadVersion;
+    const loading = el('tr',{},el('td',{colspan:'4',class:'hint',role:'status',text:T('加载中…')}));
+    body.append(loading);
     let dims;
     try { dims = (await api(scope.base + '/coding/dimensions' + scope.query)).dimensions; }
     catch (error) {
-      if (current()) body.append(el('tr', {}, el('td', {colspan:'4', class:'hint', text:T('载入失败：') + error.message})));
+      if (current()) body.replaceChildren(el('tr',{},el('td',{colspan:'4',class:'hint',role:'alert'},
+        T('载入失败：') + error.message+' ',el('button',{type:'button',class:'btn b-out',text:T('重试'),onclick:loadDims}))));
       return;
     }
     if (!current()) return;
+    body.replaceChildren();
     S.dims = dims;
     if (!dims.length) { body.append(el('tr', {}, el('td', {colspan:'4', class:'hint', text:T('方案为空 —— 下方添加第一个维度。')}))); return; }
     const typeLabel = {choice:'单选', text:'填空'};

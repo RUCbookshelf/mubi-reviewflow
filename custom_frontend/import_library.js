@@ -76,9 +76,9 @@
         Number.isInteger(file.parsed_rows) ? file.parsed_rows : '—';
       const time = date ? new Date(date) : null;
       const stamp = time && !Number.isNaN(time.valueOf())
-        ? time.toLocaleString(RFLang.get(),{dateStyle:'short',timeStyle:'short'}) : '';
+        ? (typeof formatTaskDate==='function'?formatTaskDate(date):time.toLocaleString(RFLang.get(),{dateStyle:'short',timeStyle:'short'})) : '';
       const caption = el('span',{class:'rf-import-source-name',title:name,text:name,translate:'no'});
-      if (stamp) caption.append(el('small',{text:stamp}));
+      if (stamp) caption.append(el('small',{text:stamp,title:String(date)}));
       open.append(caption,el('span',{class:'rf-import-source-count',text:number,
         title:t('row_count',number)}));
       open.dataset.sourceKey=keyOf(entry);

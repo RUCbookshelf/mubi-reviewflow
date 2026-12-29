@@ -32,29 +32,27 @@
     const analysisPage = document.querySelector('.page[data-p="analysis"]');
     if (!synthesisCard || !analysisPage) return;   // 结构不符：安静退出
 
-    /* ---- 样式（随模块注入；高=绿 中=黄 低=橙 极低=红） ---- */
+    /* ---- Separate assessment rows, display the quality as text. ---- */
     const style = document.createElement('style');
     style.textContent = [
       '.rf-grade{margin-top:12px}',
       '.rf-grade h3{margin:0 0 4px;font-size:.95rem}',
-      '.rf-grade-row{border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-top:10px;background:var(--bg)}',
-      '.rf-grade-row .head{display:flex;flex-wrap:wrap;gap:8px;align-items:center}',
-      '.rf-grade-row .head b{font-size:.85rem}',
-      '.rf-grade-row .ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;margin-top:8px}',
-      '.rf-grade-row .factor{display:flex;flex-direction:column;gap:2px;font-size:.75rem}',
-      '.rf-grade-row .factor .input{font-size:.78rem;padding:3px 6px;min-width:130px;max-width:150px}',
-      '.rf-grade-row .factor select.big{min-width:240px;max-width:none}',
-      '.rf-gq{display:inline-block;border-radius:999px;padding:3px 12px;font-weight:700;font-size:.8rem;color:#fff}',
-      '.rf-gq-high{background:#2e7d32}',
-      '.rf-gq-moderate{background:#b8860b}',
-      '.rf-gq-low{background:#d2691e}',
-      '.rf-gq-very_low{background:#c62828}',
-      '.rf-grade-row .chip-ovr{display:none;border:1px solid var(--border);border-radius:999px;padding:2px 10px;font-size:.72rem;background:var(--bg)}',
+      '.rf-grade-row{border-top:1px solid var(--border);padding:16px 0;margin-top:14px;overflow-wrap:anywhere}',
+      '.rf-grade-row .head{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline}',
+      '.rf-grade-row .head b{font-size:1rem}',
+      '.rf-grade-row .head .chip{border:none;background:none;color:var(--muted);padding:0;font-size:.84rem}',
+      '.rf-grade-row .ctl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:12px;align-items:start;margin-top:12px}',
+      '.rf-grade-row .factor{min-width:0;display:flex;flex-direction:column;gap:4px;font-size:.86rem}',
+      '.rf-grade-row .factor .input{font-size:inherit;padding:6px 8px;width:100%;min-width:0;max-width:100%}',
+      '.rf-grade-row .ctl>.factor:first-child,.rf-grade-row .rf-grade-actions,.rf-grade-row .rf-grade-comments,.rf-grade-row .rf-upgrades{grid-column:1/-1}',
+      '.rf-grade-row .ctl>.factor:first-child .input{max-width:32rem}',
+      '.rf-grade-row .rf-upgrades>span:last-child{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr))}',
+      '.rf-gq{font-size:.9rem;font-weight:600;padding-block:6px}',
+      '.rf-grade-row .chip-ovr{display:none;font-size:.84rem;font-weight:600;color:var(--text)}',
       '.rf-grade-row.has-override .chip-ovr{display:inline-block}',
-      '.rf-grade-rationale{margin-top:8px;font-size:.78rem;white-space:pre-wrap}',
-      '.rf-grade-row .factor .rf-grade-note{font-size:.78rem;padding:3px 8px;min-width:340px;max-width:none}',
+      '.rf-grade-rationale{margin-top:8px;font-size:.86rem;white-space:pre-wrap}',
       '.rf-sof{margin-top:12px;overflow-x:auto}',
-      '.rf-sof table{border-collapse:collapse;font-size:.76rem;min-width:720px}',
+      '.rf-sof table{border-collapse:collapse;font-size:.86rem;min-width:720px}',
       '.rf-sof th,.rf-sof td{border:1px solid var(--border);padding:5px 8px;text-align:left;vertical-align:top}',
       '.rf-sof th{background:var(--bg);font-weight:600}',
     ].join('\n');
@@ -125,7 +123,7 @@
       try { if(st.dirty)localStorage.setItem(draftKey(st.combo),JSON.stringify(draftData(st)));else localStorage.removeItem(draftKey(st.combo)); }
       catch (_) { /* 存储不可用时仍由内存和导航守卫保护。 */ }
     }
-    function markEdited(st) { st.dirty=true;st.revision=(st.revision||0)+1;persistDraft(st); }
+    function markEdited(st) { st.dirty=true;st.revision=(st.revision||0)+1;persistDraft(st); if(st.ui){st.ui.statusLine.textContent='';st.ui.refreshBadge();} }
     function discardDrafts() {
       for(const st of rowState.values()){st.dirty=false;persistDraft(st);}
       rowState.clear();restoredTask=null;assessmentReadReady=false;renderRows();return restoreAssessments();
@@ -169,9 +167,11 @@
     const sofBox = el('div', { class: 'rf-sof', hidden: '' });
     const rowsBox = el('div', { id: 'rfGradeRows' });
     const emptyLine = el('p', { class: 'hint', text: T('尚无已保存的效应量。请先在「效应量录入」中保存结果，再返回此处进行 GRADE 评估。') });
+    const retryBtn = el('button', {type:'button', class:'btn b-out', hidden:'', text:T('重试')});
+    retryBtn.addEventListener('click',safe(restoreAssessments));
     const panel = el('section', { class: 'card rf-grade', id: 'rfGradePanel', 'aria-label': T('GRADE 评估') },
       heading, hint, sourceHint, el('div', { style: 'display:flex;gap:8px;flex-wrap:wrap' }, sofBtn, wizardLink),
-      sofBox, emptyLine, rowsBox);
+      sofBox, emptyLine, retryBtn, rowsBox);
     synthesisCard.after(panel);
     window.RFOpenGrade = async () => {
       if(window.RFWorkspaceShell){await RFWorkspaceShell.navigate({page:'analysis',group:'report',tool:'grade'});if(S.page!=='analysis'||window.RFAnalysisWorkspace?.currentRoute()?.tool!=='grade')return false;}
@@ -201,7 +201,11 @@
     /* ---- 行渲染 ---- */
     function renderRows() {
       const combos = outcomeCombos();
-      emptyLine.hidden = combos.length > 0;
+      retryBtn.hidden = !assessmentReadError;
+      retryBtn.textContent = T('重试');
+      emptyLine.hidden = !assessmentReadError && combos.length > 0;
+      emptyLine.textContent = assessmentReadError || (!assessmentReadReady ? T('加载中…') :
+        T('尚无已保存的效应量。请先在「效应量录入」中保存结果，再返回此处进行 GRADE 评估。'));
       rowsBox.replaceChildren();
       for (const rec of combos) rowsBox.append(buildRow(rec));
     }
@@ -241,6 +245,7 @@
           el('span', { text: T(FACTOR_LABELS[factor]) }), el('span', { style: 'display:flex;gap:4px;align-items:center' }, sel, info));
       }
 
+      const qualityLabel = el('span', {class:'rf-grade-level'});
       const badge = el('span', { class: 'rf-gq', role: 'status' });
       const autoBtn = el('button', { class: 'btn b-out', type: 'button', text: T('自动建议') });
       const saveBtn = el('button', { class: 'btn b-inc', type: 'button', text: T('保存评估') });
@@ -251,12 +256,12 @@
         el('div', { class: 'factor' }, el('span', { text: T('结局重要性') }), typeSel),
         DOWNGRADE_FACTORS.map(f => factorNode(f, DOWNGRADE_LEVELS)),
         el('div', { class: 'factor rf-upgrades' }, el('span', { text: T('观察性升级因子') }),
-          el('span', { style: 'display:flex;flex-direction:column;gap:3px' },
+          el('span', {},
             UPGRADE_FACTORS.map(f => factorNode(f, UPGRADE_LEVELS)))),
-        el('div', { class: 'factor' }, el('span', { text: T('最终质量') }), badge),
-        el('div', { class: 'factor' }, el('span', { text: ' ' }),
-          el('span', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, autoBtn, saveBtn)),
-        el('div', { class: 'factor', style: 'flex:1;min-width:200px' }, el('span', { text: T('覆盖备注') }), noteInput));
+        el('div', { class: 'factor' }, qualityLabel, badge),
+        el('div', { class: 'factor rf-grade-comments' }, el('span', { text: T('覆盖备注') }), noteInput),
+        el('div', { class: 'factor rf-grade-actions' },
+          el('span', { style: 'display:flex;gap:6px;flex-wrap:wrap' }, autoBtn, saveBtn)));
 
       const statusLine = el('p', { class: 'hint', style: 'margin:6px 0 0', role: 'status' });
       const rationaleBox = el('div', { class: 'rf-grade-rationale hint', hidden: '' });
@@ -302,9 +307,20 @@
         if (upgradeBox) upgradeBox.style.display = st.initial_design === 'observational' ? '' : 'none';
       }
       function refreshBadge() {
+        badge.className = 'rf-gq';
+        badge.title = '';
+        if (!assessmentReadReady || (!st.dirty && !st.hasAssessment)) {
+          qualityLabel.textContent = T('GRADE 评估');
+          badge.textContent = !assessmentReadReady ? (assessmentReadError ? '—' : T('加载中…')) : T('尚未评估');
+          return;
+        }
         const outcome = computeFinal(st.initial_design, st.downgrades, st.upgrades);
-        badge.className = 'rf-gq rf-gq-' + outcome.level;
-        badge.textContent = T(LEVEL_LABEL[outcome.level]);
+        const level = st.dirty ? outcome.level : st.savedQuality;
+        qualityLabel.textContent = T(st.dirty ? '预览（未保存）' : '最终质量');
+        if (!LEVEL_LABEL[level]) { badge.textContent = '—'; return; }
+        badge.className = 'rf-gq rf-gq-' + level;
+        badge.textContent = T(LEVEL_LABEL[level]);
+        if (outcome.level !== level) return;
         badge.title = T('初始 {0} − 降级 {1} + 升级 {2} → 最终 {3}',
           T(LEVEL_LABEL[INITIAL_QUALITY[st.initial_design] || 'high']),
           String(outcome.totalDown), String(outcome.totalUp), T(LEVEL_LABEL[outcome.level]));
@@ -339,14 +355,13 @@
           st.downgrades[f] = factorSelects[f].value;
           trackOverride(f, factorSelects[f].value);
           markEdited(st);
-          refreshBadge(); refreshOverrideMark();
+          refreshOverrideMark();
         }));
       }
       for (const f of UPGRADE_FACTORS) {
         factorSelects[f].addEventListener('change', safe(() => {
           st.upgrades[f] = factorSelects[f].value;
           markEdited(st);
-          refreshBadge();
         }));
       }
       noteInput.addEventListener('input', safe(() => { st.note = noteInput.value; markEdited(st); }));
@@ -370,7 +385,6 @@
       syncFromState();
       if (!assessmentReadReady) {
         rowEl.querySelectorAll('input,select,button').forEach(control => { control.disabled = true; });
-        statusLine.textContent = assessmentReadError;
       }
       return rowEl;
     }
@@ -473,7 +487,7 @@
           markEdited(st);
           ui.syncFn();
           ui.statusLine.textContent = T('已按自动建议预填（初始质量：{0}，建议最终质量：{1}）。',
-            T(LEVEL_LABEL[(d && d.initial_quality) || 'high']), T(LEVEL_LABEL[(d && d.final_quality) || 'high']));
+            T(LEVEL_LABEL[d?.initial_quality] || '—'), T(LEVEL_LABEL[d?.final_quality] || '—'));
         } finally {
           st.pending--;
           if (ui.autoBtn.dataset.requestTicket === String(ticket)) ui.autoBtn.disabled = false;
@@ -523,7 +537,10 @@
         try {
           const d = await api(taskApi() + '/analysis/grade/save', { method: 'POST', body: body });
           if (epoch !== version || ticket !== st.saveTicket) return;
-          ui.statusLine.textContent = T('✓ 已保存（最终质量已重新计算：{0}）。', T(LEVEL_LABEL[(d && d.final_quality) || 'high']));
+          st.hasAssessment = true;
+          st.savedQuality = d?.final_quality;
+          ui.statusLine.textContent = st.revision===revision && LEVEL_LABEL[st.savedQuality]
+            ? T('✓ 已保存（最终质量已重新计算：{0}）。', T(LEVEL_LABEL[st.savedQuality])) : '';
           if(st.revision===revision){st.dirty=false;persistDraft(st);}
           ui.refreshBadge();
           if (typeof toast === 'function') toast(T('✓ 已保存「{0}」的 GRADE 评估', combo.outcome), 'inc');
@@ -619,6 +636,7 @@
       const taskId = S.task?.task_id;
       if (!taskId || restoredTask === taskId) return;
       restoredTask = taskId;
+      if (assessmentReadError) {assessmentReadError = '';renderRows();}
       const taskVersion = S.taskVersion;
       try {
         const data = await api(taskApi() + '/analysis/grade/export?format=sof_table');
@@ -628,6 +646,8 @@
           const combo = {comparison: assessment.comparison, outcome: assessment.outcome, timepoint: assessment.timepoint};
           const st = stateFor(combo);
           if (st.dirty) continue;
+          st.hasAssessment = true;
+          st.savedQuality = assessment.final_quality;
           st.initial_design = assessment.initial_design || 'rct';
           st.outcome_type = assessment.outcome_type || 'important';
           Object.assign(st.downgrades, assessment.downgrades || {});
@@ -661,6 +681,8 @@
       rowState.clear();lastSofData=null;
       for (const button of rowsBox.querySelectorAll('button')) button.disabled = false;
       rowsBox.replaceChildren();
+      retryBtn.hidden = true;
+      emptyLine.textContent = T('加载中…');
       emptyLine.hidden = false;
       sofBox.hidden = true;
       sofBtn.disabled = false;

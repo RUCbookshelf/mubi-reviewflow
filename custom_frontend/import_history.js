@@ -15,7 +15,7 @@
  if(corrections)head.append(correctionHistory);
  let version=0,offset=0,historyScope='team',sharedView=false;
  const text=(tag,value)=>{const n=document.createElement(tag);n.textContent=String(value??'');return n;};
- const dateLabel=value=>{const date=new Date(value);return Number.isNaN(date.getTime())?value:date.toLocaleString(RFLang.get());};
+ const dateLabel=value=>{if(value==null||value==='')return '—';const date=new Date(value);return Number.isNaN(date.getTime())?value:(typeof formatTaskDate==='function'?formatTaskDate(value,true):date.toLocaleString(RFLang.get()));};
  function selectScope(value){
   if(historyScope===value)return;
   historyScope=value;offset=0;load();
@@ -128,7 +128,13 @@
      const label=available?new Intl.NumberFormat(RFLang.get(),{maximumFractionDigits:1}).format(file.size/1024)+' KB':T('import_correction.original_unavailable');
      const line=document.createElement('li'),name=text('span',file.name+' · '+label),download=el('button',{type:'button',class:'btn b-out',text:T('下载原文件')});download.setAttribute('aria-label',T('下载原文件')+' '+file.name);
      download.addEventListener('click',async()=>{download.disabled=true;try{const blob=await api(url+'/'+encodeURIComponent(batch.id)+'/files/'+encodeURIComponent(file.id)+query,{blob:true});const object=URL.createObjectURL(blob),a=document.createElement('a');a.href=object;a.download=file.name;a.click();setTimeout(()=>URL.revokeObjectURL(object),1000);}catch(e){toast(T('导入失败：')+e.message,'warn');}finally{download.disabled=false;}});
-     line.append(name);if(available)line.append(download);const hash=text('small',T('文件校验值')+' (SHA-256): '+file.sha256);hash.className='hint';line.append(hash);list.append(line);}
+     line.append(name);if(available)line.append(download);
+     const integrity=document.createElement('details');
+     integrity.className='rf-source-hash';
+     const digest=text('code',file.sha256 || '—');
+     digest.dir='ltr';digest.setAttribute('translate','no');
+     integrity.append(text('summary',T('文件校验值')+' (SHA-256)'),digest);
+     line.append(integrity);list.append(line);}
     section.append(list);body.append(section);
    }
    renderPagination(result.next_offset);

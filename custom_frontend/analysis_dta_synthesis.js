@@ -1,7 +1,8 @@
 (function () {
   const host = $('#anDtaHsrocResult'), button = $('#anDtaSynthesize');
   let generation = 0, record = null, timer = null;
-  const fmt = value => Number(value).toPrecision(6);
+  const fmt = value => Number.isFinite(value) ? value.toPrecision(6) : '—';
+  const dtaText = value => globalThis.RFAnalysisLocale?.term?.(value) ?? T(value);
   function clear() {
     generation++; record = null; clearInterval(timer); button.disabled = false;
     ['anDtaSummary', 'anDtaResult', 'anDtaPlot', 'anDtaHsrocResult'].forEach(id => $('#'+id).replaceChildren());
@@ -33,7 +34,7 @@
     const add = (tag, attrs, text) => {
       const node = document.createElementNS(ns, tag);
       Object.entries(attrs).forEach(([key, value]) => node.setAttribute(key, String(value)));
-      if (text) node.textContent = text;
+      if (text) node.textContent = tag === 'metadata' ? text : dtaText(text);
       svg.append(node); return node;
     };
     add('title', {id:'anDtaPlotTitle'}, 'Diagnostic accuracy: sensitivity against false-positive rate');
@@ -93,29 +94,29 @@
       $('#anDtaResult').textContent = JSON.stringify(result, null, 2);
       $('#anDtaSummary').replaceChildren(el('p', {text:T("{0} studies · sensitivity {1} · specificity {2}", result.n_studies,fmt(result.sensitivity),fmt(result.specificity))}),
         el('p', {class:'hint',text:T("Between-study SD on logit sensitivity and logit specificity scales: {0} and {1}.", fmt(result.tau_sensitivity),fmt(result.tau_specificity))}),
-        ...result.warnings.map(text => el('p', {class:'hint', text})),
+        ...result.warnings.map(text => el('p', {class:'hint', text:dtaText(text)})),
         anAuditReportButtons(taskApi()+'/analysis/dta/synthesis',query,
           'reviewflow_dta_synthesis_audit',() => ticket === generation),
         ...(result.method_sources || []).map(text => el('p',{class:'hint',text})));
-      $('#anDtaSummary').append(el('p', {class:'hint',text:result.prediction_region?.available
+      $('#anDtaSummary').append(el('p', {class:'hint',text:dtaText(result.prediction_region?.available
         ? 'Blue region shows conditional between-study variation in latent sensitivity and specificity under the fitted bivariate model. It excludes sampling and fitted-parameter uncertainty; it is not a confidence region for the pooled mean. Verify Cochrane DTA Handbook ch. 10 and Reitsma et al. (2005), then cite the original methods.'
-        : (result.prediction_region?.reason || 'Prediction region unavailable for this fit.')}));
+        : (result.prediction_region?.reason || 'Prediction region unavailable for this fit.'))}));
       plot(result);
       document.dispatchEvent(new CustomEvent('reviewflow:dta-synthesized', {detail:result}));
       const hsroc = result.hsroc;
       if (!hsroc?.available) {
-        host.textContent = hsroc?.reason || 'HSROC presentation unavailable for this response.';
+        host.textContent = dtaText(hsroc?.reason || 'HSROC presentation unavailable for this response.');
         return;
       }
       const table = el('table'), body = el('tbody');
-      table.append(el('thead', {}, el('tr', {}, el('th', {text:T('HSROC parameter')}), el('th', {text:'Estimate'}))), body);
+      table.append(el('thead', {}, el('tr', {}, el('th', {text:T('HSROC parameter')}), el('th', {text:dtaText('Estimate')}))), body);
       for (const [key, label] of [['lambda','Λ · accuracy'], ['theta','Θ · threshold'], ['beta','β · shape'],
         ['variance_alpha','σα² · accuracy variance'], ['variance_theta','σθ² · threshold variance']]) {
-        body.append(el('tr', {}, el('th', {scope:'row', text:label}), el('td', {text:fmt(hsroc[key])})));
+        body.append(el('tr', {}, el('th', {scope:'row', text:dtaText(label)}), el('td', {text:fmt(hsroc[key])})));
       }
       host.append(table, el('p', {class:'hint',text:T('Accuracy and threshold variances are on their latent HSROC parameter scales. Descriptive HSROC curve and parameters only: no HSROC parameter CI or shape significance test. The separate bivariate prediction region is shown on the plot when available.')}),
-        ...hsroc.warnings.map(text => el('p', {class:'hint',text})),
-        el('p', {class:'hint',text:hsroc.sources.join(' ') + ' Verify the original text and cite these methods when publishing.'}));
+        ...hsroc.warnings.map(text => el('p', {class:'hint',text:dtaText(text)})),
+        el('p', {class:'hint',text:hsroc.sources.join(' ') + ' ' + dtaText('Verify the original text and cite these methods when publishing.')}));
       record = {task_id:S.task.task_id, query:Object.fromEntries(query), result:hsroc};
       $('#anDtaHsrocExport').disabled = false;
     } catch (error) {

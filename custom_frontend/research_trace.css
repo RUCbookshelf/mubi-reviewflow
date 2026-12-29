@@ -6,7 +6,7 @@ body[data-workspace="trace"] .view{background:var(--canvas,#FAF7EE)}.trace-range
 
 .trace-legend{display:flex;gap:18px;font-size:.8rem}.trace-legend span::before{content:"";display:inline-block;width:10px;height:10px;margin-right:6px;background:var(--primary)}.trace-legend [data-stage="fulltext"]::before{background:#9cc8c2}.trace-legend [data-stage="coding"]::before{background:#c2a878}
 
-.trace-status::before,.trace-shortcut-status[data-trace-status]::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#9099a0;box-shadow:0 0 0 2px rgba(144,153,160,.15);margin-right:8px;vertical-align:middle}.trace-status[data-status="recording"]::before,.trace-shortcut-status[data-trace-status="recording"]::before{background:#279b5b;box-shadow:0 0 0 2px rgba(39,155,91,.15),0 0 6px rgba(39,155,91,.35)}.trace-drawer{top:96px}
+.trace-drawer{top:96px}
 
 button.trace-day:focus-visible{outline:2px solid var(--primary);outline-offset:4px}
 
@@ -40,3 +40,18 @@ html:is(:lang(zh),:lang(ja),:lang(ko)) .trace-muted:not(.trace-activity-help){ma
 #appMain .top .trace-shortcut-status{order:2;flex-shrink:0;border:0;background:transparent;padding:4px 2px;font:12px var(--font-body);white-space:nowrap;color:var(--muted);cursor:pointer;border-radius:4px}
 #appMain .top .trace-shortcut-status:hover{color:var(--primary);background:var(--primary-light)}
 #appMain .top .trace-shortcut-status:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
+/* The glyph conveys recording state even when the compact header hides text. */
+.trace-status::before,.trace-shortcut-status[data-trace-status]::before {
+  content:"";display:inline-block;box-sizing:border-box;width:12px;height:12px;
+  margin-inline-end:6px;vertical-align:-1px;color:var(--muted);
+  border:1.5px solid currentColor;border-radius:50%;
+}
+.trace-status[data-status="recording"]::before,.trace-shortcut-status[data-trace-status="recording"]::before {
+  color:var(--primary);background:currentColor;background-clip:content-box;padding:2px;
+}
+.trace-status[data-status="paused"]::before,.trace-shortcut-status[data-trace-status="paused"]::before {
+  width:9px;height:11px;border:0;border-inline:3px solid currentColor;border-radius:0;
+}
+.trace-status[data-status="partial"]::before,.trace-shortcut-status[data-trace-status="partial"]::before {
+  content:"!";border:0;font:700 14px/12px var(--font-body);color:var(--danger);text-align:center;
+}

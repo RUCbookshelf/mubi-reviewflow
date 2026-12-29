@@ -134,7 +134,9 @@
       const counts = view.ready && view.scope === source.scope() && WorkflowControls.screeningProgress(stage);
       // Team settlement alone does not mean this reader submitted a decision.
       const done = rows.filter(row=>shared ? row.state==='include' || row.state==='exclude' : !pending(row)).length;
-      label(title,T(shared ? 'desk.personalCount' : 'desk.screenDone',done,total));
+      // An unavailable queue and a successfully loaded, empty queue are different states.
+      label(title,T(shared ? 'desk.personalCount' : 'desk.screenDone',view.ready ? done : '—',view.ready ? total : '—'));
+      track.style.visibility = view.ready ? '' : 'hidden';
       progress.max = total || 1;
       progress.value = done;
       progress.setAttribute('aria-label',title.textContent);
@@ -165,9 +167,9 @@
       if (next < 0) next = rows.findIndex((row,i) => i < index && pending(row));
       const total = rows.length, left = rows.filter(pending).length;
       renderProgress();
-      label(waiting,T('desk.screenPending',left));
-      label(skipped,T('desk.screenSkipped',rows.filter(row => row.state==='skip').length));
-      label(position,(index < 0 ? '–' : index+1)+' / '+total);
+      label(waiting,view.ready ? T('desk.screenPending',left) : '');
+      label(skipped,view.ready ? T('desk.screenSkipped',rows.filter(row => row.state==='skip').length) : '');
+      label(position,view.ready ? (index < 0 ? '–' : index+1)+' / '+total : '—');
       const state = rows[index]?.state;
       label(status,T(({skip:'reading.skipped', include:'纳入', exclude:'排除', completed:'已完成'})[state] || 'desk.screenWaiting'));
       status.hidden = index < 0;
