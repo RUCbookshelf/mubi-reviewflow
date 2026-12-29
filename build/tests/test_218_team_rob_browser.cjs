@@ -3552,6 +3552,7 @@ async function main() {
       await waitFor(page, () => (document.getElementById('anTeamRobComparePick')?.options.length || 0) >= 1, 'studies to compare are offered');
       await page.locator('#anTeamRobComparePick').selectOption({ index: 0 });
       await comparisonDrawn(page);
+      const comparisonKey = await page.locator('#anTeamRobComparePick').inputValue();
       const ways = page.locator('#anTeamRobCompareAppraise button');
       const shown = await ways.evaluateAll(nodes => nodes.map(node => ({ record: node.getAttribute('data-an-team-appraise'), who: node.children[0].textContent,
         said: node.children[1].textContent, label: node.getAttribute('aria-label') })));
@@ -3586,13 +3587,21 @@ async function main() {
       if (wayBack) await page.locator('#rfAppraisal button', { hasText: SENTENCES.zh.go }).first().click(); else await review(page);
       note('the way back to the review', wayBack ? 'the button of the appraisal workspace' : 'the address of the review, as the menus go: the workspace is not on screen after the old editor said the report is not in the queue');
       await waitFor(page, selector => !document.querySelector(selector).classList.contains('an-view-hidden'), 'the review is shown again', { arg: CARD });
-      /* The card was drawn again on the way: everyone's assessments are asked for a second time, when there is a way to. */
-      if (await page.locator('#anTeamRobShowAll').isVisible()) await page.locator('#anTeamRobShowAll').click();
+      // The route may be visible before the server confirms the owner's role. Wait for the
+      // comparison, then reveal the other assessors if re-entry folded them again.
+      await page.locator('#anTeamRobOwnerHint').waitFor({ state: 'visible', timeout: 15000 });
       await chooseTab(page, 'compare');
-      await waitFor(page, () => (document.getElementById('anTeamRobComparePick')?.options.length || 0) >= 1, 'studies to compare are offered again');
-      await page.locator('#anTeamRobComparePick').selectOption({ index: 0 });
-      await page.locator('#anTeamRobCompareAppraise button').first().waitFor({ state: 'visible', timeout: 10000 });
-      assert.equal(await page.locator('#anTeamRobCompareAppraise button').count(), shown.length, 'the same ways again');
+      const picker = page.locator('#anTeamRobComparePick');
+      await picker.waitFor({ state: 'visible', timeout: 15000 });
+      const reveal = page.locator('#anTeamRobShowAll');
+      if (await reveal.isVisible()) await reveal.click();
+      await reveal.waitFor({ state: 'hidden' });
+      await picker.selectOption({ value: comparisonKey });
+      await comparisonDrawn(page);
+      await ways.first().waitFor({ state: 'visible', timeout: 10000 });
+      assert.equal(await ways.count(), shown.length, 'the same ways again');
+      assert.deepEqual(await ways.evaluateAll(nodes => nodes.map(node => node.dataset.anTeamAppraise)),
+        shown.map(item => item.record), 'each assessor links to the same source assessment after returning');
       await closePages([page]);
     });
 

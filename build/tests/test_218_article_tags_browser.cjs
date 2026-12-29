@@ -473,13 +473,23 @@ async function main() {
     await openStage(page, task);
     await openRow(page, first);
     await must(`${task.base}/article-tags/tags/${spare.tags[0].tag_id}`, { method: 'PATCH', token, body: { active: false } });
+    // The definitions refresh can remove the retired option before the next browser poll.
+    // Keep the actual input to check its rollback even after it leaves the document.
+    const option = boxOf(page, '暂定');
+    const original = await option.elementHandle();
     const answer = await savedAfter(page, () => clickBox(page, '暂定'));
     assert.equal(answer.status, 400);
-    await waitFor(page, () => {
-      const input = [...document.querySelectorAll('#scrBody .rf-tags-option')].find(node => node.textContent === '暂定')?.querySelector('input');
-      return input && !input.checked && document.querySelector('#scrBody .rf-tags-status').textContent.length > 0;
-    }, 'the box is back and the block says why');
-    const status = await page.locator('#scrBody .rf-tags-status').textContent();
+    assert.deepEqual(answer.sent, { stage: 'screen', add: [spare.tags[0].tag_id], remove: [] });
+    const message = page.locator('#scrBody .rf-tags-status');
+    await message.waitFor({ state: 'visible', timeout: 10000 });
+    await option.waitFor({ state: 'detached', timeout: 10000 });
+    assert.equal(await original.evaluate(input => input.checked), false, 'the refused tick was rolled back');
+    await original.dispose();
+    assert.deepEqual((await page.evaluate(shown)).picked, ['随机对照', '重点']);
+    const marks = await must(task.base + '/article-tags/marks/' + firstKey, { token });
+    assert.deepEqual(marks.tags.map(tag => tag.name).sort(), ['随机对照', '重点'].sort());
+    assert.equal(await message.isVisible(), true, 'refresh preserves the reason for the refusal');
+    const status = await message.textContent();
     assert.ok(status.startsWith('标签未保存，已恢复至修改前的状态。'), status);
     note('refusal said', status);
     await shot(page, 'tags-1280-refused');
