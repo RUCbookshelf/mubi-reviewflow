@@ -472,13 +472,6 @@ const reviewList = taskId => url => url.pathname.startsWith('/api/tasks/' + enco
     await pick(tab, elsewhere, 'screen');
     const quick = await makeTask(user.token, 'import-quick'), noList = await makeTask(user.token, 'import-no-list');
     const quickList = reviewList(quick), missingList = reviewList(noList);
-    const first = await startImport(user.token, quick, 'quick.ris', risOf('quick', TINY));
-    const second = await startImport(user.token, noList, 'nolist.ris', risOf('nolist', TINY));
-    const importsBegan = Date.now();
-    for (const [taskId, jobId] of [[quick, first], [noList, second]]) {
-      await waitForServer(async () => (await job(taskId, jobId, user.token)).status === 'done', 'the small import is done', 120000);
-    }
-    const smallImportsMs = Date.now() - importsBegan;
     /* 读得慢：请求先被扣住，服务器一个字都还没回 */
     let release;
     const gate = new Promise(resolve => { release = resolve; });
@@ -529,7 +522,8 @@ const reviewList = taskId => url => url.pathname.startsWith('/api/tasks/' + enco
         const jobs = body?.jobs;
         if (!Array.isArray(jobs)) return;
         poll.unfinished = jobs.filter(job => ['queued', 'running'].includes(job?.status)).length;
-        poll.small = [first, second].map(id => jobs.find(job => job?.job_id === id)?.status || null);
+        // The page may poll while the POST returning the job ID is still in flight.
+        poll.states = new Map(jobs.map(job => [job?.job_id, job?.status]));
       }, () => { /* An unreadable body cannot establish completion. */ }));
     };
     const onNoticeFailed = request => {
@@ -539,10 +533,22 @@ const reviewList = taskId => url => url.pathname.startsWith('/api/tasks/' + enco
     };
     tab.on('request', onPageRequest); tab.on('requestfinished', onPageDone); tab.on('requestfailed', onPageDone);
     tab.on('request', onNoticeRequest); tab.on('response', onNoticeResponse); tab.on('requestfailed', onNoticeFailed);
-    let lineAfterMs = null, late = null;
+    // Subscribe before starting either import. On a fast host both
+    // notifications can arrive before the server-side check returns.
+    let first, second, smallImportsMs, lineAfterMs = null, late = null;
     try {
-      await waitLine(tab, quick, /导入完成/, 'the line of the finished small import', 120000);
-      lineAfterMs = Date.now() - lineWaitBegan;
+      first = await startImport(user.token, quick, 'quick.ris', risOf('quick', TINY));
+      second = await startImport(user.token, noList, 'nolist.ris', risOf('nolist', TINY));
+      const importsBegan = Date.now();
+      await Promise.all([
+        Promise.all([[quick, first], [noList, second]].map(([taskId, jobId]) =>
+          waitForServer(async () => (await job(taskId, jobId, user.token)).status === 'done',
+            'the small import is done', 120000)
+        )).then(() => { smallImportsMs = Date.now() - importsBegan; }),
+        Promise.all([quick, noList].map(id =>
+          waitLine(tab, id, /导入完成/, 'the line of the finished small import', 120000)
+        )).then(() => { lineAfterMs = Date.now() - lineWaitBegan; }),
+      ]);
     } catch (error) { late = error; }
     probing = false;
     tab.off('request', onPageRequest); tab.off('requestfinished', onPageDone); tab.off('requestfailed', onPageDone);
@@ -550,6 +556,10 @@ const reviewList = taskId => url => url.pathname.startsWith('/api/tasks/' + enco
     // The line can render before Playwright reads its copy. Keep the original response order
     // and the time the line appeared, and wait only for responses already observed.
     await Promise.all(noticeReads);
+    for (const poll of polls) {
+      if (poll.states) poll.small = [first, second].map(id => poll.states.get(id) || null);
+      delete poll.states;
+    }
     const answered = outside.filter(probe => typeof probe.ms === 'number');
     note('how the line of the finished small import came', { smallImportsMs, lineAfterMs, polls,
       outside: { asked: outside.length, slowestMs: Math.max(0, ...answered.map(probe => probe.ms)),

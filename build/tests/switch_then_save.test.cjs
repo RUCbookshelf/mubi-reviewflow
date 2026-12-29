@@ -20,7 +20,7 @@ const vm = require('node:vm');
 
 const repo = process.env.RF_CORE_REPO || path.join(__dirname, '../..');
 const read = name => fs.readFileSync(path.join(repo, 'custom_frontend', name), 'utf8');
-const html = read('index.html');
+const html = read('index.html').replace(/\r\n/g, '\n');
 const between = (start, end, source = html) => {
   const at = source.indexOf(start);
   assert.ok(at >= 0, 'start marker: ' + start);

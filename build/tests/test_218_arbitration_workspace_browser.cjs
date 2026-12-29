@@ -315,7 +315,14 @@ async function seedPeer(arbiter, {first, second, third, other}, skipped = [], na
   await businessRole(arbiter.token, taskId, other.user_id, 'reconciler');
   await decideAll(first.token, taskId, keys, '/decisions', 'include');
   await decideAll(second.token, taskId, keys, '/decisions', 'exclude', EXCLUDE_REASON);
-  await decideAll(third.token, taskId, keys.filter((_, index) => !skipped.includes(index)), '/decisions', 'include');
+  // Make the third ballot distinct even when every vote lands in the
+  // same second. The first two screeners still disagree on every record.
+  for (const [index, key] of keys.entries()) {
+    if (skipped.includes(index)) continue;
+    const exclude = index === 1;
+    await decideAll(third.token, taskId, [key], '/decisions', exclude ? 'exclude' : 'include',
+      exclude ? EXCLUDE_REASON : '');
+  }
   await stageModes(arbiter.token, taskId, 'paused');
   await must(`/api/tasks/${taskId}/screening-arbitrations/session?stage=stage1`, { token: arbiter.token });
   await must(`/api/tasks/${taskId}/screening-arbitrations/session/item`, {

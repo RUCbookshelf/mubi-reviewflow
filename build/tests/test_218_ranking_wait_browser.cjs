@@ -104,7 +104,9 @@ function note(name, value) {
 
 /* ---------- HTTP preparation ---------- */
 async function http(route, { method = 'GET', token, body } = {}) {
-  const headers = {};
+  // Fixture requests are separated by long CPU/browser steps. Do not
+  // reuse an idle connection that the test server may have just closed.
+  const headers = { Connection: 'close' };
   if (token) headers.Authorization = 'Bearer ' + token;
   let payload;
   if (body instanceof FormData) payload = body;
@@ -270,8 +272,9 @@ const cardState = page => page.evaluate(() => ({
     }
     const articles = listing.articles || [];
     assert.equal(articles.length, RECORDS, `the task must hold the ${RECORDS} synthetic references`);
+    const byTitle = new Map(articles.map(item => [item.title, item]));
     keyOf = Array.from({ length: RECORDS }, (_, index) => {
-      const found = articles.find(item => item.title === `Study ${index}`);
+      const found = byTitle.get(`Study ${index}`);
       assert.ok(found, `record ${index} is missing`);
       return found.zotero_key;
     });
