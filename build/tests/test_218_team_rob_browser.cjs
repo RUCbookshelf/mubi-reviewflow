@@ -119,7 +119,7 @@ const WORDS = Object.fromEntries(['en', ...OTHER_LANGUAGES].map(language => [lan
   const dictionary = fs.readFileSync(path.join(__dirname, '..', '..', 'custom_frontend', 'analysis_rob_shared_locale.js'), 'utf8');
   const body = dictionary.slice(dictionary.indexOf('const rows=`') + 'const rows=`'.length, dictionary.indexOf('`.split('));
   const slots = ['zh', 'en', 'fr', 'ru', 'es', 'ja', 'pt', 'de', 'sr', 'ko'];
-  for (const line of body.split('\n').filter(line => line.trim())) {
+  for (const line of body.split(/\r?\n/).filter(line => line.trim())) {
     const cells = line.split('|');
     /* cells[0] is the key; the languages follow in the order of the dictionary. */
     slots.forEach((language, at) => { if (WORDS[language]) WORDS[language][cells[0]] = cells[at + 1]; });
