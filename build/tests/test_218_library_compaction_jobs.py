@@ -39,6 +39,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import uuid
@@ -398,15 +399,30 @@ class StandAsideTests(JobBase):
     def test_stand_aside_interrupts_between_chunks_and_rerun_finishes(self):
         db = make_library(self.task_dir / "owner.db")
         total = filled_count(db)
-        record = self.jobs.schedule(self.task_dir, db_path=db, task_id="t1",
-                                    trigger="manual")
-        self.assertIsNotNone(record)
-        # 等进度走到第 2 块（chunk_size=7），然后请它让路：下一块的门口就停。
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            if self.jobs.status(self.task_dir).get("records_done", 0) >= 14:
-                break
-            time.sleep(0.005)
+        # Keep the actual compactor at the second committed chunk while the
+        # caller requests interruption. A fast worker can outrun a polling loop.
+        compact = source_record_compaction.compact_source_records
+        reached, resume = threading.Event(), threading.Event()
+
+        def with_checkpoint(db_path, *, progress, **kwargs):
+            def checkpoint(counts):
+                progress(counts)
+                if counts["records_done"] == 14:
+                    reached.set()
+                    resume.wait(timeout=30)
+
+            return compact(db_path, progress=checkpoint, **kwargs)
+
+        with mock.patch.object(source_record_compaction, "compact_source_records", with_checkpoint):
+            record = self.jobs.schedule(self.task_dir, db_path=db, task_id="t1",
+                                        trigger="manual")
+            self.assertIsNotNone(record)
+            try:
+                self.assertTrue(reached.wait(timeout=30), "未到达第二块提交点")
+                self.assertEqual(self.jobs.status(self.task_dir)["records_done"], 14)
+                self.assertFalse(self.jobs.stand_aside(self.task_dir, timeout=0))
+            finally:
+                resume.set()
         self.assertTrue(self.jobs.stand_aside(self.task_dir, timeout=30),
                         "作业在块与块之间停了")
         status = self.jobs.status(self.task_dir)

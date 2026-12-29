@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable
 
-from coscreen import request_connections
+from coscreen import request_connections, request_memory
 
 UNASSIGNED = "00000000-0000-0000-0000-000000000000"
 STAGES = ("screen", "fulltext", "coding")
@@ -62,7 +62,7 @@ def normalized(text: str) -> str:
 def connect(db: str | Path, *, read_only: bool = False) -> sqlite3.Connection:
     opened_as = "workflow-library-read" if read_only else "workflow-library"
     # 使用与 keep 一致的绝对路径，确保 Windows 短路径也能复用同一请求内已交还的连接。
-    path = Path(db).resolve()
+    path = request_memory.resolved(Path(db))
     again = request_connections.take(opened_as, path)
     if again is not None:
         return again
