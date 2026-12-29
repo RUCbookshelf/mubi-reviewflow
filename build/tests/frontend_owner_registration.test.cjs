@@ -145,6 +145,11 @@ const REBIND = {url: '/api/tasks/task-9/collaboration/rebind', options: {method:
 /* The page's own element builder: text, then the children that were given. */
 function built(tag, attrs = {}, ...children) {
   const item = element(tag, attrs);
+  item.dataset = {};
+  item.querySelector = selector => {
+    assert.equal(selector, '.row > button');
+    return item.children.find(child => child.attrs.class === 'row')?.children.find(child => child.tag === 'button');
+  };
   if ('text' in attrs) item.textContent = attrs.text;
   for (const child of children.flat(Infinity)) if (child !== null && child !== undefined) item.append(child);
   return item;
@@ -283,6 +288,17 @@ test('the home page draws a task to recover as its own card, not as an ordinary 
   assert.deepEqual(cards.map(card => card.attrs['data-owner-record']), ['owner_missing', undefined]);
   assert.deepEqual(cards[0].children[3].children.map(button => button.attrs.text), ['重新登记负责人']);
   assert.ok(cards[1].children.at(-1).children.length > 1, 'an ordinary task keeps its buttons');
+  assert.equal(cards[0].listeners.click, undefined, 'a task awaiting owner registration cannot open on a card click');
+  assert.equal(cards[1].listeners.click.length, 1);
+  const primary = cards[1].children.at(-1).children[0];
+  let opens = 0;
+  primary.click = () => { opens++; };
+  context.window = {};
+  const [openCard] = cards[1].listeners.click;
+  openCard({target: {closest: () => primary}});
+  assert.equal(opens, 0, 'button clicks are not forwarded a second time');
+  openCard({target: {closest: () => null}});
+  assert.equal(opens, 1, 'the body of an ordinary card opens the task');
 });
 
 test('a task to recover cannot become the current task', async () => {

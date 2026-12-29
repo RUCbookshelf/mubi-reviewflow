@@ -1285,7 +1285,7 @@ function listsPage() {
   const context = {
     registry: registry.window.RFNavigation, T, h: makeEl(make), console,
     state: {catalog: true, catalogGroup: null, catalogReturn: null, tool: null},
-    search: fake(), catalogSearch: fake(), clearSearch: fake(), noMatch: fake(), navTitle: fake(), allButton: fake(),
+    nav: fake(), search: fake(), catalogSearch: fake(), clearSearch: fake(), noMatch: fake(), navTitle: fake(), allButton: fake(),
     catalogTitle: fake(), catalogDescription: fake(), catalogCount: fake(), catalogEmpty: fake(), beginnerPath: fake(), returnButton: fake(),
     links, groupPanels: panels, groupButtons: buttons, catalogSections: sections,
   };
