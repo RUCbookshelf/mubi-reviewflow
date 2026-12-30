@@ -79,6 +79,15 @@
       unknown_source: 'unknown_source',
     };
     function showError(error) {
+      const {count, limit} = error.params || {};
+      if (code(error) === 'scope_too_large' && Number.isInteger(count) && Number.isInteger(limit)) {
+        feedback.textContent = t('scope_too_large', count, limit);
+        return;
+      }
+      if (error.status === 413) {
+        feedback.textContent = t('request_too_large');
+        return;
+      }
       const known = errors[code(error)];
       feedback.textContent = known ? t(known) : error.message || t('failed');
     }
@@ -529,6 +538,7 @@
         includeAttachments, el('span', {text: t('include_attachments')})));
       if (destructive) editor.append(el('label', {class: 'correction-check'},
         acknowledgement, el('span', {text: t('irreversible')})));
+      if (kind === 'withdraw') editor.append(note(t('withdraw_preview_hint')));
       const previewButton = button(t('preview'), refreshPreview, true);
       body.append(el('h3', {text: label(kind)}), note(scopeLabel), editor, previewButton, outcome);
 

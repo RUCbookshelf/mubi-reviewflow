@@ -218,6 +218,52 @@ class CommandTests(Helpers, unittest.TestCase):
                                      headers=self.headers).json()
         self.assertEqual(len(operations["items"]), 2, operations)
 
+    def test_whole_source_over_id_limit_previews_withdraws_and_restores(self):
+        task, base = self.new_task("irl-large-withdraw")
+        size = 1245
+        batch = self.upload(base, "large.ris", b"".join(
+            ris("JOUR", f"Report {i:04d}", "Journal B", doi=f"10.1234/large.{i}",
+                source_key=f"B{i}") for i in range(size)))["batch_id"]
+        command = {"kind": "withdraw", "scope": {"batch_id": batch},
+                   "options": {"count_disposition": "import_error_outside_scope"}}
+        batch_preview = self.preview(base, command)
+        self.assertEqual(batch_preview.status_code, 200, batch_preview.text[:500])
+        self.assertEqual(batch_preview.json()["counts"]["occurrences"], size)
+        command["scope"] = {"file_ids": [self.files(base)[0]["file_id"]]}
+        response = self.preview(base, command)
+        self.assertEqual(response.status_code, 200, response.text[:500])
+        preview = response.json()
+        self.assertTrue(preview["can_commit"], preview["issues"][:2])
+        self.assertFalse(preview["details_truncated"])
+        items = preview["effects"]
+        cursor = preview["details_next_cursor"]
+        while cursor:
+            page = self.client.get(
+                base + "/review-corrections/preview/" + preview["preview_id"] + "/details",
+                headers=self.headers, params={"cursor": cursor, "limit": 100}).json()
+            items.extend(page["items"])
+            cursor = page["next_cursor"]
+        self.assertEqual(len(items), preview["details_total"])
+        sql = ("SELECT occurrence_id,disposition FROM workflow_import_occurrences "
+               "WHERE batch_id=? ORDER BY occurrence_id")
+        before = self.db_rows(task, sql, (batch,))
+        self.assertEqual({row["disposition"] for row in before}, {"active"})
+        self.assertEqual({row["occurrence_id"] for row in before},
+                         {item["object_id"] for item in items if item["object_kind"] == "occurrence"})
+        receipt = self.commit(base, preview, "large-withdraw")
+        self.assertEqual(receipt.status_code, 200, receipt.text[:500])
+        withdrawn = self.db_rows(task, sql, (batch,))
+        self.assertEqual(len(withdrawn), size)
+        self.assertEqual({row["disposition"] for row in withdrawn}, {"withdrawn"})
+        restore = self.preview(base, {"kind": "restore", "options": {},
+                                      "scope": {"operation_id": receipt.json()["operation_id"]}})
+        self.assertEqual(restore.status_code, 200, restore.text[:500])
+        self.assertEqual(restore.json()["counts"]["restorable"], size)
+        self.assertFalse(restore.json()["details_truncated"])
+        result = self.commit(base, restore.json(), "large-restore")
+        self.assertEqual(result.status_code, 200, result.text[:500])
+        self.assertEqual(self.db_rows(task, sql, (batch,)), before)
+
     # C01（修正版）：替换批 held → 提交前旧状态不动；提交后新启用、旧撤回。
     def test_replace_staged_hold(self):
         task, base = self.new_task("irl-c01-replace")

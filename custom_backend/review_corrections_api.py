@@ -539,10 +539,6 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
         details = list(plan.get('details') or [])
         effects = list(plan.get('effects') or [])
         # 大批范围只回少量例项（契约 §2）；完整 effects 经详情分页读取。
-        # 收尾 S-3：**字段行与非字段行分开预算**（此前共享 ``MAX_SCOPE``，
-        # 字段行排在后面会被整段挤出可分页范围）。非字段行仍按范围上限 1000；
-        # 字段行另有 ``FIELD_DETAILS_LIMIT``（= 范围上限 × 字段数），足够覆盖
-        # 全部可列出的字段行，同时给单次预览一个可预期的存储上界。
         non_field: list[tuple[str, str, str, str]] = []
         field_rows: list[tuple[str, str, str, str]] = []
         for effect in effects:
@@ -553,10 +549,13 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
             row = (detail['object_kind'], detail['object_id'],
                    detail['effect'], detail.get('label') or '')
             (field_rows if detail['object_kind'] == 'field' else non_field).append(row)
-        # N-P1：非字段行最多存这么多即可覆盖范围内每一行（不截到 200，否则
-        # 第 201+ 行任何路径都取不到）。字段行用独立预算，见上。
-        stored = (non_field[:corrections.MAX_SCOPE]
-                  + field_rows[:corrections.FIELD_DETAILS_LIMIT])
+        # 撤回和恢复的报告、来源及字段明细均由已入库记录生成。每条来源
+        # 还可能对应一条报告，不能用选择器的 ID 数量限制截断分页。
+        if command['kind'] in ('withdraw', 'restore'):
+            stored = non_field + field_rows
+        else:
+            stored = (non_field[:corrections.MAX_SCOPE]
+                      + field_rows[:corrections.FIELD_DETAILS_LIMIT])
         field_changes = [dict(item) for item in (plan.get('field_changes') or [])]
         with closing(workflow.connect(ctx.owner_db)) as conn, conn:
             conn.execute('BEGIN IMMEDIATE')
