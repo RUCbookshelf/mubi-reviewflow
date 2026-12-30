@@ -35,7 +35,7 @@ assert.ok(modalModule,'RFModalActive must come from an online module');
 const injected=[...new Set([...dependencies,workspace,...guides])]
   .sort((a,b)=>manifest.indexOf(a)-manifest.indexOf(b));
 assert.deepEqual(injected,[
- 'import_review_model.js','import_guide.js','workflow_controls.js','import_review_loading.js',
+ 'loading_companion.js','import_review_model.js','import_guide.js','workflow_controls.js','import_review_loading.js',
  'import_review_updates.js','import_review_ai.js',workspace,
 ],'injected live modules in manifest order');
 const locales=manifestFiles(manifest,['interface_locale.js','workflow_locale.js','import_review_locale.js','import_export_locale.js','import_export_help_locale.js','import_review_refined_locale.js','import_guide_locale.js']);

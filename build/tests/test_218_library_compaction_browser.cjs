@@ -260,10 +260,15 @@ async function pick(page, taskId) {
     'the session and initial task are loaded');
   await page.evaluate(async id => {
     for (let attempt = 0; attempt < 3 && !(S.tasks || []).some(item => item.task_id === id); attempt += 1) await loadTasks();
-    await pickTask(id, { silent: true });
+    if (!S.tasks.some(task => task.task_id === id)) throw new Error('Target not in the loaded task list');
+    if (await pickTask(id, { silent: true }) === false) throw new Error('Task switch was declined');
+    // Join the policy read for this task. A reload can select the same task
+    // before its workflow settings are available, especially after compaction.
+    if (!window.WorkflowControls.settings()) await window.WorkflowControls.refresh('context', false);
   }, taskId);
-  await page.waitForFunction(id => S.task?.task_id === id &&
-    typeof window.WorkflowControls?.settings()?.can_manage === 'boolean', taskId, { timeout: 30000 });
+  await waitFor(page, id => S.task?.task_id === id &&
+    typeof window.WorkflowControls?.settings()?.can_manage === 'boolean',
+    'the selected task and its management permission are ready', { arg: taskId });
 }
 const shownPage = page => waitFor(page, () => {
   const node = document.querySelector('#appMain section.page.on');

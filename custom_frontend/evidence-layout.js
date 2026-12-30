@@ -27,7 +27,8 @@
     note:'M8 4h12v16H4V8m0-4 5 5m-6 2 8-8 3 3-8 8H3z',
     focus:'M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5',
     criteria:'M9 5h12M9 12h12M9 19h12M2 5l2 2 3-4M2 12l2 2 3-4M2 19l2 2 3-4',
-    more:'M5 12h.01M12 12h.01M19 12h.01',
+    more:'M4 12h.01M12 12h.01M20 12h.01',
+    retrieval:'M14 2H5v20h14V7l-5-5zm0 0v5h5M12 10v8m-3-3 3 3 3-3',
     refresh:'M20 8a8 8 0 1 0 0 8M20 3v5h-5',
     document:'M14 2H5v20h14V7zM14 2v5h5M8 12h8M8 16h8',
     reportStatus:'M14 2H5v20h14V7zM14 2v5h5m-11 7 2 2 5-5',
@@ -54,7 +55,9 @@
     svg.setAttribute('class', 'rf-preview-evidence-icon'); svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
     const path = document.createElementNS(svg.namespaceURI, 'path');
-    path.setAttribute('d', iconPaths[kind]); svg.append(path);
+    path.setAttribute('d', iconPaths[kind]);
+    if (kind === 'more') path.setAttribute('stroke-width', '3.4');
+    svg.append(path);
     // Append, rather than prepend: the existing focus handler updates its first
     // span. CSS order puts this icon first without changing that DOM contract.
     control.append(svg); control.classList.add('rf-preview-evidence-control');
@@ -136,6 +139,9 @@
     collect('coding', 'bench', 'export', textLabel('编码导出','Coding export'), ['#cbExport']);
     collect('coding', 'bench', 'help', textLabel('帮助','Help'), ['[data-rf-help-entry="bench"]']);
     for (const [selector,kind,label] of [
+      ['.rfl-screen-commandbar .rfl-history > summary','history'],
+      ['.rfl-screen-commandbar .sd-more > summary','more'],
+      ['#ftWorklistToggle','retrieval'],
       ['#ftSideToggle','note'],['#rfFulltextFocus','focus'],
       ['section[data-p="fulltext"] .rf-criteria-toggle','criteria'],
       ['#ftReload','document',textLabel('重新载入当前 PDF','Reload current PDF')],
