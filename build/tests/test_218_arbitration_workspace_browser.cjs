@@ -511,7 +511,7 @@ const badge = page => page.evaluate(() => ({
   hidden: !!document.getElementById('rf-arbitration-position')?.hidden,
 }));
 const progressText = page => page.evaluate(() =>
-  document.querySelector('#rf-arbitration-reader progress')?.getAttribute('aria-label') || '');
+  document.querySelector('#rf-arbitration-reader .sd-track progress')?.getAttribute('aria-label') || '');
 const listRows = page => page.evaluate(() =>
   Array.from(document.querySelectorAll('.rf-reading-records .rf-reading-record')).map(row => ({
     title: row.querySelector('.rf-reading-record-title')?.textContent || '',
@@ -682,7 +682,7 @@ if (require.main === module) (async () => {
       assert.ok((await progressText(page)).includes(`剩余 ${STAGE2_CONFLICTS}`), await progressText(page));
       await page.locator('#rf-arbitration-include').click();
       await page.locator('#rf-arbitration-confirm').click();
-      await waitFor(page, left => (document.querySelector('#rf-arbitration-reader progress')?.getAttribute('aria-label') || '').includes(`剩余 ${left}`),
+      await waitFor(page, left => (document.querySelector('#rf-arbitration-reader .sd-track progress')?.getAttribute('aria-label') || '').includes(`剩余 ${left}`),
         'the remaining count drops', { arg: STAGE2_CONFLICTS - 1 });
       const rows = await listRows(page);
       assert.ok(rows[0].meta.includes('已裁决·纳入'), 'the decided row speaks its new word: ' + rows[0].meta);
@@ -821,7 +821,7 @@ if (require.main === module) (async () => {
       await page.locator('#rf-arbitration-reason').selectOption('__custom__');
       await page.locator('#rf-arbitration-custom').fill(saveReason);
       await page.locator('#rf-arbitration-confirm').click();
-      await waitFor(page, left => (document.querySelector('#rf-arbitration-reader progress')?.getAttribute('aria-label') || '')
+      await waitFor(page, left => (document.querySelector('#rf-arbitration-reader .sd-track progress')?.getAttribute('aria-label') || '')
         .includes(`剩余 ${left}`), 'the remaining count drops', { arg: remainingBefore - 1 });
       const rows = await listRows(page);
       const savedRow = rows.find(row => row.title === savedTitle);

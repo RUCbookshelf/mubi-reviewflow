@@ -1157,7 +1157,11 @@
 
   function render(session, keepCard = false) {
     heading.textContent = T('冲突裁决');
-    if (!keepCard) { parkControls(); body.replaceChildren(); }
+    if (!keepCard) {
+      window.RFTranslation?.unmount('arbitration');
+      parkControls();
+      body.replaceChildren();
+    }
     body.setAttribute('aria-busy', String(session.busy));
     footer.replaceChildren();
     footer.hidden = true;
@@ -1267,7 +1271,15 @@
         nav.append(tools);
       }
       if (!keepCard) {
-        body.append(renderItem(session, item));
+        const article = renderItem(session, item);
+        body.append(article);
+        if (!session.busy && session.stage === 'stage1' && item.abstract?.trim()) {
+          const paper = article.querySelector('.arb-paper');
+          window.RFTranslation?.mount(paper, article.querySelector('.arb-side'), paper, {
+            item,
+            active:() => isCurrent(session) && session.stage === 'stage1' && session.key === item.zotero_key
+          });
+        }
         // Insert private marks in the scrollable column. Sealed items show only the saved tags.
         if (!session.busy)
           window.RFArticleTags?.showCard('arbitration', item, {readOnly: isFinalized(session, item)});
@@ -1304,6 +1316,7 @@
   }
 
   function dispose() {
+    window.RFTranslation?.unmount('arbitration');
     stopAsking();
     if (view) {
       view.hub?.dispose();

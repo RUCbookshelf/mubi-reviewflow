@@ -237,6 +237,7 @@
       }
       side.append(footer);
       body.append(paper,side);
+      window.RFTranslation?.mount(paper,side,corners);
       personal.sync();
       keyLabels();
     }
@@ -338,6 +339,10 @@
       }
       if (screen) for (const group of body.querySelectorAll(':scope > .sd-paper,:scope > .sd-inspector'))
         group.replaceWith(...group.children);
+      if (screen) {
+        body.querySelector('#mt-reading')?.remove();
+        window.RFTranslation?.compact(body);
+      }
     }
     function adapt() {
       if (active && !source.showing()) { personal.sync(); listMenu.open = false; view.progressDock.close(); }

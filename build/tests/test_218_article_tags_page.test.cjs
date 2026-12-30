@@ -1021,8 +1021,7 @@ test('the way to the page that manages the groups: on show for whom the server s
   const line = () => document.getElementById('rf-reading-conditions-screen').querySelector('.rf-reading-tag-manage');
   assert.equal(view.page.RFArticleTags.canManage(), false);
   assert.equal(view.block().querySelector('.rf-tags-manage').hidden, true, 'no way in from the block');
-  assert.ok(line(), 'the line at the end of the filter panel is there');
-  assert.equal(line().hidden, true, 'and it is not on show');
+  assert.equal(line(), null, 'no management entry in the screening filters');
   view.page.RFArticleTagsManage.open();
   assert.equal(view.page.RFArticleTagsManage.isOpen(), false, 'called from elsewhere: no page');
   assert.equal(dialog(), null);
@@ -1055,8 +1054,8 @@ test('a manager can create the first group directly on the screening card',
     const view = await openPage({groups: [], canManage: true});
     const board = panel(view);
     await view.page.RFArticleTags.showCard('screen', {zotero_key: 'K1'});
-    const line = board.node.querySelector('.rf-reading-tag-manage');
-    assert.equal(line.hidden, false);
+    const line = () => board.node.querySelector('.rf-reading-tag-manage');
+    assert.equal(line(), null, 'management stays on the screening card');
     assert.equal(view.block().querySelector('.rf-tags-manage').hidden,false);
     await click(view.block().querySelector('.rf-tags-manage'));
     assert.equal(view.page.RFArticleTagsManage.isOpen(), true);
@@ -1074,7 +1073,7 @@ test('a manager can create the first group directly on the screening card',
     same(textsOf(view.block(), '.rf-tags-group-name'), ['方法']);
     assert.equal(view.box('随机对照').type, 'checkbox');
     assert.equal(textsOf(view.block(), '.rf-tags-manage')[0], '管理标签组');
-    assert.equal(line.hidden, false);
+    assert.equal(line(), null, 'management stays on the screening card');
   });
 
 test('after the page drew the next report, with every control of the card switched off while it did, the way to the page that manages the groups works again',

@@ -125,6 +125,7 @@
       if (tag === 'p') label.className = 'hint'; header.append(label);
     }
     panel.append(header); ml.after(panel); mlTab.after(tab);
+    window.RFTranslation?.settingsEntry(panel);
     const anchor = document.createComment('home model settings position'); keyCard.before(anchor); panel.append(keyCard);
     const selectModel = () => { window.WorkflowControls.homeTab('models'); syncModelPage(); };
     const click = event => { if (event.target.closest('[role="tab"]')) syncModelPage(); };

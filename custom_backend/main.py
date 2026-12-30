@@ -206,7 +206,8 @@ async def _app_lifespan(_app: FastAPI):
     with hold_data_directory(DATA_DIR):
         # 上一个进程没做完的后台导入如实标成「已中断」，页面看得到一句话说明。
         interrupted_by_restart(tasks_mod.tasks_root(DATA_DIR))
-        yield
+        with _app.state.abstract_translation.lifespan():
+            yield
 
 
 app = FastAPI(
@@ -11165,6 +11166,9 @@ register_appraisal_routes(app, require_user, _task_or_404, _task_visible_to,
 
 # 文献标签：标签组和每条文献本人的标签。定义放任务属主的文献库、标记放本人的文献库
 # （{slug}.db 的新表，可加、幂等、旧版忽略）；写入走和保存决定同一道门。
+from custom_backend.abstract_translations import register_translations
+register_translations(app, DATA_DIR, _server_mode(), require_user, _require_task_owner)
+
 from custom_backend.article_tags_api import register_article_tag_routes
 register_article_tag_routes(app, require_user, _task_or_404, trace_context=_trace_context,
                            arbitration_store=_arbitration_store)

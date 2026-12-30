@@ -257,26 +257,23 @@
   const canManage = () => !!(switchedOn && definitions?.scope === scopeNow() && definitions.canManage);
   const groupsNow = () => definitions?.scope === scopeNow() ? definitions.groups : [];
 
-  /* The way to the page that manages the groups at the end of every filter panel: the one place a
-     reader who may manage them finds it while the task has no group yet. */
+  /* Both screening stages already provide management on the decision panel, even before the first group. */
   function panelEntries() {
     const allowed = canManage();
     const entry = document.getElementById('rf-arbitration-manage');
     if (entry) entry.hidden = !allowed;
-    for (const page of pages) {
-      const panel = document.getElementById('rf-reading-conditions-' + page);
-      if (!panel) continue;
-      let line = panel.querySelector(':scope > .rf-reading-tag-manage');
-      if (!line && (!switchedOn || !definitions)) continue;
-      if (!line) {
-        const button = el('button', {type: 'button', class: 'btn b-out sm rf-tags-manage', text: T('管理标签组')});
-        button.addEventListener('click', () => window.RFArticleTagsManage?.open?.());
-        line = el('div', {class: 'rf-reading-tag-manage'}, button);
-        panel.append(line);
-      }
-      line.hidden = !allowed;
-      line.querySelector('.rf-tags-manage').textContent = T('管理标签组');
+    const panel = document.getElementById('rf-reading-conditions-arbitration');
+    if (!panel) return;
+    let line = panel.querySelector(':scope > .rf-reading-tag-manage');
+    if (!line && (!switchedOn || !definitions)) return;
+    if (!line) {
+      const button = el('button', {type: 'button', class: 'btn b-out sm rf-tags-manage', text: T('管理标签组')});
+      button.addEventListener('click', () => window.RFArticleTagsManage?.open?.());
+      line = el('div', {class: 'rf-reading-tag-manage'}, button);
+      panel.append(line);
     }
+    line.hidden = !allowed;
+    line.querySelector('.rf-tags-manage').textContent = T('管理标签组');
   }
 
   /* The groups changed: every block on show follows them; a card whose task has a group in use

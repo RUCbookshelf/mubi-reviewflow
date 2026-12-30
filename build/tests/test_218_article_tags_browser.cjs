@@ -903,22 +903,21 @@ async function main() {
     note('a member of the team task', seen);
     assert.equal(seen.canManage, false);
     assert.equal(seen.page, false, 'a call from elsewhere opens nothing');
-    /* In the block and at the end of the filter panel of each reading page that is in the document. */
-    assert.ok(seen.places.length >= 2, 'the places of the way in are in the page: ' + seen.places.length);
-    assert.ok(seen.places.some(place => place.inBlock) && seen.places.some(place => !place.inBlock));
+    assert.ok(seen.places.some(place => place.inBlock));
+    assert.equal(await guest.locator(PANEL + ' .rf-reading-tag-manage').count(), 0);
     assert.ok(seen.places.every(place => !place.shown), 'and none of them is on show');
     const refused = await http(`${team.base}/article-tags/groups`, { method: 'POST', token: member.token, body: { name: '成员建的' } });
     assert.equal(refused.status, 403, 'the server refuses the member all the same');
     await shot(guest, 'tags-member-1280');
     await guest.context().close();
-    /* The owner of the team task: the way in is on show in both places, and the page opens. */
+    /* The owner manages groups from the screening card only. */
     const owner = await open(browser, token);
     page_ = owner;
     await enter(owner, team);
     await blockShown(owner);
     assert.equal(await owner.locator('#scrBody .rf-tags-manage').isVisible(), true, 'in the block');
     await owner.locator('#screenConditionsToggle').click();
-    assert.equal(await owner.locator('#rf-reading-conditions-screen .rf-reading-tag-manage').isVisible(), true, 'at the end of the filter panel');
+    assert.equal(await owner.locator(PANEL + ' .rf-reading-tag-manage').count(), 0, 'no duplicate management entry');
     await owner.locator(PANEL + ' .arb-back').click();
     await owner.locator('#scrBody .rf-tags-manage').click();
     await owner.locator(DIALOG).waitFor({ state: 'visible', timeout: 8000 });
@@ -1065,6 +1064,7 @@ async function main() {
     await page.setViewportSize({ width: 1280, height: 900 });
     await openStage(page, task, 'fulltext');
     await waitFor(page, () => S.ftQueue.length === 1, 'the report included on the screening page waits in the full-text queue');
+    assert.equal(await page.locator('#rf-reading-conditions-fulltext .rf-reading-tag-manage').count(), 0);
     const block = FULLTEXT + ' .ft-decide .rf-tags';
     await blockShown(page, block);
     const tagBox = await page.locator(block).boundingBox();

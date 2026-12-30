@@ -1,6 +1,8 @@
 (() => {
   'use strict';
   const rows = [
+    ['pdf_drop','可将一个 PDF 文件拖放到此处上传','Drop one PDF here to upload it','Déposez un PDF ici pour le téléverser','Перетащите сюда один PDF для загрузки','Arrastra aquí un PDF para subirlo','PDF ファイルを 1 件ここにドロップしてアップロード','Arraste um PDF para cá para enviar','Eine PDF-Datei zum Hochladen hier ablegen','Превуците овде један PDF за отпремање','PDF 파일 한 개를 여기에 놓아 업로드하세요','أفلت ملف PDF واحدًا هنا لرفعه'],
+    ['pdf_single','请选择一个 PDF 文件。','Select a single PDF file.','Sélectionnez un seul fichier PDF.','Выберите один файл PDF.','Selecciona un solo archivo PDF.','PDF ファイルを 1 件選択してください。','Selecione um único arquivo PDF.','Bitte wählen Sie eine einzelne PDF-Datei aus.','Изаберите једну PDF датотеку.','PDF 파일 한 개를 선택하세요.','اختر ملف PDF واحدًا.'],
     ['reason_search','搜索排除理由','Search exclusion reasons','Rechercher un motif d’exclusion','Поиск причин исключения','Buscar motivos de exclusión','除外理由を検索','Buscar motivos de exclusão','Ausschlussgründe suchen','Претражи разлоге за искључење','제외 사유 검색','البحث في أسباب الاستبعاد'],
     ['list','文献列表','Article list','Liste des articles','Список статей','Lista de artículos','文献一覧','Lista de artigos','Artikelliste','Листа радова','문헌 목록'],
     ['show_list','展开文献列表','Show article list','Afficher la liste','Показать список','Mostrar lista','文献一覧を開く','Mostrar lista','Artikelliste öffnen','Прикажи листу','문헌 목록 펼치기'],

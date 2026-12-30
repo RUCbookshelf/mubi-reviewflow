@@ -454,6 +454,10 @@ body.fp-screen #scrBody .absbox{flex:1;min-height:96px;max-height:none;overflow:
 }
 .pdfempty[data-state="error"] .rf-file-symbol,.pdfempty[data-state="denied"] .rf-file-symbol{color:var(--danger)}
 .pdfempty[data-state="missing"] [role=status]{color:var(--ink)}
+#pdfEmpty:not([data-state="missing"]) #pdfDropHint{display:none}
+#pdfDropHint{font-size:14px;text-align:center;line-height:1.6}
+#pdfEmpty[data-state="missing"].pdf-drag-over{outline:2px dashed var(--primary);outline-offset:-9px;background:var(--primary-light)}
+#pdfEmpty.pdf-drag-over #pdfDropHint{color:var(--primary-dark)}
 #ftDocChip:empty{display:none}
 #appMain .rf-screening-desk #ftDocTitle{min-block-size:1.3em}
 @media(min-width:1000px){
@@ -1314,6 +1318,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
         <svg class="rf-file-symbol" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" stroke-linecap="round"><path d="M6 3h8l5 5v13H5V3zM14 3v6h5M9 13h6M9 17h4"/></svg>
         <div id="pdfEmptyText" role="status">正在载入 PDF…</div>
         <button class="btn b-out" id="pdfUploadBtn">上传 PDF（&lt;100MB）</button>
+        <small id="pdfDropHint" role="status"></small>
         <input type="file" id="pdfFile" accept=".pdf" hidden>
       </div>
     </div>
@@ -5446,7 +5451,7 @@ function createBackground(canvas) {
   });
 })();
 </script>
-<script src="./arabic_locale.js?v=220-manage-entries"></script>
+<script src="./arabic_locale.js?v=220-translation-alias"></script>
 <script src="./analysis_locale.js?v=20261229-resultsummary"></script>
 <script src="./interface_locale.js?v=20261228-reading-zh"></script>
 <script src="./research_trace_locale.js?v=20261215-srfix18"></script>
@@ -8188,6 +8193,7 @@ async function renderScreen() {
   ].filter(x => x !== null && x !== undefined));
   window.RFKeywordHighlight?.show(r, {title:body.querySelector('.scr-title-text'), abstract:body.querySelector('.absbox')});
   window.RFAbstractAnnotations?.show(r, body.querySelector('.absbox'));
+  window.RFTranslation?.compact(body);
   WorkflowControls.decorateStage('screen');
   window.RFReadingWorkspace?.mountScreenNote(body.querySelector('.scr-decisions'));
   window.RFArticleTags?.showCard('screen', r);
@@ -9745,24 +9751,77 @@ function bindPdfUpload(page, button, input, selected, reload) {
     return S.page === page && item.version === S.taskVersion &&
       item.scope === workspacePositionKey(page) && selected()?.zotero_key === item.key;
   }
-  button.addEventListener('click', () => {
+  const zone = page === 'fulltext' ? $('#pdfEmpty') : null;
+  const hint = zone?.querySelector('#pdfDropHint');
+  const updateHint = () => {
+    if (hint) hint.textContent = button.disabled ? T('正在上传文件…') : T('reading.pdf_drop');
+  };
+  function currentTarget() {
     const key = selected()?.zotero_key;
-    if (!key || !S.task || S.page !== page) return;
-    target = {key,scope:workspacePositionKey(page),version:S.taskVersion};
-    input.click();
-  });
-  input.addEventListener('change', async () => {
-    const file = input.files[0], item = target;
-    input.value = '';
-    target = null;
-    if (!file || !item || !sameRecord(item)) return;
+    if (!key || !S.task || S.page !== page || button.disabled) return;
+    return {key,scope:workspacePositionKey(page),version:S.taskVersion};
+  }
+  async function upload(item, file) {
+    if (!file || !item || button.disabled || !sameRecord(item)) return;
     button.disabled = true;
+    updateHint();
     try {
       await uploadFulltextFile(item.key,file);
       if (sameRecord(item)) await reload();
     } catch (err) {
       if (sameRecord(item)) toast(T('上传失败：')+err.message,'warn');
-    } finally { button.disabled = false; }
+    } finally {
+      button.disabled = false;
+      updateHint();
+    }
+  }
+  button.addEventListener('click', () => {
+    target = currentTarget();
+    if (target) input.click();
+  });
+  input.addEventListener('change', () => {
+    const file = input.files[0], item = target;
+    input.value = '';
+    target = null;
+    return upload(item,file);
+  });
+  if (!zone) return;
+  updateHint();
+  document.addEventListener('reviewflow:language-changed', updateHint);
+  let drag;
+  function clearDrag() {
+    drag = null;
+    zone.classList.remove('pdf-drag-over');
+  }
+  function canDrop() {
+    return zone.dataset.state === 'missing' && !button.disabled && drag &&
+      drag.ticket === ftPdfOpenVersion && sameRecord(drag);
+  }
+  function over(event) {
+    if (!event.dataTransfer?.types.includes('Files')) return;
+    event.preventDefault();
+    if (!drag) drag = {...currentTarget(),ticket:ftPdfOpenVersion};
+    const allowed = canDrop();
+    event.dataTransfer.dropEffect = allowed ? 'copy' : 'none';
+    zone.classList.toggle('pdf-drag-over', allowed);
+  }
+  zone.addEventListener('dragenter',over);
+  zone.addEventListener('dragover',over);
+  zone.addEventListener('dragleave',event => {
+    if (!zone.contains(event.relatedTarget)) clearDrag();
+  });
+  zone.addEventListener('drop',event => {
+    event.preventDefault();
+    const item = canDrop() ? drag : null;
+    clearDrag();
+    if (!item) return;
+    const files = event.dataTransfer?.files;
+    const file = files?.length === 1 ? files[0] : null;
+    if (!file || !/\.pdf$/i.test(file.name)) return toast(T('reading.pdf_single'),'warn');
+    if (file.size > 100 * 1024 * 1024) {
+      return toast(T('这些文件超过单文件上限 100 MB，未上传：') + file.name,'warn');
+    }
+    upload(item,file);
   });
 }
 bindPdfUpload('fulltext',$('#pdfUploadBtn'),$('#pdfFile'),curFt,openFtPdf);
@@ -12970,7 +13029,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_hub_locale.js?v=20261222-adjudication-sr"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_hub.js?v=20261229-pearl"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261230-confetti"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=220-mt-abstract-ready"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening_locale.js?v=20261216-srf2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review_locale.js?v=20261216-srf12"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review.js?v=20261121-216"></script>
@@ -13049,10 +13108,10 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_fetch.js?v=20261228-reading-zh"></script>
 <!-- W4 预置分类器（2.1.4-r8）：初筛卡研究设计徽标+排除理由预填不代存（纯本地规则端点，无联网；自带十语言词条，textContent 渲染，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=20261230-inline-reason"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261230-volume"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=220-pdf-drop"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261230-quick-quote"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags.js?v=220-filter-entry"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags_manage.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./library_compaction.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress.js?v=20261230-compact-reader"></script>
@@ -13065,7 +13124,9 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./topic_cluster.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./evidence-layout.js?v=20261230-reading-icons"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./keyword-layout.js?v=20261228-reading-zh"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./home-layout.js?v=20261228-external-models"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./abstract_translation.js?v=220-mt-abstract-only"></script>
+<link rel="stylesheet" href="./abstract_translation.css?v=220-mt-font">
+<script type="application/x-reviewflow-workspace" data-rf-app src="./home-layout.js?v=220-read-mt"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./annotation-layout.js?v=20261223-edition"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./mobile-app-layout.js?v=20261223-touch"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace-presentation.js?v=arabic-controls"></script>
@@ -13073,11 +13134,11 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./mobile-app-layout.css?v=20261229-queue">
 <link rel="stylesheet" href="./rtl_layout.css?v=20261222-tag-groups">
 <link rel="stylesheet" href="./typography-settings.css?v=20261121-216">
-<link rel="stylesheet" href="./screening_desk.css?v=20261230-reason-rtl">
+<link rel="stylesheet" href="./screening_desk.css?v=220-screen-label">
 <link rel="stylesheet" href="./arbitration_hub.css?v=20261230-choice-icons">
 <link rel="stylesheet" href="./action_buttons.css?v=20261229-visible-labels">
 <script type="application/x-reviewflow-workspace" data-rf-app src="./screening_personal.js?v=20261230-quick-quote"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./screening_desk.js?v=20261230-close-menus"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./screening_desk.js?v=220-read-mt"></script>
 <script src="./theme-suites.js?v=20261113-ui-approved2"></script>
 <script src="./typography-settings.js?v=20261228-reading-zh"></script>
 <script src="./pending_screening_store.js?v=20261129-idb-outbox"></script>
