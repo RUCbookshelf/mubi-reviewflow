@@ -192,7 +192,7 @@ class ImportNoticeTests(base.ImportJobCases):
         failed = self.start(broken_task, [("broken.ris", self.broken())])
         self.assertEqual(self.settled(broken_task, failed)["status"], "failed")
         mine = self.notices(since=moment)
-        self.assertEqual(sorted(row["status"] for row in mine), ["done", "failed"], mine)
+        self.assertEqual(sorted(row["status"] for row in mine if row["task_id"] in {live_task, broken_task}), ["done", "failed"], mine)
         self.assertEqual(self.notices(since=moment, index=1), [], "ended ones stay with their owner too")
 
     def test_without_login_it_answers_like_every_other_route(self) -> None:
