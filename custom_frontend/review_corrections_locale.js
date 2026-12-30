@@ -47,9 +47,9 @@
     ['withdraw_review','核对删除范围','2 / 2  Review the impact','2 / 2  Vérifier les effets','2 / 2  Проверьте последствия','2 / 2  Revisar el impacto','2 / 2\u3000影響を確認','2 / 2  Verificar o impacto','2 / 2  Auswirkungen prüfen','2 / 2  Проверите последице','2 / 2  철회 영향 확인'],
     ['withdraw_count_help','选择理由后可查看影响，确认前不会删除。所选理由用于 PRISMA 计数。','Choose how these records should count in the PRISMA flow diagram.','Choisissez comment compter ces notices dans le diagramme PRISMA.','Выберите способ учёта записей в диаграмме PRISMA.','Elija cómo contar estos registros en el diagrama PRISMA.','PRISMA フロー図での集計方法を選んでください。','Escolha como contar os registros no fluxograma PRISMA.','Legen Sie die Zählweise im PRISMA-Flussdiagramm fest.','Изаберите како се записи броје у дијаграму PRISMA.','PRISMA 흐름도에서 기록을 집계할 방법을 선택하세요.'],
     ['withdraw_note','补充说明（选填）','Additional notes (optional)','Remarques (facultatif)','Примечание (необязательно)','Notas (opcional)','補足（任意）','Notas (opcional)','Anmerkungen (optional)','Напомена (необавезно)','추가 설명(선택)'],
-    ['withdraw_back','重选理由','Edit reason','Modifier le motif','Изменить причину','Editar motivo','理由を変更','Editar motivo','Grund ändern','Измени разлог','사유 변경'],
+    ['withdraw_back','重选理由','Edit reason','Modifier le motif','Изменить причину','Elegir otro motivo','理由を変更','Escolher outro motivo','Grund ändern','Измени разлог','사유 변경'],
     ['withdraw_confirm','确认删除','Confirm withdrawal','Confirmer le retrait','Подтвердить отзыв','Confirmar retirada','取り消しを確定','Confirmar retirada','Zurückziehen bestätigen','Потврди повлачење','철회 확인'],
-    ['withdraw_recheck','重新核对影响','Recheck impact','Revérifier les effets','Проверить ещё раз','Revisar de nuevo','影響を再確認','Rever impacto','Erneut prüfen','Провери поново','영향 다시 확인'],
+    ['withdraw_recheck','重新核对影响','Recheck impact','Revérifier les effets','Проверить ещё раз','Revisar de nuevo','影響を再確認','Rever impacto','Auswirkungen erneut prüfen','Провери поново','영향 다시 확인'],
     ['withdraw_preview_hint','仅移除所选范围内的条目。原文件和更正历史将保留。','Withdrawal keeps the original file and correction history.','Le retrait conserve le fichier original et l’historique des corrections.','Исходный файл и история исправлений сохранятся.','Se conservarán el archivo original y el historial de correcciones.','取り消し後も元のファイルと訂正履歴は残ります。','O arquivo original e o histórico de correções serão mantidos.','Originaldatei und Korrekturverlauf bleiben erhalten.','Оригинална датотека и историја исправки остају сачуване.','철회 후에도 원본 파일과 정정 기록은 유지됩니다.'],
     ['preview','预览影响','Preview impact','Aperçu des effets','Предпросмотр последствий','Vista previa del impacto','影響をプレビュー','Prévia do impacto','Auswirkungen ansehen','Преглед последица','영향 미리보기'],
     ['confirm','确认更正','Confirm correction','Confirmer la correction','Подтвердить исправление','Confirmar corrección','訂正を確定','Confirmar correção','Korrektur bestätigen','Потврди исправку','정정 확인'],
@@ -206,7 +206,7 @@
   // Effect and count captions are looked up by key only. Their Chinese is an
   // everyday word (纳入, 排除, 冲突) that other screens translate in another form.
   const localOnly = new Set([
-    'archive', 'report', 'identified', 'reports_restored', 'restorable',
+    'archive', 'report', 'identified', 'reports_restored', 'restorable', 'occurrences',
     'analysis_moved', 'analysis_run', 'analysis_runs_incomplete', 'conflicts', 'exclude',
     'include', 'links_added', 'links_copied', 'links_moved', 'links_removed', 'maybe',
     'run_dependency', 'run_requires_review', 'shared_payload_info', 'studies_moved',

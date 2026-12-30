@@ -173,7 +173,7 @@ async function open(browser, token) {
     const collect = () => {
       const box = document.getElementById('toasts');
       if (!box) return;
-      for (const node of box.querySelectorAll('.toast')) {
+      for (const node of box.querySelectorAll('.toast, .wf-decision-receipt')) {
         if (!seen.has(node)) { seen.add(node); window.__toastLog.push([Date.now(), node.textContent]); }
         if (!window.__toasts.includes(node.textContent)) window.__toasts.push(node.textContent);
       }

@@ -106,7 +106,9 @@ _TIMESTAMP_COLUMNS: dict[str, str | None] = {
 #: (条数, 最新时间, 最大 rowid)。
 _COUNT_SQL: dict[str, str] = {
     _STAGE2_DECISIONS: (
-        "SELECT COUNT(*), MAX(updated_at), MAX(rowid)"
+        # zotero_key 是主键。同一秒内原地改判时，时间和 rowid 都可能不变。
+        "SELECT COUNT(*), MAX(updated_at), MAX(rowid),"
+        " MAX(decision), MAX(exclusion_reason), MAX(notes)"
         " FROM stage2_decisions WHERE zotero_key = ?"),
     "fulltexts": (
         "SELECT COUNT(*), MAX(added_at), MAX(rowid)"
@@ -285,6 +287,9 @@ def _counts_in_library(conn: sqlite3.Connection, *, item_key: str,
         out[table] = [int(row[0] or 0),
                       None if row[1] is None else str(row[1]),
                       None if row[2] is None else int(row[2])]
+        if table == _STAGE2_DECISIONS and row[0]:
+            # 仅参与内部版本比较，对外的 downstream 仍只返回数量。
+            out[table].extend(row[3:])
     return out
 
 
@@ -293,7 +298,7 @@ def _fingerprint(*, seal: Mapping, libraries: Mapping[str, dict]) -> str:
 
     纳入指纹的：这条裁决自己的身份（seal_id / content_sha256 /
     payload_sha256 / sealed_at）＋ 每间库里每类记录的条数、最新时间、
-    最大 rowid。哪些变化会让它变：裁决记录被换掉或改写；任何一间库里
+    最大 rowid，以及复筛决定、理由和备注。哪些变化会让它变：裁决记录被换掉或改写；任何一间库里
     这篇文献的任何一类记录新增、删除、换行（rowid 变）或时间列前进。
     """
     material = {

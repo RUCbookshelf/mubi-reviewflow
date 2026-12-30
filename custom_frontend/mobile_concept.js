@@ -146,7 +146,9 @@
     function group(name,label){
       const cls='rf-mobile-tools-'+name;
       const current=q('.'+cls,options);
-      if(current)return q(':scope > div',current);
+      // The motion layer wraps the content after the first render.
+      // Keep the controls in their grid when the tools are refreshed.
+      if(current)return q('.rf-mobile-tools-content',current);
       const group=add(node('details','rf-mobile-tools-group '+cls),options);
       group.append(node('summary','',label));
       return add(node('div','rf-mobile-tools-content'),group);

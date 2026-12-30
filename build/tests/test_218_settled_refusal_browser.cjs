@@ -242,11 +242,17 @@ async function open(browser, token, { language = null, width = 1280, height = 90
   /* Every toast the page ever showed is kept with its time, also one that is gone again by the next look. */
   await page.addInitScript(() => {
     window.__saidToasts = [];
+    window.__decisionPulses = [];
+    new MutationObserver(records => {
+      for (const record of records) for (const node of record.addedNodes) {
+        if (node.matches?.('.rf-action-pulse')) window.__decisionPulses.push(node.dataset.action);
+      }
+    }).observe(document, {childList: true, subtree: true});
     const seen = new WeakSet();
     const collect = () => {
       const box = document.getElementById('toasts');
       if (!box) return;
-      for (const node of box.querySelectorAll('.toast')) {
+      for (const node of box.querySelectorAll('.toast, .wf-decision-receipt')) {
         if (!seen.has(node)) { seen.add(node); window.__saidToasts.push([Date.now(), node.textContent]); }
       }
     };
@@ -294,6 +300,8 @@ function shownOf(key) {
     cardTitle: (document.querySelector('#scrBody .scr-title-text') || {}).textContent || '',
     includeDisabled: document.getElementById('btnInc') ? document.getElementById('btnInc').disabled : null,
     toasts: [...document.querySelectorAll('#toasts .toast')].map(node => node.textContent),
+    receipts: [...document.querySelectorAll('#toasts .wf-decision-receipt')].map(node => node.textContent),
+    pulses: window.__decisionPulses.slice(),
     notice: (document.querySelector('.wf-readonly') || {}).textContent || '',
     completedRows: document.querySelectorAll('#rf-reading-list-screen .rf-reading-record[data-status="completed"]').length,
     saveNotice: !!document.getElementById('rfSaveQueueNotice'),
@@ -351,6 +359,8 @@ function shownFt(key) {
     docTitle: (document.getElementById('ftDocTitle') || {}).textContent || '',
     includeDisabled: document.getElementById('ftInc') ? document.getElementById('ftInc').disabled : null,
     toasts: [...document.querySelectorAll('#toasts .toast')].map(node => node.textContent),
+    receipts: [...document.querySelectorAll('#toasts .wf-decision-receipt')].map(node => node.textContent),
+    pulses: window.__decisionPulses.slice(),
     notice: (document.querySelector('section[data-p="fulltext"] .wf-readonly') || {}).textContent || '',
     completedRows: document.querySelectorAll('#rf-reading-list-fulltext .rf-reading-record[data-status="completed"]').length,
     saveNotice: !!document.getElementById('rfSaveQueueNotice'),
@@ -838,6 +848,7 @@ async function main() {
   await check('the server is slow and then saves (title page): nothing is said while the save is held back; the answer 200 says "included" once, after it',
     async () => {
       page_ = ownPage;
+      const pulses = await ownPage.evaluate(() => window.__decisionPulses.length);
       const { during, stillHeld, answer } = await clickHeld(ownPage, 'screen', ownFirst, { name: '200-screen-1280' });
       note('while the server is slow before it saves (title page)', { during, stillHeld });
       await pageIdle(ownPage);
@@ -851,7 +862,11 @@ async function main() {
         assert.deepEqual(look.toasts.filter(text => SUCCESS_SAID.test(text)), [], label + ' after the click, the save still held: no success toast is on show');
         assert.notEqual(look.shown, ownFirst, label + ': the page changed to the next report at once, as before');
       }
-      assert.deepEqual(after.toasts, [said], 'the success is said once, after the answer, with the title of the report');
+      assert.equal(during.pulses.length, pulses);
+      assert.equal(stillHeld.pulses.length, pulses);
+      assert.deepEqual(after.pulses.slice(pulses), ['include'], 'one inclusion pulse after confirmation');
+      assert.deepEqual(after.toasts, [], 'no duplicate visual toast');
+      assert.deepEqual(after.receipts, [said], 'one accessible receipt with the saved title');
       assert.deepEqual(successes(await saidOf(ownPage)).slice(-1).map(([, text]) => text), [said], 'said once in all');
       assert.equal(successes(await saidOf(ownPage)).length, ownTold + 1, 'and nothing else of the kind was said');
       assert.deepEqual(ownPage.pageErrors, [], 'no script error');
@@ -869,11 +884,12 @@ async function main() {
       await pageIdle(ownPage);
       /* The success of the title page (said after its answer, on show for 4.5 seconds) must have gone before
          this click: what is on show from here on is this page's own. */
-      await waitFor(ownPage, () => !document.querySelector('#toasts .toast'), 'the toast of the title page has gone', { timeout: 8000 });
+      await waitFor(ownPage, () => !document.querySelector('#toasts .toast, #toasts .wf-decision-receipt'), 'the title page receipt has gone', { timeout: 8000 });
       await pageIdle(ownPage);
       const key = await ownPage.evaluate(() => curFt()?.zotero_key);
       assert.ok(key, 'a full-text report is on show');
       const told = successes(await saidOf(ownPage)).length;
+      const pulses = await ownPage.evaluate(() => window.__decisionPulses.length);
       const { during, stillHeld, answer } = await clickHeld(ownPage, 'fulltext', key, { name: '200-fulltext-1280' });
       note('while the server is slow before it saves (full text)', { during, stillHeld });
       await pageIdle(ownPage);
@@ -887,7 +903,11 @@ async function main() {
         assert.deepEqual(look.toasts.filter(text => SUCCESS_SAID.test(text)), [], label + ' after the click, the save still held: no success toast is on show');
         assert.notEqual(look.shown, key, label + ': the page changed to the next report at once, as before');
       }
-      assert.deepEqual(after.toasts, [said], 'the success is said once, after the answer, with the title of the report');
+      assert.equal(during.pulses.length, pulses);
+      assert.equal(stillHeld.pulses.length, pulses);
+      assert.deepEqual(after.pulses.slice(pulses), ['include'], 'one inclusion pulse after confirmation');
+      assert.deepEqual(after.toasts, [], 'no duplicate visual toast');
+      assert.deepEqual(after.receipts, [said], 'one accessible receipt with the saved title');
       assert.deepEqual(successes(await saidOf(ownPage)).slice(-1).map(([, text]) => text), [said], 'said once in all');
       assert.equal(successes(await saidOf(ownPage)).length, told + 1, 'and nothing else of the kind was said');
       assert.deepEqual(ownPage.pageErrors, [], 'no script error');

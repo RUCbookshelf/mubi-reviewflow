@@ -263,6 +263,7 @@
     '请输入自定义排除理由': 'أدخل سبب استبعاد مخصصًا',
     '批量筛选判定': 'أحكام الفرز الجماعي',
     '筛选判定': 'قرار الفرز',
+    'import_correction.occurrences': 'عدد سجلات المصدر',
     'import_correction.archive': 'أرشفة',
     'import_correction.report': 'تقرير',
     'import_correction.identified': 'مُحدَّدة',

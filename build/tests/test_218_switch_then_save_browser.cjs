@@ -206,7 +206,7 @@ async function open(browser, base, token) {
     const collect = () => {
       const box = document.getElementById('toasts');
       if (!box) return;
-      for (const node of box.querySelectorAll('.toast')) {
+      for (const node of box.querySelectorAll('.toast, .wf-decision-receipt')) {
         if (!seen.has(node)) { seen.add(node); window.__toasts.push([Date.now(), node.textContent]); }
       }
     };

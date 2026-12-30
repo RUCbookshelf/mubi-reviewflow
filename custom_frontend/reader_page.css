@@ -848,6 +848,25 @@ body[data-workspace="arbitration"] > .footer {
   #rf-arbitration-reader .rf-reading-main {flex:1 1 0%}
 }
 @media(max-width:760px) {
+  /* Let long localized controls wrap without pushing pending decisions under the mobile nav. */
+  #appMain #rf-arbitration-reader.on {overflow-y:auto}
+  #appMain #rf-arbitration-reader .arb-navigation :is(.rf-reader-pagination,.arb-tools) {
+    gap:4px;flex-basis:100%;justify-content:space-between
+  }
+  #appMain #rf-arbitration-reader .arb-navigation :is(.btn,.sd-font,summary) {
+    font-size:12px;padding-inline:4px;gap:3px
+  }
+  #appMain #rf-arbitration-reader .arb-navigation .arb-tools {
+    display:grid;grid-template-columns:auto repeat(2,minmax(0,1fr))
+  }
+  #appMain #rf-arbitration-reader .arb-tools > * {min-width:0;max-width:100%}
+  #appMain #rf-arbitration-reader .arb-tools .btn {
+    white-space:normal;height:auto;padding-inline:4px!important;line-height:1.25;overflow-wrap:anywhere
+  }
+  #appMain #rf-arbitration-reader > .rf-reader-footer:has(> .rf-arbitration-pending) {
+    position:sticky;inset-block-end:0;z-index:8;min-height:min(40dvh,340px);max-height:65dvh;overflow:auto
+  }
+  #appMain #rf-arbitration-reader .rf-arbitration-pending {min-height:100px}
   #rf-arbitration-reader .arb-toolbar {margin-bottom:8px}
   #rf-arbitration-reader .arb-toolbar :is(.arb-tools,.arb-stats,.rf-reader-pagination,.arb-jump) {gap:5px}
   #rf-arbitration-reader .arb-toolbar .btn {font-size:12px;min-height:30px;padding:4px 7px}

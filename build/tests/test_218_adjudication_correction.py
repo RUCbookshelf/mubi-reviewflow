@@ -758,12 +758,22 @@ class CorrectionInventoryTests(CorrectionInventoryBase):
 
     # ------------------------------------------------------------------
     def test_07_the_version_tracks_downstream_changes(self):
+        # Reproduce an in-place edit within one timestamp tick even when run alone.
+        self._stage2_vote(self.task_id, "cormembb", KEY_A, "exclude")
+        library = self.task["user_db"]["cormembb"]
+        with closing(sqlite3.connect(str(library))) as conn:
+            stamp = conn.execute(
+                "SELECT updated_at FROM stage2_decisions WHERE zotero_key=?", (KEY_A,)
+            ).fetchone()[0]
         body = self._inventory(self.task_id, "stage1", KEY_A,
                                name="corarbza").json()
         version = body["version"]
         # A screener changes her stage2 decision: the stage2_decisions row
         # for KEY_A changes in her library, the version must move.
         self._stage2_vote(self.task_id, "cormembb", KEY_A, "include")
+        with closing(sqlite3.connect(str(library))) as conn, conn:
+            conn.execute("UPDATE stage2_decisions SET updated_at=? WHERE zotero_key=?",
+                         (stamp, KEY_A))
         after = self._inventory(self.task_id, "stage1", KEY_A,
                                 name="corarbza").json()["version"]
         self.assertNotEqual(version, after)

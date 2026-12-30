@@ -203,7 +203,8 @@ async function desk() {
     await page.reload();
     await observeDecisions();
     const restored=at('#rf-arbitration-prev:visible, [data-hub-tab=reader]:enabled');
-    await restored.first().waitFor();
+    // A full reload restores the session and task before mounting the reader.
+    await restored.first().waitFor({timeout:25000});
     if(!await at('#rf-arbitration-prev').isVisible())await click('[data-hub-tab=reader]');
     await at('#rf-arbitration-prev').waitFor();
     await click('#rf-arbitration-prev');
