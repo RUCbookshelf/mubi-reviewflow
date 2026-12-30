@@ -171,7 +171,7 @@ const SENTENCES = {
     /* Asked for by its English sentence, as workflow_controls.js and arbitration_reader.js do. */
     'The task changed. Reload the queue.'],
   'the sub-title of the assignments in the team panel': ['筛选与编码任务分配'],
-  'the import page': ['添加文献', '批次核验 · {0} 组待处理', '当前识别记录 · {0} 条', '撤回来源 {0}', '管理来源', '加载更多记录',
+  'the import page': ['添加文献', '批次核验 · {0} 组待处理', '当前识别记录 · {0} 条', '撤回来源 {0}', '管理条目', '加载更多记录',
     '暂无导入来源', '此来源暂无记录', '此旧来源可从批次查看。', '核验：{0} 组候选 · {1} 项信息变更', '待完成', '移除'],
   'the card of the joint synthesis of correlated outcomes': [
     '先选定比较、时间点及效应指标，载入后勾选要纳入的结果。同一研究的多个结局需输入协方差。', '相关结局模型', '选择相关结局模型',

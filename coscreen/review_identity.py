@@ -811,7 +811,7 @@ def _candidate_id_for(conn: sqlite3.Connection, record_id: str):
     return row[0] if row else None
 
 
-def occurrence_item(conn: sqlite3.Connection, row) -> dict:
+def occurrence_item(conn: sqlite3.Connection, row, *, include_metadata=False) -> dict:
     record_id = row['record_id']
     key, _root = _resolve_record_key(conn, record_id)
     try:
@@ -841,6 +841,8 @@ def occurrence_item(conn: sqlite3.Connection, row) -> dict:
         'authors': article_json.get('authors') or '',
         'year': article_json.get('year'),
         'item_type': article_json.get('item_type') or '',
+        **({field: article_json.get(field) or '' for field in ('journal', 'abstract', 'url')}
+           if include_metadata and row['disposition'] != 'purged' else {}),
         'doi': article_json.get('doi') or None,
         'disposition': row['disposition'],
         'disposition_reason': row['disposition_reason'],
@@ -897,7 +899,8 @@ def batch_meta(conn: sqlite3.Connection, batch_id: str) -> dict:
 
 
 def occurrence_rows(conn: sqlite3.Connection, batch_id: str, *, file_id=None, disposition=None,
-                    q=None, limit: int = 50, after=None) -> list[dict]:
+                    q=None, limit: int = 50, after=None, include_metadata=False,
+                    current_only=False) -> list[dict]:
     """按 (file_index,row_index,occurrence_id) 稳定分页。
 
     SQL 文本恒为常量：可选筛选用 ``? IS NULL OR col=?`` 短路，不做拼接。
@@ -913,9 +916,10 @@ def occurrence_rows(conn: sqlite3.Connection, batch_id: str, *, file_id=None, di
         WHERE o.batch_id=?
           AND (? IS NULL OR fm.file_id=?)
           AND (? IS NULL OR o.disposition=?)
+          AND (? = 0 OR o.disposition NOT IN ('withdrawn', 'purged'))
           AND (? IS NULL OR (o.file_index,o.row_index,o.occurrence_id) > (?,?,?))
         ORDER BY o.file_index,o.row_index,o.occurrence_id''',
-        (batch_id, file_id, file_id, disposition, disposition,
+        (batch_id, file_id, file_id, disposition, disposition, current_only,
          after_occ, after_file, after_row, after_occ)).fetchall()
     # 检索词在 Python 侧用 casefold 归一后在候选集上过滤：SQLite 的 LOWER/LIKE
     # 只折叠 ASCII，非拉丁检索词（如中文、带变音符的拉丁文）在 SQL 侧匹配不到，
@@ -923,7 +927,7 @@ def occurrence_rows(conn: sqlite3.Connection, batch_id: str, *, file_id=None, di
     # (file_index,row_index,occurrence_id)，分页语义不变。
     result = []
     for row in rows:
-        item = occurrence_item(conn, row)
+        item = occurrence_item(conn, row, include_metadata=include_metadata)
         item['_file_index'] = row['file_index']
         if needle is not None:
             haystack = (' '.join(str(item.get('title') or '').split())).casefold()

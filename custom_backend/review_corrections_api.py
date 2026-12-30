@@ -420,6 +420,8 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                     file_id: str | None = Query(default=None, max_length=128),
                     disposition: str | None = Query(default=None),
                     q: str | None = Query(default=None, max_length=256),
+                    include_metadata: bool = Query(default=False),
+                    current_only: bool = Query(default=False),
                     limit: int = Query(default=50, ge=1, le=100),
                     cursor: str | None = Query(default=None),
                     user: dict = Depends(require_user)):
@@ -432,27 +434,29 @@ def register_review_corrections_routes(app, require_user, task_lookup, **depende
                                     (batch_id,)).fetchone():
                     raise _error(404, 'not_found', {'batch_id': batch_id})
                 version = _context_version(conn, ctx)['token']
+                filters = {'file_id': file_id, 'disposition': disposition, 'q': q}
+                if current_only:
+                    filters['current_only'] = True
                 after = None
                 if cursor:
                     payload = _decode_cursor(cursor)
                     if payload.get('v') != version or payload.get('b') != batch_id:
                         raise _error(409, 'stale_cursor', {'context_version': version})
-                    expected = {'file_id': file_id, 'disposition': disposition, 'q': q}
-                    if payload.get('f') != expected:
+                    if payload.get('f') != filters:
                         raise _error(409, 'stale_cursor', {'context_version': version,
                                                           'reason': 'filter_changed'})
                     after = _occurrence_after(payload)
                 items = review_identity.occurrence_rows(
                     conn, batch_id, file_id=file_id, disposition=disposition, q=q,
-                    limit=limit, after=after)
+                    limit=limit, after=after, current_only=current_only, include_metadata=include_metadata)
                 more = len(items) > 0 and _has_more(conn, batch_id, items[-1], file_id,
-                                                    disposition, q)
+                                                    disposition, q, current_only=current_only)
                 next_cursor = None
                 if more:
                     last = items[-1]
                     next_cursor = _encode_cursor({
                         'b': batch_id, 'v': version,
-                        'f': {'file_id': file_id, 'disposition': disposition, 'q': q},
+                        'f': filters,
                         'fi': last['_file_index'], 'ri': last['row_index'],
                         'oc': last['occurrence_id'],
                     })
@@ -1256,9 +1260,9 @@ def corrections_history_path(task_dir) -> str:
     return str(Path(task_dir) / 'import_history.sqlite3')
 
 
-def _has_more(conn, batch_id, last_item, file_id, disposition, q) -> bool:
+def _has_more(conn, batch_id, last_item, file_id, disposition, q, *, current_only=False) -> bool:
     rows = review_identity.occurrence_rows(
         conn, batch_id, file_id=file_id, disposition=disposition, q=q,
-        limit=1, after=[last_item['_file_index'], last_item['row_index'],
+        limit=1, current_only=current_only, after=[last_item['_file_index'], last_item['row_index'],
                         last_item['occurrence_id']])
     return bool(rows)

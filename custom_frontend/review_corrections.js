@@ -39,10 +39,13 @@
     active = session;
     const current = () => dialog.open && active === session && S.task?.task_id === taskId && S.screener === screener;
     const get = (path, options) => api(path, {signal: abort.signal, ...options});
+    const itemMode = !!selectedFile && !selectedFile.withdraw;
+    const fromHistory = !selectedFile && !taskFact && !reportId;
     const head = el('header', {class: 'correction-heading'});
-    const heading = el('h2', {id: 'correction-heading', text: taskFact?.title || t(reportId ? 'report_status' : batchId ? 'open' : 'history')});
+    const heading = el('h2', {id: 'correction-heading', text: itemMode ? T('import.library.manage') : taskFact?.title || t(reportId ? 'report_status' : batchId ? 'open' : 'history')});
     const close = button(T('关闭'), () => session.close());
-    const nav = el('div', {class: 'row'});
+    const defaultTitle = heading.textContent;
+    const nav = el('div', {class: 'row correction-nav'});
     const feedback = el('p', {class: 'correction-feedback', role: 'status'});
     const body = el('div', {class: 'correction-content'});
     const dialog = el('dialog', {class: 'import-corrections-dialog', 'aria-labelledby': heading.id});
@@ -92,7 +95,14 @@
       feedback.textContent = known ? t(known) : error.message || t('failed');
     }
 
-    function startView() {
+    function startView(tab) {
+      dialog.classList.remove('is-withdrawing');
+      heading.textContent = defaultTitle;
+      nav.hidden = !!selectedFile;
+      for (const entry of nav.children) {
+        if (entry === tab) entry.setAttribute('aria-current', 'page');
+        else entry.removeAttribute('aria-current');
+      }
       feedback.textContent = '';
       body.replaceChildren();
       const view = ++section;
@@ -108,6 +118,7 @@
     }
 
     async function load() {
+      session.fieldButton = button(t('field_review'), () => fieldReview());
       session.batchButton = batchId ? button(t('sources'), browse) : null;
       session.historyButton = button(t('history'), () => history());
       feedback.textContent = T('正在加载…');
@@ -125,15 +136,20 @@
         if (reportId) {
           nav.append(button(t('report_status'), () => browseReport()));
           if (allowed('read_operations') && Array.isArray(capabilities.fields_needs_review)) {
-            nav.append(button(t('field_review'), () => fieldReview()));
+            nav.append(session.fieldButton);
           }
           await browseReport();
+          return;
+        }
+        if (selectedFile) {
+          if (allowed('read_occurrences')) await browse();
+          else feedback.textContent = t('permission');
           return;
         }
         if (session.batchButton && allowed('read_occurrences')) nav.append(session.batchButton);
         if (allowed('read_operations')) nav.append(session.historyButton);
         if (allowed('read_operations') && Array.isArray(capabilities.fields_needs_review)) {
-          nav.append(button(t('field_review'), () => fieldReview()));
+          nav.append(session.fieldButton);
         }
         if (batchId && allowed('read_occurrences')) await browse();
         else if (allowed('read_operations')) await history();
@@ -146,7 +162,7 @@
     }
 
     async function fieldReview() {
-      const same = startView();
+      const same = startView(session.fieldButton);
       feedback.textContent = T('正在加载…');
       try {
         capabilities = await get(apiRoot + '/capabilities');
@@ -330,7 +346,7 @@
     }
 
     async function browse() {
-      const same = startView();
+      const same = startView(session.batchButton);
       feedback.textContent = T('正在加载…');
       const batchPath = task + '/import-batches/' + enc(batchId);
       try {
@@ -344,7 +360,11 @@
           feedback.textContent=t('list_changed');
           return;
         }
-        if (target?.withdraw && allowed('preview_withdraw') && allowed('commit') && capabilities.context_version!=null) {
+        if (target?.withdraw) {
+          if (!allowed('preview_withdraw') || !allowed('commit') || capabilities.context_version == null) {
+            feedback.textContent = t('permission');
+            return;
+          }
           command('withdraw',{file_ids:[file.file_id]},file.filename);
           return;
         }
@@ -358,12 +378,13 @@
       const files = (batch.files || []).filter(file => file.file_id);
       const file = el('select', {'aria-label': t('file')}, option('', t('all_files')));
       for (const entry of files) file.append(option(entry.file_id, entry.filename));
-      file.value=initialFileId||'';
+      file.value = initialFileId || (files.length === 1 ? files[0].file_id : '');
       const search = el('input', {type: 'search', class: 'input', 'aria-label': t('search'), placeholder: t('search')});
       const filter = el('select', {'aria-label': t('status')}, option('', t('all_statuses')));
       for (const status of ['active', 'confirmed_duplicate', 'staged', 'awaiting_identity_review', 'withdrawn', 'purged']) {
         filter.append(option(status));
       }
+      file.className = filter.className = 'input';
       const form = el('form', {class: 'correction-filters'}, file, filter, search,
         el('button', {type: 'submit', class: 'btn b-out', text: t('filter')}));
       const list = el('ul', {class: 'correction-list'});
@@ -372,6 +393,34 @@
       const more = button(t('more'), () => fetchPage(cursor));
       more.hidden = true;
       const selected = new Map();
+      const metadata = el('dl', {class: 'correction-metadata', id: 'correction-metadata'});
+      metadata.hidden = true;
+      const view = button(t('view_item'), () => {
+        const [entry] = selected.values();
+        if (!entry || selected.size !== 1) return;
+        metadata.hidden = !metadata.hidden;
+        view.setAttribute('aria-expanded', String(!metadata.hidden));
+        if (metadata.hidden) return;
+        const fields = [
+          [T('题名'), entry.title], [T('作者'), entry.authors], [T('年份'), entry.year],
+          [T('期刊'), entry.journal], [T('文献类型'), entry.item_type], ['DOI', entry.doi],
+          ['URL', entry.url], [T('摘要'), entry.abstract], [t('file'), entry.filename],
+          [t('status'), label(entry.disposition)],
+        ];
+        metadata.replaceChildren();
+        for (const [name, value] of fields) {
+          if (value == null || value === '') continue;
+          metadata.append(el('dt', {text: name}), el('dd', {text: String(value), dir: 'auto', translate: 'no'}));
+        }
+        metadata.scrollTop = 0;
+      });
+      view.setAttribute('aria-controls', metadata.id);
+      const remove = button(T('删除'), () => {
+        if (selected.size && !remove.disabled) {
+          command('withdraw', {occurrence_ids: [...selected.keys()]}, t('selected', selected.size));
+        }
+      });
+      remove.classList.add('correction-delete');
       let params = {};
       let cursor;
       let version;
@@ -383,26 +432,45 @@
         actions.replaceChildren();
         const writable = allowed('commit') && capabilities.context_version != null;
         status.textContent = selected.size ? t('selected', selected.size) : '';
+        if (itemMode) {
+          metadata.hidden = true;
+          view.setAttribute('aria-expanded', 'false');
+          view.disabled = !loaded || selected.size !== 1;
+          remove.disabled = !loaded || !selected.size ||
+            [...selected.values()].some(entry => ['withdrawn', 'purged'].includes(entry.disposition));
+          actions.append(status, view);
+          if (writable && allowed('preview_withdraw')) actions.append(remove);
+          return;
+        }
         if (loading || !loaded) return;
         function add(kind, scope, scopeLabel, actionLabel) {
           if (writable && allowed('preview_' + kind)) {
             actions.append(button(actionLabel || label(kind), () => command(kind, scope, scopeLabel)));
           }
         }
-        const filename = files.find(entry => entry.file_id === params.file_id)?.filename;
+        const source = files.find(entry => entry.file_id === params.file_id);
+        const filename = source?.filename;
         const scope = filename ? {file_ids: [params.file_id]} : {batch_id: batchId};
-        add('withdraw', scope, filename || t('whole_batch'), filename ? t('withdraw_file') : t('withdraw_batch'));
-        add('replace', scope, filename || t('whole_batch'));
-        if (filename && files.find(entry => entry.file_id === params.file_id)?.archive_state === 'available') {
-          add('purge_original', scope, filename);
-        }
-        if (filename) add('purge_withdrawn', scope, filename);
-        if (selected.size) {
+        if (!selected.size) {
+          if (source?.identified_occurrences !== 0) {
+            add('withdraw', scope, filename || t('whole_batch'), filename ? t('withdraw_file') : t('withdraw_batch'));
+            add('replace', scope, filename || t('whole_batch'));
+          }
+          if (fromHistory && source?.withdrawn_occurrences > 0 && !source.identified_occurrences &&
+              !source.disposition_counts?.purged) add('purge_withdrawn', scope, filename);
+          if (fromHistory && source?.archive_state === 'available') add('purge_original', scope, filename);
+        } else {
           const rowScope = {occurrence_ids: [...selected.keys()]};
+          const rows = [...selected.values()];
+          if (rows.some(row => ['withdrawn', 'purged'].includes(row.disposition))) {
+            if (fromHistory && rows.every(row => row.disposition === 'withdrawn')) {
+              add('purge_withdrawn', rowScope, t('selected', selected.size), t('purge_selected'));
+            }
+            return;
+          }
           add('withdraw', rowScope, t('selected', selected.size), t('withdraw_selected'));
           add('replace', rowScope, t('selected', selected.size), t('replace_selected'));
-          add('purge_withdrawn', rowScope, t('selected', selected.size), t('purge_selected'));
-          const rows = [...selected.values()];
+
           const id = rows[0].report_id;
           if (canSplit() && rows.every(row => window.RFReportSplit.eligible(row) && row.report_id === id)) {
             actions.append(button(label('split_report'), () => splitReport(id, rows[0].title || id, rows)));
@@ -418,14 +486,17 @@
           selected.clear();
           status.textContent = '';
           loaded = false;
+          metadata.hidden = true;
           list.replaceChildren();
+          list.scrollTop = 0;
           cursor = null;
         }
         feedback.textContent = T('正在加载…');
-        actions.replaceChildren();
+        if (itemMode && !after) showActions();
+        else if (!itemMode) actions.replaceChildren();
         more.disabled = true;
         try {
-          const response = await get(path + '/occurrences' + query({...params, cursor: after, limit: 50}));
+          const response = await get(path + '/occurrences' + query({...params, include_metadata: itemMode, cursor: after, limit: 50}));
           if (!same() || id !== request) return;
           if (after && version !== response.context_version) {
             await fetchPage();
@@ -444,7 +515,7 @@
               el('small', {text: [t('row', entry.row_index), label(entry.disposition),
                 files.find(f => f.file_id === entry.file_id)?.filename, entry.doi].filter(Boolean).join(' · ')}));
             const row = el('li', {});
-            if (allowed('preview_withdraw') || allowed('preview_purge_withdrawn')) {
+            if (itemMode || allowed('preview_withdraw') || allowed('preview_purge_withdrawn')) {
               const checkbox = el('input', {type: 'checkbox'});
               checkbox.addEventListener('change', () => {
                 if (checkbox.checked && selected.size >= 1000) {
@@ -473,15 +544,21 @@
           if (same() && id === request) {
             loading = false;
             more.disabled = false;
-            more.hidden = !cursor;
-            showActions();
+            more.hidden = itemMode || !cursor;
+            if (!itemMode || !after) showActions();
           }
         }
       }
       form.addEventListener('submit', event => { event.preventDefault(); fetchPage(); });
       file.addEventListener('change', () => fetchPage());
       filter.addEventListener('change', () => fetchPage());
-      body.append(form, status, actions, list, more);
+      if (itemMode) {
+        list.classList.add('correction-items');
+        list.addEventListener('scroll', () => {
+          if (cursor && !loading && list.scrollTop + list.clientHeight >= list.scrollHeight - 100) fetchPage(cursor);
+        });
+        body.append(form, actions, metadata, list);
+      } else body.append(form, status, actions, list, more);
       fetchPage();
     }
 
@@ -531,16 +608,55 @@
           replacementStatus, loadReplacements);
         fetchReplacementBatches();
       }
-      if (removesSources) editor.append(el('label', {}, el('span', {text: t('prisma_count')}), count));
+      const withdrawing = kind === 'withdraw';
+      const step = el('h3', {tabindex: '-1', text: t('withdraw_reason')});
+      if (withdrawing) {
+        dialog.classList.add('is-withdrawing');
+        heading.textContent = t(scope.occurrence_ids ? 'withdraw_selected' : 'withdraw');
+        nav.hidden = true;
+        const choices = el('fieldset', {class: 'withdraw-reasons'},
+          el('legend', {text: t('withdraw_count_help')}));
+        for (const value of countDispositions) {
+          const choice = button(label(value), () => {
+            if (busy || uncertain) return;
+            count.value = value;
+            refreshPreview();
+          });
+          choice.className = 'withdraw-choice';
+          choices.append(choice);
+        }
+        editor.append(step, choices, field('withdraw_note', reason));
+      } else if (removesSources) {
+        count.className = 'input';
+        editor.append(field('prisma_count', count));
+      }
       const extension = reportEditor?.(editor, same, setBusy);
-      if (!extension) editor.append(field('reason', reason));
+      if (!extension && !withdrawing) editor.append(field(destructive ? 'withdraw_note' : 'reason', reason));
       if (kind === 'purge_withdrawn') editor.append(el('label', {class: 'correction-check'},
         includeAttachments, el('span', {text: t('include_attachments')})));
       if (destructive) editor.append(el('label', {class: 'correction-check'},
         acknowledgement, el('span', {text: t('irreversible')})));
-      if (kind === 'withdraw') editor.append(note(t('withdraw_preview_hint')));
       const previewButton = button(t('preview'), refreshPreview, true);
-      body.append(el('h3', {text: label(kind)}), note(scopeLabel), editor, previewButton, outcome);
+      const purgeConfirm = button(t('confirm_purge'), event => commit(event.currentTarget));
+      purgeConfirm.className = 'btn b-exc';
+      purgeConfirm.disabled = true;
+      const back = button(t('withdraw_back'), () => {
+        if (busy || uncertain) return;
+        resetOutcome();
+        step.focus();
+      });
+      if (withdrawing) {
+        body.append(el('strong', {class: 'withdraw-target', text: scopeLabel}), editor, outcome);
+        step.focus();
+      } else {
+        if (destructive) {
+          nav.hidden = true;
+          heading.textContent = label(kind);
+        } else body.append(el('h3', {text: label(kind)}));
+        body.append(note(scopeLabel), editor);
+        if (destructive) body.append(outcome, purgeConfirm);
+        else body.append(previewButton, outcome);
+      }
 
       function setBusy(value) {
         busy = writeInProgress = value;
@@ -550,15 +666,28 @@
           for (const control of region.querySelectorAll('input, select, textarea')) control.disabled = value || uncertain;
         }
         previewButton.disabled = value || uncertain;
+        if (destructive) purgeConfirm.disabled = value || !acknowledgement.checked ||
+          !preview?.can_commit || !preview.preview_id || !preview.context_version || !idempotencyKey;
+        if (withdrawing) {
+          back.disabled = value || uncertain;
+          for (const btn of editor.querySelectorAll('button')) btn.disabled = value || uncertain;
+        }
       }
 
       function resetOutcome() {
         preview = null;
         idempotencyKey = null;
         feedback.textContent = '';
+        purgeConfirm.disabled = true;
         outcome.replaceChildren();
+        editor.hidden = false;
       }
-      editor.addEventListener('input', resetOutcome);
+      editor.addEventListener('input', event => {
+        resetOutcome();
+        if (!destructive) return;
+        if (event.target !== acknowledgement) acknowledgement.checked = false;
+        else if (acknowledgement.checked) refreshPreview();
+      });
 
       async function fetchReplacementBatches() {
         if (busy) return;
@@ -586,6 +715,7 @@
 
       async function refreshPreview() {
         if (busy || uncertain) return;
+        const disposition = count.value;
         if (destructive && !acknowledgement.checked) {
           feedback.textContent = t('ack_required');
           acknowledgement.focus();
@@ -604,50 +734,71 @@
         }
         resetOutcome();
         setBusy(true);
+        if (withdrawing || destructive) feedback.textContent = T('正在加载…');
         if (destructive) options.acknowledged = true;
         if (kind === 'purge_withdrawn' && includeAttachments.checked) options.include_unreferenced_attachments = true;
         if (kind === 'replace') options.replacement_batch_id = replacement.value;
-        if (removesSources && count.value) options.count_disposition = count.value;
+        if (removesSources && disposition) options.count_disposition = disposition;
         if (removesSources && resolutions.size) options.report_resolutions = [...resolutions.values()];
         try {
           const response = await get(apiRoot + '/preview', {method: 'POST', body: {
             kind, scope: draft.scope || scope,
-            reason: {code: count.value, note: draft.note || reason.value.trim()}, options,
+            reason: {code: disposition, note: draft.note || reason.value.trim()}, options,
           }});
           if (!same()) return;
+          feedback.textContent = '';
           preview = response;
           idempotencyKey = crypto.randomUUID();
-          renderPreview(response);
+          renderPreview(response, disposition);
         } catch (error) {
-          if (same()) showError(error);
+          if (same()) {
+            if (destructive) acknowledgement.checked = false;
+            showError(error);
+          }
         } finally {
           if (same()) setBusy(false);
         }
       }
 
-      function renderPreview(response) {
+      function renderPreview(response, disposition) {
         let confirm;
         const requirePreview = () => {
           preview = null;
           idempotencyKey = null;
           if (confirm) confirm.disabled = true;
         };
-        const resultHeading = el('h4', {text: t('preview'), tabindex: '-1'});
-        outcome.append(resultHeading, pairs(Object.entries(response.counts || {}).filter(([, value]) => value !== 0)));
+        const resultHeading = el(withdrawing ? 'h3' : 'h4', {
+          text: t(withdrawing ? 'withdraw_review' : destructive ? 'cleanup_targets' : 'preview'), tabindex: '-1',
+        });
+        outcome.append(resultHeading);
+        if (withdrawing) {
+          editor.hidden = true;
+          outcome.append(note(label(disposition)));
+          if (reason.value.trim()) outcome.append(note(reason.value.trim()));
+        }
+        outcome.append(pairs(Object.entries(response.counts || {}).filter(([key, value]) =>
+          value !== 0 || (withdrawing && ['reports_archived', 'reports_retained'].includes(key)))));
         const metricChanges = response.metric_changes;
-        outcome.append(el('h4', {text: t('prisma_count')}));
+        if (!destructive || metricChanges?.length) outcome.append(el('h4', {text: t('prisma_count')}));
         if (metricChanges?.length) {
           const cellText = window.RFPrismaSnapshots?.cellText || label;
           const countText = value => value == null ? T('计数待确认') : String(value);
           outcome.append(el('ul', {class: 'correction-list'}, ...metricChanges.map(item =>
             el('li', {text: [cellText(item.cell_id),
               countText(item.before) + ' → ' + countText(item.after)].join(' · ')}))));
-        } else outcome.append(note(t(metricChanges != null ? 'metrics_unchanged' :
+        } else if (!destructive) outcome.append(note(t(metricChanges != null ? 'metrics_unchanged' :
           splitting ? 'split_prisma_recalculate' : 'metrics_unavailable')));
 
         const reportLabels = new Map((response.effects || []).filter(item => item.object_kind === 'report' && item.label)
           .map(item => [item.object_id, item.label]));
+        const purgeWarnings = new Set();
         for (const issue of response.issues || []) {
+          if (destructive && issue.code === 'purge_blocked' && issue.params?.reason) {
+            const reason = issue.params.reason;
+            if (!purgeWarnings.has(reason)) outcome.append(note(label(reason)));
+            purgeWarnings.add(reason);
+            continue;
+          }
           const target = issue.params?.report_id;
           const issueText = el('p', {text: label(issue.code,
             ...(issue.params?.in_use == null ? [] : [issue.params.in_use]))});
@@ -709,9 +860,26 @@
           outcome.append(details);
         }
         if (response.can_commit && response.preview_id && response.context_version) {
-          confirm = button(t(destructive ? 'confirm_purge' : 'confirm'), event => commit(event.currentTarget), true);
-          outcome.append(confirm);
-        } else outcome.append(note(t('blocked')));
+          confirm = destructive ? purgeConfirm : button(t(withdrawing ? 'withdraw_confirm' : 'confirm'),
+            event => commit(event.currentTarget), true);
+          if (withdrawing) {
+            confirm.classList.replace('b-inc', 'b-exc');
+            outcome.append(note(t('withdraw_preview_hint')), el('div', {class: 'withdraw-footer'}, back, confirm));
+          } else if (!destructive) outcome.append(confirm);
+        } else {
+          if ((!withdrawing && !destructive) || !response.issues?.length) outcome.append(note(t('blocked')));
+          if (withdrawing) {
+            const footer = el('div', {class: 'withdraw-footer'}, back);
+            if (response.issues?.some(issue => issue.code === 'scope_requires_split')) {
+              footer.append(button(t('sources'), () => {
+                initialFile = scope.file_ids ? {id: scope.file_ids[0]} : null;
+                browse();
+              }));
+            }
+            else if (outcome.querySelector('select')) footer.append(button(t('withdraw_recheck'), refreshPreview, true));
+            outcome.append(footer);
+          }
+        }
         resultHeading.focus();
       }
 
@@ -744,6 +912,7 @@
             feedback.textContent = t('retry_same');
           } else {
             resetOutcome();
+            if (destructive) acknowledgement.checked = false;
             showError(error);
           }
         } finally {
@@ -761,28 +930,41 @@
     }
 
     function history(latest) {
-      const same = startView();
+      const same = startView(session.historyButton);
       const list = el('div', {class: 'correction-history'});
       const detail = el('div', {class: 'correction-outcome'});
       let cursor;
       const more = button(t('more'), () => fetchPage(cursor));
       more.hidden = true;
-      body.append(el('h3', {text: t('history')}), detail, list, more);
+      const directReceipt = selectedFile && latest?.kind === 'withdraw';
+      if (directReceipt) {
+        nav.hidden = true;
+        heading.textContent = t(itemMode ? 'withdraw_selected' : 'withdraw');
+        body.append(detail);
+      } else body.append(el('h3', {text: t('history')}), detail, list, more);
 
       function showReceipt(receipt) {
         if (writeInProgress) return;
         const date = new Date(receipt.created_at);
         const title = el('h4', {text: label(receipt.kind) + ' · ' + label(receipt.status), tabindex: '-1'});
+        if (directReceipt) title.textContent = label(receipt.status);
         detail.replaceChildren(title);
         if (!Number.isNaN(date.getTime())) detail.append(note((typeof formatTaskDate==='function'?formatTaskDate(date,true):date.toLocaleString(RFLang.get()))));
-        if (receipt.operation_id) detail.append(note(receipt.operation_id));
+        if (receipt.operation_id && !directReceipt) detail.append(note(receipt.operation_id));
         const counts = Object.entries(receipt.counts || {});
-        detail.append(pairs(receipt.kind === 'split_report' ? counts.filter(([, value]) => value) : counts));
-        if (receipt.fields) {
+        if (receipt.kind === 'withdraw') {
+          const main = new Set(['files', 'occurrences', 'reports_archived', 'reports_retained', 'active_queue_removed']);
+          detail.append(pairs(counts.filter(([key]) => main.has(key))));
+          const other = counts.filter(([key]) => !main.has(key));
+          if (other.length || directReceipt) detail.append(el('details', {},
+            el('summary', {text: t('details', other.length)}), pairs(other),
+            directReceipt ? note(receipt.operation_id) : ''));
+        } else detail.append(pairs(receipt.kind === 'split_report' ? counts.filter(([, value]) => value) : counts));
+        if (receipt.fields && (!directReceipt || Object.values(receipt.fields).some(Boolean))) {
           detail.append(el('h4', {text: t('fields')}),
             pairs(Object.entries(receipt.fields).map(([key, value]) => ['fields_' + key, value])));
         }
-        if (receipt.fields?.needs_review) detail.append(button(t('field_review'), () => fieldReview()));
+        if (!directReceipt && receipt.fields?.needs_review) detail.append(button(t('field_review'), () => fieldReview()));
         if (receipt.field_changes?.length) {
           const changes = el('details', {}, el('summary', {text: t('details', receipt.field_changes.length)}));
           const value = entry => {
@@ -810,7 +992,7 @@
             }));
           }
         }
-        if (receipt.restore_available && allowed('preview_restore') && allowed('commit')) {
+        if (fromHistory && receipt.restore_available && allowed('preview_restore') && allowed('commit')) {
           actions.append(button(t('restore'), () => command('restore', {operation_id: receipt.operation_id},
             label(receipt.kind) + ' · ' + receipt.operation_id)));
         }
@@ -818,7 +1000,7 @@
         if (['withdraw', 'replace', 'split_report'].includes(receipt.kind)) {
           for (const conflict of receipt.restore_conflicts || []) detail.append(note(t('restore_unavailable_' + conflict.code)));
         }
-        if (['cleanup_failed', 'cleanup_pending'].includes(receipt.status) && allowed('retry_cleanup')) {
+        if (fromHistory && ['cleanup_failed', 'cleanup_pending'].includes(receipt.status) && allowed('retry_cleanup')) {
           actions.append(button(t('retry_cleanup'), async event => {
             if (writeInProgress) return;
             const control = event.currentTarget;
@@ -862,7 +1044,7 @@
         }
       }
       if (latest) showReceipt(latest);
-      fetchPage();
+      if (!directReceipt) fetchPage();
     }
 
     dialog.addEventListener('cancel', event => {

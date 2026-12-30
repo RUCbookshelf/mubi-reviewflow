@@ -172,7 +172,7 @@
     }
     message(recordStatus,T('正在加载…'));
     globalThis.RFWait?.(recordStatus, recordStatus.textContent, append);
-    const params=new URLSearchParams({file_id:entry.file.file_id,limit:'50'});
+    const params=new URLSearchParams({file_id:entry.file.file_id,limit:'50',current_only:'true'});
     if (append && recordCursor) params.set('cursor',recordCursor);
     try {
       const result=await api(taskApi()+'/import-batches/'+enc(entry.batchId)+'/occurrences?'+params);
@@ -202,7 +202,7 @@
     const ticket=++sourceRequest;
     const valid=()=>sameContext() && ticket===sourceRequest;
     const base=taskApi(), query=scrQ();
-    const offset=append?sourceOffset:0;
+    let offset=append?sourceOffset:0;
     if (offset==null) return;
     add.hidden=!canManage;
     retry.hidden=true;
@@ -210,11 +210,15 @@
     message(status,T('正在加载…'));
     globalThis.RFWait?.(status, status.textContent, true);
     try {
-      const response=await api(base+'/import-batches?limit=15&offset='+offset);
-      if (!valid()) return;
-      const incoming=(response.batches||[]).flatMap(batch=>(batch.files||[]).map(file=>({
-        file,batchId:batch.batch_id||batch.id,date:batch.created_at
-      })));
+      let response,incoming;
+      do {
+        response=await api(base+'/import-batches?limit=15&offset='+offset);
+        if (!valid()) return;
+        incoming=(response.batches||[]).flatMap(batch=>(batch.files||[])
+          .filter(file=>file.identified_occurrences!==0)
+          .map(file=>({file,batchId:batch.batch_id||batch.id,date:batch.created_at})));
+        offset=response.next_offset;
+      } while (!incoming.length && offset!=null);
       files=append?[...files,...incoming]:incoming;
       sourceOffset=response.next_offset;
       canManage=response.can_manage===true;
@@ -223,8 +227,13 @@
       message(status,files.length?'':t('empty'));
       const selection=files.find(file=>keyOf(file)===preferredKey);
       if (!loaded && files.length) openFile(files[0]);
-      else if (!uploading && !append && selection) openFile(selection);
-      else if (!uploading && !append) showUpload();
+      else if (!uploading && !append && files.length) openFile(selection||files[0]);
+      else if (!files.length) {
+        chosen=null;
+        preferredKey=null;
+        records.replaceChildren();
+        showUpload();
+      }
       loaded=true;
       drawSources();
     } catch (error) {

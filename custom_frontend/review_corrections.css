@@ -44,3 +44,71 @@
   .import-corrections-dialog { width: 100%; max-width: 100%; max-height: 100dvh; border-radius: 0; padding: 12px 12px max(12px, env(safe-area-inset-bottom)); }
   .correction-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.import-corrections-dialog .correction-nav[hidden],
+.import-corrections-dialog .correction-editor[hidden] { display: none; }
+.correction-nav:not(:empty) { margin-block: 10px 16px; }
+.correction-nav [aria-current] { border-color: var(--primary); color: var(--primary); font-weight: 700; }
+.correction-filters select, .correction-editor select { min-width: 0; max-width: 100%; }
+.import-corrections-dialog.is-withdrawing { width: min(620px, calc(100% - 24px)); padding: clamp(14px, 3vw, 24px); }
+.is-withdrawing .correction-heading h2 { margin: 0; font-size: 20px; }
+.is-withdrawing .withdraw-target { display: block; margin-block: 6px 18px; color: var(--muted); font-size: 14px; font-weight: 500; }
+.is-withdrawing .correction-content h3 { margin: 0; font-size: 17px; }
+.is-withdrawing .correction-content > .correction-editor { gap: 14px; margin: 0; }
+.is-withdrawing .withdraw-reasons { padding: 0; margin: 0; min-width: 0; border: 0; }
+.is-withdrawing .withdraw-reasons legend { padding: 0; color: var(--muted); font-size: 14px; margin-bottom: 8px; }
+.is-withdrawing .withdraw-reasons .withdraw-choice:enabled:hover { background: var(--primary-light); border-color: var(--primary); }
+.is-withdrawing .withdraw-reasons .withdraw-choice:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.is-withdrawing .withdraw-reasons .withdraw-choice { cursor: pointer; font: inherit; background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; align-items: center; gap: 12px; display: flex; justify-content: space-between; width: 100%; min-height: 46px; height: auto; text-align: start; padding: 10px 14px; font-size: 15px; line-height: 1.5; white-space: normal; }
+.is-withdrawing .withdraw-reasons .withdraw-choice::after { content: ''; flex: none; width: 7px; height: 7px; border-block-start: 1.5px solid; border-inline-end: 1.5px solid; transform: rotate(45deg); margin-inline-end: 3px; }
+.is-withdrawing .withdraw-reasons .withdraw-choice:dir(rtl)::after { transform: rotate(-45deg); }
+.is-withdrawing .withdraw-reasons .withdraw-choice + .withdraw-choice { margin-top: 8px; }
+.is-withdrawing .correction-editor > label { font-size: 14px; }
+.is-withdrawing .correction-editor > label textarea { width: 100%; min-height: 68px; }
+.is-withdrawing .correction-outcome h4 { border-block-start: 1px solid var(--border); padding-block-start: 12px; font-size: 15px; }
+.import-corrections-dialog .correction-outcome details > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; cursor: pointer; font-size: 14px; padding-block: 8px; list-style: none; }
+.import-corrections-dialog .correction-outcome details > summary::-webkit-details-marker { display: none; }
+.import-corrections-dialog .correction-outcome details > summary::after { content: ''; width: 14px; height: 14px; flex: none; background: linear-gradient(currentColor 0 0) center / 12px 1.5px no-repeat, linear-gradient(currentColor 0 0) center / 1.5px 12px no-repeat; }
+.import-corrections-dialog .correction-outcome details[open] > summary::after { background-size: 12px 1.5px, 0 0; }
+.is-withdrawing .correction-outcome details > .correction-list { max-height: min(30vh, 260px); overflow: auto; scrollbar-gutter: stable; }
+.is-withdrawing .correction-outcome:not(:empty) { border: 0; padding: 0; margin: 0; }
+.is-withdrawing .correction-facts { margin-block: 14px; gap: 6px; font-variant-numeric: tabular-nums; }
+.is-withdrawing .correction-facts dd { text-align: end; font-weight: 600; }
+.is-withdrawing .correction-content .hint { margin-block: 8px; font-size: 14px; line-height: 1.6; }
+.is-withdrawing .withdraw-footer { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; position: sticky; bottom: 0; background: var(--surface); padding-block: 12px 8px; border-top: 1px solid var(--border); }
+.is-withdrawing .correction-outcome .withdraw-footer { margin-top: 14px; }
+.import-corrections-dialog.is-withdrawing { scroll-padding-block-end: 80px; }
+.is-withdrawing .correction-outcome > .correction-list li { font-size: 14px; padding-block: 5px; line-height: 1.5; }
+
+.correction-items {
+  max-height: min(60dvh, 610px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.correction-items li label { padding-inline: 6px; cursor: pointer; line-height: 1.5; }
+.correction-items label > span { min-width: 0; }
+.correction-items input { margin-block-start: 4px; flex: none; }
+.correction-items strong { font-size: 15px; }
+.correction-items li:focus-within, .correction-items li:has(:checked) { background: var(--bg); }
+.correction-actions .hint { margin: 0; margin-inline-end: auto; }
+.import-corrections-dialog .correction-actions button.correction-delete:not(:disabled) { color: var(--danger); }
+.import-corrections-dialog .correction-check { line-height: 1.5; font-weight: 400; }
+.import-corrections-dialog .correction-check input { margin-block-start: 5px; }
+.import-corrections-dialog .correction-content > .b-exc { margin-block-start: 10px; }
+
+.correction-metadata:not([hidden]) {
+  display: grid;
+  grid-template-columns: fit-content(28%) minmax(0, 1fr);
+  gap: 6px 16px;
+  margin-block: 10px;
+  padding-block: 12px;
+  border-block: 1px solid var(--border);
+  font-size: 14px;
+  line-height: 1.6;
+  max-height: 36dvh;
+  overflow: auto;
+}
+.correction-metadata dt { color: var(--muted); }
+.correction-metadata dd { margin: 0; white-space: pre-wrap; }
+.correction-content:has(.correction-metadata:not([hidden])) .correction-items { max-height: 26dvh; }
