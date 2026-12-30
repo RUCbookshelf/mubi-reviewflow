@@ -180,8 +180,8 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/legacy_tags.py", 62),
     ("coscreen/legacy_tags.py", 81),
     ("coscreen/screening_arbitration.py", 185),
-    ("custom_backend/main.py", 6059),
-    ("custom_backend/main.py", 11388),
+    ("custom_backend/main.py", 6060),
+    ("custom_backend/main.py", 11392),
     ("custom_backend/workspace_worklist.py", 77),
     # IRL: fixed query prefixes and bound keys; only placeholder counts vary.
     ("coscreen/included_reports.py", 62),
@@ -259,7 +259,7 @@ EXPECTED_WHITELIST_KEYS = frozenset({
     ("coscreen/team_vote_ledger.py", 505),
     ("coscreen/team_vote_ledger.py", 727),
     # custom_backend/main.py（IN 分块占位符）
-    ("custom_backend/main.py", 2774),  # 参数绑定的成员查询
+    ("custom_backend/main.py", 2775),  # 参数绑定的成员查询
     # custom_backend/team_keyed_domain.py（固定 required_schema + IN 占位符）
     ("custom_backend/team_keyed_domain.py", 60),
     ("custom_backend/team_keyed_domain.py", 77),
