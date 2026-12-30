@@ -152,7 +152,8 @@
 
   let workTicket = 0, searchTimer, workResult, workScope, opener;
   function relabelWorklist() {
-    title.textContent = trigger.textContent = label('fulltext_retrieval');
+    title.textContent = trigger.title = label('fulltext_retrieval');
+    trigger.textContent = document.documentElement.lang.startsWith('zh') ? '全文待办' : trigger.title;
     close.textContent = label('close');
     workRefresh.textContent = label('refresh');
     prev.textContent = label('previous');

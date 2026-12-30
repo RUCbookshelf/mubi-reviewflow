@@ -77,7 +77,7 @@
       return controls[name] = {area,caption,fold,strong,optional,title,placeholder};
     }
     const evidence = buildField('evidence','desk.evidence','desk.excerpt');
-    const quote = el('button',{type:'button',class:'btn arb-quote'});
+    const quote = el('button',{type:'button',class:'btn arb-quote','aria-keyshortcuts':'Q'});
     quote.addEventListener('pointerdown',event=>event.preventDefault());
     quote.addEventListener('click',()=>{
       if (!matches(entry?.ctx,identity(view)) || !entry?.data) return;

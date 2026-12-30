@@ -45,6 +45,70 @@
 .pr-task-metrics{margin-top:12px;padding-top:12px;border-top:1px solid var(--border)}
 .pr-task-metrics .input{max-width:100%}
 
+#appMain #rfDecisionSound {order:2;position:relative;display:block;box-sizing:border-box;flex:0 0 auto;width:34px;height:34px;min-height:0;padding:0}
+#pdfEmpty[data-state=complete] {background:var(--surface);color:var(--ink)}
+#pdfEmpty[data-state=complete] .rf-file-symbol,
+#appMain .rf-fulltext-reading:has(#pdfEmpty[data-state=complete]) :is(.ft-decide,#ftSide) {display:none!important}
+#appMain .rf-screening-desk .rf-fulltext-reading:has(#pdfEmpty[data-state=complete]) {grid-template-columns:minmax(0,1fr)}
+#pdfEmpty[data-state=complete] #pdfEmptyText {gap:16px}
+#pdfEmpty[data-state=complete] :is(h3,.row) {margin:0;justify-content:center}
+#rfSoundPanel:not([hidden]) {
+  position:fixed;z-index:10010;display:flex;align-items:center;gap:10px;
+  box-sizing:border-box;width:min(214px,calc(100vw - 16px));padding:9px 13px;
+  border:1px solid var(--border);border-radius:10px;background:var(--surface);
+  color:var(--ink);box-shadow:0 5px 18px #0002
+}
+#rfSoundPanel output {min-width:4ch;text-align:end;font-size:14px;font-variant-numeric:tabular-nums}
+#rfSoundLevel {flex:1;min-width:0;height:28px;margin:0;padding:0;accent-color:var(--primary);cursor:pointer}
+#rfSoundLevel:focus-visible {outline:2px solid currentColor;outline-offset:2px;border-radius:4px}
+#appMain #rfDecisionSound svg {position:absolute;inset:0;margin:auto;width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#appMain .top>#rfDecisionSound {margin-inline-start:auto}
+@media(min-width:1050px){
+  #appMain .top:has(.wf-screen-scope,>#rfDecisionSound) .rf-breadcrumb {flex-basis:175px}
+}
+@media(max-width:760px){
+  body.rf-mobile-app-preview #appMain>.top:has(>#rfDecisionSound) {grid-template-columns:minmax(0,1fr) 50px auto!important}
+  body.rf-mobile-app-preview #appMain>.top>#rfDecisionSound {grid-column:2;grid-row:1/3;margin:0}
+  body.rf-mobile-app-preview #appMain>.top:has(>#rfDecisionSound) #rfmaAppTools {grid-column:3}
+}
+#appMain .top>#rfDecisionSound+.rf-context-button {margin-inline-start:0}
+@media(max-width:760px){#appMain #rfDecisionSound{width:44px;height:44px}}
+body > .wf-confetti {position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:10021}
+.wf-confetti i {position:absolute;top:0;width:7px;height:12px;border-radius:1px;opacity:0}
+.wf-confetti i:nth-child(3n) {width:6px;height:7px;border-radius:50%}
+@media(prefers-reduced-motion:reduce){.wf-confetti{display:none}}
+.wf-decision-receipt {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.rf-action-pulse {
+  position:fixed;inset:0;display:grid;place-items:center;pointer-events:none;
+  z-index:10020;
+}
+.rf-action-pulse > .rf-decision-mark {
+  position:relative;display:grid;padding:0;place-items:center;width:clamp(88px,11vmin,118px);aspect-ratio:1;
+  border-radius:50%;background:var(--surface);box-shadow:0 4px 24px #0002;
+  animation:rf-mark-pulse 540ms ease-out both;
+}
+.rf-action-pulse .rf-decision-mark::before {width:72%;height:72%}
+.rf-action-pulse i {
+  position:absolute;width:5px;height:10px;border-radius:5px;background:currentColor;
+  animation:rf-mark-spark 430ms cubic-bezier(.18,.72,.28,1) both;
+}
+.rf-action-pulse i:nth-child(even) {height:5px;animation-duration:490ms}
+@keyframes rf-mark-spark {
+  from {opacity:0;transform:rotate(var(--angle)) translateY(-32px)}
+  15% {opacity:.8}
+  to {opacity:0;transform:rotate(var(--angle)) translateY(var(--reach)) scale(.55)}
+}
+@keyframes rf-mark-pulse {
+  0% {opacity:0;transform:scale(.8)}
+  22% {opacity:1;transform:scale(1.05)}
+  38%,62% {opacity:1;transform:scale(1)}
+  100% {opacity:0;transform:scale(.98)}
+}
+@media (prefers-reduced-motion:reduce) {
+  .rf-action-pulse > .rf-decision-mark {animation:none}
+  .rf-action-pulse i {display:none}
+}
+
 .wf-screen-scope{display:flex;align-items:center;gap:7px;min-width:0}
 .wf-screen-scope .input{width:auto;min-width:0}
 #appMain .wf-screen-scope>.wf-queue-refresh{position:relative;display:block;box-sizing:border-box;flex:0 0 auto;width:34px;height:34px;min-height:0;padding:0}

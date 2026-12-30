@@ -22,29 +22,93 @@
 /* The existing scope controls also serve narrow screens. Keep their fallback during loads and on errors. */
 #appMain .rf-screening-desk:has(.sd-counted) .wf-scope-progress,
 #appMain:has(.rf-screening-desk[data-p=fulltext].on .sd-counted) .top .wf-screen-scope[data-stage=fulltext] .wf-scope-progress {display:none}
-#appMain .rf-screening-desk .sd-track {display:grid;gap:1px;margin:10px 0 13px;overflow:hidden;border-radius:6px}
-#appMain .rf-screening-desk .sd-summary .sd-own {--sd-fill:#13796e}
-#appMain .rf-screening-desk .sd-summary .sd-team {--sd-fill:#3976c0}
-[data-theme=dark] #appMain .rf-screening-desk .sd-summary .sd-own {--sd-fill:#56c4ae}
-[data-theme=dark] #appMain .rf-screening-desk .sd-summary .sd-team {--sd-fill:#82b3ff}
-#appMain .rf-screening-desk .sd-track progress {
-  appearance:none;display:block;border:0;border-radius:0;width:100%;height:6px;margin:0;
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-track {display:grid;gap:1px;position:relative;margin:7px 0 10px;overflow:hidden;border-radius:6px}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) {--sd-personal:#13796e;--sd-group:#3976c0;--sd-deferred:#c28a2c}
+[data-theme=dark] #appMain :is(.rf-screening-desk,#rf-arbitration-reader) {--sd-personal:#56c4ae;--sd-group:#82b3ff;--sd-deferred:#e8b660}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-summary .sd-own {--sd-fill:var(--sd-personal)}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-summary .sd-team {--sd-fill:var(--sd-group)}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-track progress {
+  --sd-fill:var(--sd-personal);appearance:none;display:block;border:0;border-radius:0;width:100%;height:6px;margin:0;
   background:var(--primary-light);overflow:hidden;
 }
-#appMain .rf-screening-desk .sd-paired .sd-track progress {height:5px}
-#appMain .rf-screening-desk .sd-track progress::-webkit-progress-bar {background:var(--primary-light)}
-#appMain .rf-screening-desk .sd-track progress::-webkit-progress-value {background:var(--sd-fill)}
-#appMain .rf-screening-desk .sd-track progress::-moz-progress-bar {background:var(--sd-fill)}
-#appMain .rf-screening-desk .sd-paired .arb-stats strong {
-  display:inline-flex;align-items:center;gap:7px;font-size:17px;font-variant-numeric:tabular-nums;
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-paired .sd-track progress {height:5px}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-track progress::-webkit-progress-bar {background:var(--primary-light)}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-track progress::-webkit-progress-value {background:var(--sd-fill)}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-track progress::-moz-progress-bar {background:var(--sd-fill)}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-paired .arb-stats strong {
+  display:inline-flex;align-items:center;font-variant-numeric:tabular-nums;
 }
-#appMain .rf-screening-desk .sd-paired .arb-stats strong::before {
-  content:"";width:10px;height:10px;background:var(--sd-fill);border-radius:50%;flex:none;
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-paired .arb-stats strong::before {
+  content:"";width:8px;height:8px;background:var(--sd-fill);border-radius:50%;flex:none;
 }
-#appMain .rf-screening-desk .arb-jump :is(.input,.btn) {min-height:var(--rf-action-height,35px);padding:4px 9px;background:var(--surface);border:1px solid var(--arb-input);border-radius:7px;font-size:13px}
-/* Let the native number control reserve the digits in max as well as its stepper. */
-#appMain .rf-screening-desk .arb-jump input {flex:none;width:auto;min-width:65px;max-width:calc(10ch + 3em)}
-#appMain .rf-screening-desk .arb-jump label {font-size:13px;color:var(--dim)}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .arb-jump :is(.input,.btn) {min-height:var(--rf-action-height,35px);padding:4px 9px;background:var(--surface);border:1px solid var(--arb-input);border-radius:7px;font-size:13px}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .arb-jump label {font-size:13px;color:var(--dim)}
+/* The list and the compact control share one summary and jump field. */
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-summary {padding:10px 10px 0}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .arb-summary {min-height:0}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .arb-stats {
+  gap:4px 9px;line-height:1.5;font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere
+}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .arb-stats strong {font-size:14px;gap:5px}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .arb-jump {gap:6px}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .arb-jump input[type=number] {
+  flex:1 0 9ch;min-width:9ch;max-width:none;width:0;font-variant-numeric:tabular-nums
+}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .arb-jump :is(label,button) {max-width:100%;overflow-wrap:anywhere}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-font {
+  position:relative;display:inline-flex;align-items:center;gap:5px;min-height:35px;padding:4px 8px;
+  font:600 13px/1.3 var(--font-body);white-space:nowrap;background:var(--surface);
+  color:var(--ink);border:1px solid var(--arb-input);border-radius:7px
+}
+#appMain .sd-font::before,#appMain .sd-font::after {
+  content:'';width:15px;height:15px;background:currentColor;mask:var(--icon-caret) center/contain no-repeat
+}
+#appMain .sd-font::before {
+  mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linejoin='round'%3E%3Cpath d='M6 12V4h7a4 4 0 0 1 0 8H6v8h8a4 4 0 0 0 0-8h-1'/%3E%3C/svg%3E")
+}
+#appMain .sd-font:hover {background:var(--primary-light)}
+#appMain .sd-font:focus-within {outline:2px solid var(--primary);outline-offset:2px}
+#appMain .sd-font > select.input {
+  position:absolute;inset:0;width:100%;height:100%;min-width:0;min-height:0;opacity:0;margin:0;cursor:pointer
+}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-compact-progress {position:relative;flex:none}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-compact-progress>summary {
+  display:grid;grid-template-columns:1fr;align-items:center;row-gap:1px;
+  min-height:35px;padding:4px 9px;list-style:none;cursor:pointer;
+  background:var(--surface);border:1px solid var(--arb-input);border-radius:7px;
+  color:var(--ink);font:550 12px/1.3 var(--font-body);font-variant-numeric:tabular-nums
+}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-compact-progress:is([open],:hover)>summary {background:var(--primary-light)}
+#appMain .sd-compact-progress>summary:focus-visible {outline:2px solid var(--primary);outline-offset:2px}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-compact-progress>.sd-summary {
+  position:absolute;z-index:30;inset-inline-start:0;top:calc(100% + 5px);width:300px;
+  padding:13px;background:var(--surface);border:1px solid var(--border);
+  border-radius:10px;box-shadow:0 4px 16px #1029201c
+}
+#appMain .sd-compact-progress :is(.sd-mini-track,.sd-mini-team) {
+  grid-column:1;position:relative;overflow:hidden;background:var(--primary-light);height:4px;border-radius:3px
+}
+#appMain .sd-compact-progress:not(.has-queue) .sd-mini-track {display:none}
+#appMain .sd-compact-progress .sd-mini-track::before,
+#appMain .sd-compact-progress .sd-mini-team::before {
+  content:"";display:block;width:var(--sd-done);height:100%;background:var(--sd-personal)
+}
+#appMain .sd-compact-progress .sd-mini-team::before {width:var(--sd-team-done);background:var(--sd-group)}
+/* The amber segment belongs only to the personal (first) band. */
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-track::after,
+#appMain .sd-compact-progress .sd-mini-track::after {
+  content:"";position:absolute;inset-inline-start:var(--sd-done);top:0;width:var(--sd-skip);
+  height:100%;background:var(--sd-deferred);pointer-events:none
+}
+#appMain :is(.rf-screening-desk,#rf-arbitration-reader) .sd-paired .sd-track::after {height:5px}
+#appMain .sd-compact-progress[hidden],#appMain .sd-compact-progress [hidden] {display:none!important}
+#appMain #rf-arbitration-reader .arb-navigation .arb-tools {margin-inline-start:auto;gap:8px}
+#appMain #rf-arbitration-reader .arb-navigation {justify-content:flex-start}
+#appMain #rf-arbitration-reader .sd-summary .sd-track progress {margin:0}
+#appMain #rf-arbitration-reader .sd-summary .arb-jump .input {width:0}
+#appMain #rf-arbitration-reader .sd-summary .arb-jump .btn {font-weight:550;color:var(--ink)}
+#appMain #rf-arbitration-reader .sd-summary .arb-jump {margin-bottom:8px}
+#appMain #rf-arbitration-reader .arb-toolbar>.sd-summary {padding:0 0 10px}
 #appMain .rf-screening-desk .sd-command {flex:none;margin:0 0 13px;justify-content:start;gap:8px}
 #appMain .rf-screening-desk .sd-command :is(.rfl-screen-commandbar,.rf-document-toolbar) {
   flex:1 1 auto;min-width:0;display:flex;justify-content:flex-end;align-items:center;gap:6px;
@@ -112,7 +176,7 @@ body:not(.rf-screen-focus) #appMain .rf-screening-desk .rf-reading-workspace:has
   position:relative;inset:auto;width:auto;max-height:none;flex:0 0 var(--sd-rail);margin-inline-start:var(--sd-gap);
   border-radius:13px;background:var(--arb-panel);font-size:14px;box-shadow:none;
 }
-.rf-screening-desk .rf-reading-conditions > header {padding:12px 15px;font-size:16px;background:var(--arb-panel)}
+.rf-screening-desk .rf-reading-conditions > header {padding:12px 15px;font-size:17px;background:var(--arb-panel)}
 .rf-screening-desk .rf-reading-conditions .rf-reading-result {margin-inline-end:auto;font-size:13px;color:var(--dim)}
 .rf-screening-desk .rf-reading-query {border:0;margin:0;background:transparent}
 .rf-screening-desk .rf-reading-query:not(:has(.rf-reading-expression>*)):has(.rf-reading-clear-filters[hidden]) {display:none}
@@ -147,8 +211,6 @@ body:not(.rf-screen-focus) #appMain .rf-screening-desk .rf-reading-workspace:has
 #appMain .rf-screening-desk #scrCard > .sd-corners {
   position:relative;inset:auto;width:calc(100% - var(--sd-reserve));align-self:flex-start;flex:none;
 }
-#appMain .rf-screening-desk:has(:is(#scrScreeningNotice,#ftScreeningNotice):not([hidden])) .sd-saved,
-#appMain .rf-screening-desk :is(.sd-inspector,.ft-decide):has([data-sd-key]):not(:has([data-sd-key]:enabled)) .sd-saved {display:none}
 #appMain .rf-screening-desk .sd-corners .rf-corner {
   display:block;pointer-events:auto;min-width:0;max-width:none;min-height:0;max-height:none;
   width:52px;height:52px;padding:0;margin:0;border:0;
@@ -219,8 +281,7 @@ body:not(.rf-screen-focus) #appMain .rf-screening-desk .rf-reading-workspace:has
 #appMain .rf-screening-desk :is(.sd-inspector,.ft-decide)>* {flex:none}
 .rf-screening-desk .sd-heading {order:-3;padding:15px 16px 0}
 #appMain .rf-screening-desk .sd-heading h3 {font:600 17px/1.55 var(--font-body);margin:0;color:var(--ink)}
-.rf-screening-desk .sd-state {background:var(--arb-muted);font-size:13px;border-radius:6px;padding:3px 8px;color:var(--dim)}
-.rf-screening-desk .sd-state::before {content:"";display:inline-block;background:currentColor;width:6px;height:6px;border-radius:50%;margin-inline-end:6px}
+.rf-screening-desk .sd-state {display:inline-flex;align-items:center;min-height:25px;font-size:13px;color:var(--dim)}
 #appMain .rf-screening-desk .rf-screening-decisions {
   order:-2;display:grid;grid-template-columns:1fr 1.23fr 1fr;align-items:center;
   gap:9px 6px;padding:13px 14px 14px;margin:0!important;background:var(--arb-panel);
@@ -243,41 +304,29 @@ body:not(.rf-screen-focus) #appMain .rf-screening-desk .rf-reading-workspace:has
 :root[data-theme=dark] #appMain .rf-screening-desk .rf-screening-decisions .b-exc {color:#ffc2ab;background:#402a26;border-color:#754b3c}
 :root[data-theme=dark] #appMain .rf-screening-desk :is(.sd-locate,.rf-reading-panel-title,.rf-reader-pagination span,.rf-reading-panel summary) {color:var(--ink)}
 #appMain .rf-screening-desk .rf-screening-decisions .btn:enabled:hover {border-color:currentColor;filter:brightness(.96)}
-#appMain .rf-screening-desk .rf-screening-decisions select {grid-column:1/3;max-width:none;padding:6px 5px;font-size:13px}
+#appMain .rf-screening-desk .rf-screening-decisions select {grid-column:1/-1;max-width:none;padding:6px 5px;font-size:13px}
 #appMain .rf-screening-desk .rf-screening-decisions .rfl-inline-reason-search {grid-column:1/-1;grid-row:3}
 #appMain .rf-screening-desk .rf-screening-decisions .scr-reason-filter {font-size:13px;min-height:36px;padding-inline-start:29px}
-#appMain .rf-screening-desk .rfl-reason-find summary {
-  justify-content:center;min-height:36px;padding:4px;font-size:12px;
-  /* Leave room for the shared disclosure chevron in the narrow third column. */
-  padding-inline-end:19px!important;
-  white-space:normal;overflow-wrap:anywhere;text-align:center;
-}
-#appMain .rf-screening-desk .rfl-reason-find > summary::after {width:15px;height:15px}
-/* Keep the disclosure beside the select and let the search expand below both. */
-#appMain .rf-screening-desk .ft-decide #ftReason {grid-column:1/-1}
-#appMain .rf-screening-desk .ft-decide .rfl-reason-find {grid-column:1/-1}
-#appMain .rf-screening-desk .ft-decide .rfl-reason-find > .rfl-group-body {
-  position:static;width:100%;max-width:100%;min-width:0;box-sizing:border-box;
-  margin-top:9px;padding:0;gap:5px;border:0;border-radius:0;background:none;box-shadow:none;
-}
-#appMain .rf-screening-desk .rfl-reason-find .scr-reason-filter {padding-inline:9px}
-#appMain .rf-screening-desk .rfl-reason-find .rfl-reason-hint {min-width:0;overflow-wrap:anywhere}
-@supports (grid-template-columns:subgrid) and selector(details::details-content) {
-  #appMain .rf-screening-desk .ft-decide #ftReason {
-    grid-column:1/3;grid-row:2;align-self:start;z-index:1;
-  }
-  #appMain .rf-screening-desk .ft-decide .rfl-reason-find {
-    display:grid;grid-row:2;grid-template-columns:subgrid;
-  }
-  #appMain .rf-screening-desk .ft-decide .rfl-reason-find > summary {grid-column:3}
-  #appMain .rf-screening-desk .ft-decide .rfl-reason-find::details-content {grid-column:1/-1;min-width:0}
-}
 #appMain .rf-screening-desk .rf-screening-decisions .wf-custom-reason-row:has(input[hidden]) {display:none}
 #appMain .rf-screening-desk .rf-screening-decisions > [data-wf-save-reason-action] {grid-column:1/-1;white-space:normal}
 #appMain .rf-screening-desk .rf-screening-decisions .wf-custom-reason-row {grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
 #appMain .rf-screening-desk .wf-custom-reason-row input {min-width:0;max-width:none!important;flex:1 1 130px}
 #appMain .rf-screening-desk .rf-note-trigger {display:none!important}
-#appMain .rf-screening-desk .sd-inspector .rf-screening-decisions select {grid-column:1/-1}
+/* The shortcut sits inside the field without intercepting clicks on the native picker. */
+#appMain .rf-screening-desk .rf-screening-decisions :is(#excReason,#ftReason),
+#rf-arbitration-card .arb-reason-picker select#rf-arbitration-reason {
+  grid-row:2;padding-inline-end:76px;text-overflow:ellipsis
+}
+#rf-arbitration-card .arb-reason-picker {display:grid;min-width:0}
+#rf-arbitration-card .arb-reason-picker select {grid-column:1/-1}
+#appMain .rf-screening-desk .rf-screening-decisions:has(> :is(#excReason,#ftReason))::after,
+#rf-arbitration-card .arb-reason-picker::after {
+  content:'(Shift + ↑↓)';grid-area:2/1/3/-1;align-self:start;justify-self:end;
+  z-index:2;pointer-events:none;margin-inline:20px;color:var(--dim);
+  font:400 12px/36px var(--font-body);direction:ltr;white-space:nowrap
+}
+#rf-arbitration-card .arb-reason-picker::after {align-self:center;line-height:1.4}
+:root[dir=rtl] .arb-evidence textarea:placeholder-shown {direction:rtl}
 #appMain .rf-screening-desk .sd-personal {padding-inline:14px;order:2;min-width:0}
 #appMain .rf-screening-desk .sd-personal .arb-section {border-top:1px solid var(--arb-rule);padding:14px 0 16px}
 #appMain .rf-screening-desk .sd-personal .arb-caption {gap:6px}
@@ -285,7 +334,6 @@ body:not(.rf-screen-focus) #appMain .rf-screening-desk .rf-reading-workspace:has
 #appMain .rf-screening-desk .sd-personal .arb-quote {margin-inline-start:auto}
 #appMain .rf-screening-desk .sd-personal-status {display:flex;gap:6px;align-items:center;color:var(--dim);font-size:12px;padding-bottom:10px}
 #appMain .rf-screening-desk .sd-personal-status.is-error {color:var(--danger)}
-#appMain .rf-screening-desk .sd-saved {order:3}
 #appMain .rf-screening-desk .rf-tags {padding:15px 14px;margin:0;border:0;border-radius:0;overflow:visible;max-height:none;background:none}
 #appMain .rf-screening-desk .rf-tags-head {display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px}
 #appMain .rf-screening-desk .rf-tags-head strong {font-size:15px;color:var(--ink);margin-inline-end:auto}
@@ -306,7 +354,6 @@ body:not(.rf-screen-focus) #appMain .rf-screening-desk .rf-reading-workspace:has
 #appMain .rf-screening-desk .rf-tags-group {display:block;margin-top:13px}
 #appMain .rf-screening-desk .rf-tags-option {min-width:0;white-space:normal}
 #appMain .rf-screening-desk .rf-tags-group-name {font-size:14px;max-width:100%;white-space:normal}
-#appMain .rf-screening-desk .sd-saved {margin-top:auto;border-top:1px solid var(--arb-rule);padding:12px 15px;color:var(--dim);font-size:13px}
 #appMain .rf-screening-desk .scr-reason-error {order:-1;padding-inline:15px}
 #appMain .rf-screening-desk .scr-reason-carry {order:-1;padding-inline:15px}
 #appMain .rf-screening-desk .rf-reading-record-title {font-size:14px}
@@ -317,6 +364,19 @@ body.rf-screen-focus.fp-screen #appMain .rf-screening-desk .sd-command {display:
   #appMain .rf-screening-desk .sd-command :is(.rfl-group>summary,.btn,.rf-stop-summary) {font-size:12px;padding-inline:6px;gap:3px}
   #appMain .rf-screening-desk .sd-command .rfl-toolbar-icon {display:none}
   #appMain .rf-screening-desk .rf-reading-workspace {--sd-rail:300px;--sd-gap:10px}
+}
+@media (max-width:1350px) {
+  #appMain .rf-screening-desk .sd-command,
+  #appMain .rf-screening-desk .sd-command :is(.rf-reader-pagination,.rfl-screen-commandbar,.rf-document-toolbar) {gap:5px}
+  #appMain .rf-screening-desk .sd-command :is(.rfl-group>summary,.btn,.rf-stop-summary,.sd-font) {
+    font-size:12px;padding-inline:6px;gap:4px
+  }
+  #appMain .rf-screening-desk .sd-command details>summary {padding-inline-end:22px!important}
+}
+@media (max-width:1110px) {
+  #appMain .rf-screening-desk .sd-command :is(.rf-reader-pagination,.rfl-screen-commandbar,.rf-document-toolbar) {gap:4px}
+  #appMain .rf-screening-desk .sd-command :is(.rfl-group>summary,.btn,.rf-stop-summary,.sd-font) {padding-inline:5px;gap:3px}
+  #appMain .rf-screening-desk .sd-command details>summary {padding-inline-end:20px!important}
 }
 @media (max-height:800px) {
   #appMain .rf-screening-desk .sd-command {margin-bottom:7px}

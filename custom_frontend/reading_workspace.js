@@ -210,6 +210,12 @@
     return record;
   }
 
+  function decisionMark(state, text) {
+    if (!['pending','include','exclude'].includes(state)) return document.createTextNode(text);
+    return el('span',{class:'rf-decision-mark','data-result':state,title:text},
+      el('span',{class:'rf-decision-name',text}));
+  }
+
   function drawList(view, followSelection = false) {
     /* A page whose states mean something else names them (the conflict page's
        own four words); every other page keeps the shared screening words. */
@@ -302,9 +308,11 @@
       item.dataset.status = state;
       if (key === active) item.setAttribute('aria-current', 'true');
       item.append(el('span',{class:'rf-reading-record-title',text:titleOf(article),'data-rf-verbatim':''}));
-      const meta = [article.year,T(labels[state] ?? state),
-        article.writable === false ? T('workspace.read_only') : ''].filter(Boolean).join(' · ');
-      item.append(el('small',{class:'rf-reading-record-meta',text:meta}));
+      const meta = el('small',{class:'rf-reading-record-meta'});
+      if (article.year) meta.append(article.year + ' · ');
+      meta.append(decisionMark(state,T(labels[state] ?? state)));
+      if (article.writable === false) meta.append(' · ' + T('workspace.read_only'));
+      item.append(meta);
       window.RFArticleTags?.rowTags(item,article,view.stage);
       return el('li', {}, item);
     });
@@ -429,6 +437,7 @@
     labelToggle(view);
     if (!open && view.panel.contains(document.activeElement)) view.toggle.focus({preventScroll:true});
     view.panel.inert = !open;
+    view.progressDock?.sync();
     if (open) {
       view.dock.hidden = false;
       drawList(view, true);
@@ -799,6 +808,82 @@
     dialog.showModal();
   }
 
+  // One live position field per queue. The compact disclosure only mirrors its counts.
+  function makeProgressDock(view) {
+    const count = el('span');
+    const mine = el('span',{class:'sd-mini-track','aria-hidden':'true'});
+    const team = el('span',{class:'sd-mini-team','aria-hidden':'true',hidden:''});
+    const trigger = el('summary',{},count,mine,team);
+    const compact = el('details',{class:'sd-compact-progress'},trigger);
+    let panel, jump, fallback;
+    function close() {
+      if (!compact.open) return;
+      compact.open = false;
+      trigger.focus({preventScroll:true});
+    }
+    compact.addEventListener('toggle', () => {
+      if (compact.open && jump && !jump.disabled) {
+        jump.focus({preventScroll:true});
+        jump.select();
+      }
+    });
+    compact.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && compact.open) {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }
+    });
+    document.addEventListener('pointerdown',event=>{
+      if (compact.open && !compact.contains(event.target)) compact.open = false;
+    });
+    compact.addEventListener('focusout',event=>{
+      if (event.relatedTarget && !compact.contains(event.relatedTarget)) compact.open = false;
+    });
+    function sync() {
+      if (!panel) return;
+      compact.hidden = !wide.matches || view.open;
+      if (!compact.hidden) {
+        if (panel.parentNode !== compact) compact.append(panel);
+        return;
+      }
+      compact.open = false;
+      if (!wide.matches && fallback) fallback.prepend(panel);
+      else if (panel.parentNode !== view.panel) view.panel.querySelector('header').after(panel);
+    }
+    function detach() {
+      compact.open = false;
+      compact.remove();
+      panel?.remove();
+      panel = jump = fallback = null;
+    }
+    function attach(root, nav, mobile) {
+      panel = root;
+      jump = root.querySelector('input');
+      fallback = mobile;
+      nav.append(compact);
+      sync();
+    }
+    function update(done,total,deferred,group) {
+      if (!panel) return;
+      const stats = panel.querySelector('.arb-stats');
+      const label = stats.querySelector('strong').textContent;
+      if (count.textContent !== label) count.textContent = label;
+      const hint = [...stats.children,panel.querySelector('.arb-jump button')]
+        .filter(n=>n && !n.hidden && n.textContent).map(n=>n.textContent).join(' · ');
+      trigger.title = hint;
+      trigger.setAttribute('aria-label',hint);
+      team.hidden = !group;
+      if (group) compact.style.setProperty('--sd-team-done',100 * group.completed / (group.total || 1) + '%');
+      compact.classList.toggle('has-queue',total > 0);
+      for (const bar of [panel,compact]) {
+        bar.style.setProperty('--sd-done',100 * done / (total || 1) + '%');
+        bar.style.setProperty('--sd-skip',100 * deferred / (total || 1) + '%');
+      }
+    }
+    return {attach,detach,update,sync,close};
+  }
+
   function mount(source, toggleId) {
     const {stage} = source;
     const page = document.querySelector('section[data-p="' + stage + '"]');
@@ -890,7 +975,7 @@
       reveal:()=>{if (stage !== 'arbitration' || wide.matches) setOpen(view,true);},
       showList:()=>{
         setOpen(view,true);
-        view.panel.querySelector('input')?.focus({preventScroll:true});
+        view.search.focus({preventScroll:true});
       },
       // Closing with no active filters switches back to the local queue.
       // A pending facet request will be ignored and cannot repaint this list.
@@ -906,6 +991,7 @@
     view.note.append(icon('M5 3h11l3 3v15H5zM16 3v4h3M8 11h8m-8 4h5'),view.noteLabel);
     if (stage==='fulltext') page.querySelector('.ft-decide>.row').append(view.note);
     views.set(stage, view);
+    view.progressDock = makeProgressDock(view);
     relabel(view);
     setOpen(view, wide.matches && stage !== 'arbitration');
   }
@@ -997,7 +1083,34 @@
 
   /* The views on screen: those whose page is showing. */
   const shownViews = () => [...views.values()].filter(view => view.source.showing());
-  window.RFReadingWorkspace={sync, mount,
+  // Reuse the active reader's quote action, including its scope and length checks.
+  document.addEventListener('keydown', event => {
+    if (event.key?.toLowerCase() !== 'q' || event.defaultPrevented || event.repeat ||
+        event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing ||
+        event.keyCode === 229 || event.target.isContentEditable ||
+        event.target.closest?.('input,textarea,select,[role="textbox"],dialog') ||
+        window.RFModalActive?.() || document.querySelector('dialog[open]')) return;
+    const selection = window.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed || !selection.toString().trim()) return;
+    const range = selection.getRangeAt(0);
+    const start = range.startContainer;
+    const source = (start.nodeType === 1 ? start : start.parentElement)?.closest(
+      '.sd-paper .absbox,#pdfWrap:not([hidden]) #pdfViewerEl,#rf-arbitration-abstract,.rf-arbitration-pdf .pdfViewer');
+    if (!source?.getClientRects().length || !source.contains(range.endContainer)) return;
+    const active = source.closest('section.page.on');
+    const action = active?.querySelector('.arb-quote:enabled');
+    if (!action || active.querySelector('#scrBody[aria-busy=true],#rf-arbitration-card[aria-busy=true]')) return;
+    event.preventDefault();
+    action.click();
+  });
+
+  // Keep the native menu and its selected option available to keyboard and screen-reader users.
+  function fontMenu(select) {
+    return el('span',{class:'sd-font'},el('span',{'aria-hidden':'true',text:T('desk.font')}),select);
+  }
+
+  window.RFReadingWorkspace={sync, mount, decisionMark, fontMenu,
+    progressDock(stage) { return views.get(stage)?.progressDock; },
     attachScreeningDesk(create) {
       for (const stage of ['screen','fulltext']) {
         const view = views.get(stage);
@@ -1083,7 +1196,12 @@
       row.append(note);
     }
   };
-  wide.addEventListener('change', () => { for (const view of views.values()) setOpen(view, preferredDock(view)); });
+  wide.addEventListener('change', () => {
+    for (const view of views.values()) {
+      setOpen(view, preferredDock(view));
+      view.progressDock.sync();
+    }
+  });
   reducedMotion.addEventListener('change', () => { for (const view of views.values()) setOpen(view, view.open); });
   document.addEventListener('reviewflow:language-changed', () => { for (const view of views.values()) relabel(view); });
   document.addEventListener('reviewflow:task-context-changed', () => { for (const view of views.values()) sync(view.stage); });

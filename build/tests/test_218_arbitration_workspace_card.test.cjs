@@ -71,7 +71,7 @@ const BOOLEAN = ['hidden', 'disabled', 'inert', 'checked'];
 const REFLECTED = ['id', 'value', 'title', 'type', 'name', 'tabindex'];
 function node(tag) {
   return {
-    tag, children: [], attrs: {}, dataset: {}, listeners: {}, style: {removeProperty() {}},
+    tag, children: [], attrs: {}, dataset: {}, listeners: {}, style: {setProperty(key, value) { this[key] = value; }, removeProperty(key) { delete this[key]; }},
     id: '', value: '', title: '', hidden: false, disabled: false, checked: false, inert: false,
     scrollTop: 0, scrollHeight: 1000, parentElement: null, _text: '', isConnected: true,
     get textContent() { return this._text + this.children.map(child => child.textContent).join(''); },
@@ -99,7 +99,8 @@ function node(tag) {
     getAttribute(name) { return name in this.attrs ? String(this.attrs[name]) : null; },
     removeAttribute(name) { delete this.attrs[name]; },
     add(added, at) {
-      const flat = added.flat(Infinity).filter(child => child !== null && child !== undefined);
+      const flat = added.flat(Infinity).filter(child => child !== null && child !== undefined)
+        .map(child => typeof child === 'string' ? document.createTextNode(child) : child);
       for (const child of flat) {
         if (child.parentElement) child.parentElement.children.splice(child.parentElement.children.indexOf(child), 1);
         child.parentElement = this;
@@ -227,6 +228,7 @@ async function openPage({
   document = {
     activeElement: null, body, head: node('head'),
     createElement: node, createElementNS: (_, tag) => node(tag),
+    createTextNode: textContent => Object.assign(node('#text'), {textContent}),
     createTreeWalker: root => {
       let done = false;
       const length = String(root._text ?? '').length;

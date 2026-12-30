@@ -89,7 +89,12 @@ html.rf-has-hub :is([data-nav="merge"]:not([data-hub-link]),[data-rfma-route="me
 .ah-metadata small,.ah-batch small {display:block;font-size:13px;margin-top:5px}
 .ah-status,.ah-outcome {display:inline-flex;align-items:center;gap:6px;padding:2px 8px;background:var(--arb-muted);border-radius:6px;font-size:12px;max-width:120px;overflow-wrap:anywhere}
 /* One line style for the conflict table, the reader and archived outcomes. */
-#rf-arbitration-reader[data-hub-view] :is(.ah-status,.ah-outcome,#rf-arbitration-status) {
+:root {
+  --rf-decision-include:url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg' fill='none' stroke='black' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 12.5 5 5L20 6.5'/%3E%3C/svg%3E");
+  --rf-decision-exclude:url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg' fill='none' stroke='black' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 5.5l13 13m0-13-13 13'/%3E%3C/svg%3E");
+}
+#rf-arbitration-reader[data-hub-view] :is(.ah-status,.ah-outcome,#rf-arbitration-status),
+.rf-decision-mark {
   --ah-state-icon:url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg' fill='none' stroke='black' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.8 7.4a5.25 4.85 0 1 1 8 4.1c-1.85 1.1-2.8 1.65-2.8 3.75M12 19.6v.2'/%3E%3C/svg%3E");
   gap:5px;display:inline-flex;align-items:center;padding:3px 6px;background:transparent;color:var(--dim);
 }
@@ -97,19 +102,33 @@ html.rf-has-hub :is([data-nav="merge"]:not([data-hub-link]),[data-rfma-route="me
   --ah-state-icon:url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg' fill='none' stroke='black' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 15.5 12-12a2.83 2.83 0 0 1 4 4l-12 12-5.5 1.5ZM14.5 5.5l4 4M13 21h8'/%3E%3C/svg%3E");
   color:var(--ink);
 }
-#rf-arbitration-reader[data-hub-view] :is(.ah-include,#rf-arbitration-status[data-result=include]) {
-  --ah-state-icon:url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg' fill='none' stroke='black' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 12.5 5 5L20 6.5'/%3E%3C/svg%3E");
+#rf-arbitration-reader[data-hub-view] :is(.ah-include,#rf-arbitration-status[data-result=include]),
+.rf-decision-mark[data-result=include] {
+  --ah-state-icon:var(--rf-decision-include);
   color:var(--primary);
 }
-#rf-arbitration-reader[data-hub-view] :is(.ah-exclude,#rf-arbitration-status[data-result=exclude]) {
-  --ah-state-icon:url("data:image/svg+xml,%3Csvg viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg' fill='none' stroke='black' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 5.5l13 13m0-13-13 13'/%3E%3C/svg%3E");
+#rf-arbitration-reader[data-hub-view] :is(.ah-exclude,#rf-arbitration-status[data-result=exclude]),
+.rf-decision-mark[data-result=exclude] {
+  --ah-state-icon:var(--rf-decision-exclude);
   color:var(--danger,var(--ink));
 }
-#rf-arbitration-reader[data-hub-view] :is(.ah-status,.ah-outcome,#rf-arbitration-status)::before {
+#rf-arbitration-reader[data-hub-view] :is(.ah-status,.ah-outcome,#rf-arbitration-status)::before,
+.rf-decision-mark::before {
   content:'';width:16px;height:16px;flex:none;background:currentColor;border-radius:0;
   mask:var(--ah-state-icon) center/contain no-repeat;
 }
 #rf-arbitration-reader[data-hub-view] :is(.ah-status.ah-done,#rf-arbitration-status[data-state=done]:not([data-result]))::before {content:none}
+/* The accessible decision name also remains available as a tooltip. */
+.rf-decision-mark {position:relative;vertical-align:middle;padding:0}
+.rf-decision-mark[data-result=pending] {color:#617182}
+[data-theme=dark] .rf-decision-mark[data-result=pending] {color:#b6c1cc}
+.rf-decision-mark[data-result=include] {color:#12774e}
+[data-theme=dark] .rf-decision-mark[data-result=include] {color:#66d5a0}
+.rf-decision-mark[data-result=exclude] {color:#b7352b}
+[data-theme=dark] .rf-decision-mark[data-result=exclude] {color:#ff948c}
+.rf-decision-name {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.rf-reading-record-meta .rf-decision-mark::before {width:14px;height:14px}
+.sd-state .rf-decision-mark::before {width:19px;height:19px}
 .ah-privacy {padding:14px 21px;border-top:1px solid var(--border);gap:8px}
 .ah-ratio>.ah-line:nth-child(2) {margin:15px 0 10px}
 .ah-ratio .ah-line:nth-child(2) .ah-line {align-items:baseline;gap:6px}

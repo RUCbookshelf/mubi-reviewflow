@@ -24,6 +24,9 @@ async function desk() {
   await decideAll(a.token,id,keys,'/decisions','include');
   await decideAll(b.token,id,keys,'/decisions','exclude','hidden vote');
   await stageModes(token,id,'paused');
+  for (const text of ['Population','Design']) {
+    await must(task + '/reason-library?stage=screen',{method:'POST',token,body:{stage:'screen',text}});
+  }
   const groups = task + '/article-tags/groups';
   const group = {name:'测量指标',selection:'multiple',tags:['延时回忆','即时回忆','再认','学习体验'],
     definitions:['一周后测量','','','']};
@@ -102,17 +105,43 @@ async function desk() {
     await click('.arb-judge .rf-tags-head .arb-fold');
     await click('.arb-fold[aria-controls=rf-arbitration-evidence]');
     assert.equal(await at(evidence).isVisible(),false);
+    await at('.top #rfDecisionSound').waitFor();
+    const observeDecisions = () => page.evaluate(() => {
+      window.observedDecisions = [];
+      new MutationObserver(records => {
+        for (const record of records) for (const node of record.addedNodes) {
+          if (node.matches?.('.rf-action-pulse')) window.observedDecisions.push(node.dataset.action);
+        }
+      }).observe(document.body, {childList:true});
+    });
+    await observeDecisions();
+    const selectedIcon = () => at('.rf-arbitration-decisions [aria-pressed=true]').evaluate(
+      button => getComputedStyle(button, '::before').maskImage);
     await click('#rf-arbitration-exclude');
-    await at('#rf-arbitration-reason').selectOption('__custom__');
+    assert.equal(await selectedIcon(), 'none');
+    const reasonPicker = at('#rf-arbitration-reason');
+    await reasonPicker.press('Shift+ArrowDown');
+    const firstReason = await reasonPicker.inputValue();
+    assert.ok(firstReason && firstReason !== '__save_reason__');
+    await reasonPicker.press('Shift+ArrowDown');
+    assert.notEqual(await reasonPicker.inputValue(),firstReason);
+    await reasonPicker.press('Shift+ArrowUp');
+    assert.equal(await reasonPicker.inputValue(),firstReason);
+    await at('#rf-arbitration-save-status[data-state=saved]').waitFor();
+    const draft = await read();
+    assert.equal(draft.summary.decided,0);
+    assert.equal(draft.personal[key].reason,firstReason);
+    await reasonPicker.selectOption('__custom__');
     await at('#rf-arbitration-custom').fill('private draft');
     await at(note).fill('private note');
+    await page.evaluate(()=>document.activeElement.blur());
     await at('#rf-arbitration-abstract').evaluate(node => {
       const range = document.createRange();
       range.selectNodeContents(node);
       getSelection().removeAllRanges();
       getSelection().addRange(range);
     });
-    await click('.arb-quote');
+    await page.keyboard.press('q');
     assert.equal(await at(evidence).isVisible(),true);
     assert.equal(await at(evidence).inputValue(), abstract);
     await at('#rf-arbitration-save-status[data-state=saved]').waitFor();
@@ -146,7 +175,9 @@ async function desk() {
     await click(list);
     assert.equal(await at(note).inputValue(),'private note');
     assert.equal(await at('#rf-arbitration-custom').inputValue(),'private draft');
+    assert.deepEqual(await page.evaluate(() => window.observedDecisions), [], 'draft edits are silent');
     await click('#rf-arbitration-skip');
+    await page.waitForFunction(() => window.observedDecisions.includes('skip'));
     await page.waitForFunction(() => document.querySelector('#rf-arbitration-jump')?.value === '2');
     assert.equal(await at(note).inputValue(),'');
     await at(tags).first().waitFor();
@@ -170,6 +201,7 @@ async function desk() {
     assert.equal((await http(url+'/item',{method:'POST',token,body:{
       personal_version:0,stage:'stage1',zotero_key:key,decision:'include'}})).status,409);
     await page.reload();
+    await observeDecisions();
     const restored=at('#rf-arbitration-prev:visible, [data-hub-tab=reader]:enabled');
     await restored.first().waitFor();
     if(!await at('#rf-arbitration-prev').isVisible())await click('[data-hub-tab=reader]');
@@ -182,12 +214,15 @@ async function desk() {
     await click(list);
     const currentRow = at('#rf-arbitration-reader .rf-reading-record[aria-current="true"]');
     assert.equal(await currentRow.evaluate(el => getComputedStyle(el).boxShadow),'none');
+    assert.equal(await selectedIcon(), 'none');
     await shot(page,'list');
     await click(list);
     await click(chosen);
+    assert.match(await selectedIcon(), /m4 12\.5 5 5L20 6\.5/);
     assert.equal((await read()).summary.decided,0);
     await page.keyboard.press('Control+Enter');
     await page.waitForFunction(() => document.querySelector('#rf-arbitration-jump')?.value === '2');
+    assert.deepEqual(await page.evaluate(() => window.observedDecisions), ['include']);
     const after = await read();
     assert.equal(after.summary.decided,1);
     assert.equal(after.personal[key].choice,'');
@@ -195,6 +230,7 @@ async function desk() {
     assert.ok(!(await http(url+'?stage=stage1',{token})).text.includes('private note'));
     await click('#rf-arbitration-prev');
     await at('#rf-arbitration-reveal').waitFor();
+    assert.match(await selectedIcon(), /m4 12\.5 5 5L20 6\.5/);
     await shot(page,'reveal');
     assert.equal(await at('.arb-commit #rf-arbitration-revise').innerText(),'修改裁决');
     await click('#rf-arbitration-revise');

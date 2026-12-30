@@ -112,7 +112,6 @@ main{flex:1;display:flex;flex-direction:column;overflow:hidden}
 #rf-app-language-button{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:36px;padding:7px 15px;border:1px solid var(--border);border-radius:22px;background:color-mix(in srgb,var(--surface) 82%,transparent);color:var(--muted);font-size:.8rem;font-family:var(--font-body);cursor:pointer;white-space:nowrap;transition:background .18s,border-color .18s,color .18s}
 #rf-app-language-button:hover{color:var(--primary-dark);border-color:var(--primary);background:var(--surface)}
 #rf-app-language-button .icon{width:15px;height:15px;display:block;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
-#rf-app-language-button .caret{font-size:.6rem;opacity:.7}
 #rf-app-language-menu{position:absolute;top:calc(100% + 9px);right:0;width:180px;max-height:65vh;overflow:auto;padding:6px;border:1px solid var(--border);border-radius:12px;background:var(--surface);box-shadow:0 8px 30px var(--shadow);z-index:60}
 #rf-app-language-menu button{display:block;width:100%;text-align:left;border:0;border-radius:7px;padding:8px 12px;background:transparent;color:var(--ink);font:12px/1.5 var(--font-body);cursor:pointer}
 #rf-app-language-menu button:hover,#rf-app-language-menu button[aria-pressed="true"]{background:var(--primary-light);color:var(--primary-dark)}
@@ -832,7 +831,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 </style>
 <link rel="stylesheet" href="./analysis_workbench.css?v=20261229-compact-nav">
 <link rel="stylesheet" href="./workspace_shell.css?v=20261206-who-name-wrap">
-<link rel="stylesheet" href="./reader_page.css?v=20261229-icon-alignment">
+<link rel="stylesheet" href="./reader_page.css?v=20261230-choice-label">
 <link rel="stylesheet" href="./pilot_review.css?v=20261121-216">
 <link rel="stylesheet" href="./navigation_hierarchy.css?v=20261229-reading-ui">
 <link rel="stylesheet" href="./workspace_surfaces.css?v=20260929-ui3">
@@ -843,7 +842,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
 <link rel="stylesheet" href="./sidebar_sheet.css?v=20261223-rtl">
 <link rel="stylesheet" href="./workspace_layouts.css?v=20261229-prisma">
 <link rel="stylesheet" href="./report_evidence.css?v=20261112-ui-polish">
-<link rel="stylesheet" href="./workflow-layout.css?v=reason-search-padding">
+<link rel="stylesheet" href="./workflow-layout.css?v=20261230-inline-reason">
 <link rel="stylesheet" href="./reading_workspace.css?v=20261207-not-retrieved-rows">
 <link rel="stylesheet" href="./article_tags.css?v=20261229-icon-alignment">
 <link rel="stylesheet" href="./library_compaction.css?v=20261214-library-compaction-page">
@@ -1028,7 +1027,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
   <div style="display:flex;align-items:center;gap:9px">
     <div id="rf-app-language">
       <button id="rf-app-language-button" type="button" aria-label="切换语言" title="切换语言" aria-expanded="false" aria-controls="rf-app-language-menu">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18"/></svg><span id="rf-app-language-current" lang="zh-CN">中文</span><span class="caret" aria-hidden="true">▾</span>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18"/></svg><span id="rf-app-language-current" lang="zh-CN">中文</span>
       </button>
       <div id="rf-app-language-menu" role="group" aria-label="切换语言" hidden>
         <button type="button" data-language="zh-CN" lang="zh-CN">中文</button>
@@ -1337,7 +1336,7 @@ pre.dot{background:var(--bg);border:1px solid var(--border);border-radius:10px;p
       <button class="btn b-inc" id="ftInc">1 纳入</button>
       <button class="btn b-out" id="ftSkip" type="button" aria-keyshortcuts="2">2 暂时跳过</button>
       <button class="btn b-exc" id="ftExc">3 排除</button>
-      <select class="input" id="ftReason" style="max-width:190px" title="Shift+方向键选理由，Shift+Enter 确认排除" aria-describedby="ftReasonKeys">
+      <select class="input" id="ftReason" aria-keyshortcuts="Shift+ArrowUp Shift+ArrowDown" style="max-width:190px" title="Shift+方向键选理由，Shift+Enter 确认排除" aria-describedby="ftReasonKeys">
         <option value="">— 排除理由（必选）—</option>
         <option value="全文无法获取">全文无法获取</option><option value="人群不符">人群不符</option><option value="干预不符">干预不符</option>
         <option value="主题不符合">主题不符合</option><option value="领域不符合">领域不符合</option>
@@ -5859,22 +5858,19 @@ const HL_LABEL = { jade: '玉青', amber: '花芽黄', terra: '陶红' };
 /* 正在显示的 toast：文案是 T() 合成句，写进 DOM 后字典引擎无法再映射，
    记录可反查到的规范中文源串，切换语言时用 refreshToasts() 重译。 */
 const LIVE_TOASTS = [];
-function toast(msg, kind, holdMs) {
+function toast(msg, kind, holdMs, decision) {
   // The session handler owns expiry feedback; callers still receive a 401.
   if (msg === '登录已过期' || msg === T('登录已过期')) return;
   msg = T(msg);
+  if (decision && window.WorkflowControls?.decisionFeedback) return WorkflowControls.decisionFeedback(decision, msg, holdMs);
   kind = kind || 'info';
   const box = el('div', { class: 'toast t-' + kind, text: msg });
   $('#toasts').appendChild(box);
   const source = window.RFLang ? RFLang.capture(msg) : null;
   if (source) LIVE_TOASTS.push({ el: box, source });
-  /* holdMs：可选停留时长（毫秒）。筛选保存的“保存了哪条”反馈需要读到题名与
-     理由，默认 2.6 秒在连续操作下常被错过（走查 F03 即未感知到反馈），
-     决策保存传入更长的停留时间；其余调用不传保持原时长。 */
   const hold = holdMs || 2600;
   setTimeout(() => box.classList.add('hide'), hold);
   setTimeout(() => box.remove(), hold + 360);
-  /* 交回这条提示的节点：调用的地方要把它收回时用（复筛页换页时说的「队列全部完成」，这一笔被服务器拒绝时）。 */
   return box;
 }
 function refreshToasts() {
@@ -8155,7 +8151,7 @@ async function renderScreen() {
   const aiOn = S.al.mode === 'ai' && S.al.available;
   const score = aiOn ? S.al.scores[r.zotero_key] : null;
   $('#scrCard').classList.toggle('ai-active', aiOn);
-  const reason = el('select', { class: 'input', id: 'excReason', style: 'max-width:210px', title:T('workflow.reason_shortcuts'), 'aria-describedby':'excReasonKeys' },
+  const reason = el('select', { class: 'input', id: 'excReason', 'aria-keyshortcuts':'Shift+ArrowUp Shift+ArrowDown', style: 'max-width:210px', title:T('workflow.reason_shortcuts'), 'aria-describedby':'excReasonKeys' },
     el('option', { value: '', text: T('— 排除理由（必选）—') }),
     ['人群不符', '干预不符', '主题不符合', '领域不符合', '研究设计不符', '非目标语言', '发表类型不符', '重复文献', '结局指标不符', '非实证研究']
       .map(o => el('option', { value: o, text: T(o) })),
@@ -8285,6 +8281,7 @@ async function skipFormalScreening(stage) {
     const result = await api(taskApi() + '/work-queue/' + stage + '/skip', {method:'POST', body:{zotero_key:current.zotero_key}});
     if (!isCurrent()) return;
     WorkflowControls.markDecisionClean(stage);
+    toast(T('reading.skipped'), 'info', 2600, 'skip');
     if (saveInBackground) {
       /* 回话到了就就地换到下一条，不重新取整条队列（大任务上那是整条队列重取一遍）。 */
       await skippedInPlace(stage, current.zotero_key, result);
@@ -8384,7 +8381,7 @@ function decisionSaveWasSaved(job) {
   const at = decisionSaves.indexOf(job);
   if (at >= 0) decisionSaves.splice(at, 1);
   decisionSaveAnswered(job, {});
-  toast(job.message, DEC_KEY[job.body.decision], 4500);
+  decisionSaveConfirmed(job);
   if (decisionSaveScopeCurrent(job)) refreshProgress({ resetIndicators:false });
   renderDecisionSaveNotice();
 }
@@ -8541,7 +8538,7 @@ function pumpDecisionSaves() {
    「其实已经存上了」的那条路（decisionSaveWasSaved）本来就是确认以后才说，照旧。 */
 function decisionSaveConfirmed(job) {
   if (!decisionSaveScopeCurrent(job)) return;
-  toast(job.message, DEC_KEY[job.body.decision], 4500);
+  toast(job.message, DEC_KEY[job.body.decision], 4500, job.body.decision);
 }
 async function sendDecisionSave(job) {
   for (let attempt = 0; ; attempt++) {
@@ -8591,6 +8588,7 @@ function decisionSaveAnswered(job, answer) {
     if (showing) { if (job.stage === 'screen') renderScreen(); else renderFtDoc(); }
   }
   window.WorkspaceUndo?.refresh(job.stage);
+  if (!job.previous) window.WorkflowControls?.checkScreeningCompletion?.(job.stage, job.key);
 }
 function decisionSaveApply(job) {
   if (job.stage === 'screen') {
@@ -8709,10 +8707,6 @@ async function decisionSaveFailed(job, error) {
     decisionSaveRevert(job);
   }
   if (kept >= 0 && job.state !== 'failed') decisionSaves.splice(kept, 1);
-  /* 服务器明确拒绝了（4xx）：只留拒绝的这一句。成功的那句「已纳入 / 已排除」现在是服务器确认以后才说
-     （decisionSaveConfirmed），被拒的从头到尾不会说，这里不用收。复筛页换页时说的「复筛队列全部完成」收掉：
-     这一篇被拒了，并没有全部完成。断网、5xx 那一类的失败不动（回话丢了其实已经存上时，那句成功还要再说一遍）。 */
-  if (refusedByServer(error) && job.doneToast) job.doneToast.remove();
   if (!window.PilotScreening?.intercept(error)) WorkflowControls.error(error);
   renderDecisionSaveNotice();
 }
@@ -8802,6 +8796,7 @@ function screenDecideThenSwitch(r, message, decision, reason, savedDecision, cri
    （decisionSaveApply）；进度条和那一行字照最后一个回话里的进度改；「范围」那一行、撤销、正显示的这一篇照单条
    保存回话之后的办法更新；列表自己再排一遍。换了任务、换了页面以后对话框自己不调用它。 */
 function batchDecisionApply(stage, saved, progress) {
+  const fresh = saved.find(item => !(stage === 'screen' ? S.decisions : S.ftDec)?.[item.key]);
   for (const item of saved) {
     const previous = stage === 'screen' ? S.decisions?.[item.key] : S.ftDecisionRows?.[item.key];
     /* 对话框提交的不带依据。服务器对覆盖已有判定的那一条：决定和理由都没变，原来的依据留着；变了就清掉
@@ -8817,6 +8812,7 @@ function batchDecisionApply(stage, saved, progress) {
     decisionSaveApply({stage, key:item.key, body:item.body, local});
   }
   if (S.page !== stage) return;
+  if (fresh) window.WorkflowControls?.checkScreeningCompletion?.(stage, fresh.key);
   const s2 = progress;
   if (stage === 'screen') {
     if (s2) {
@@ -8929,7 +8925,8 @@ async function screenDecide(decision) {
     /* 保存后先取下一条、再刷新队列：两个请求在服务器上用同一把任务锁，刷新排在前面时
        下一条要等整条队列刷新完（队列越长等得越久）。刷新放到下一篇显示出来之后再发。 */
     S.screenEditingKey = null;
-    toast(screenDecisionMessage(r, decision, reason), DEC_KEY[decision], 4500);
+    toast(screenDecisionMessage(r, decision, reason), DEC_KEY[decision], 4500, decision);
+    if (!savedDecision) window.WorkflowControls?.checkScreeningCompletion?.('screen', r.zotero_key);
     screenGoNext({ticket, taskId, screener, focusId, progress: () => d.progress, savedOk: true});
   } catch (e) {
     if (ticket === screenRequestVersion && S.task?.task_id === taskId && !window.PilotScreening?.intercept(e)) WorkflowControls.error(e);
@@ -8987,7 +8984,8 @@ async function loadFulltext({startPending = false} = {}) {
     window.WorkspaceUndo?.sync();
     const reopened = S.ftQueue.findIndex(article => article.zotero_key === reopenKey);
     const pending = S.ftQueue.findIndex(article => !article.completed && !S.ftDec[article.zotero_key]);
-    S.ftIdx = reopened >= 0 ? reopened : Math.max(0, pending);
+    S.ftIdx = pending < 0 && WorkflowControls.fulltextComplete?.() ? -1 :
+      reopened >= 0 ? reopened : Math.max(0, pending);
     if (S.ftPdfOwner) clearPreviousFulltext(curFt());
     await refreshProgress({resetIndicators:false});
     if (version !== S.taskVersion || screener !== S.screener || ticket !== fulltextLoadVersion || !WorkflowControls.renderAllowed()) return;
@@ -9093,8 +9091,8 @@ async function renderFtDoc() {
       return;
     }
   }
-  $('#ftDocLabel').textContent = T('Full-text report {0} / {1}', S.ftQueue.length ? S.ftIdx + 1 : 0, S.ftQueue.length);
-  $('#ftDocTitle').textContent = cur ? (cur.title || cur.zotero_key) : fulltextEmptyTitle();
+  $('#ftDocLabel').textContent = T('Full-text report {0} / {1}', cur ? S.ftIdx + 1 : S.ftQueue.length, S.ftQueue.length);
+  $('#ftDocTitle').textContent = cur ? (cur.title || cur.zotero_key) : S.ftIdx === -1 && S.ftQueue.length ? T('文献复筛') : fulltextEmptyTitle();
   window.RFArticleTags?.showCard('fulltext', cur);
   window.RFRetraction?.mountBadge($('#ftDocTitle'), cur?.zotero_key);
   const chip = $('#ftDocChip');
@@ -9579,6 +9577,20 @@ async function openFtPdf() {
   const wrap = $('#pdfWrap'), frame = $('#pdfFrame'), emptyBox = $('#pdfEmpty'), emptyText = $('#pdfEmptyText');
   if (!cur) {
     wrap.hidden = true; frame.hidden = true;
+    if (S.ftIdx === -1 && WorkflowControls.fulltextComplete?.()) {
+      const included = S.ftQueue.filter(row => S.ftDec[row.zotero_key] === 'include').length;
+      setPdfPane(emptyText,'complete','');
+      emptyText.append(
+        el('h3',{text:T('desk.fulltextComplete')}),
+        el('div',{class:'row'},
+          el('span',{class:'chip c-inc',text:T('纳入 {0}',included)}),
+          el('span',{class:'chip c-exc',text:T('排除 {0}',S.ftQueue.length - included)})),
+        el('div',{class:'row'},
+          el('button',{type:'button',class:'btn b-out',text:T('desk.reviewDecisions'),
+            onclick:()=>openReadingArticle('fulltext',S.ftQueue[0].zotero_key)}),
+          el('button',{type:'button',class:'btn b-out',text:T('导出结果'),onclick:()=>go('export')})));
+      return;
+    }
     // The title already explains the scope, including reports not retrieved.
     setPdfPane(emptyText,'empty','');
     const missing = S.ftNotRetrieved?.length;
@@ -9806,6 +9818,7 @@ $('#annAdd').addEventListener('click', async () => {
 });
 /* 复筛原来的做法（服务器上的开关关着时）：等服务器存完，再换到下一条、刷新队列。和改动之前是同一段。 */
 async function fullDecideSync(cur, decision, reason, version, screener) {
+  const wasPending = !S.ftDec[cur.zotero_key];
   window.WorkspaceUndo?.beginSave();
   try {
     const criterion = window.RFCriteriaPanel?.reference('fulltext', cur.zotero_key, decision, reason, S.ftDecisionRows?.[cur.zotero_key]) || (decision === 'exclude' && WorkflowControls.reasonCriterion?.('fulltext', reason)) || null;
@@ -9822,20 +9835,18 @@ async function fullDecideSync(cur, decision, reason, version, screener) {
     window.RFCriteriaPanel?.saved('fulltext', cur.zotero_key);
     WorkflowControls.markDecisionClean('fulltext');
     S.ftUndoSaved = null;
-    /* 保存反馈（F03）：复筛与初筛对齐——toast 标明题名片段（排除时附理由），
-       并延长停留时间，使「保存了哪条」在连续筛选时可被感知。理由与初筛回执
-       同口径：预设词表（#ftReason 选项并集，排除 data-library）随界面语言
-       显示，自定义理由原样输出。decision 保存的 reason 值本身不变。 */
+    // Preserve the localized title and reason in the accessible receipt.
     const name = (cur.title || '').slice(0, 22) + '…';
     const reasonPresetFt = reason && [...($('#ftReason')?.options || [])].some(option =>
       option.value === reason && !option.hasAttribute('data-library'));
     const reasonText = reasonPresetFt ? T(reason) : reason;
-    toast({ include: T('✓ 复筛纳入《{0}》', name), exclude: T('✗ 复筛排除《{0}》 · 理由：{1}', name, reasonText) }[decision], DEC_KEY[decision], 4500);
+    toast({ include: T('✓ 复筛纳入《{0}》', name), exclude: T('✗ 复筛排除《{0}》 · 理由：{1}', name, reasonText) }[decision], DEC_KEY[decision], 4500, decision);
+    if (wasPending) window.WorkflowControls?.checkScreeningCompletion?.('fulltext', cur.zotero_key);
     /* 和初筛一样：先显示下一篇，再刷新队列（两个请求在服务器上用同一把任务锁） */
     try {
       const nxt = S.ftQueue.findIndex(x => !x.completed && !S.ftDec[x.zotero_key]);
       if (nxt >= 0) { S.ftIdx = nxt; renderFtDoc(); openFtPdf(); }
-      else { renderFtDoc(); toast(T('🎉 复筛队列全部完成'), 'inc'); }
+      else renderFtDoc();
     } finally {
       /* 刷新失败了的话 30 秒内再保存不刷新（见初筛保存后的说明） */
       refreshQueueAfterSave('fulltext');
@@ -9890,23 +9901,17 @@ async function fullDecide(decision) {
   S.ftDecisionRows[key] = job.local;
   WorkflowControls.markDecisionClean('fulltext');
   S.ftUndoSaved = null;
-  /* 保存反馈（F03）：复筛与初筛对齐——toast 标明题名片段（排除时附理由），
-     并延长停留时间，使“保存了哪条”在连续筛选时可被感知。理由与初筛回执
-     同口径：预设词表（#ftReason 选项并集，排除 data-library）随界面语言
-     显示，自定义理由原样输出。decision 保存的 reason 值本身不变。这句成功的话服务器确认存上了以后才说
-     （decisionSaveConfirmed）；点下去的那一刻不说。 */
+  // Announce this receipt only after the queued decision is confirmed.
   const name = (cur.title || '').slice(0, 22) + '…';
   const reasonPresetFt = reason && [...($('#ftReason')?.options || [])].some(option =>
     option.value === reason && !option.hasAttribute('data-library'));
   const reasonText = reasonPresetFt ? T(reason) : reason;
   job.message = { include: T('✓ 复筛纳入《{0}》', name), exclude: T('✗ 复筛排除《{0}》 · 理由：{1}', name, reasonText) }[decision];
-  /* 立刻显示下一篇（先问下一条，再发保存：两个请求在服务器上用同一把任务锁）；
-     保存回话以后再刷新队列。换卡这一步出错也不影响保存。换页时说的「复筛队列全部完成」记在这一笔上：
-     服务器拒绝这一笔时收掉（decisionSaveFailed）——那一篇被拒了，并没有全部完成。 */
+  // Display the next item immediately, without claiming that the save has completed.
   try {
     const nxt = S.ftQueue.findIndex(x => !x.completed && !S.ftDec[x.zotero_key]);
     if (nxt >= 0) { S.ftIdx = nxt; renderFtDoc(); openFtPdf(); }
-    else { renderFtDoc(); job.doneToast = toast(T('🎉 复筛队列全部完成'), 'inc'); }
+    else renderFtDoc();
   } catch (error) {
     if (version === S.taskVersion && screener === S.screener) WorkflowControls.error(error);
   }
@@ -11676,7 +11681,7 @@ function showScreenReasonList(select) {
     screenReasonList = el('ul', {class:'rf-reason-key-list', 'aria-hidden':'true'});
     document.body.append(screenReasonList);
   }
-  const width = Math.min(Math.max(anchor.width, 192), innerWidth - 2 * gap);
+  const width = Math.min(Math.max(anchor.width, 304), innerWidth - 2 * gap);
   Object.assign(screenReasonList.style, {
     left: Math.max(gap, Math.min(anchor.left, innerWidth - width - gap)) + 'px',
     width: width + 'px',
@@ -11684,6 +11689,10 @@ function showScreenReasonList(select) {
     top: openAbove ? 'auto' : (anchor.bottom + gap) + 'px',
     bottom: openAbove ? (innerHeight - anchor.top + gap) + 'px' : 'auto'
   });
+  const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+  const footer = el('li', {class:'rf-reason-key-footer'},
+    el('span',{text:T('desk.reasonConfirm',mac ? 'Return' : 'Enter')}),
+    el('kbd',{dir:'ltr','data-rf-verbatim':'',text:mac ? '⇧ Return' : 'Shift + Enter'}));
   let selected;
   screenReasonList.replaceChildren(...options.map(option => {
     const row = el('li', {text:option.label});
@@ -11692,11 +11701,12 @@ function showScreenReasonList(select) {
       selected = row;
     }
     return row;
-  }));
+  }), footer);
   if (selected) {
     const row = selected.getBoundingClientRect(), list = screenReasonList.getBoundingClientRect();
+    const bottom = footer.getBoundingClientRect().top;
     if (row.top < list.top) screenReasonList.scrollTop += row.top - list.top - 4;
-    if (row.bottom > list.bottom) screenReasonList.scrollTop += row.bottom - list.bottom + 4;
+    else if (row.bottom > bottom) screenReasonList.scrollTop += row.bottom - bottom + 2;
   }
 }
 
@@ -12953,14 +12963,14 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./protocol_designer.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./extraction_workbench.js?v=20261217-design-list-order"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_layouts.js?v=20261223-touch"></script>
-<link rel="stylesheet" href="./workflow_controls.css?v=20261127-queue-progress">
+<link rel="stylesheet" href="./workflow_controls.css?v=20261230-volume">
 <link rel="stylesheet" href="./prisma_snapshot_ui.css?v=20261229-prisma-preview">
 <link rel="stylesheet" href="./report_split.css?v=20261126">
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow_controls.js?v=20261230-volume"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./work_assignments.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_hub_locale.js?v=20261222-adjudication-sr"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_hub.js?v=20261229-pearl"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261229-pearl"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./arbitration_reader.js?v=20261230-confetti"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_screening_locale.js?v=20261216-srf2"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review_locale.js?v=20261216-srf12"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pilot_review.js?v=20261121-216"></script>
@@ -12987,7 +12997,7 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_task_ui.js?v=20261220-reason-source"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./prisma_snapshot_ui.js?v=20261229-pearl"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_undo.js?v=20261211-switch-then-save"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_undo.js?v=20261230-reader-marks"></script>
 <!-- review67 L-38：注册风险偏倚契约错误。 -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_locale.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./analysis_rob_editor_locale.js?v=20261228-reading-zh"></script>
@@ -13038,14 +13048,14 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <!-- W2 PDF 自动获取（2.1.4-r8）：初筛文献卡「获取全文」+任务设置卡开关/批量入口（DOI→Unpaywall；联网默认关、仅显式点击触发；自带十语言词条，textContent 渲染，独立容错） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./pdf_fetch.js?v=20261228-reading-zh"></script>
 <!-- W4 预置分类器（2.1.4-r8）：初筛卡研究设计徽标+排除理由预填不代存（纯本地规则端点，无联网；自带十语言词条，textContent 渲染，独立容错） -->
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=20261213-arbws8-design-shared"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261228-reading-zh"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workflow-layout.js?v=20261230-inline-reason"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace_locale.js?v=20261230-volume"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./reading_filters.js?v=20261228-reading-zh"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261229-pearl"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./reading_workspace.js?v=20261230-quick-quote"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./article_tags_manage.js?v=20261228-reading-zh"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./library_compaction.js?v=20261228-reading-zh"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress.js?v=20261229-pearl"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./workspace_progress.js?v=20261230-compact-reader"></script>
 <script type="application/x-reviewflow-workspace" data-rf-app src="./study_design_badge.js?v=20261121-dictionary"></script>
 <!-- W5 PWA 离线壳（2.1.4-r8）：离线只读快照提示条模块（自包含 IIFE＋十语言词条，textContent 渲染）＋ Service Worker 注册（相对路径；本组独占文档最末锚点） -->
 <script type="application/x-reviewflow-workspace" data-rf-app src="./task_dialog.js?v=2.1.5-polish1"></script>
@@ -13063,11 +13073,11 @@ $('#auMotion').addEventListener('click', () => window.RFAuthAtlas?.togglePaused(
 <link rel="stylesheet" href="./mobile-app-layout.css?v=20261229-queue">
 <link rel="stylesheet" href="./rtl_layout.css?v=20261222-tag-groups">
 <link rel="stylesheet" href="./typography-settings.css?v=20261121-216">
-<link rel="stylesheet" href="./screening_desk.css?v=20261229-queue">
-<link rel="stylesheet" href="./arbitration_hub.css?v=20261229-actions">
+<link rel="stylesheet" href="./screening_desk.css?v=20261230-reason-rtl">
+<link rel="stylesheet" href="./arbitration_hub.css?v=20261230-choice-icons">
 <link rel="stylesheet" href="./action_buttons.css?v=20261229-visible-labels">
-<script type="application/x-reviewflow-workspace" data-rf-app src="./screening_personal.js?v=20261222-screening-notes"></script>
-<script type="application/x-reviewflow-workspace" data-rf-app src="./screening_desk.js?v=20261229-queue-status"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./screening_personal.js?v=20261230-quick-quote"></script>
+<script type="application/x-reviewflow-workspace" data-rf-app src="./screening_desk.js?v=20261230-close-menus"></script>
 <script src="./theme-suites.js?v=20261113-ui-approved2"></script>
 <script src="./typography-settings.js?v=20261228-reading-zh"></script>
 <script src="./pending_screening_store.js?v=20261129-idb-outbox"></script>

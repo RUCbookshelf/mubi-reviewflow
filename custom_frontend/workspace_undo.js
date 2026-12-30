@@ -47,7 +47,8 @@
     for (const b of buttons) {
       const stage = b.dataset.undoStage;
       const historyLocked = latest[stage]?.reason === historyLockReason;
-      paint(b, T(busy ? '正在撤销…' : '撤销上次保存'));
+      const short = window.RFReadingWorkspace && (stage === 'screen' || stage === 'fulltext');
+      paint(b, T(busy ? '正在撤销…' : short ? '撤销' : '撤销上次保存'));
       b.title = historyLocked ? T(historyLockMessage) : T('恢复上次保存前的状态并返回该文献') + ' · ' + shortcut;
       if (historyLocked) b.setAttribute('aria-label', T('撤销上次保存') + ' · ' + T(historyLockMessage));
       else b.removeAttribute('aria-label');

@@ -583,6 +583,230 @@
   const queueHeaderWidth=matchMedia('(min-width:1050px)');
   const headerScopes=new Map();
 
+  // Shared by the two queues and the arbitration reader. The preference is local.
+  const soundKey = 'rf.decision-sound.v1';
+  let soundLevel = 100, soundButton, soundPanel, slider, audio, masterGain, pulse;
+  function readSoundLevel(value) {
+    if (value === 'off') return 0;
+    return /^\d{1,3}$/.test(value) ? Math.min(100, Number(value)) : 100;
+  }
+  try { soundLevel = readSoundLevel(localStorage.getItem(soundKey)); } catch (_) {}
+  function syncDecisionSound() {
+    if (masterGain) masterGain.gain.value = soundLevel / 100;
+    if (!soundLevel && cheer) { cheer.stop(); cheer = null; }
+    if (!soundButton) return;
+    const label = T('desk.decisionSound'), percent = soundLevel + '%';
+    slider.value = String(soundLevel);
+    slider.setAttribute('aria-label', label);
+    slider.setAttribute('aria-valuetext', percent);
+    soundPanel.querySelector('output').textContent = percent;
+    soundButton.title = label + ' · ' + percent;
+    soundButton.setAttribute('aria-label', soundButton.title);
+    const waves = ['M14 9.5a4 4 0 0 1 0 5','M17 7a8 8 0 0 1 0 10','M20 4.5a12 12 0 0 1 0 15'];
+    soundButton.querySelector('path').setAttribute('d', soundLevel
+      ? 'M2 9h4l5-4v14l-5-4H2z ' + waves.slice(0, Math.ceil(soundLevel * 3 / 100)).join(' ')
+      : 'M3 3l18 18 M7 9H3v6h4l5 4v-7 M9.5 7 12 5v4 M16 8a6 6 0 0 1 1.5 5 M19 5a10 10 0 0 1 1.5 11');
+  }
+  function closeSoundPanel() {
+    if (!soundPanel || soundPanel.hidden) return;
+    soundPanel.hidden = true;
+    soundButton.setAttribute('aria-expanded','false');
+  }
+  function placeDecisionSound(taskContext) {
+    const refresh = headerScopes.get(S.page)?.refresh;
+    if (!refresh && S.page !== 'arbitration') { closeSoundPanel(); soundButton?.remove(); return; }
+    if (!soundButton) {
+      soundButton = el('button',{id:'rfDecisionSound',class:'btn b-out',type:'button',
+        'aria-controls':'rfSoundPanel','aria-expanded':'false'});
+      const svg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+      svg.setAttribute('viewBox','0 0 24 24');
+      svg.setAttribute('aria-hidden','true');
+      svg.append(document.createElementNS(svg.namespaceURI,'path'));
+      soundButton.append(svg);
+      slider = el('input',{id:'rfSoundLevel',type:'range',min:0,max:100,step:1});
+      soundPanel = el('div',{id:'rfSoundPanel',hidden:''},slider,el('output',{for:slider.id,'aria-hidden':'true'}));
+      document.body.append(soundPanel);
+      slider.addEventListener('input', () => {
+        soundLevel = slider.valueAsNumber;
+        try { localStorage.setItem(soundKey, String(soundLevel)); } catch (_) {}
+        syncDecisionSound();
+        if (soundLevel) prepareDecisionSound();
+      });
+      soundButton.addEventListener('click', () => {
+        if (!soundPanel.hidden) return closeSoundPanel();
+        const rect = soundButton.getBoundingClientRect();
+        soundPanel.hidden = false;
+        const width = soundPanel.offsetWidth;
+        soundPanel.style.left = Math.max(8, Math.min(rect.left + (rect.width - width) / 2, innerWidth - width - 8)) + 'px';
+        soundPanel.style.top = (rect.bottom + 6) + 'px';
+        soundButton.setAttribute('aria-expanded','true');
+        slider.focus({preventScroll:true});
+      });
+      const outside = event => {
+        if (!soundPanel.contains(event.target) && !soundButton.contains(event.target)) closeSoundPanel();
+      };
+      document.addEventListener('pointerdown', outside, true);
+      document.addEventListener('focusin', outside, true);
+      document.addEventListener('keydown', event => {
+        if (soundPanel.hidden || event.key !== 'Escape') return;
+        event.stopPropagation();
+        closeSoundPanel();
+        soundButton.focus({preventScroll:true});
+      }, true);
+      window.addEventListener('resize', closeSoundPanel);
+      document.addEventListener('reviewflow:workspace-changed', closeSoundPanel);
+    }
+    if (refresh) {
+      if (refresh.nextElementSibling !== soundButton) refresh.after(soundButton);
+    } else if (taskContext && taskContext.previousElementSibling !== soundButton) taskContext.before(soundButton);
+    syncDecisionSound();
+  }
+  window.addEventListener('storage', event => {
+    if (event.key === soundKey) { soundLevel = readSoundLevel(event.newValue); syncDecisionSound(); }
+  });
+  document.addEventListener('reviewflow:language-changed', syncDecisionSound);
+
+  // Unlock Web Audio during the gesture, before awaiting a server response.
+  function prepareDecisionSound() {
+    if (!soundLevel || !soundButton?.isConnected || audio?.state === 'running') return;
+    try {
+      const Context = window.AudioContext || window.webkitAudioContext;
+      if (!Context) return;
+      if (!audio || audio.state === 'closed') {
+        audio = new Context();
+        masterGain = audio.createGain();
+        masterGain.gain.value = soundLevel / 100;
+        masterGain.connect(audio.destination);
+      }
+      if (audio.state !== 'running') audio.resume().catch(() => {});
+    } catch (_) { /* Audio is optional. */ }
+  }
+  document.addEventListener('click', event => {
+    if (event.target.closest?.('#btnInc,#btnExc,#btnSkip,#ftInc,#ftExc,#ftSkip,#rf-arbitration-confirm,#rf-arbitration-skip')) prepareDecisionSound();
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (!event.repeat && ['1','2','3','Enter'].includes(event.key)) prepareDecisionSound();
+  }, true);
+  function playDecisionSound(action) {
+    if (!soundLevel || audio?.state !== 'running') return;
+    try {
+      const [from,to] = {include:[570,830],exclude:[430,265],skip:[480,510]}[action];
+      const now = audio.currentTime, tone = audio.createOscillator(), volume = audio.createGain();
+      tone.frequency.setValueAtTime(from, now);
+      tone.frequency.exponentialRampToValueAtTime(to, now + .09);
+      volume.gain.setValueAtTime(0, now);
+      volume.gain.linearRampToValueAtTime(.11, now + .008);
+      volume.gain.exponentialRampToValueAtTime(.0002, now + .14);
+      tone.connect(volume).connect(masterGain);
+      tone.start(now);
+      tone.stop(now + .15);
+    } catch (_) { /* An unavailable audio output must never interrupt a save. */ }
+  }
+  W.decisionFeedback = (action, message, hold) => {
+    if (document.hidden) return;
+    const mark = el('span',{class:'rf-decision-mark','data-result':action === 'skip' ? 'pending' : action});
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      for (let i = 0; i < 12; i++) {
+        const spark = el('i');
+        spark.style.setProperty('--angle', (i * 30 + 8) + 'deg');
+        spark.style.setProperty('--reach', i % 2 ? '-84px' : '-106px');
+        mark.append(spark);
+      }
+    }
+    pulse?.remove();
+    const next = el('div',{class:'rf-action-pulse','data-action':action,'aria-hidden':'true'},mark);
+    pulse = next;
+    document.body.append(next);
+    setTimeout(() => { next.remove(); if (pulse === next) pulse = null; }, 550);
+    playDecisionSound(action);
+    // Preserve the full, localized receipt for assistive technology.
+    if (S.page === 'arbitration' && action !== 'skip') message = T(action === 'include' ? '纳入' : '排除') + ' · ' + message;
+    const receipt = el('span',{class:'wf-decision-receipt',text:message});
+    document.getElementById('toasts').append(receipt);
+    setTimeout(() => receipt.remove(), hold || 2600);
+    return receipt;
+  };
+
+  let celebration, cheer, cheerBuffer;
+  function endCelebration() {
+    celebration?.remove();
+    celebration = null;
+    cheer?.stop();
+    cheer = null;
+  }
+  document.addEventListener('reviewflow:workspace-changed', endCelebration);
+  document.addEventListener('reviewflow:task-context-changed', endCelebration);
+
+  async function playCheer(layer) {
+    if (!soundLevel || audio?.state !== 'running') return;
+    try {
+      if (!cheerBuffer) {
+        const response = await fetch('./assets/review-complete.wav');
+        if (!response.ok) return;
+        cheerBuffer = await audio.decodeAudioData(await response.arrayBuffer());
+      }
+      if (!soundLevel || layer !== celebration || document.hidden) return;
+      const volume = audio.createGain();
+      volume.gain.value = .22;
+      cheer = audio.createBufferSource();
+      cheer.buffer = cheerBuffer;
+      cheer.connect(volume).connect(masterGain);
+      cheer.start(audio.currentTime + .18);
+    } catch (_) { /* A missing sound must not affect the completed review. */ }
+  }
+
+  W.celebrateCompletion = () => {
+    if (document.hidden) return;
+    endCelebration();
+    const layer = el('div',{class:'wf-confetti','aria-hidden':'true'});
+    celebration = layer;
+    document.body.append(layer);
+    setTimeout(() => { if (celebration === layer) endCelebration(); }, 2550);
+    void playCheer(layer);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || !layer.animate) return;
+    const colors = ['#2c9e8c','#d89d35','#528dc4','#dc7559','#80b770'];
+    for (let i = 0; i < 64; i++) {
+      const piece = el('i');
+      const left = i % 2 === 0;
+      piece.style.left = left ? '0' : '100%';
+      piece.style.background = colors[i % colors.length];
+      layer.append(piece);
+      const reach = (left ? 1 : -1) * (12 + Math.random() * 64);
+      const rise = 35 + Math.random() * 47;
+      const spin = 400 + Math.random() * 620;
+      // Sample a ballistic arc. Pieces launch from both sides below the reading area.
+      const frames = Array.from({length:17}, (_, step) => {
+        const t = step / 16;
+        const x = reach * (1 - (1 - t) ** 2);
+        const y = 86 - 4 * rise * t * (1 - t) + 22 * t * t;
+        return {transform:'translate(' + x + 'vw,' + y + 'vh) rotate(' + spin*t +
+          'deg) rotateY(' + 1.7*spin*t + 'deg)', opacity:Math.min(1, (1 - t) * 5)};
+      });
+      piece.animate(frames, {duration:1450 + Math.random()*600, delay:Math.random()*210});
+    }
+  };
+  // Team settlement and a personal decision are different. Never count an
+  // optimistic, failed or skipped entry as a confirmed personal result.
+  W.fulltextComplete = () => S.ftQueue.length > 0 &&
+    !decisionSaves.some(job => job.stage === 'fulltext' && decisionSaveScopeCurrent(job)) &&
+    S.ftQueue.every(row => ['include','exclude'].includes(S.ftDec[row.zotero_key]));
+  W.checkScreeningCompletion = (stage, key) => {
+    if (stage !== S.page || decisionSaves.some(job => job.stage === stage && decisionSaveScopeCurrent(job))) return;
+    if (stage === 'fulltext') {
+      if (!W.fulltextComplete() || !S.ftQueue.some(row => row.zotero_key === key)) return;
+      // A delayed save must not displace another article the user has opened.
+      if (curFt()?.zotero_key === key && !W.decisionDirty()) {
+        S.ftIdx = -1;
+        renderFtDoc();
+        openFtPdf();
+      }
+      W.celebrateCompletion();
+      return;
+    }
+    if (S.articles.every(row => row.completed || S.decisions[row.zotero_key]) &&
+        S.articles.some(row => row.zotero_key === key && S.decisions[key])) W.celebrateCompletion();
+  };
+
   function placeQueueScopes() {
     const taskContext=document.getElementById('rfTaskContext');
     for (const [stage,{host,controls}] of headerScopes) {
@@ -591,6 +815,7 @@
       if (!inHeader && controls.parentElement!==host) host.prepend(controls);
       host.classList.toggle('wf-scope-in-header',inHeader);
     }
+    placeDecisionSound(taskContext);
   }
   queueHeaderWidth.addEventListener('change',placeQueueScopes);
   document.addEventListener('reviewflow:workspace-changed',placeQueueScopes);

@@ -68,7 +68,8 @@ async function checkCompletedCard(browser,token) {
     await checkCorner('#scrBody .sd-paper');
     await page.locator('#btnInc').click();
     await page.locator('#scrBody > h3').waitFor();
-    await page.locator('#toasts .toast').first().waitFor({state:'hidden'});
+    await page.locator('.wf-confetti').waitFor({state:'attached'});
+    assert.equal(await page.locator('#toasts .toast.t-inc').count(), 0);
     await shot(page,'screen-complete');
     await checkCorner('#scrBody');
     const checkCompletionTheme = async expanded => {
@@ -154,8 +155,8 @@ async function checkRtlControls(page) {
   const sheet = page.locator('#rfNavigationSheet');
   const toggle = sheet.locator('#rfSidebarToggle');
   const reason = page.locator('section[data-p=fulltext] .rfl-reason-find');
-  const summary = reason.locator('summary');
-  await summary.waitFor({state:'visible'});
+  const input = reason.locator('.scr-reason-filter');
+  await input.waitFor({state:'visible'});
   await page.waitForFunction(() => document.documentElement.dir === 'rtl' &&
     document.querySelector('#rfNavigationSheet')?.offsetWidth === 44);
   await page.evaluate(() => document.fonts.ready.then(() => true));
@@ -167,31 +168,22 @@ async function checkRtlControls(page) {
     return icon.width > 0 && icon.left >= box.left && icon.right <= box.right &&
       icon.top >= box.top && icon.bottom <= box.bottom && button.contains(hit);
   });
-  const fits = await summary.evaluate(el => {
+  const fits = await input.evaluate(el => {
     const box = el.getBoundingClientRect(), style = getComputedStyle(el);
-    const text = document.createRange();
-    text.selectNodeContents(el);
-    const lines = Array.from(text.getClientRects());
-    return !!el.textContent.trim() && lines.length > 0 && lines.every(line =>
-      line.left >= box.left + parseFloat(style.paddingLeft) - 1 &&
-      line.right <= box.right - parseFloat(style.paddingRight) + 1 &&
-      line.top >= box.top - 1 && line.bottom <= box.bottom + 1);
+    const icon = el.parentElement.querySelector('svg').getBoundingClientRect();
+    return !!el.placeholder && icon.right <= box.right && icon.left >= box.right - parseFloat(style.paddingRight);
   });
   await shot(page,'rtl-controls');
   assert.deepEqual({navigation:await drawerReady(), reason:fits},
-    {navigation:true,reason:true}, 'RTL navigation icon must be clickable and reason label must clear its arrow');
+    {navigation:true,reason:true}, 'RTL navigation icon must be clickable and reason search icon must clear its text');
   await toggle.click();
   await page.waitForFunction(() => !document.querySelector('#rfSheetContent').inert);
   assert.equal(await toggle.getAttribute('aria-expanded'),'true');
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => document.querySelector('#rfNavigationSheet').offsetWidth === 44);
   assert.ok(await drawerReady());
-  await summary.click();
-  const input = reason.locator('.scr-reason-filter');
   await input.click();
   assert.ok(await input.evaluate(el => document.activeElement === el));
-  await page.keyboard.press('Escape');
-  assert.ok(await summary.evaluate(el => !el.parentElement.open && document.activeElement === el));
 }
 
 async function screeningDesk() {
@@ -277,6 +269,7 @@ async function screeningDesk() {
       assert.equal((await sent).status(),200);
     };
     const quoteFrom = async (stage,node,end=null) => {
+      await page.evaluate(()=>document.activeElement.blur());
       await node.evaluate((element,last)=>{
         const range = document.createRange();
         range.selectNodeContents(element);
@@ -285,7 +278,9 @@ async function screeningDesk() {
         selection.removeAllRanges();
         selection.addRange(range);
       },end);
-      await savedText(stage,'evidence',()=>click('[data-p="'+stage+'"] .sd-personal .arb-quote'));
+      const field = at('#rf-'+stage+'-evidence');
+      assert.match(await field.getAttribute('placeholder'),/^• .+\n• .+Q/);
+      await savedText(stage,'evidence',()=>page.keyboard.press('q'));
     };
     const checkHeader = async stage => {
       // Exercise the native number editor with its stepper, without creating thousands of records.
@@ -412,7 +407,16 @@ async function screeningDesk() {
     await click('#rf-reading-conditions-screen .arb-back');
     await checkPanelAlignment('#scrBody .sd-inspector',inspector);
     await page.evaluate(enabled => { S.screeningEnabled = enabled; syncScreeningNotices(); },restoreAccess);
-    await visible(screen+'.sd-saved');
+    await visible('#btnInc:enabled');
+    assert.equal(await at(screen+'.sd-saved').count(),0);
+    for (const name of ['order','history','reading']) {
+      const menu = at(screen+'.rfl-'+name);
+      await menu.locator(':scope > summary').click();
+      const content = menu.locator(':scope > .rfl-group-body');
+      await content.waitFor({state:'visible'});
+      await click('.sd-paper .scr-title-text');
+      await content.waitFor({state:'hidden'});
+    }
     const more = screen+'.sd-more';
     await click(more+' > summary');
     await at(more+' .rfl-group-body button:visible').first().waitFor();
@@ -460,7 +464,23 @@ async function screeningDesk() {
     await shot(page,'filters');
     await page.keyboard.press('Escape');
     await visible('#btnSkip');
+    const sound = at('.top .wf-queue-refresh + #rfDecisionSound');
+    const level = at('#rfSoundLevel');
+    await sound.click();
+    assert.equal(await level.inputValue(),'100');
+    const waves = async () => (await sound.locator('path').getAttribute('d')).match(/M/g).length - 1;
+    assert.equal(await waves(),3);
+    await level.fill('50');
+    assert.equal(await waves(),2);
+    await level.fill('1');
+    assert.equal(await waves(),1);
+    await level.press('Home');
+    assert.equal(await level.inputValue(),'0');
+    assert.match(await sound.locator('path').getAttribute('d'),/l18 18/);
+    await level.press('Escape');
+    assert.equal(await sound.getAttribute('aria-expanded'),'false');
     await checked('/work-queue/screen/skip',()=>page.keyboard.press('2'));
+    await visible('.rf-action-pulse[data-action=skip]');
     await page.waitForFunction(first => document.querySelector('#scrBody .scr-title-text')?.textContent !== first &&
       !!document.querySelector('#btnSkip:not(:disabled)'), current);
     assert.equal(await at(screen+'.arb-stats strong.sd-own').innerText(),'已筛选 2 / 4');
@@ -485,6 +505,12 @@ async function screeningDesk() {
     });
     await page.waitForFunction(()=>document.querySelectorAll('#rf-reading-list-screen .rf-reading-record').length===4);
     await click(list+' .sd-close-list');
+    const compact = at(screen+'.sd-compact-progress > summary');
+    await compact.press('Enter');
+    await visible('#sd-jump-screen');
+    assert.equal(await at('#sd-jump-screen').count(),1);
+    await page.keyboard.press('Escape');
+    await at('#sd-jump-screen').waitFor({state:'hidden'});
     await visible('#btnInc');
     await at('#excReason').selectOption('__custom__');
     await at('#excCustomReason').fill('Synthetic reason');
@@ -493,6 +519,7 @@ async function screeningDesk() {
     assert.equal(await at('#excCustomReason').inputValue(),'Synthetic reason');
     await shot(page,'reason');
     await checked('/decisions',()=>click('#btnExc'));
+    await visible('.rf-action-pulse[data-action=exclude]');
     await page.waitForFunction(()=>!!document.querySelector('#btnInc:not(:disabled)') &&
       Object.keys(S.decisions).length === 3 && !document.querySelector('#scrBody[aria-busy=true]'));
     await visible(screen+'.sd-prev');
@@ -508,22 +535,16 @@ async function screeningDesk() {
     const filter = finder.locator('input[type=search]');
     for (const width of [1175,1542]) {
       await page.setViewportSize({width,height:989});
-      await finder.locator('summary').click();
       await filter.waitFor({state:'visible'});
       const search = await filter.boundingBox();
       const select = await box('#ftReason');
-      const button = await finder.locator('summary').boundingBox();
-      const rail = await box('.ft-decide');
-      assert.ok(search.y >= Math.max(select.y+select.height,button.y+button.height),
-        'search opens below the reason picker and the disclosure');
-      assert.ok(search.x >= rail.x && search.x+search.width <= rail.x+rail.width);
+      assert.ok(search.y >= select.y+select.height && Math.abs(search.x-select.x)<1);
+      assert.ok(Math.abs(search.width-select.width)<1);
       assert.ok(await at('.ft-decide').evaluate(e=>e.scrollWidth<=e.clientWidth+1));
-      assert.ok(Math.abs(select.height-button.height)<1, 'the Chinese summary fits on one line');
+      const before = await at('#ftReason').inputValue();
       await filter.fill('样本');
+      assert.equal(await at('#ftReason').inputValue(),before);
       await filter.fill('');
-      await filter.press('Escape');
-      await filter.waitFor({state:'hidden'});
-      assert.ok(await finder.locator('summary').evaluate(e=>e===document.activeElement));
     }
     await page.setViewportSize({width:1285,height:989});
     await click(full+'.rf-preview-evidence-more > summary');
@@ -545,6 +566,7 @@ async function screeningDesk() {
     await shot(page,'fulltext');
     assert.equal(await page.locator('.wf-scope-progress:visible').count(),0);
     await checkHeader('fulltext');
+    assert.equal(await at(full+'.sd-saved').count(),0);
     const normalTitle = await box(full+'.sd-reference');
     const fullInspector = await checkPanelAlignment(full+'.ft-decide',null,'fulltext');
     assert.ok(Math.abs(normalTitle.y-fullInspector.y)<1,'no space is reserved for a hidden notice');
@@ -622,7 +644,14 @@ async function screeningDesk() {
     await visible('#rf-fulltext-note:enabled');
     assert.equal(await at('#rf-fulltext-note').inputValue(),sharedNote);
     assert.equal(await at('#rf-fulltext-evidence').inputValue(),'Language learning and recall');
+    await sound.click();
+    assert.equal(await level.inputValue(),'0','opening the slider never toggles mute');
+    await level.press('End');
+    assert.equal(await level.inputValue(),'100');
+    await sound.click();
+    assert.equal(await sound.getAttribute('aria-expanded'),'false');
     await checked('/work-queue/fulltext/skip',()=>click('#ftSkip'));
+    await visible('.rf-action-pulse[data-action=skip]');
     await page.waitForFunction(()=>S.ftSkippedKeys.size === 1);
     assert.equal(await at(full+'.arb-stats strong.sd-own').innerText(),'已筛选 0 / 2');
     await page.setViewportSize({width:800,height:900});
@@ -682,7 +711,6 @@ async function screeningDesk() {
     const teamPage = await openAs(browser,other.token,{viewport:{width:1285,height:989}});
     teamPage.setDefaultTimeout(6000);
     await pickTask(teamPage,team.task_id);
-    const headers = new Map();
     const checkTeamProgress = async (stage,own,total) => {
       const root = teamPage.locator('section[data-p="'+stage+'"] .sd-summary');
       const queue = await must('/api/tasks/'+team.task_id+'/work-queue/'+stage+'?view=counts',member);
@@ -703,16 +731,10 @@ async function screeningDesk() {
       assert.ok(all.y>=mine.y+mine.height && all.y-mine.y-mine.height<=1);
       assert.notEqual(mine.color,all.color);
       assert.equal(await teamPage.locator('.wf-scope-progress:visible').count(),0);
-      const layout = await root.evaluate(node => {
-        const page = node.closest('section[data-p]');
-        return ['.arb-summary','.sd-track','.sd-prev','.sd-next','.sd-pending'].map(selector=>{
-          const {x,y,width,height} = page.querySelector(selector).getBoundingClientRect();
-          return [x,y,width,height].map(Math.round);
-        });
-      });
-      const width = teamPage.viewportSize().width;
-      if (!headers.has(width)) headers.set(width,layout);
-      assert.deepEqual(layout,headers.get(width),'both stages align status, progress and pagination at '+width);
+      const inList = await root.evaluate(node => !!node.closest('.rf-reading-list'));
+      assert.ok(inList,'both stages dock the live progress in the list');
+      assert.ok(await root.locator('.sd-locate').isVisible());
+      assert.equal(await teamPage.locator('section[data-p="'+stage+'"] .sd-command .rf-reader-pagination button:visible').count(),3);
       return settled.completed;
     };
     await nav(teamPage,'screen');
@@ -735,6 +757,21 @@ async function screeningDesk() {
     await teamPage.locator('section[data-p=fulltext] .wf-screen-scope').waitFor({state:'visible'});
     assert.equal(await checkTeamProgress('fulltext',1,3),0);
     await shot(teamPage,'team-fulltext-1024');
+    await teamPage.setViewportSize({width:1285,height:989});
+    for (const key of teamKeys.slice(1,3)) {
+      await teamPage.evaluate(key=>openReadingArticle('fulltext',key),key);
+      const saved = teamPage.waitForResponse(response=>response.request().method()==='POST' &&
+        response.url().includes('/stage2/decisions') && response.ok());
+      await teamPage.locator('#ftInc').click();
+      await saved;
+    }
+    const finished = teamPage.locator('#pdfEmpty[data-state=complete]');
+    await finished.waitFor({state:'visible'});
+    assert.match(await finished.innerText(),/当前范围复筛已完成/);
+    assert.equal(await checkTeamProgress('fulltext',3,3),0);
+    assert.equal(await teamPage.locator('#ftInc').isVisible(),false);
+    await finished.getByText('回看文献').click();
+    await teamPage.locator('#ftInc').waitFor({state:'visible'});
     await teamPage.close();
     assert.deepEqual(pageErrors,[]);
     console.log(JSON.stringify({checks:1,failed:0}));

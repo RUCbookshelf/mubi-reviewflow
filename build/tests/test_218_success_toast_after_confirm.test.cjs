@@ -7,7 +7,7 @@
  *  - while the save is unanswered nothing is said;
  *  - an answer of 200 says it once, after that answer: the sentence, the kind and the hold (4500 ms) of before;
  *  - a refusal by the server (4xx) never says it, from the click on: only the refusal is said. On the full-text
- *    page the toast "the full-text queue is complete" of the change of page is taken back as well;
+ *    page advancing to the end must not signal success before the answer;
  *  - a save that goes through on a retry, or whose answer was lost while the server holds it, says it once,
  *    after the answer that confirmed it;
  *  - an answer that comes while the reader is in another task, as another screener or account, says nothing
@@ -126,7 +126,6 @@ let document = null;
 
 /* What the success toast of a decision says, on either page. */
 const SUCCESS = /已纳入《|已排除《|复筛纳入《|复筛排除《/;
-const COMPLETE = '🎉 复筛队列全部完成';
 const failure = status => Object.assign(new Error('request failed (' + status + ')'), {status});
 
 /* The screening pages on a small fake page. keys: the reports of the queue, all undecided. */
@@ -417,28 +416,28 @@ test('a refusal that comes while the reader is in another task: the success is n
 
 /* ---------- full text: the last report of the queue ---------- */
 
-test('full text: the last report is refused: the toast "the queue is complete" of the change of page is taken back; only the refusal is', async () => {
+test('full text: no early completion message on the last report, only a refusal', async () => {
   for (const status of [403, 409]) {
     const x = harness(['A', 'B']);
     x.S.page = 'fulltext';
     x.S.ftDec.B = 'include';                 // B is decided: A is the last one
     await x.context.fullDecide('include');
-    assert.deepEqual(x.showing().map(box => box.message), [COMPLETE], 'the change of page says that the queue is complete');
+    assert.deepEqual(x.showing().map(box => box.message), [], 'moving past the last report does not mean it was saved');
     assert.deepEqual(x.said().map(box => box.message), [], 'and nothing about the decision yet');
     x.sent[0].reject(failure(status)); await flush();
     assert.deepEqual(plain(x.showing().map(box => [box.kind, box.message])), [['warn', 'request failed (' + status + ')']],
-      status + ': the completion toast is gone; only the refusal is on show, nothing beside it');
+      status + ': only the refusal is on show');
     assert.deepEqual(x.said().map(box => box.message), [], status + ': the success was never said');
   }
 });
 
-test('full text: the last report is saved: the toast "the queue is complete" stays, and the success is said once, after the answer', async () => {
+test('full text: the last report receives a single confirmation after the answer', async () => {
   const x = harness(['A', 'B']);
   x.S.page = 'fulltext';
   x.S.ftDec.B = 'include';
   await x.context.fullDecide('include');
   x.sent[0].resolve(answer()); await flush();
-  assert.deepEqual(plain(x.showing().map(box => box.message)), [COMPLETE, '✓ 复筛纳入《Study A…》'], 'both are on show, the success after the answer');
+  assert.deepEqual(plain(x.showing().map(box => box.message)), ['✓ 复筛纳入《Study A…》'], 'no duplicate queue notification');
   assert.ok(x.place('toast:inc:✓ 复筛纳入《Study A…》') > x.place('save:A'));
 });
 

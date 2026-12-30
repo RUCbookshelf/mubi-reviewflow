@@ -223,7 +223,9 @@
   function group(j, parent, label, className = '', before) {
     const details = j.add('details', 'rfl-group ' + className, parent, before);
     const summary = j.add('summary', '', details);
-    summary.textContent = translate(label);
+    const short = {'rfl-order':'排序','rfl-history':'历史','rfl-reading':'阅读'}[className];
+    summary.textContent = short && document.documentElement.lang.startsWith('zh') ? short : translate(label);
+    if (short) summary.title = translate(label);
     if(toolbarPaths[className]) summary.prepend(lineIcon(toolbarPaths[className],'rfl-toolbar-icon'));
     const body = j.add('div', 'rfl-group-body', details);
     details.addEventListener('toggle', () => {
@@ -298,9 +300,8 @@
     if (!select || !row || reasonEntries.has(stage)) return;
     if (!input && stage==='screen') return;
     const j = journal();
-    const menu = inline ? null : group(j, row, '查找理由', 'rfl-reason-find', select.nextSibling);
-    const field = inline ? j.add('label', 'rfl-inline-reason-search', row, select.nextSibling) : menu.body;
-    if (inline) j.insert(lineIcon('M15.5 15.5 21 21M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z', 'rfl-toolbar-icon'), field);
+    const field = j.add('label', 'rfl-inline-reason-search' + (inline ? '' : ' rfl-reason-find'), row, select.nextSibling);
+    j.insert(lineIcon('M15.5 15.5 21 21M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0z', 'rfl-toolbar-icon'), field);
     if (input) {
       const originalTools = input.closest('.scr-reason-tools');
       j.move(input, field);
@@ -311,13 +312,7 @@
     }
     j.attribute(input, 'placeholder', translate('搜索排除理由'));
     j.attribute(input, 'aria-label', translate('搜索排除理由'));
-    if (menu) {
-      const hint = j.add('p', 'rfl-reason-hint', field);
-      hint.textContent = translate('仅筛选排除理由选项，不记录筛选决定。');
-      const keys = j.add('p', 'rfl-reason-hint', field);
-      keys.textContent = T('workflow.reason_shortcuts');
-    }
-    reasonEntries.set(stage, {j, input, select, container:menu?.details ?? field});
+    reasonEntries.set(stage, {j, input, select, container:field});
   }
 
   function screenCompose() {

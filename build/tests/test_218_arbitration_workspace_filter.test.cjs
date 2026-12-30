@@ -103,7 +103,7 @@ const BOOLEAN = ['hidden', 'disabled', 'inert', 'checked'];
 const REFLECTED = ['id', 'value', 'title', 'type', 'name', 'tabindex'];
 function node(tag) {
   return {
-    tag, children: [], attrs: {}, dataset: {}, listeners: {}, style: {removeProperty() {}},
+    tag, children: [], attrs: {}, dataset: {}, listeners: {}, style: {setProperty(key, value) { this[key] = value; }, removeProperty(key) { delete this[key]; }},
     id: '', value: '', title: '', hidden: false, disabled: false, checked: false, inert: false,
     scrollTop: 0, scrollHeight: 1000, parentElement: null, _text: '',
     get textContent() { return this._text + this.children.map(child => child.textContent).join(''); },
@@ -130,7 +130,8 @@ function node(tag) {
     },
     removeAttribute(name) { delete this.attrs[name]; },
     add(added, at) {
-      const flat = added.flat(Infinity).filter(child => child !== null && child !== undefined);
+      const flat = added.flat(Infinity).filter(child => child !== null && child !== undefined)
+        .map(child => typeof child === 'string' ? document.createTextNode(child) : child);
       for (const child of flat) {
         if (child.parentElement) child.parentElement.children.splice(child.parentElement.children.indexOf(child), 1);
         child.parentElement = this;
@@ -231,6 +232,7 @@ async function openPage({data = SESSION_ONE(), stage2 = SESSION_TWO()} = {}) {
   document = {
     activeElement: null, body,
     createElement: node, createElementNS: (_, tag) => node(tag),
+    createTextNode: textContent => Object.assign(node('#text'), {textContent}),
     getElementById: id => under(body, '#' + id)[0] || null,
     querySelector: selector => under(body, selector)[0] || null,
     querySelectorAll: selector => under(body, selector),

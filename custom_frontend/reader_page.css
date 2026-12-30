@@ -249,6 +249,11 @@ body[data-workspace="arbitration"] > .footer {
   min-height: min(72dvh, 800px);
 }
 
+#rf-arbitration-reader .rf-arbitration-pdf .pdf-container {inset:0}
+#rf-arbitration-reader .arb-pdf-wait {
+  position:absolute;inset:0;display:grid;place-items:center;background:var(--surface);color:var(--dim)
+}
+
 #rf-arbitration-reader .rf-arbitration-pdf iframe {
   display: block;
   width: 100%;
@@ -786,7 +791,7 @@ body[data-workspace="arbitration"] > .footer {
 :is(#rf-arbitration-reader,.rf-screening-desk) .rf-tags-group .arb-caption button::before,
 :is(#rf-arbitration-reader,.rf-screening-desk) .arb-quote::before,
 :is(#rf-arbitration-reader,.rf-screening-desk) .rf-tags-option:has(:checked)::before,
-#rf-arbitration-reader .rf-arbitration-decisions .btn[aria-pressed=true]::before,
+#rf-arbitration-reader .rf-arbitration-decisions :is(#rf-arbitration-include,[data-choice=include])[aria-pressed=true]::before,
 #rf-arbitration-reader #rf-arbitration-save-status[data-state=saved]::before,
 :is(#rf-arbitration-reader,.rf-screening-desk) .arb-back::before,
 #rf-arbitration-reader .arb-show-list::before,
@@ -810,7 +815,7 @@ body[data-workspace="arbitration"] > .footer {
 :is(#rf-arbitration-reader,.rf-screening-desk) .rf-tags-group .arb-caption button::before {--icon:var(--icon-info);--sz:14px}
 :is(#rf-arbitration-reader,.rf-screening-desk) .arb-quote::before {--icon:var(--icon-quote);--sz:14px}
 :is(#rf-arbitration-reader,.rf-screening-desk) .rf-tags-option:has(:checked)::before {--icon:var(--icon-check);--sz:12px}
-#rf-arbitration-reader .rf-arbitration-decisions .btn[aria-pressed=true]::before {--icon:var(--icon-check);--sz:16px}
+#rf-arbitration-reader .rf-arbitration-decisions :is(#rf-arbitration-include,[data-choice=include])[aria-pressed=true]::before {--icon:var(--rf-decision-include);--sz:16px}
 #rf-arbitration-reader #rf-arbitration-save-status[data-state=saved]::before {--icon:var(--icon-saved);--sz:15px}
 :is(#rf-arbitration-reader,.rf-screening-desk) .arb-back::before {--icon:var(--icon-prev);--sz:16px}
 #rf-arbitration-reader .arb-show-list::before {--icon:var(--icon-list);--sz:16px}

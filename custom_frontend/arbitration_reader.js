@@ -105,8 +105,62 @@
   };
 
   function clearPdf(session) {
+    session.pdfReader?.stop();
+    session.pdfReader = null;
     if (session.pdfUrl) URL.revokeObjectURL(session.pdfUrl);
     session.pdfUrl = null;
+  }
+
+  // Keep one read-only text layer across rerenders of the same adjudication.
+  function openDecisionPdf(session, blob) {
+    const host = el('div',{class:'pdfstage rf-arbitration-pdf'});
+    const pages = el('div',{class:'pdfViewer',translate:'no'});
+    const container = el('div',{class:'pdf-container',tabindex:'0','aria-label':T('打开裁决全文')},pages);
+    const waiting = el('div',{class:'arb-pdf-wait',role:'status',text:T('正在载入 PDF…')});
+    host.append(container,waiting);
+    const controller = new AbortController();
+    const {signal} = controller;
+    let task, viewer;
+    function stop() {
+      if (signal.aborted) return;
+      controller.abort();
+      viewer?.setDocument(null);
+      task?.destroy().catch(()=>{});
+    }
+    function fallback() {
+      if (signal.aborted || !isCurrent(session)) return;
+      stop();
+      host.replaceChildren(el('iframe',{src:session.pdfUrl,title:T('打开裁决全文')}));
+    }
+    async function load() {
+      const libs = await loadPdfLibs();
+      if (signal.aborted || !libs) return fallback();
+      const data = new Uint8Array(await blob.arrayBuffer());
+      if (signal.aborted) return;
+      task = libs.pdfjs.getDocument({data});
+      const doc = await task.promise;
+      if (signal.aborted) return;
+      await doc.getPage(1);
+      if (signal.aborted) return;
+      const {EventBus,PDFViewer,PDFLinkService} = libs.pdfjsViewer;
+      const eventBus = new EventBus();
+      const linkService = new PDFLinkService({eventBus});
+      viewer = new PDFViewer({container,viewer:pages,eventBus,linkService,abortSignal:signal,
+        textLayerMode:1,removePageBorders:true,imageResourcesPath:'./pdfjs/images/'});
+      linkService.setViewer(viewer);
+      linkService.setDocument(doc);
+      eventBus.on('pagesinit',()=>{ if (!signal.aborted) viewer.currentScaleValue='page-width'; });
+      eventBus.on('pagerendered',event=>{ if (event.error) fallback(); else waiting.remove(); });
+      viewer.setDocument(doc);
+      const resize = new ResizeObserver(()=>{
+        if (container.clientWidth && viewer.currentScaleValue === 'page-width') viewer.currentScaleValue='page-width';
+      });
+      resize.observe(container);
+      signal.addEventListener('abort',()=>resize.disconnect(),{once:true});
+    }
+    session.pdfReader = {host,stop};
+    globalThis.RFWait?.(waiting);
+    load().catch(fallback);
   }
 
   function report(session, error) {
@@ -320,6 +374,7 @@
   function decide(session, decision) {
     const item = currentItem(session);
     if (session.data?.status !== 'open' || !item || (item.status === 'decided' && !session.editing)) return;
+    const wasPending = item.status === 'pending';
     const reason = session.reason.trim();
     if (decision === 'exclude' && !reason) return;
     run(session, async () => {
@@ -370,7 +425,8 @@
       restoreChoice(session);
       document.getElementById('rf-arbitration-body').scrollTop = 0;
       if (!next && session.hub) session.hub.completed();
-      if (typeof toast === 'function') toast(T(next ? 'desk.continued' : 'desk.allDone'), 'inc');
+      if (!next && wasPending && currentItem(session)?.status === 'decided') window.WorkflowControls?.celebrateCompletion?.();
+      if (typeof toast === 'function') toast(T(next ? 'desk.continued' : 'desk.allDone'), 'inc', 2600, decision);
     });
   }
 
@@ -411,8 +467,12 @@
   function updateDraftStatus(session) {
     const count = session.data.items.filter(item => item.status === 'pending' &&
       hasDraft(session.personal.get(item.zotero_key))).length;
-    const badge = toolbar.querySelector('#rf-arbitration-drafts');
-    if (badge) badge.textContent = T('desk.drafts', count);
+    const badge = page.querySelector('#rf-arbitration-drafts');
+    if (badge) {
+      badge.textContent = T('desk.drafts', count);
+      const {decided,total} = session.data.summary;
+      window.RFReadingWorkspace?.progressDock('arbitration')?.update(decided,total,count);
+    }
     const status = body.querySelector('#rf-arbitration-status');
     if (status && currentItem(session)?.status === 'pending') {
       const draft = hasDraft(workingCopy(session));
@@ -546,7 +606,7 @@
       const selection = window.getSelection();
       const range = selection?.rangeCount && selection.getRangeAt(0);
       const source = range && document.querySelectorAll(
-        '#rf-arbitration-card .scr-title-text, #rf-arbitration-abstract, #rf-arbitration-full-title');
+        '#rf-arbitration-card .scr-title-text, #rf-arbitration-abstract, #rf-arbitration-full-title, .rf-arbitration-pdf .pdfViewer');
       const text = selection?.toString().trim();
       if (!text || !range || !Array.from(source).some(n => n.contains(range.commonAncestorContainer))) {
         toast(T('desk.quoteHelp'), 'info');
@@ -562,6 +622,7 @@
       evidence.area.scrollTop = evidence.area.scrollHeight;
     }, session.busy);
     quote.classList.add('arb-quote');
+    quote.setAttribute('aria-keyshortcuts','Q');
     quote.addEventListener('pointerdown', e => e.preventDefault());
     evidence.caption.append(quote);
     field('rf-arbitration-personal-note', '个人笔记', 'note', 'desk.noteHelp');
@@ -583,7 +644,7 @@
       const message = hasDraft(entry) ? 'desk.kept' : 'desk.skipped';
       await selectItem(session, next.zotero_key);
       if (isCurrent(session) && !session.error && session.key === next.zotero_key && typeof toast === 'function')
-        toast(T(message), 'info');
+        toast(T(message), 'info', 2600, 'skip');
     }, session.busy || !next);
     skip.id = 'rf-arbitration-skip';
     skip.title = T('desk.shortcuts');
@@ -686,7 +747,7 @@
       if (library) {
         /* 与初筛/复筛同款（F24）：常用理由下拉 + 自定义输入 +「＋存为常用」动作项。 */
         const select = el('select', {id:'rf-arbitration-reason', class:'input',
-          'aria-label':T('排除理由（必选）'), disabled:session.busy ? '' : null},
+          'aria-keyshortcuts':'Shift+ArrowUp Shift+ArrowDown', 'aria-label':T('排除理由（必选）'), disabled:session.busy ? '' : null},
           el('option', {value:'', text:T('— 排除理由（必选）—')}));
         for (const entry of library)
           select.append(el('option', {value:entry.text, text:entry.text, translate:'no'}));
@@ -714,7 +775,7 @@
           update();
         });
         custom.addEventListener('input', () => { session.reason = custom.value; update(); });
-        extra.append(label, select, custom, hint);
+        extra.append(label, el('div',{class:'arb-reason-picker'},select), custom, hint);
       } else {
         /* 理由库尚未载入或不可用：退回纯文本输入，不阻断裁决。 */
         const input = node('textarea', null, {id:'rf-arbitration-reason', class:'input',
@@ -873,12 +934,12 @@
         if (!isCurrent(session)) return;
         clearPdf(session);
         session.pdfUrl = URL.createObjectURL(new Blob([blob], {type:'application/pdf'}));
+        openDecisionPdf(session,blob);
       }), session.busy || item.fulltext_available !== true);
       /* 全文按钮和它下面那句说明排成一行，不各占一行。 */
       card.append(el('div', {class:'row rf-arbitration-fulltext'}, showPdf,
         item.fulltext_available === true ? null : node('p', '该文献尚未上传全文。', {class:'hint'})));
-      if (session.pdfUrl) card.append(el('div', {class:'pdfstage rf-arbitration-pdf'},
-        el('iframe', {src:session.pdfUrl, title:T('打开裁决全文')})));
+      if (session.pdfReader) card.append(session.pdfReader.host);
     }
     const editable = session.data.status === 'open' && !isFinalized(session, item)
       && (item.status === 'pending' || session.editing);
@@ -1071,7 +1132,9 @@
     const jump = el('input', {class:'input', type:'number', id:'rf-arbitration-jump',
       min:1, max:total, step:1, value:index+1, required:'', disabled:session.busy ? '' : null});
     const locate = () => {
-      if (jump.reportValidity()) selectItem(session, session.data.items[jump.valueAsNumber - 1].zotero_key);
+      if (!jump.reportValidity()) return;
+      window.RFReadingWorkspace?.progressDock('arbitration')?.close();
+      selectItem(session, session.data.items[jump.valueAsNumber - 1].zotero_key);
     };
     jump.addEventListener('keydown', event => {
       if (event.key === 'Enter') { event.preventDefault(); locate(); }
@@ -1083,10 +1146,11 @@
       session.size = size.value;
       body.setAttribute('data-arb-size', size.value);
     });
+    const pending = button('desk.todo', () => selectItem(session, next.zotero_key), session.busy || !next);
     return el('div', {class:'arb-navigation'},
       el('div', {class:'rf-reader-pagination'}, prev, literal('span', (index + 1) + ' / ' + total,
         {id:'rf-arbitration-position','aria-live':'polite'}),
-        forward, button('desk.todo', () => selectItem(session, next.zotero_key), session.busy || !next)),
+        forward, pending),
       el('div', {class:'arb-jump'}, node('label','desk.go',{for:jump.id}), jump,
         button('desk.locate', locate, session.busy), size));
   }
@@ -1136,6 +1200,8 @@
     manage.hidden = !window.RFArticleTags?.canManage?.();
     const tools = el('div', {class:'arb-tools'}, stage, manage, criteria);
     const summary = el('div', {class:'arb-summary'}, tools);
+    const progressDock = window.RFReadingWorkspace?.progressDock('arbitration');
+    progressDock?.detach();
     toolbar.replaceChildren(summary);
     toolbar.hidden = false;
     session.hub?.paint(stage);
@@ -1189,7 +1255,17 @@
         session.expanded = true;
         selectItem(session, target.zotero_key);
       };
-      toolbar.append(navigation(session, index, total));
+      const nav = navigation(session, index, total);
+      toolbar.append(nav);
+      const dock = window.RFReadingWorkspace?.progressDock('arbitration');
+      if (dock) {
+        const jump = nav.querySelector('.arb-jump');
+        const track = el('div',{class:'sd-track'},toolbar.querySelector('progress'));
+        const panel = el('div',{class:'sd-summary'},summary,track,jump);
+        tools.prepend(RFReadingWorkspace.fontMenu(jump.querySelector('select')));
+        dock.attach(panel,nav,toolbar);
+        nav.append(tools);
+      }
       if (!keepCard) {
         body.append(renderItem(session, item));
         // Insert private marks in the scrollable column. Sealed items show only the saved tags.
@@ -1241,6 +1317,7 @@
     body.removeAttribute('data-arb-size');
     body.replaceChildren();
     body.removeAttribute('aria-busy');
+    window.RFReadingWorkspace?.progressDock('arbitration')?.detach();
     toolbar.replaceChildren();
     toolbar.hidden = true;
     footer.replaceChildren();
@@ -1306,9 +1383,28 @@
     if (session?.hub && !session.hub.reading()) return;
     if (!session || !isCurrent(session) || session.busy || window.RFModalActive?.() || document.querySelector('dialog[open]') ||
         event.defaultPrevented || event.isComposing || event.repeat ||
-        event.altKey || event.shiftKey ||
+        event.altKey ||
         (!page.contains(event.target) && event.target !== document.body)) return;
     const filters = document.getElementById('rf-reading-conditions-arbitration');
+    if (event.shiftKey) {
+      if (event.ctrlKey || event.metaKey || event.keyCode === 229 || filters?.hidden === false ||
+          !['ArrowUp','ArrowDown'].includes(event.key)) return;
+      const reason = page.querySelector('select#rf-arbitration-reason:enabled');
+      if (!reason || !reason.getClientRects().length || event.target.isContentEditable ||
+          (event.target !== reason && event.target.closest('input,textarea,select,[role="textbox"]'))) return;
+      // Follow the normal draft change path. Never activate Save to library or submit a ruling.
+      event.preventDefault();
+      const choices = [...reason.options].filter(option =>
+        option.value && option.value !== SAVE_REASON_VALUE && !option.disabled && !option.hidden);
+      const index = choices.indexOf(reason.selectedOptions[0]);
+      const next = choices[index < 0 ? 0 : index + (event.key === 'ArrowDown' ? 1 : -1)];
+      if (next) {
+        reason.focus({preventScroll:true});
+        reason.value = next.value;
+        reason.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+      return;
+    }
     if (filters?.hidden === false) {
       if (event.key === 'Escape') {
         event.preventDefault();

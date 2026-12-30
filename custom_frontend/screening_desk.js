@@ -50,7 +50,7 @@
     const position = el('span',{'aria-live':'polite',dir:'ltr'});
     const status = el('span',{class:'sd-state'});
     const caption = el('div',{class:'arb-caption sd-heading'},el('h3',{}),status);
-    const footer = el('small',{class:'sd-saved'});
+    const footer = document.createComment('personal fields insertion point');
     const personal = RFScreeningPersonal.makeFields(view,footer);
     const reference = el('div',{class:'sd-reference'});
     const undoSlots = [];
@@ -74,8 +74,10 @@
         }
       });
       document.addEventListener('pointerdown', event => {
-        if (more.open && !more.contains(event.target)) more.open = false;
-      });
+        for (const menu of page.querySelectorAll('.rfl-screen-commandbar .rfl-group[open]')) {
+          if (!menu.contains(event.target)) menu.open = false;
+        }
+      }, true);
       moreBody.addEventListener('click', event => {
         if (event.target.closest('button,a')) more.open = false;
       });
@@ -94,19 +96,24 @@
     const todo = button('sd-pending', () => open(next));
     const nav = el('div',{class:'rf-reader-pagination'},prev,position,forward,todo);
     const jump = el('input',{class:'input',type:'number',min:1,step:1,required:'',id:'sd-jump-'+stage});
-    const locate = button('sd-locate', () => { if (jump.reportValidity()) open(jump.valueAsNumber-1); });
+    const locate = button('sd-locate', () => {
+      if (!jump.reportValidity()) return;
+      open(jump.valueAsNumber-1);
+      view.progressDock.close();
+    });
     jump.addEventListener('keydown', event => {
       if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); locate.click(); }
     });
     const go = el('label',{for:jump.id});
     const extras = el('div',{class:'arb-jump'},go,jump,locate);
     const size = el('select',{class:'input'}, ...['normal','large','small'].map(value=>el('option',{value})));
+    const font = screen ? RFReadingWorkspace.fontMenu(size) : null;
     if (screen) {
-      extras.append(size);
+      size.classList.add('sd-size');
       size.addEventListener('change', () => { page.dataset.arbSize = size.value; });
     }
     const toolbar = el('div',{class:'arb-toolbar sd-summary'},
-      el('div',{class:'arb-summary'},stats,extras),track);
+      el('div',{class:'arb-summary'},stats),track,extras);
     const command = el('div',{class:'arb-navigation sd-command'},nav);
     function move(node, target, before = null) {
       if (!node || !node.parentNode) return;
@@ -150,6 +157,10 @@
         teamProgress.value = counts.completed;
         teamProgress.setAttribute('aria-label',team.textContent);
       }
+      const nSkip = rows.filter(row => row.state === 'skip').length;
+      label(skipped,view.ready ? T('desk.screenSkipped',nSkip) : '');
+      // A personal skip is part of pending, never part of the team's completed count.
+      view.progressDock.update(done,view.ready ? total : 0,nSkip,paired ? counts : null);
     }
     document.addEventListener('reviewflow:screening-progress',event=>{
       if (active && event.detail.stage === stage) renderProgress();
@@ -166,20 +177,24 @@
       next = rows.findIndex((row,i) => i > index && pending(row));
       if (next < 0) next = rows.findIndex((row,i) => i < index && pending(row));
       const total = rows.length, left = rows.filter(pending).length;
-      renderProgress();
       label(waiting,view.ready ? T('desk.screenPending',left) : '');
-      label(skipped,view.ready ? T('desk.screenSkipped',rows.filter(row => row.state==='skip').length) : '');
+
       label(position,view.ready ? (index < 0 ? '–' : index+1)+' / '+total : '—');
       const state = rows[index]?.state;
-      label(status,T(({skip:'reading.skipped', include:'纳入', exclude:'排除', completed:'已完成'})[state] || 'desk.screenWaiting'));
+      const stateText = T(({skip:'reading.skipped', include:'纳入', exclude:'排除', completed:'已完成'})[state] || 'desk.screenWaiting');
+      if (status.textContent !== stateText || status.dataset.state !== (state || 'pending')) {
+        status.dataset.state = state || 'pending';
+        status.replaceChildren(RFReadingWorkspace.decisionMark(status.dataset.state,stateText));
+      }
       status.hidden = index < 0;
       label(caption.firstChild,T('desk.screenOpinion'));
-      label(footer,T('desk.screenSave'));
       label(prev,T('desk.previous'));
       label(forward,T('desk.next'));
       label(todo,T('desk.screenNext'));
       label(go,T('desk.go'));
       label(locate,T('desk.locate'));
+      renderProgress();
+      if (font) label(font.firstChild,T('desk.font'));
       size.setAttribute('aria-label',T('desk.font'));
       for (const opt of size.options) label(opt,T('desk.'+opt.value));
       prev.disabled = index <= 0;
@@ -264,7 +279,9 @@
       if (active || !desktop.matches || !tools) return;
       active = true;
       page.classList.add('rf-screening-desk');
-      tools.before(toolbar,command);
+      tools.before(command);
+      view.progressDock.attach(toolbar,command);
+      if (screen) tools.prepend(font);
       move(tools,command);
       move(find('[data-undo-stage]'),command,tools);
       move(toggle,corners);
@@ -309,6 +326,8 @@
       undoSlots.length = 0;
       for (const control of [toggle,filterToggle]) control.classList.remove('rf-corner');
       listMenu.open = more.open = false;
+      view.progressDock.detach();
+      font?.remove();
       for (const node of [caption,footer,actions,toolbar,command,corners,reference,close,more,listMenu]) node.remove();
       find('.sd-journal')?.remove();
       for (const choice of page.querySelectorAll('[data-sd-key]')) {
@@ -321,7 +340,7 @@
         group.replaceWith(...group.children);
     }
     function adapt() {
-      if (active && !source.showing()) { personal.sync(); listMenu.open = false; }
+      if (active && !source.showing()) { personal.sync(); listMenu.open = false; view.progressDock.close(); }
       if (!desktop.matches) leave();
       else requestAnimationFrame(enter);
     }
