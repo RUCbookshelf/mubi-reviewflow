@@ -412,6 +412,10 @@ async function main() {
       assert.equal(batches(again, task).length, 1, 'exactly one batch request');
       await dialog.locator('button.b-out').last().click();
       await waitFor(again, selector => !document.querySelector(selector), 'the dialog is gone', { arg: DIALOG });
+      // The open attribute disappears before the close event applies the batch.
+      // Wait for the actual change, then independently verify both criteria.
+      await waitFor(again, key => S.decisions[key]?.decision === 'exclude',
+        'the page applies the changed decision after closing', { arg: changed });
       const onThePage = await again.evaluate(([a, b]) => ({ same: S.decisions[a], changed: S.decisions[b] }),
         [same, changed]);
       note('the two decisions on the page after the dialog was closed', onThePage);

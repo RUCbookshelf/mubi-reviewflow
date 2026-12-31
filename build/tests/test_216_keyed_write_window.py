@@ -97,8 +97,7 @@ team_screening_runtime 引用因此命中候选。运行解释器必须 -I -B �
   ——BEGIN IMMEDIATE 成功而 COMMIT 阶段 OperationalError＝只有 plan 的
   holder 临时 reader 真实持有 SHARED 才会挡 COMMIT 的 EXCLUSIVE 升级
   （mech_probe D1；E_bob 门持锁期的写锁 BUSY 记 begin_busy、不算证据；
-  SHARED 为事务级锁覆盖整个 60 键扫描≈数十-数百 ms ≫ 采样间隔 0.5-2ms
-  ——run_216 修复 2＋c6 修法 2，论证见 _p10_shared_sampler_main）；
+  扫描结束后、读事务关闭前暂停 worker，直至独立采样器观察到锁）；
   ④ 'readers_closed'＝同一写探针成功（SHARED
   已释放、库可写）；⑤ 'reserve'＝owner ``BEGIN IMMEDIATE`` 探针实测 BUSY
   （B1 reserve 真实开始；accounts 门（E_a RESERVED）使 worker 确定性停在
@@ -1303,9 +1302,16 @@ class EnterPlanCloseReserveOrderTests(P10WriteWindowBase):
         events = []
         sampler = None
         sampler_stop = threading.Event()
-        thread, outcome = _p10_start_window(
-            runtime, self._task_info(task_dir, task_id), self._user("owner"),
-            target_kind="actor", operation=self.op, item_keys=keys)
+        # As in T4a, hold the real read transaction open until the independent
+        # probe sees it. A fast scan can otherwise finish between samples.
+        ready, resume = threading.Event(), threading.Event()
+        outcome = {}
+        thread = threading.Thread(
+            target=_p10_replacement_worker,
+            args=(False, ready, resume, runtime,
+                  self._task_info(task_dir, task_id), self._user("owner"),
+                  "actor", self.op, keys, None, outcome), daemon=True)
+        thread.start()
         try:
             # collab_begin：外部探针实测 collab RESERVED 在持（观测发生在
             # worker 被 E_bob 挡住的 plan 中途——collab 锁横跨整个 plan 段）。
@@ -1328,15 +1334,17 @@ class EnterPlanCloseReserveOrderTests(P10WriteWindowBase):
             sampler.daemon = True
             sampler.start()
             sampler_start.set()
-            time.sleep(0.3)   # worker 确定性阻塞在 plan 的 holder 读上
             _p10_close_quietly(e_bob)
             e_bob = None
+            self.assertTrue(ready.wait(30), "T1: scan did not finish: %r"
+                            % outcome.get("error"))
             seen_now = _p10_poll_until(_P10BoxFlag(sampler_box, "seen"), 30.0)
             self.assertTrue(seen_now,
                             "T1: plan 的 holder SHARED 必须真实存在（采样器 "
                             "COMMIT timeout=0 实测 commit 相 BUSY）；未捕＝"
                             "诚实红")
             events.append("plan")
+            resume.set()
             # readers_closed：同一写探针成功＝SHARED 已释放、库可写。
             self.assertTrue(
                 _p10_poll_until(_P10ProbeCall(holder, "write"), 30.0),
@@ -1394,6 +1402,7 @@ class EnterPlanCloseReserveOrderTests(P10WriteWindowBase):
                              "T1: 停点 gc 活连接＝基线−E_bob＋collab＋owner＋"
                              "accounts（B1 已开、阻塞在门上；零游离 reader）")
         finally:
+            resume.set()
             if e_bob is not None:
                 _p10_close_quietly(e_bob)
             _p10_close_quietly(e_accounts)
