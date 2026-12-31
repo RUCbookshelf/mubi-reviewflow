@@ -25,7 +25,7 @@ DRAINED = {
     ("test_irl3_capabilities_contract.py", "test_two_processes_same_stamp_both_succeed"): (),
     ("test_irl3_capabilities_contract.py", "test_concurrent_first_upgrade_by_two_processes"): (),
     ("test_r7_frontsec_fixes.py", "_run_node"): (),
-    ("test_r8_fl3_backend.py", "test_both_workers_return_the_persisted_key"): (),
+    ("test_r8_fl3_backend.py", "_check_workers"): (),
     ("test_r9_l1_history_sources.py", "test_two_processes_upgrade_once_without_errors"): (),
 }
 
@@ -127,10 +127,14 @@ class ProcessOutputTests(unittest.TestCase):
             (folder / "server-stderr.log").write_bytes(next(messages))
             return SimpleNamespace(poll=lambda: None)
 
-        outcomes = [
-            subprocess.CompletedProcess([], 1, "FAIL interrupted\nSCENE page 0 unsaved\n", ""),
-            subprocess.CompletedProcess([], 0, '{"checks":1}', ""),
-        ]
+        outcomes = iter([(1, b"FAIL interrupted\nSCENE page 0 unsaved\n"), (0, b'{"checks":1}')])
+
+        def run_browser(args, *, stdout, stderr, **kwargs):
+            self.assertEqual(stderr, subprocess.STDOUT)
+            code, output = next(outcomes)
+            stdout.write(output)
+            return subprocess.CompletedProcess(args, code)
+
         # Both external processes are simulated, so this test also runs without Playwright.
         gate = unwrap(review.TeamRobBrowserTests._gate)
         runner = review.TeamRobBrowserTests()
@@ -142,7 +146,7 @@ class ProcessOutputTests(unittest.TestCase):
             patch.object(review, "_spawn", side_effect=start),
             patch.object(review, "_healthy", return_value=True),
             patch.object(review, "_stop"),
-            patch.object(review.subprocess, "run", side_effect=outcomes),
+            patch.object(review.subprocess, "run", side_effect=run_browser),
         ):
             with self.assertRaises(AssertionError) as failed:
                 gate(runner, 1)
