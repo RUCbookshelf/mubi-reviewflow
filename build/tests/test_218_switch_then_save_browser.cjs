@@ -503,6 +503,8 @@ const savedDecision = async (token, key) => (await decisionKeys(token)).find(row
     newSamples = await measure(page);
     note('click -> the next record can be decided, after the change (ms)', spread(newSamples));
     assert.ok(newSamples.every(ms => ms > 150), 'the card still flies out (its 220 ms are not skipped)');
+    // Skip is blocked while the preceding Include is saving (covered by 6a).
+    await queueIdle(page);
     newSkips = await measure(page, 'btnSkip', SKIPS_TIMED);
     note(`Skip for now -> the next record can be decided, after the change (ms, ${SKIPS_TIMED} skips)`, spread(newSkips));
   });

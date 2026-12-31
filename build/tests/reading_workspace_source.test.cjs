@@ -31,7 +31,7 @@ const BOOLEAN = ['hidden', 'disabled', 'inert', 'checked'];
 const REFLECTED = ['id', 'value', 'title', 'type', 'name', 'tabindex'];
 function node(tag) {
   return {
-    tag, children: [], attrs: {}, dataset: {}, listeners: {}, style: {removeProperty() {}},
+    tag, children: [], attrs: {}, dataset: {}, listeners: {}, style: {removeProperty() {}, setProperty() {}},
     id: '', value: '', title: '', hidden: false, disabled: false, checked: false, inert: false, scrollTop: 0,
     parentElement: null, _text: '',
     get textContent() { return this._text + this.children.map(child => child.textContent).join(''); },
@@ -57,7 +57,7 @@ function node(tag) {
       else if (REFLECTED.includes(name)) this[name] = String(value);
     },
     add(added, at) {
-      const flat = added.flat(Infinity).filter(child => child !== null && child !== undefined);
+      const flat = added.flat(Infinity).filter(child => child !== null && child !== undefined).map(child => typeof child === 'string' ? Object.assign(node('#text'), {textContent: child}) : child);
       for (const child of flat) {
         if (child.parentElement) child.parentElement.children.splice(child.parentElement.children.indexOf(child), 1);
         child.parentElement = this;
@@ -122,7 +122,7 @@ function el(tag, attrs, ...children) {
 /* The page document: its body is made afresh for every workspace the test mounts. */
 const document = {
   activeElement: null, body: null,
-  createElement: node, createElementNS: (_, tag) => node(tag),
+  createElement: node, createElementNS: (_, tag) => node(tag), createTextNode: text => Object.assign(node('#text'), {textContent: text}),
   getElementById: id => under(document.body, '#' + id)[0] || null,
   querySelector: selector => under(document.body, selector)[0] || null,
   addEventListener() {},

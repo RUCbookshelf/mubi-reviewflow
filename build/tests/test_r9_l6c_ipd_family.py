@@ -603,11 +603,14 @@ class F4106InteractionMeanOverflow(unittest.TestCase):
         self.assertNotIsInstance(caught.exception, OverflowError)
 
     def test_control_means_unchanged(self):
-        """逐位对照：常规协变量批的均值路径仍走同一条 fsum。"""
+        """常规协变量批仍走 fsum，最终 OR 允许一个浮点间距的跨平台差异。"""
         result = ipd_interaction.fit_ipd_interaction(
             _INTERACTION_CONTROL, {"S1": "K1", "S2": "K2", "S3": "K3"},
             covariate_center=0.0)
-        self.assertEqual(1.0060283118084776, result["treatment_or_at_reference"]["or"])
+        # The final exp can round one ULP differently on Windows.
+        expected = 1.0060283118084776
+        self.assertAlmostEqual(expected, result["treatment_or_at_reference"]["or"],
+                               delta=math.ulp(expected))
 
 
 class F4107ExpUnderflow(unittest.TestCase):

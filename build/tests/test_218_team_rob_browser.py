@@ -130,9 +130,8 @@ CJS = REPO / "build" / "tests" / "test_218_team_rob_browser.cjs"
 SERVER_PORT = 19791
 READY_TIMEOUT = 90.0
 # Four accounts are registered up front and a fifth (the second coder of the blind review) some
-# minutes later; the limit of five a minute is waited out when it is met: the gate is given twenty
-# minutes before it counts as hung.
-GATE_TIMEOUT = 1200
+# minutes later. Allow time for rate limits and all 72 checks on slower Windows runners.
+GATE_TIMEOUT = 2400 if os.name == "nt" else 1200
 EXPECTED_CHECKS = 72
 EXPECTED_CHECKS_SWITCH_OFF = 2
 

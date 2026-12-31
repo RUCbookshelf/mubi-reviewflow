@@ -95,7 +95,7 @@ const REFLECTED = ['id', 'value', 'title', 'type', 'name', 'tabindex'];
    instead of turning the test red (test_218_article_tags_page.test.cjs). */
 function node(tag) {
   const item = {
-    tag, children: [], attrs: {}, dataset: {}, listeners: {}, style: {removeProperty() {}},
+    tag, children: [], attrs: {}, dataset: {}, listeners: {}, style: {removeProperty() {}, setProperty() {}},
     id: '', value: '', title: '', hidden: false, disabled: false, checked: false, inert: false,
     scrollTop: 0, scrollHeight: 1000, _text: '',
     get textContent() { return this._text + this.children.map(child => child.textContent).join(''); },
@@ -129,7 +129,7 @@ function node(tag) {
     removeAttribute(name) { delete this.attrs[name]; },
     getAttribute(name) { return name in this.attrs ? this.attrs[name] : null; },
     add(added, at) {
-      const flat = added.flat(Infinity).filter(child => child !== null && child !== undefined);
+      const flat = added.flat(Infinity).filter(child => child !== null && child !== undefined).map(child => typeof child === 'string' ? Object.assign(node('#text'), {textContent: child}) : child);
       for (const child of flat) {
         if (child.parentElement) child.parentElement.children.splice(child.parentElement.children.indexOf(child), 1);
         child.parentElement = this;
@@ -308,7 +308,7 @@ async function openPage({switch: on = true, groups = GROUPS(), data = SESSION(),
   const S = {task: {task_id: 'task-9'}, user: {user_id: 7, username: '裁决员'}, page: 'arbitration'};
   document = {
     activeElement: null, body,
-    createElement: node, createElementNS: (_, tag) => node(tag),
+    createElement: node, createElementNS: (_, tag) => node(tag), createTextNode: text => Object.assign(node('#text'), {textContent: text}),
     getElementById: id => under(body, '#' + id)[0] || null,
     querySelector: selector => under(body, selector)[0] || null,
     querySelectorAll: selector => under(body, selector),

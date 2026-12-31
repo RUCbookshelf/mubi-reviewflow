@@ -5,7 +5,10 @@
     pt:'Português', de:'Deutsch', sr:'Српски', ko:'한국어', ar:'العربية'};
   const names = {argos:'Argos Translate', azure:'Microsoft Azure', baidu:'Baidu', google:'Google', llm:'LLM'};
   const lang = () => (window.RFLang?.get() || 'zh').split('-')[0];
-  const t = (zh,en) => lang() === 'zh' ? zh : en;
+  const t = (zh,en) => {
+    const label = window.RFLang?.t?.(zh);
+    return lang() === 'zh' ? zh : (label && label !== zh ? label : en);
+  };
   const heading = () => ['原文翻译','Translation','Traduction','Перевод','Traducción','翻訳','Tradução','Übersetzung','Превод','번역','الترجمة'][Object.keys(languages).indexOf(lang())] || 'Translation';
   const settings = () => t('摘要翻译设置','Abstract translation settings');
   const button = (text,onclick,cls='btn b-out sm') => el('button',{type:'button',class:cls,text,onclick});
