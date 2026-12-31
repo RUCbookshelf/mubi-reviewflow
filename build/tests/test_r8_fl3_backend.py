@@ -732,10 +732,20 @@ def pausing_fdopen(fd, *a, **k):
     # 竞态窗口：.jwt_secret 已 O_EXCL 创建、未首写。取值须落在真实创建者的
     # 首写窗口量级内（本机实测上限约 16ms）；超长的悬停不再是「并发首初始化」
     # 而是「创建者被暂停」，那种场景由负缓存钉另行覆盖。
+    if sys.argv[4] == "delayed":
+        ready = os.path.join(sys.argv[2], "second-ready")
+        for _ in range(1000):
+            if os.path.exists(ready):
+                break
+            time.sleep(0.01)
+        else:
+            raise TimeoutError("second worker did not start")
     time.sleep(float(sys.argv[3]))
     return real_fdopen(fd, *a, **k)
 os.fdopen = pausing_fdopen
 sys.stdout.write(auth._secret())
+if sys.argv[4] == "delayed":
+    open(os.path.join(sys.argv[2], "first-done"), "wb").close()
 """
     _CHILD_B = """
 import os, sys, time
@@ -747,6 +757,18 @@ for _ in range(500):
     if os.path.exists(secret_path):
         break
     time.sleep(0.01)
+if sys.argv[3] == "delayed":
+    real_replace = os.replace
+    def delayed_replace(src, dst):
+        # A repair based on a stale empty read must never displace a
+        # completed writer, even when staging the repair takes longer.
+        for _ in range(1000):
+            if os.path.exists(os.path.join(sys.argv[2], "first-done")):
+                return real_replace(src, dst)
+            time.sleep(0.01)
+        raise TimeoutError("first worker did not complete")
+    os.replace = delayed_replace
+    open(os.path.join(sys.argv[2], "second-ready"), "wb").close()
 sys.stdout.write(auth._secret())
 """
 
@@ -760,14 +782,20 @@ sys.stdout.write(auth._secret())
         return completed.stdout.strip()
 
     def test_both_workers_return_the_persisted_key(self):
+        self._check_workers("normal")
+
+    def test_late_repair_cannot_replace_first_writer(self):
+        self._check_workers("delayed")
+
+    def _check_workers(self, mode):
         with tempfile.TemporaryDirectory(prefix="rf_r8_r302_") as data_dir:
             process_a = subprocess.Popen(
-                [sys.executable, "-c", self._CHILD_A, str(REPO_ROOT), data_dir, "0.05"],
+                [sys.executable, "-c", self._CHILD_A, str(REPO_ROOT), data_dir, "0.05", mode],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 env=dict(os.environ, COBOOKSHELF_DATA_DIR=data_dir,
                          PYTHONDONTWRITEBYTECODE="1"))
             try:
-                returned_b = self._run_child(self._CHILD_B, data_dir)
+                returned_b = self._run_child(self._CHILD_B, data_dir, mode)
                 returned_a = process_a.communicate(timeout=60)[0].strip()
             finally:
                 if process_a.poll() is None:  # pragma: no cover - 清理兜底

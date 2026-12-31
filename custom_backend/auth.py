@@ -20,7 +20,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -527,6 +527,42 @@ def _emit_secret_via_emergency(secret: str) -> str:
     return _EMERGENCY_SECRET
 
 
+@contextmanager
+def _secret_initialization(path: Path):
+    """Serialize first creation and repair across processes, including fsync.
+
+    Lock a stable sibling, not the file that a repair can replace. Closing the
+    descriptor releases the OS lock even if the process exits unexpectedly.
+    """
+    try:
+        fd = os.open(path.with_name(".jwt_secret.lock"), os.O_CREAT | os.O_RDWR, 0o600)
+    except OSError:
+        yield False
+        return
+    try:
+        deadline = time.monotonic() + _SECRET_CONVERGE_TIMEOUT_SECONDS
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except (BlockingIOError, PermissionError):
+                if time.monotonic() >= deadline:
+                    yield False
+                    return
+                time.sleep(_SECRET_CONVERGE_STEP_SECONDS)
+            except OSError:
+                yield False
+                return
+        yield True
+    finally:
+        os.close(fd)
+
+
 def _secret() -> str:
     """签名密钥：环境变量优先，否则 ``{data_dir}/.jwt_secret``（0600 新建）。
 
@@ -584,8 +620,14 @@ def _secret() -> str:
         _clear_blocked_cooldown(path)
         return existing
     global _EMERGENCY_SECRET
-    with _secret_lock:
-        # 双检：锁内可能已有并发线程写回成功（跨进程竞态仍由 O_EXCL 兜底）
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        with _secret_lock:
+            return _emit_secret_via_emergency(secrets.token_hex(32))
+    with _secret_lock, _secret_initialization(path) as writable:
+        # Recheck after the other writer finishes, even on lock timeout.
+        # Never replace an empty file based on a read made before the lock.
         try:
             winner = path.read_text(encoding="utf-8").strip()
         except (OSError, UnicodeError):
@@ -594,12 +636,7 @@ def _secret() -> str:
             _clear_blocked_cooldown(path)
             return winner
         secret = secrets.token_hex(32)
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-        except OSError:
-            # R3-03：父目录不可创建（被普通文件占位 → FileExistsError、无
-            # 权限 → PermissionError）——存储层失败，与空密钥写回失败同一
-            # 层的有界应急回退，不冒泡 500。
+        if not writable:
             return _emit_secret_via_emergency(secret)
         if path.exists() and not _EMERGENCY_WRITE_LOGGED:
             # MM-03 主路径：文件存在但为空（首写前崩溃/掉电、备份截断）。

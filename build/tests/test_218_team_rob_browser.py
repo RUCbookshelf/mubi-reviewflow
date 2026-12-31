@@ -238,10 +238,16 @@ class TeamRobBrowserTests(unittest.TestCase):
                    **(gate_env or {})}
             if os.environ.get("RF_TEAM_ROB_KEEP"):
                 env["REVIEWFLOW_TEAM_ROB_KEEP"] = os.environ["RF_TEAM_ROB_KEEP"]
-            result = subprocess.run([node, str(CJS)], cwd=str(REPO), env=env,
-                                    capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                    timeout=GATE_TIMEOUT)
-            output = (result.stdout or "") + (result.stderr or "")
+            # Windows subprocess timeouts can discard all buffered stdout.
+            # Keep the last scenario and screenshot available for diagnosis.
+            with (data_dir / "browser.log").open("wb") as log:
+                try:
+                    result = subprocess.run([node, str(CJS)], cwd=str(REPO), env=env,
+                                            stdout=log, stderr=subprocess.STDOUT, timeout=GATE_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    tail = (data_dir / "browser.log").read_text(encoding="utf-8", errors="replace")[-4000:]
+                    self.fail(f"team review timed out after {GATE_TIMEOUT}s\n{tail}")
+            output = (data_dir / "browser.log").read_text(encoding="utf-8", errors="replace")
             # The names of the checks that went red are said before the last line, one long summary
             # that would push them out of the tail kept below; what each one said follows its name.
             lines = output.splitlines()

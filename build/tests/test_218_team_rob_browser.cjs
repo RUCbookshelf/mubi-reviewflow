@@ -60,6 +60,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
+const { isDeepStrictEqual } = require('node:util');
 const { chromium } = require(process.env.REVIEWFLOW_PLAYWRIGHT || 'playwright');
 
 const SERVER = (process.env.REVIEWFLOW_TEAM_ROB_URL || '').replace(/\/$/, '');
@@ -252,6 +253,7 @@ async function check(name, fn) {
   if (results.findLast(item => item.ok !== null)?.ok === false) await closeLeftoverDialogs();
   const before = openedPages.map(page => (page.writes || []).length), errorsBefore = openedPages.map(page => (page.pageErrors || []).length);
   try {
+    console.log('START', name);
     await fn();
     results.push({ name, ok: true });
     console.log('PASS', name);
@@ -863,6 +865,9 @@ async function main() {
       assert.equal(await hashIs(coderPage, 'team-rob'), true);
     });
 
+    // Release finished browser contexts between scenarios. Keep page objects for the final error check.
+    await closePages(pages.filter(p => !p.isClosed() && p !== adjudicatorPage));
+
     /* ---- the coder writes assessments (the list of the coder's own, the form, the draft, the mark
      * of an older version of the result, one assessment per result scope and tool) ---- */
     const RECORDS = '/analysis/risk-of-bias/v2/shared';
@@ -1151,6 +1156,8 @@ async function main() {
       const seen = await review(older);
       assert.equal(seen.banner, SENTENCES.zh.coder);
     });
+
+    await closePages(pages.filter(p => !p.isClosed() && ![mine, english, adjudicatorPage].includes(p)));
 
     /* ---- the blind review: what one coder wrote is nowhere for another coder ----
      * A second coder is invited to the team. The first coder (``coder``) records an assessment whose
@@ -2221,6 +2228,8 @@ async function main() {
       await listOnScreen(consensusPage);
     });
 
+    await closePages(pages.filter(p => !p.isClosed() && ![mine, pageB, english].includes(p)));
+
     /* ---- The chart. The adjudicator draws the chart of the consensus: one request with the exact
      * current results of the result scope, a traffic-light table with a colour and a word in every
      * cell, the bars, what could not be charted with why, and as many rows as the progress counts as
@@ -2749,7 +2758,7 @@ async function main() {
       let actual;
       while (Date.now() < deadline) {
         actual = await read();
-        if (JSON.stringify(actual) === JSON.stringify(expected)) return actual;
+        if (isDeepStrictEqual(actual, expected)) return actual;
         await new Promise(resolve => setTimeout(resolve, 150));
       }
       assert.deepEqual(actual, expected, label);
@@ -2787,6 +2796,8 @@ async function main() {
       labels: [...document.querySelectorAll('#anTeamRobForm [data-an-team-field]')]
         .flatMap(node => [node.getAttribute('aria-label'), node.labels?.[0]?.textContent].filter(Boolean).map(text => text.trim())),
       picks: [...document.querySelectorAll('#anTeamRobForm select')].flatMap(node => [...node.querySelectorAll('option')].map(option => option.textContent.trim())) }));
+    await closePages(pages.filter(p => !p.isClosed() && ![mine, pageB, chartPage].includes(p)));
+
     for (const language of OTHER_LANGUAGES) await check(`the card of the adjudicator and the card of the coder speak ${LANGUAGE_NAMES[language]}: what the dictionary says, and no English sentence, no key and no Chinese on either`, async () => {
       const prefix = LANGUAGE_NAMES[language];
       const opened = [];
@@ -3201,6 +3212,8 @@ async function main() {
       note('what the QUADAS-2 analysis may exclude on', targets);
       assert.deepEqual(targets.map(item => item[0]), ['patient selection', 'index test', 'reference standard', 'flow and timing'], 'no applicability domain among what to exclude on');
     });
+    await closePages(pages.filter(p => !p.isClosed() && ![chartPage].includes(p)));
+
     /* ---- Narrower than 720 pixels, the keyboard, and a language written from right to left. ---- */
     const OPEN_TABS = ['overview', 'compare', 'consensus', 'chart', 'sensitivity', 'export'];
     const layoutOf = page => page.evaluate(() => {
@@ -3419,6 +3432,8 @@ async function main() {
 
     /* ---- The records asked for again while a consensus is being saved: the list is read before the
      * save lands and comes back after it (the way "the consensus vanished" happened). ---- */
+    await closePages(pages.filter(p => !p.isClosed()));
+
     await check('a list of the records read before a consensus was saved, coming back after the save: the saved revision stays in the list, no script error, and the focus is on its row', async () => {
       const page = await open(browser, adjudicator.token);
       pages.push(page);
@@ -3447,18 +3462,32 @@ async function main() {
         await listBack.promise;
         await route.fulfill({ response });
       });
-      await page.locator('#anTeamRobConsensusSave').click();
-      await saveArrived.promise;
-      /* The core data of the analysis page arrive meanwhile: the review is asked again. */
-      await page.evaluate(() => document.dispatchEvent(new CustomEvent('reviewflow:analysis-core-loaded')));
-      await listArrived.promise;
-      /* The save lands first; then the list read before it comes back. */
-      saveGate.release();
-      for (let tries = 0; tries < 40 && (await ofRiver()).revision !== before.revision + 1; tries++) await page.waitForTimeout(250);
-      assert.equal((await ofRiver()).revision, before.revision + 1, 'the save landed on the server');
-      /* A moment for the page to take the answer in before the list comes back. */
-      await page.waitForTimeout(400);
-      listBack.release();
+      const waitForRoute = async (gate, name) => {
+        let timer;
+        try {
+          await Promise.race([gate.promise, new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Waiting for ' + name)), 30000);
+          })]);
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+      try {
+        await page.locator('#anTeamRobConsensusSave').click();
+        await waitForRoute(saveArrived, 'consensus save');
+        /* The core data of the analysis page arrive meanwhile: the review is asked again. */
+        await page.evaluate(() => document.dispatchEvent(new CustomEvent('reviewflow:analysis-core-loaded')));
+        await waitForRoute(listArrived, 'shared records response');
+        /* The save lands first; then the list read before it comes back. */
+        saveGate.release();
+        for (let tries = 0; tries < 40 && (await ofRiver()).revision !== before.revision + 1; tries++) await page.waitForTimeout(250);
+        assert.equal((await ofRiver()).revision, before.revision + 1, 'the save landed on the server');
+        /* A moment for the page to take the answer in before the list comes back. */
+        await page.waitForTimeout(400);
+      } finally {
+        saveGate.release();
+        listBack.release();
+      }
       await listOnScreen(page);
       await waitFor(page, () => (document.getElementById('anTeamRobConsensusStatus')?.textContent || '').startsWith('共识已保存'), 'the page says the consensus was saved');
       await waitFor(page, revision => (document.querySelector('#anTeamRobConsensus tbody tr')?.textContent || '').includes('第 ' + revision + ' 版'), 'the list shows the saved revision', { arg: before.revision + 1 });
