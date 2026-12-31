@@ -51,8 +51,8 @@ def names_of(row: dict) -> list[str]:
 
 class ImportNoticeTests(base.ImportJobCases):
     def notices(self, since: str | None = None, index: int = 0) -> list[dict]:
-        query = f"?since={since}" if since else ""
-        response = self.client.get(f"/api/import-jobs{query}", headers=self.auth(index))
+        params = {"since": since} if since is not None else {}
+        response = self.client.get("/api/import-jobs", params=params, headers=self.auth(index))
         self.assertEqual(response.status_code, 200, response.text[:300])
         return response.json()["jobs"]
 
@@ -204,14 +204,17 @@ class ImportNoticeTests(base.ImportJobCases):
     @background
     def test_only_what_ended_after_the_given_moment_is_listed(self) -> None:
         early_task, late_task, broken_task = self.task(), self.task(), self.task()
-        self.settled(early_task, self.start(early_task, [("early.ris", base.ris("early", 4))]))
-        moment = jobs_mod._now()
-        self.settled(late_task, self.start(late_task, [("late.ris", base.ris("late", 5))]))
+        early = self.settled(early_task, self.start(early_task, [("early.ris", base.ris("early", 4))]))
+        late = self.settled(late_task, self.start(late_task, [("late.ris", base.ris("late", 5))]))
+        # The route includes the boundary. Reading the clock immediately after
+        # the early job settles can still return its exact completion timestamp.
+        moment = late["finished_at"]
+        self.assertLess(early["finished_at"], moment)
         self.settled(broken_task, self.start(broken_task, [("broken.ris", self.broken())]))
         rows = {row["task_id"]: row for row in self.notices(since=moment)}
         self.assertEqual(sorted(rows), sorted([broken_task, late_task]), rows)
         self.assertEqual(rows[late_task]["status"], "done")
-        self.assertEqual(rows[late_task]["finished_at"] >= moment, True, rows[late_task])
+        self.assertEqual(rows[late_task]["finished_at"], moment, rows[late_task])
         refused = rows[broken_task]
         self.assertEqual(refused["status"], "failed")
         self.assertEqual(refused["error"]["status"], 400)
