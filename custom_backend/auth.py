@@ -540,7 +540,10 @@ def _secret_initialization(path: Path):
         yield False
         return
     try:
-        deadline = time.monotonic() + _SECRET_CONVERGE_TIMEOUT_SECONDS
+        # A contended initialization lock is different from a blocked file
+        # replacement. Its owner may still be writing or waiting for fsync.
+        # Give that writer time without slowing the existing-key fast path.
+        deadline = time.monotonic() + 5.0
         while True:
             try:
                 if os.name == "nt":

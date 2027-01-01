@@ -729,9 +729,8 @@ import custom_backend.auth as auth
 auth.secrets.token_hex = lambda n: "A" * (2 * n)
 real_fdopen = os.fdopen
 def pausing_fdopen(fd, *a, **k):
-    # 竞态窗口：.jwt_secret 已 O_EXCL 创建、未首写。取值须落在真实创建者的
-    # 首写窗口量级内（本机实测上限约 16ms）；超长的悬停不再是「并发首初始化」
-    # 而是「创建者被暂停」，那种场景由负缓存钉另行覆盖。
+    # Exercise both a short first write and a worker descheduled while the
+    # newly created file is still empty, past the old 120 ms retry window.
     if sys.argv[4] == "delayed":
         ready = os.path.join(sys.argv[2], "second-ready")
         for _ in range(1000):
@@ -790,7 +789,8 @@ sys.stdout.write(auth._secret())
     def _check_workers(self, mode):
         with tempfile.TemporaryDirectory(prefix="rf_r8_r302_") as data_dir:
             process_a = subprocess.Popen(
-                [sys.executable, "-c", self._CHILD_A, str(REPO_ROOT), data_dir, "0.05", mode],
+                [sys.executable, "-c", self._CHILD_A, str(REPO_ROOT), data_dir,
+                 "0.4" if mode == "delayed" else "0.05", mode],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                 env=dict(os.environ, COBOOKSHELF_DATA_DIR=data_dir,
                          PYTHONDONTWRITEBYTECODE="1"))
