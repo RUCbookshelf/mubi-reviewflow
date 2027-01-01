@@ -730,6 +730,37 @@ def test_f1_8_f1_11_iconset_slots_are_correct():
 
 
 @pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
+@pytest.mark.parametrize("mode,count,code", [
+    ("ok", 1, 0), ("busy", 3, 0), ("stuck", 6, 1), ("invalid", 1, 1),
+])
+def test_macos_dmg_verify_retries_only_busy_images(mode, count, code):
+    script = _read(MACOS)
+    start = script.index("verify_dmg() {")
+    verify = script[start:script.index("# F1-12:", start)]
+    probe = r"""
+set -euo pipefail
+DMG="file with spaces.dmg"
+sleep() { :; }
+hdiutil() {
+    [[ "$#" == 2 && "$1" == verify && "$2" == "$DMG" ]] || return 2
+    echo called
+    case "$MODE" in
+        ok) return 0 ;;
+        invalid) echo 'checksum mismatch' >&2; return 1 ;;
+        busy) if [[ "$delay" == 4 ]]; then return 0; fi ;;
+    esac
+    echo 'hdiutil: verify failed - Resource temporarily unavailable' >&2
+    return 1
+}
+""" + verify + 'echo verified\n'
+    proc = subprocess.run([BASH, "-c", probe], env={**os.environ, "MODE": mode},
+                          capture_output=True, text=True, timeout=20)
+    assert proc.returncode == code, proc.stderr
+    assert (proc.stdout + proc.stderr).splitlines().count("called") == count
+    assert ("verified" in proc.stdout) == (code == 0)
+
+
+@pytest.mark.skipif(BASH is None, reason="requires Bash on a POSIX host")
 def test_f1_9_version_guard_accepts_and_rejects():
     """Behaviour on the REAL guard extracted from build_macos.sh: the four
     historical formats parse to the same bundle values the old arithmetic

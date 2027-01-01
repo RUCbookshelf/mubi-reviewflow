@@ -232,8 +232,28 @@ cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
 DMG="$DIST/$APP_NAME.dmg"
 hdiutil create -volname "$APP_NAME" -srcfolder "$APP" -ov -format UDZO "$DMG"
-# Verify the image's internal checksum before writing the distribution checksum.
-hdiutil verify "$DMG"
+# DiskImages may still hold the newly created file. Only retry explicit
+# contention, and never write distribution checksums unless verification passed.
+verify_dmg() {
+  local output delay
+  for delay in 1 2 4 8 16 0; do
+    if output="$(LC_ALL=C hdiutil verify "$1" 2>&1)"; then
+      printf '%s\n' "$output"
+      return 0
+    fi
+    printf '%s\n' "$output" >&2
+    case "$output" in
+      *"Resource temporarily unavailable"*|*"Resource busy"*)
+        if [ "$delay" -eq 0 ]; then return 1; fi
+        echo "Image busy. Retrying verification in ${delay}s." >&2
+        sleep "$delay"
+        ;;
+      *) return 1 ;;
+    esac
+  done
+  return 1
+}
+verify_dmg "$DMG"
 # F1-12: record the bare artifact name so SHA256SUMS.txt stays portable - the
 # previous absolute-path entry could only be re-verified on the build machine.
 ( cd "$DIST" && shasum -a 256 "$APP_NAME.dmg" > SHA256SUMS.txt )
